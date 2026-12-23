@@ -79,8 +79,17 @@ func TestEngineSwitchSharesContextAndGroupMentionsRelay(t *testing.T) {
 		mu.Unlock()
 	})
 
+	// Create clean agents & group explicitly (new nodes start empty with zero mock records)
+	a1 := orch.CreateAgent("前端小助手", "前端工程师", protocol.EngineAntigravity)
+	a2 := orch.CreateAgent("后端老张", "后端工程师", protocol.EngineCodex)
+	a3 := orch.CreateAgent("审查小王", "代码审查", protocol.EngineClaude)
+	grp := orch.CreateGroup("开发协同群", []string{a1.ID, a2.ID, a3.ID}, a1.ID)
+	if grp == nil {
+		t.Fatal("expected group to be created")
+	}
+
 	// Group message without @ goes to lead (a1 -> antigravity), which @mentions 后端老张 (a2 -> codex)
-	orch.HandleUserMessage(context.Background(), "g1", "一起加一个验证码功能")
+	orch.HandleUserMessage(context.Background(), grp.ID, "一起加一个验证码功能")
 
 	if dAgy.openCount != 1 || dCodex.openCount != 1 {
 		t.Fatalf("expected group lead -> mentioned relay: agy=%d codex=%d", dAgy.openCount, dCodex.openCount)
@@ -90,11 +99,12 @@ func TestEngineSwitchSharesContextAndGroupMentionsRelay(t *testing.T) {
 	}
 
 	// Switch a1 from antigravity to claude and send DM -> claude receives shared history
-	orch.HandleUserMessage(context.Background(), "dm-a1", "先记一下：用 pnpm")
-	if err := orch.SwitchAgentEngine("a1", protocol.EngineClaude); err != nil {
+	dmID := "dm-" + a1.ID
+	orch.HandleUserMessage(context.Background(), dmID, "先记一下：用 pnpm")
+	if err := orch.SwitchAgentEngine(a1.ID, protocol.EngineClaude); err != nil {
 		t.Fatal(err)
 	}
-	orch.HandleUserMessage(context.Background(), "dm-a1", "刚才我说用什么包管理器？")
+	orch.HandleUserMessage(context.Background(), dmID, "刚才我说用什么包管理器？")
 	if !strings.Contains(dClaude.lastBoot, "用 pnpm") {
 		t.Fatalf("expected claude after switch to inherit DM history, got: %q", dClaude.lastBoot)
 	}

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>MuseDesk</title>
+<title>MuseDesk 交互演示</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -483,7 +483,7 @@ input, textarea { font: inherit; color: inherit; }
   <aside class="sidebar" id="sidebar">
     <div class="sb-head">
       <div>
-        <div class="brand-row"><span class="app-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V7.5a1.5 1.5 0 0 1 2.7-.9L12 13l5.3-6.4a1.5 1.5 0 0 1 2.7.9V18"/></svg></span><span class="brand">MuseDesk</span></div>
+        <a href="/" class="brand-row" style="text-decoration:none;color:inherit" title="返回 MuseDesk 官网"><span class="app-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V7.5a1.5 1.5 0 0 1 2.7-.9L12 13l5.3-6.4a1.5 1.5 0 0 1 2.7.9V18"/></svg></span><span class="brand">MuseDesk</span><span class="tag" style="margin-left:2px">演示</span></a>
         <div class="host-wrap" id="host-wrap">
           <button class="host-btn" id="host-btn" aria-haspopup="menu" aria-expanded="false" aria-label="切换主机">
             <span class="live" id="host-live"></span><span id="host-name"></span>
@@ -542,6 +542,7 @@ input, textarea { font: inherit; color: inherit; }
       </div>
 
       <div class="h-right">
+        <a class="pill-btn pressable" href="/app" style="background:var(--accent);color:#fff;text-decoration:none">进入工作台</a>
         <button class="pill-btn pressable" id="open-diff">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
           <span class="pill-label">改动</span><span class="badge" id="diff-badge">0</span>
@@ -680,23 +681,21 @@ input, textarea { font: inherit; color: inherit; }
   <div class="sheet" role="dialog" aria-modal="true" aria-label="账号"><div id="account-body"></div></div>
 </div>
 
-<!-- Login / Register sheet -->
+<!-- Login sheet -->
 <div class="overlay" id="login-sheet" data-kind="sheet">
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="login-title" style="width:min(400px,100%)">
     <div class="sheet-hero">
       <div class="sheet-icon"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
       <div class="sheet-title" id="login-title">登录 MuseDesk</div>
-      <div class="sheet-sub" id="login-sub">登录后即可管理远程主机、获取配对码和同步全局技能。</div>
+      <div class="sheet-sub">在任意电脑打开你的服务器网址，登录后就能指挥这台 Mac 上的 Agent。</div>
     </div>
-    <label class="field-label" for="login-user">邮箱</label>
-    <input class="input" id="login-user" type="email" placeholder="you@example.com" />
-    <label class="field-label" for="login-pass">密码（至少 8 位）</label>
-    <input class="input" id="login-pass" type="password" placeholder="••••••••" />
-    <div class="caption" id="login-msg"></div>
-    <div class="sheet-actions">
-      <button class="btn-fill pressable" id="login-toggle-mode" type="button">注册账号</button>
-      <button class="btn-accent pressable" id="login-submit" type="button">登录</button>
-    </div>
+    <label class="field-label" for="login-user">账号</label>
+    <input class="input" id="login-user" value="lucno@studio.dev" />
+    <label class="field-label" for="login-pass">密码</label>
+    <input class="input" id="login-pass" type="password" value="password1234" />
+    <label class="field-label" for="login-code">动态验证码</label>
+    <input class="input" id="login-code" value="482 910" style="font-family:var(--mono);letter-spacing:.1em" />
+    <div class="sheet-actions"><button class="btn-accent pressable" data-close>登录</button></div>
   </div>
 </div>
 
@@ -1694,405 +1693,6 @@ function finishWizard(create) {
   closeOv('host-wizard');
   setTimeout(() => { switchHost(h.id); if (create) setTimeout(openAgentSheet, dur(450)); }, dur(260));
 }
-
-/* ---------- live server + WebSocket bridge ---------- */
-const liveApi = { user: null, mode: 'login', active: false, realCmd: '', ws: null, wsHostId: '', reconnectTimer: null, streamingMsg: {} };
-const ENG_TO_UI = { claude: 'Claude', codex: 'Codex', antigravity: '反重力' };
-const UI_TO_ENG = { 'Claude': 'claude', 'Codex': 'codex', '反重力': 'antigravity' };
-
-async function apiFetch(path, opts = {}) {
-  const res = await fetch(path, Object.assign({ credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } }, opts));
-  const data = await res.json().catch(() => ({}));
-  return { ok: res.ok, status: res.status, data };
-}
-function isRealHost(h) { return !!(h && h.real); }
-function wsSend(type, threadId, agentId, body) {
-  if (!liveApi.ws || liveApi.ws.readyState !== 1) return false;
-  liveApi.ws.send(JSON.stringify({ v: 1, id: 'c_' + Date.now(), type, hostId: liveApi.wsHostId, threadId: threadId || '', agentId: agentId || '', ts: Date.now(), body: body || {} }));
-  return true;
-}
-function connectHostWS(hostId) {
-  clearTimeout(liveApi.reconnectTimer);
-  if (liveApi.ws) { try { liveApi.ws.close(); } catch (_) {} liveApi.ws = null; }
-  liveApi.wsHostId = hostId;
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const ws = new WebSocket(`${proto}//${location.host}/ws/client?hostId=${encodeURIComponent(hostId)}`);
-  liveApi.ws = ws;
-  ws.onopen = () => { wsSend('host.sync', '', '', {}); };
-  ws.onmessage = ev => {
-    let msg; try { msg = JSON.parse(ev.data); } catch (_) { return; }
-    handleLiveEnvelope(msg);
-  };
-  ws.onclose = () => {
-    if (liveApi.ws === ws && state.hostId === hostId && isRealHost(host())) {
-      liveApi.reconnectTimer = setTimeout(() => connectHostWS(hostId), 3000);
-    }
-  };
-}
-function mapEngineList(list) {
-  const out = Object.fromEntries(ENGINES.map(e => [e, { logged: false }]));
-  (list || []).forEach(it => {
-    const ui = ENG_TO_UI[it.engine];
-    if (ui) out[ui] = { logged: !!it.loggedIn, account: it.accountLabel || (it.loggedIn ? '已登录' : '') };
-  });
-  return out;
-}
-function fmtReset(iso) {
-  if (!iso) return '';
-  const diff = Math.max(0, Math.round((new Date(iso).getTime() - Date.now()) / 60000));
-  if (diff < 60) return `${diff} 分钟后重置`;
-  if (diff < 1440) return `${Math.floor(diff / 60)} 小时 ${diff % 60} 分后重置`;
-  return `${Math.floor(diff / 1440)} 天后重置`;
-}
-function handleLiveEnvelope(env) {
-  const h = hostById(env.hostId || liveApi.wsHostId);
-  if (!h) return;
-  const b = env.body || {};
-  if (env.type === 'host.status') {
-    h.status = b.online ? 'online' : 'offline';
-    renderSidebar(); renderIsland();
-    if (b.online) { flash(`${h.name} 已在线`); wsSend('host.sync', '', '', {}); }
-    return;
-  }
-  if (env.type === 'host.capabilities' && Array.isArray(b.engines)) {
-    h.engines = mapEngineList(b.engines);
-    renderSidebar(); renderIsland();
-    return;
-  }
-  if (env.type === 'host.state') {
-    const hid = h.id;
-    state.agents = state.agents.filter(a => a.hostId !== hid);
-    state.threads = state.threads.filter(t => threadHost(t) !== hid);
-    (b.agents || []).forEach((a, idx) => {
-      state.agents.push({
-        id: `${hid}:${a.id}`, rawId: a.id, hostId: hid, name: a.name, role: a.role || '开发助手',
-        engine: ENG_TO_UI[a.engine] || '反重力', grad: idx % GRADS.length,
-        workspace: a.workspacePath || '主机工作区', status: a.status || 'idle',
-      });
-    });
-    (b.threads || []).forEach(t => {
-      const tid = `${hid}:${t.id}`;
-      const mapFrom = f => (f === 'user' || f === 'system') ? f : `${hid}:${f}`;
-      state.threads.push({
-        id: tid, rawId: t.id, hostId: hid, type: t.type, name: t.name || '',
-        agentId: t.agentId ? `${hid}:${t.agentId}` : '',
-        members: (t.members || []).map(m => `${hid}:${m}`),
-        lead: t.leadAgentId ? `${hid}:${t.leadAgentId}` : '',
-        workspace: t.workspacePath || '主机工作区', changes: 0, writer: null, typing: [],
-        messages: (t.messages || []).map(m => ({ from: mapFrom(m.from), engine: ENG_TO_UI[m.engine] || '', text: m.text, steps: m.steps || '' })),
-      });
-    });
-    if (Array.isArray(b.skills) && b.skills.length) {
-      state.skills = b.skills.map(x => ({ name: x.name, desc: x.description || `已挂载：${(x.mountedEngines || []).join(', ')}`, on: x.enabled !== false }));
-    }
-    const first = state.threads.find(t => t.type === 'group' && threadHost(t) === hid) || state.threads.find(t => threadHost(t) === hid);
-    if (state.hostId === hid && (!cur() || threadHost(cur()) !== hid) && first) {
-      state.active = first.id; lastCount[first.id] = 0;
-    }
-    render({ switched: true });
-    return;
-  }
-  if (env.type === 'agent.created' && b.agent && b.thread) {
-    wsSend('host.sync', '', '', {});
-    return;
-  }
-  if (env.type === 'workspace.diff.result' && b.diff) {
-    const files = b.diff.changedFiles || [];
-    $('diff-sub').textContent = files.length ? `分支 ${b.diff.branch}，共 ${files.length} 个改动文件。` : `分支 ${b.diff.branch} 干净，暂无未提交改动。`;
-    const listEl = $('diff-drawer').querySelector('.glist');
-    if (listEl) listEl.innerHTML = files.length ? files.map(f => `<div class="gl-row"><span class="gl-main"><span class="gl-title" style="font-family:var(--mono);font-size:13px">${esc(f)}</span></span><span class="ftag m">变更</span></div>`).join('') : '<div class="gl-row gl-empty">无未提交改动</div>';
-    const codeEl = $('diff-drawer').querySelector('.code');
-    if (codeEl) codeEl.innerHTML = b.diff.diffText ? b.diff.diffText.split('\n').slice(0, 120).map(l => `<div class="${l.startsWith('+') && !l.startsWith('+++') ? 'add' : l.startsWith('@@') ? 'hunk' : ''}">${esc(l)}</div>`).join('') : '<div class="hunk">工作区干净</div>';
-    return;
-  }
-  if (env.type === 'workspace.commit.result') {
-    flash(b.ok ? '代码已在主机提交' : `提交失败：${b.error || ''}`);
-    if (b.ok && cur()) { cur().changes = 0; render(); }
-    return;
-  }
-  if (env.type !== 'agent.event') return;
-
-  if (b.kind === 'quota.updated' && b.quota) {
-    const ui = ENG_TO_UI[b.quota.engine];
-    if (ui) {
-      h.engines[ui] = { logged: !!b.quota.loggedIn, account: b.quota.accountLabel || (b.quota.loggedIn ? '已登录' : '') };
-      const primary = (b.quota.buckets && b.quota.buckets[0]) || null;
-      h.usage[ui] = {
-        plan: b.quota.loggedIn ? (b.quota.planLabel || (primary && primary.estimated ? '本地估算' : '已登录')) : '未登录',
-        used: primary ? Math.round(primary.usedPercent || 0) : 0,
-        reset: primary && primary.resetsAt ? fmtReset(primary.resetsAt) : (primary && primary.estimated ? '按本机发送计数估算' : ''),
-        today: b.quota.todayMessages || 0,
-      };
-      renderIsland();
-    }
-    return;
-  }
-  const tid = `${h.id}:${env.threadId}`;
-  const aid = env.agentId ? `${h.id}:${env.agentId}` : '';
-  const t = state.threads.find(x => x.id === tid);
-  if (!t) return;
-  const a = aid ? agentById(aid) : null;
-  const streamKey = tid + ':' + aid;
-
-  if (b.kind === 'turn.started') {
-    if (a) a.status = 'working';
-    if (aid && !t.typing.includes(aid)) t.typing.push(aid);
-    delete liveApi.streamingMsg[streamKey];
-    refresh(t);
-  } else if (b.kind === 'message.delta' && b.delta) {
-    t.typing = t.typing.filter(x => x !== aid);
-    let m = liveApi.streamingMsg[streamKey];
-    if (!m) {
-      m = { from: aid || t.agentId, engine: a ? a.engine : '反重力', text: '' };
-      liveApi.streamingMsg[streamKey] = m;
-      t.messages.push(m);
-    }
-    m.text += b.delta;
-    refresh(t);
-  } else if (b.kind === 'tool.started' || b.kind === 'tool.completed') {
-    let m = liveApi.streamingMsg[streamKey];
-    if (!m) {
-      m = { from: aid || t.agentId, engine: a ? a.engine : '反重力', text: '', steps: b.summary || b.name || '' };
-      liveApi.streamingMsg[streamKey] = m;
-      t.messages.push(m);
-    } else {
-      m.steps = b.summary || b.name || m.steps;
-    }
-    refresh(t);
-  } else if (b.kind === 'permission.requested') {
-    if (a) a.status = 'waiting';
-    t.typing = t.typing.filter(x => x !== aid);
-    t.messages.push({
-      from: aid || t.agentId, engine: a ? a.engine : '反重力',
-      text: b.action || '需要你确认执行操作',
-      approval: { reqId: b.requestId, cmd: b.command || b.action || '', done: false },
-    });
-    refresh(t);
-  } else if (b.kind === 'files.changed') {
-    t.changes = b.changedFiles || 0;
-    refresh(t);
-  } else if (b.kind === 'error') {
-    t.typing = t.typing.filter(x => x !== aid);
-    if (a) a.status = 'idle';
-    t.messages.push({ from: 'system', text: `提示：${b.message || b.code}` });
-    refresh(t);
-  } else if (b.kind === 'turn.completed') {
-    t.typing = t.typing.filter(x => x !== aid);
-    if (a) a.status = 'idle';
-    delete liveApi.streamingMsg[streamKey];
-    refresh(t);
-  }
-}
-
-function setLoginMode(mode) {
-  liveApi.mode = mode;
-  $('login-title').textContent = mode === 'register' ? '注册 MuseDesk' : '登录 MuseDesk';
-  $('login-submit').textContent = mode === 'register' ? '注册并进入' : '登录';
-  $('login-toggle-mode').textContent = mode === 'register' ? '已有账号去登录' : '注册账号';
-  $('login-msg').textContent = '';
-  $('login-msg').classList.remove('err');
-}
-$('login-toggle-mode').onclick = () => setLoginMode(liveApi.mode === 'login' ? 'register' : 'login');
-$('login-submit').onclick = async () => {
-  const email = $('login-user').value.trim(), password = $('login-pass').value;
-  $('login-msg').textContent = '连接中…'; $('login-msg').classList.remove('err');
-  const ep = liveApi.mode === 'register' ? '/api/auth/register' : '/api/auth/login';
-  const r = await apiFetch(ep, { method: 'POST', body: JSON.stringify({ email, password }) });
-  if (!r.ok) { $('login-msg').textContent = r.data.message || '操作失败'; $('login-msg').classList.add('err'); return; }
-  liveApi.user = r.data.user;
-  $('open-login').textContent = (liveApi.user.displayName || liveApi.user.email || 'U').slice(0, 1).toUpperCase();
-  closeOv('login-sheet');
-  flash(`欢迎回来，${liveApi.user.displayName || liveApi.user.email}`);
-  await syncServerState();
-};
-async function syncServerState() {
-  const me = await apiFetch('/api/auth/me');
-  if (!me.ok || !me.data.user) return;
-  liveApi.user = me.data.user;
-  $('open-login').textContent = (liveApi.user.displayName || liveApi.user.email || 'U').slice(0, 1).toUpperCase();
-  const sk = await apiFetch('/api/skills');
-  if (sk.ok && Array.isArray(sk.data.skills) && sk.data.skills.length) {
-    state.skills = sk.data.skills.map(x => ({ name: x.name, desc: x.description || `来自 ${x.source}`, on: x.enabled }));
-    $('skills-count').textContent = state.skills.filter(s => s.on).length;
-  }
-  const hs = await apiFetch('/api/hosts');
-  if (hs.ok && Array.isArray(hs.data.hosts) && hs.data.hosts.length) {
-    let firstReal = null;
-    hs.data.hosts.forEach(rh => {
-      let existing = state.hosts.find(h => h.id === rh.id);
-      if (!existing) {
-        existing = {
-          id: rh.id, real: true, name: rh.name, kind: rh.kind || 'mac', os: rh.os || 'macOS',
-          status: rh.status || 'offline', latency: 20,
-          engines: mapEngineList(rh.engines), res: { cpu: 12, mem: 35, disk: 30 }, usage: blankUsage(),
-        };
-        state.hosts.unshift(existing);
-      } else {
-        existing.status = rh.status || existing.status;
-        existing.engines = mapEngineList(rh.engines);
-      }
-      if (!firstReal) firstReal = existing;
-    });
-    if (firstReal && !isRealHost(host())) {
-      state.hostId = firstReal.id;
-      connectHostWS(firstReal.id);
-    }
-    render();
-  }
-}
-
-// Intercept key UI actions when active host is a real paired host
-const origSwitchHost = switchHost;
-switchHost = function(id) {
-  origSwitchHost(id);
-  const h = hostById(id);
-  if (isRealHost(h)) connectHostWS(id);
-  else if (liveApi.ws) { try { liveApi.ws.close(); } catch (_) {} liveApi.ws = null; }
-};
-const origSend = send;
-send = function() {
-  const t = cur();
-  if (t && isRealHost(host())) {
-    const text = $('input').value.trim();
-    if (!text) return;
-    t.messages.push({ from: 'user', text });
-    $('input').value = '';
-    autoGrow(); updateSend(); toggleMentions(false);
-    render();
-    if (!wsSend('thread.send', t.rawId || t.id, '', { threadId: t.rawId || t.id, text })) {
-      t.messages.push({ from: 'system', text: '主机当前未在线，连接恢复后请重试。' });
-      render();
-    }
-    return;
-  }
-  origSend();
-};
-$('send-btn').onclick = send;
-
-const origOpenDiff = $('open-diff').onclick;
-$('open-diff').onclick = () => {
-  origOpenDiff();
-  const t = cur();
-  if (t && isRealHost(host())) wsSend('workspace.diff', t.rawId || t.id, '', {});
-};
-const origCommit = $('commit-btn').onclick;
-$('commit-btn').onclick = () => {
-  const t = cur();
-  if (t && isRealHost(host())) {
-    wsSend('workspace.commit', t.rawId || t.id, '', { message: 'chore: commit from MuseDesk' });
-    closeOv('diff-drawer');
-    return;
-  }
-  origCommit();
-};
-const origConfirmAgent = $('confirm-agent').onclick;
-$('confirm-agent').onclick = () => {
-  if (isRealHost(host())) {
-    const name = $('agent-name').value.trim() || `${state.form.role}${state.agents.length + 1}`;
-    wsSend('agent.create', '', '', { name, role: state.form.role, engine: UI_TO_ENG[state.form.engine] || 'antigravity' });
-    closeOv('agent-sheet');
-    flash(`已创建 ${name}`);
-    return;
-  }
-  origConfirmAgent();
-};
-document.addEventListener('click', e => {
-  const ab = e.target.closest('[data-approve]');
-  const db = e.target.closest('[data-deny]');
-  if ((ab || db) && isRealHost(host())) {
-    const t = cur();
-    const idx = +(ab ? ab.dataset.approve : db.dataset.deny);
-    const m = t && t.messages[idx];
-    if (m && m.approval && m.approval.reqId) {
-      e.stopImmediatePropagation();
-      m.approval.done = true;
-      wsSend('permission.answer', t.rawId || t.id, '', { requestId: m.approval.reqId, allow: !!ab });
-      render();
-    }
-  }
-}, true);
-
-const origInstallSkill = $('install-skill').onclick;
-$('install-skill').onclick = async () => {
-  const v = $('skill-input').value.trim();
-  if (!v) { $('skill-input').focus(); return; }
-  if (liveApi.active && liveApi.user) {
-    await apiFetch('/api/skills', { method: 'POST', body: JSON.stringify({ source: v, description: `来自 ${v}，所有在线主机自动同步` }) });
-  }
-  origInstallSkill();
-};
-const origShowStep = showStep;
-showStep = async function(step, back) {
-  if (step === 1 && wiz.kind === 'own' && liveApi.active && liveApi.user) {
-    const r = await apiFetch('/api/hosts/pair-code', { method: 'POST', body: '{}' });
-    if (r.ok && r.data.code) {
-      wiz.step = step; wiz.code = r.data.code; liveApi.realCmd = r.data.command || '';
-      const beforeIds = new Set(state.hosts.filter(isRealHost).map(h => h.id));
-      $('wiz-dots').querySelectorAll('i').forEach((d, k) => d.classList.toggle('on', k === step));
-      const body = $('wiz-body');
-      smooth(body, () => {
-        body.innerHTML = `<div class="wstep${back ? ' back' : ''}">` +
-          stepHTML(step).replace(/curl -fsSL https:\/\/get\.musedesk\.app \| sh -s -- --pair [A-Z0-9-]+/, esc(liveApi.realCmd)) +
-          `</div>`;
-      });
-      $('wiz-back').onclick = () => { clearWiz(); showStep(0, true); };
-      $('copy-cmd').onclick = () => {
-        const btn = $('copy-cmd');
-        navigator.clipboard && navigator.clipboard.writeText(liveApi.realCmd).catch(() => {});
-        btn.classList.add('done'); btn.lastElementChild.textContent = '已复制';
-        later(() => { btn.classList.remove('done'); btn.lastElementChild.textContent = '复制'; }, 1600);
-      };
-      let left = 600;
-      wiz.tick = setInterval(async () => {
-        left -= 1;
-        const el = $('wiz-count');
-        if (el) el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-        if (left % 2 === 0) {
-          const hs = await apiFetch('/api/hosts');
-          if (hs.ok && Array.isArray(hs.data.hosts)) {
-            const added = hs.data.hosts.find(x => !beforeIds.has(x.id));
-            if (added) {
-              clearWiz();
-              await syncServerState();
-              wiz.host = hostById(added.id);
-              showStep(3);
-            }
-          }
-        }
-      }, 1000);
-      return;
-    }
-  }
-  origShowStep(step, back);
-};
-const origOpenSettings = openSettings;
-openSettings = function(rerender) {
-  origOpenSettings(rerender);
-  const t = cur();
-  if (t && t.type === 'dm' && isRealHost(host())) {
-    const a = agentById(t.agentId);
-    bindSeg($('settings-body'), 'engine', val => {
-      if (a.engine === val) return;
-      a.engine = val;
-      wsSend('agent.switchEngine', t.rawId || t.id, a.rawId || a.id, { agentId: a.rawId || a.id, engine: UI_TO_ENG[val] || 'antigravity' });
-      t.messages.push({ from: 'system', text: `${a.name} 换成了 ${val}，共享上下文已同步` });
-      render(); flash(`${a.name} 换成了 ${val}`);
-    });
-  }
-};
-(async function bootLiveBridge() {
-  try {
-    const h = await apiFetch('/healthz');
-    if (h.ok && h.data.status === 'ok') {
-      liveApi.active = true;
-      await syncServerState();
-      if (!liveApi.user) {
-        setLoginMode(h.data.initialized ? 'login' : 'register');
-        openOv('login-sheet');
-      }
-    }
-  } catch (_) {}
-})();
 
 /* ---------- boot ---------- */
 render({ switched: true });

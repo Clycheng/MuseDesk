@@ -86,26 +86,7 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		permIndex:        map[string]driver.EngineSession{},
 		emit:             emit,
 	}
-	o.seedDefaults()
 	return o
-}
-
-func (o *Orchestrator) seedDefaults() {
-	ws := o.defaultWorkspace
-	a1 := &AgentRecord{ID: "a1", Name: "前端小助手", Role: "前端工程师", Engine: protocol.EngineAntigravity, WorkspacePath: ws, Status: "idle"}
-	a2 := &AgentRecord{ID: "a2", Name: "后端老张", Role: "后端工程师", Engine: protocol.EngineCodex, WorkspacePath: ws, Status: "idle"}
-	a3 := &AgentRecord{ID: "a3", Name: "审查小王", Role: "代码审查", Engine: protocol.EngineClaude, WorkspacePath: ws, Status: "idle"}
-	for _, a := range []*AgentRecord{a1, a2, a3} {
-		o.agents[a.ID] = a
-		o.threads["dm-"+a.ID] = &ThreadRecord{
-			ID: "dm-" + a.ID, Type: "dm", AgentID: a.ID, WorkspacePath: ws,
-			Messages: []MessageRecord{{From: a.ID, Engine: a.Engine, Text: fmt.Sprintf("你好，我是%s（%s），当前由 %s 驱动，已连接到这台主机。", a.Name, a.Role, a.Engine), TS: time.Now().UnixMilli()}},
-		}
-	}
-	o.threads["g1"] = &ThreadRecord{
-		ID: "g1", Type: "group", Name: "开发协同群", Members: []string{"a1", "a2", "a3"}, LeadAgentID: "a1", WorkspacePath: ws,
-		Messages: []MessageRecord{{From: "system", Text: "全群共用同一份代码与上下文；@ 某位成员直接派活，不 @ 时由组长安排。", TS: time.Now().UnixMilli()}},
-	}
 }
 
 func (o *Orchestrator) sendEnv(typ, threadID, agentID string, body map[string]any) {
@@ -193,6 +174,26 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		role, _ := env.Body["role"].(string)
 		eng, _ := env.Body["engine"].(string)
 		o.CreateAgent(name, role, protocol.EngineID(eng))
+	case "group.create":
+		name, _ := env.Body["name"].(string)
+		leadID, _ := env.Body["leadAgentId"].(string)
+		var members []string
+		if rawMembers, ok := env.Body["members"].([]any); ok {
+			for _, m := range rawMembers {
+				if s, ok := m.(string); ok && s != "" {
+					members = append(members, s)
+				}
+			}
+		}
+		o.CreateGroup(name, members, leadID)
+	case "group.update":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		action, _ := env.Body["action"].(string)
+		aid, _ := env.Body["agentId"].(string)
+		o.UpdateGroup(tid, action, aid)
 	case "workspace.diff":
 		ws := o.defaultWorkspace
 		if t := o.getThread(env.ThreadID); t != nil && t.WorkspacePath != "" {
@@ -278,6 +279,99 @@ func (o *Orchestrator) CreateAgent(name, role string, engine protocol.EngineID) 
 	o.mu.Unlock()
 	o.sendEnv("agent.created", t.ID, a.ID, map[string]any{"agent": a, "thread": t})
 	return a
+}
+
+func (o *Orchestrator) CreateGroup(name string, members []string, leadID string) *ThreadRecord {
+	o.mu.Lock()
+	valid := make([]string, 0, len(members))
+	seen := map[string]bool{}
+	for _, mid := range members {
+		if _, ok := o.agents[mid]; ok && !seen[mid] {
+			seen[mid] = true
+			valid = append(valid, mid)
+		}
+	}
+	if len(valid) < 2 {
+		o.mu.Unlock()
+		return nil
+	}
+	if leadID == "" || !seen[leadID] {
+		leadID = valid[0]
+	}
+	if strings.TrimSpace(name) == "" {
+		names := make([]string, 0, len(valid))
+		for _, mid := range valid {
+			names = append(names, o.agents[mid].Name)
+		}
+		name = strings.Join(names, "、")
+	}
+	id := fmt.Sprintf("g_%d", time.Now().UnixNano())
+	leadName := o.agents[leadID].Name
+	t := &ThreadRecord{
+		ID:            id,
+		Type:          "group",
+		Name:          strings.TrimSpace(name),
+		Members:       valid,
+		LeadAgentID:   leadID,
+		WorkspacePath: o.defaultWorkspace,
+		Messages: []MessageRecord{
+			{From: "system", Text: fmt.Sprintf("群聊已创建，%s 担任组长；全群共用同一份代码与上下文。", leadName), TS: time.Now().UnixMilli()},
+		},
+	}
+	o.threads[id] = t
+	o.mu.Unlock()
+	o.sendEnv("group.created", t.ID, "", map[string]any{"thread": t})
+	return t
+}
+
+func (o *Orchestrator) UpdateGroup(threadID, action, agentID string) {
+	o.mu.Lock()
+	t, ok := o.threads[threadID]
+	if !ok || t.Type != "group" {
+		o.mu.Unlock()
+		return
+	}
+	switch action {
+	case "add":
+		if a, exists := o.agents[agentID]; exists {
+			found := false
+			for _, m := range t.Members {
+				if m == agentID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Members = append(t.Members, agentID)
+				t.Messages = append(t.Messages, MessageRecord{From: "system", Text: fmt.Sprintf("%s 加入了群聊，已共享之前的上下文。", a.Name), TS: time.Now().UnixMilli()})
+			}
+		}
+	case "remove":
+		if agentID != t.LeadAgentID {
+			filtered := make([]string, 0, len(t.Members))
+			for _, m := range t.Members {
+				if m != agentID {
+					filtered = append(filtered, m)
+				}
+			}
+			t.Members = filtered
+			if a, exists := o.agents[agentID]; exists {
+				t.Messages = append(t.Messages, MessageRecord{From: "system", Text: fmt.Sprintf("%s 已移出群聊。", a.Name), TS: time.Now().UnixMilli()})
+			}
+		}
+	case "setLead":
+		for _, m := range t.Members {
+			if m == agentID {
+				t.LeadAgentID = agentID
+				if a, exists := o.agents[agentID]; exists {
+					t.Messages = append(t.Messages, MessageRecord{From: "system", Text: fmt.Sprintf("%s 成为新组长。", a.Name), TS: time.Now().UnixMilli()})
+				}
+				break
+			}
+		}
+	}
+	o.mu.Unlock()
+	o.sendEnv("group.updated", threadID, "", map[string]any{"threadId": threadID})
 }
 
 // SwitchAgentEngine changes an agent's engine and closes its old native session

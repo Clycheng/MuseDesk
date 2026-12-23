@@ -3,8 +3,11 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -192,4 +195,44 @@ func TestSignupGate(t *testing.T) {
 	if resp2.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 for second signup when disabled, got %d", resp2.StatusCode)
 	}
+}
+
+func TestWebRoutesAndCleanWorkspace(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	webDir := filepath.Join("..", "..", "cmd", "musedesk-server", "webdist")
+	srv := api.NewServer(api.Config{
+		JWTSecret:   []byte("test-secret-key-32-bytes-minimum!!"),
+		AllowSignup: true,
+		Version:     "test",
+		WebFS:       os.DirFS(webDir),
+	}, st)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	check := func(path, mustContain, mustNotContain string) {
+		t.Helper()
+		resp, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d", path, resp.StatusCode)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		body := string(raw)
+		if mustContain != "" && !strings.Contains(body, mustContain) {
+			t.Fatalf("GET %s missing expected text %q", path, mustContain)
+		}
+		if mustNotContain != "" && strings.Contains(body, mustNotContain) {
+			t.Fatalf("GET %s unexpectedly contains %q", path, mustNotContain)
+		}
+	}
+
+	check("/", "一个面板", "")
+	check("/app", "新账号引导", "登录改造小组")
+	check("/demo", "登录改造小组", "")
 }

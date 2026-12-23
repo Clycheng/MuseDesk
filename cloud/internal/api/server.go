@@ -105,8 +105,26 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /ws/host", s.handleHostWS)
 	s.mux.HandleFunc("GET /ws/client", s.handleClientWS)
 
-	// Static Web UI
+	// Static Web UI: landing page (/), real workspace (/app), interactive demo (/demo)
 	if s.cfg.WebFS != nil {
+		serveHTML := func(name string) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				b, err := fs.ReadFile(s.cfg.WebFS, name)
+				if err != nil {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-cache")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(b)
+			}
+		}
+		s.mux.HandleFunc("GET /{$}", serveHTML("landing.html"))
+		s.mux.HandleFunc("GET /app", serveHTML("app.html"))
+		s.mux.HandleFunc("GET /app/", serveHTML("app.html"))
+		s.mux.HandleFunc("GET /demo", serveHTML("demo.html"))
+		s.mux.HandleFunc("GET /demo/", serveHTML("demo.html"))
 		fileServer := http.FileServer(http.FS(s.cfg.WebFS))
 		s.mux.Handle("/", fileServer)
 	}
