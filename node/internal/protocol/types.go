@@ -1,0 +1,81 @@
+package protocol
+
+// ProtocolVersion is the current wire envelope version.
+const ProtocolVersion = 1
+
+type EngineID string
+
+const (
+	EngineClaude      EngineID = "claude"
+	EngineCodex       EngineID = "codex"
+	EngineAntigravity EngineID = "antigravity"
+)
+
+type PermissionMode string
+
+const (
+	PermissionAsk      PermissionMode = "ask"
+	PermissionReadOnly PermissionMode = "readonly"
+	PermissionAuto     PermissionMode = "auto"
+)
+
+// Envelope wraps every message exchanged between Web, Cloud Relay, and musedesk-node.
+type Envelope struct {
+	V        int            `json:"v"`
+	ID       string         `json:"id"`
+	Seq      uint64         `json:"seq,omitempty"`
+	Type     string         `json:"type"`
+	HostID   string         `json:"hostId,omitempty"`
+	ThreadID string         `json:"threadId,omitempty"`
+	AgentID  string         `json:"agentId,omitempty"`
+	TS       int64          `json:"ts"`
+	Body     map[string]any `json:"body"`
+}
+
+type QuotaBucket struct {
+	Window      string  `json:"window"`
+	UsedPercent float64 `json:"usedPercent"`
+	ResetsAt    *string `json:"resetsAt,omitempty"`
+	Estimated   bool    `json:"estimated,omitempty"`
+}
+
+type EngineQuota struct {
+	Engine        EngineID      `json:"engine"`
+	LoggedIn      bool          `json:"loggedIn"`
+	AccountLabel  *string       `json:"accountLabel,omitempty"`
+	PlanLabel     *string       `json:"planLabel,omitempty"`
+	TodayMessages int           `json:"todayMessages"`
+	Buckets       []QuotaBucket `json:"buckets"`
+}
+
+type EngineStatus struct {
+	Engine       EngineID `json:"engine"`
+	Installed    bool     `json:"installed"`
+	Version      *string  `json:"version,omitempty"`
+	BinPath      *string  `json:"binPath,omitempty"`
+	LoggedIn     bool     `json:"loggedIn"`
+	AccountLabel *string  `json:"accountLabel,omitempty"`
+}
+
+// AgentEvent is the normalized structured stream emitted by every EngineDriver.
+type AgentEvent struct {
+	Kind         string       `json:"kind"`
+	TurnID       string       `json:"turnId,omitempty"`
+	Engine       EngineID     `json:"engine,omitempty"`
+	Status       string       `json:"status,omitempty"`
+	Delta        string       `json:"delta,omitempty"`
+	CallID       string       `json:"callId,omitempty"`
+	Name         string       `json:"name,omitempty"`
+	Summary      string       `json:"summary,omitempty"`
+	OK           *bool        `json:"ok,omitempty"`
+	RequestID    string       `json:"requestId,omitempty"`
+	Action       string       `json:"action,omitempty"`
+	Command      *string      `json:"command,omitempty"`
+	RiskLevel    string       `json:"riskLevel,omitempty"`
+	ChangedFiles *int         `json:"changedFiles,omitempty"`
+	Quota        *EngineQuota `json:"quota,omitempty"`
+	InputTokens  int          `json:"inputTokens,omitempty"`
+	OutputTokens int          `json:"outputTokens,omitempty"`
+	Code         string       `json:"code,omitempty"`
+	Message      string       `json:"message,omitempty"`
+}

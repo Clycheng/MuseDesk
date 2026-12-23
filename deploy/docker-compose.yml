@@ -1,0 +1,35 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      MUSEDESK_DOMAIN: ${MUSEDESK_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - server
+
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    restart: unless-stopped
+    environment:
+      MUSEDESK_LISTEN: ":8080"
+      MUSEDESK_DATA_DIR: "/data"
+      MUSEDESK_JWT_SECRET: ${MUSEDESK_JWT_SECRET}
+      MUSEDESK_ALLOW_SIGNUP: ${MUSEDESK_ALLOW_SIGNUP:-false}
+      MUSEDESK_PUBLIC_URL: https://${MUSEDESK_DOMAIN}
+      MUSEDESK_SECURE_COOKIES: "true"
+    volumes:
+      - server_data:/data
+
+volumes:
+  caddy_data:
+  caddy_config:
+  server_data:

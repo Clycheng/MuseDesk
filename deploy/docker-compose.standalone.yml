@@ -1,0 +1,21 @@
+# Use this compose file on servers that already run Nginx / 1Panel / Caddy on ports 80 & 443.
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    restart: unless-stopped
+    ports:
+      - "${MUSEDESK_BIND:-0.0.0.0}:${MUSEDESK_PORT:-18320}:8080"
+    environment:
+      MUSEDESK_LISTEN: ":8080"
+      MUSEDESK_DATA_DIR: "/data"
+      MUSEDESK_JWT_SECRET: ${MUSEDESK_JWT_SECRET}
+      MUSEDESK_ALLOW_SIGNUP: ${MUSEDESK_ALLOW_SIGNUP:-false}
+      MUSEDESK_PUBLIC_URL: ${MUSEDESK_PUBLIC_URL:-}
+      MUSEDESK_SECURE_COOKIES: ${MUSEDESK_SECURE_COOKIES:-false}
+    volumes:
+      - server_data:/data
+
+volumes:
+  server_data:

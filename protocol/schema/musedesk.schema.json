@@ -1,0 +1,278 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://musedesk.app/schemas/v1/musedesk.schema.json",
+  "title": "MuseDesk Unified Protocol v1",
+  "description": "Single-source-of-truth wire protocol shared by musedesk-node (Go), musedesk-server (Go), and MuseDesk Web (TypeScript).",
+  "definitions": {
+    "EngineId": {
+      "type": "string",
+      "enum": ["claude", "codex", "antigravity"]
+    },
+    "PermissionMode": {
+      "type": "string",
+      "enum": ["ask", "readonly", "auto"]
+    },
+    "Envelope": {
+      "type": "object",
+      "required": ["v", "id", "type", "ts", "body"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "id": { "type": "string", "minLength": 1 },
+        "seq": { "type": "integer", "minimum": 0 },
+        "type": { "type": "string", "minLength": 1 },
+        "hostId": { "type": "string" },
+        "threadId": { "type": "string" },
+        "agentId": { "type": "string" },
+        "ts": { "type": "integer", "description": "Unix epoch milliseconds" },
+        "body": { "type": "object" }
+      }
+    },
+    "QuotaBucket": {
+      "type": "object",
+      "required": ["window", "usedPercent"],
+      "additionalProperties": false,
+      "properties": {
+        "window": { "type": "string", "enum": ["5h", "daily", "weekly", "monthly"] },
+        "usedPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "resetsAt": { "type": ["string", "null"], "format": "date-time" },
+        "estimated": { "type": "boolean", "default": false }
+      }
+    },
+    "EngineQuota": {
+      "type": "object",
+      "required": ["engine", "loggedIn", "buckets"],
+      "additionalProperties": false,
+      "properties": {
+        "engine": { "$ref": "#/definitions/EngineId" },
+        "loggedIn": { "type": "boolean" },
+        "accountLabel": { "type": ["string", "null"] },
+        "planLabel": { "type": ["string", "null"] },
+        "todayMessages": { "type": "integer", "minimum": 0 },
+        "buckets": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/QuotaBucket" }
+        }
+      }
+    },
+    "EngineStatus": {
+      "type": "object",
+      "required": ["engine", "installed", "loggedIn"],
+      "additionalProperties": false,
+      "properties": {
+        "engine": { "$ref": "#/definitions/EngineId" },
+        "installed": { "type": "boolean" },
+        "version": { "type": ["string", "null"] },
+        "binPath": { "type": ["string", "null"] },
+        "loggedIn": { "type": "boolean" },
+        "accountLabel": { "type": ["string", "null"] }
+      }
+    },
+    "HostInfo": {
+      "type": "object",
+      "required": ["id", "name", "kind", "os", "arch", "status", "engines"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "kind": { "type": "string", "enum": ["mac", "laptop", "linux", "windows", "cloud"] },
+        "os": { "type": "string" },
+        "arch": { "type": "string" },
+        "status": { "type": "string", "enum": ["online", "sleep", "offline"] },
+        "latencyMs": { "type": "integer", "minimum": 0 },
+        "engines": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/EngineStatus" }
+        }
+      }
+    },
+    "Agent": {
+      "type": "object",
+      "required": ["id", "hostId", "name", "role", "engine", "workspacePath", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "hostId": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string" },
+        "engine": { "$ref": "#/definitions/EngineId" },
+        "workspacePath": { "type": "string" },
+        "status": { "type": "string", "enum": ["idle", "working", "waiting", "offline"] }
+      }
+    },
+    "Thread": {
+      "type": "object",
+      "required": ["id", "hostId", "type", "workspacePath"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "hostId": { "type": "string" },
+        "type": { "type": "string", "enum": ["dm", "group"] },
+        "name": { "type": "string" },
+        "memberAgentIds": { "type": "array", "items": { "type": "string" } },
+        "leadAgentId": { "type": ["string", "null"] },
+        "workspacePath": { "type": "string" },
+        "writeLeaseHolder": { "type": ["string", "null"] },
+        "summary": { "type": "string" }
+      }
+    },
+    "SkillItem": {
+      "type": "object",
+      "required": ["name", "description", "enabled", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "source": { "type": "string" },
+        "mountedEngines": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/EngineId" }
+        }
+      }
+    },
+    "AgentEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "turnId"],
+          "properties": {
+            "kind": { "const": "turn.started" },
+            "turnId": { "type": "string" },
+            "engine": { "$ref": "#/definitions/EngineId" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "turnId", "status"],
+          "properties": {
+            "kind": { "const": "turn.completed" },
+            "turnId": { "type": "string" },
+            "status": { "type": "string", "enum": ["completed", "interrupted", "failed"] },
+            "inputTokens": { "type": "integer" },
+            "outputTokens": { "type": "integer" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "delta"],
+          "properties": {
+            "kind": { "const": "thought.delta" },
+            "delta": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "delta"],
+          "properties": {
+            "kind": { "const": "message.delta" },
+            "delta": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "callId", "name"],
+          "properties": {
+            "kind": { "const": "tool.started" },
+            "callId": { "type": "string" },
+            "name": { "type": "string" },
+            "summary": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "callId", "ok"],
+          "properties": {
+            "kind": { "const": "tool.completed" },
+            "callId": { "type": "string" },
+            "ok": { "type": "boolean" },
+            "summary": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "requestId", "action"],
+          "properties": {
+            "kind": { "const": "permission.requested" },
+            "requestId": { "type": "string" },
+            "action": { "type": "string" },
+            "command": { "type": ["string", "null"] },
+            "riskLevel": { "type": "string", "enum": ["low", "medium", "high"] }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "changedFiles"],
+          "properties": {
+            "kind": { "const": "files.changed" },
+            "changedFiles": { "type": "integer", "minimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "quota"],
+          "properties": {
+            "kind": { "const": "quota.updated" },
+            "quota": { "$ref": "#/definitions/EngineQuota" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "code", "message"],
+          "properties": {
+            "kind": { "const": "error" },
+            "code": { "type": "string" },
+            "message": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "ClientCommand": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["command", "threadId", "text"],
+          "properties": {
+            "command": { "const": "thread.send" },
+            "threadId": { "type": "string" },
+            "text": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["command", "requestId", "allow"],
+          "properties": {
+            "command": { "const": "permission.answer" },
+            "requestId": { "type": "string" },
+            "allow": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["command", "threadId"],
+          "properties": {
+            "command": { "const": "turn.interrupt" },
+            "threadId": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["command", "agentId", "engine"],
+          "properties": {
+            "command": { "const": "agent.switchEngine" },
+            "agentId": { "type": "string" },
+            "engine": { "$ref": "#/definitions/EngineId" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["command", "source"],
+          "properties": {
+            "command": { "const": "skill.install" },
+            "source": { "type": "string" }
+          }
+        }
+      ]
+    }
+  }
+}
