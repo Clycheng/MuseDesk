@@ -25,7 +25,8 @@ type Peer struct {
 	IsHost bool
 	conn   *websocket.Conn
 	send   chan []byte
-	closed sync.Once
+	mu     sync.RWMutex
+	closed bool
 }
 
 func NewPeer(id, userID, hostID string, isHost bool, conn *websocket.Conn) *Peer {
@@ -40,6 +41,11 @@ func NewPeer(id, userID, hostID string, isHost bool, conn *websocket.Conn) *Peer
 }
 
 func (p *Peer) Enqueue(msg []byte) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.closed {
+		return false
+	}
 	select {
 	case p.send <- msg:
 		return true
@@ -49,10 +55,15 @@ func (p *Peer) Enqueue(msg []byte) bool {
 }
 
 func (p *Peer) Close() {
-	p.closed.Do(func() {
-		close(p.send)
-		_ = p.conn.Close()
-	})
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.closed = true
+	close(p.send)
+	p.mu.Unlock()
+	_ = p.conn.Close()
 }
 
 type hostState struct {
