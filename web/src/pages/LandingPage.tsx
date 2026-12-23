@@ -307,7 +307,7 @@ export function LandingPage() {
                   <span>·</span>
                   <span>6MB 静态节点 · 443 端口出站</span>
                   <span>·</span>
-                  <span>Apache-2.0 / AGPL-3.0</span>
+                  <span>PolyForm Noncommercial 1.0.0 / 商业授权</span>
                 </div>
               </div>
 
@@ -739,7 +739,7 @@ export function LandingPage() {
               style={{ background: 'var(--mood-accent)' }}
             >
               <div>
-                <div className="mb-2.5 text-sm font-bold opacity-85">开源免费 · 2 分钟上手</div>
+                <div className="mb-2.5 text-sm font-bold opacity-85">个人非商用免费 · 2 分钟上手</div>
                 <div className="text-[clamp(44px,6.5vw,80px)] leading-[0.96] font-extrabold tracking-[-0.045em]">
                   立刻接入
                   <br />
@@ -834,7 +834,7 @@ export function LandingPage() {
               服务状态
             </a>
           </div>
-          <p>MuseDesk · React 19 + Go Gin + GORM 开源远程 Vibecoding 工作台</p>
+          <p>MuseDesk · 个人非商用免费（PolyForm Noncommercial 1.0.0）· 企业与商业用途请获取商业授权</p>
           <div
             className="mt-6 text-[clamp(48px,11vw,148px)] leading-[0.9] font-extrabold tracking-[-0.055em] select-none"
             style={{ color: 'color-mix(in srgb, var(--ink) 7%, transparent)' }}

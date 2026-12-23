@@ -43,7 +43,10 @@ cp .env.example .env
 docker compose up -d
 ```
 
-## License
+## License / 开源与商业许可
 
-- `protocol/`, `node/`, `web/`: Apache-2.0
-- `cloud/`: AGPL-3.0
+MuseDesk is dual-licensed under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)** and a **[Commercial License](./COMMERCIAL.md)**.
+
+- **Personal & Noncommercial Use**: Free to use, modify, and self-host under `PolyForm-Noncommercial-1.0.0` (must retain [NOTICE](./NOTICE)).
+- **Commercial / Company Internal Use / SaaS / White-Labeling**: Requires a commercial license — see [COMMERCIAL.md](./COMMERCIAL.md).
+- **Contributing**: Pull requests are subject to the CLA in [CONTRIBUTING.md](./CONTRIBUTING.md).
