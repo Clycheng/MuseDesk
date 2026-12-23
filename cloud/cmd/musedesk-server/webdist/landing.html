@@ -4,6 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>MuseDesk — 一个面板，指挥你的 AI 开发团队</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<meta name="theme-color" content="#0d132b" />
 <meta name="description" content="开源远程 Vibecoding 平台：在任意浏览器中，统一指挥本机 Claude Code、Codex 与 Antigravity，群聊协同、共享上下文与全局技能。" />
 <style>
 /* Continuous color interpolation across scroll chapters (inspired by FlClash + Apple HIG) */
@@ -97,7 +99,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   transition: border-radius 0.5s var(--spring), transform 0.35s var(--spring), background-color var(--ease-color);
 }
 .glass-pill:hover { border-radius: 18px; }
-.brand-mark { width: 28px; height: 28px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; background: linear-gradient(145deg, #64d2ff 0%, #0a84ff 52%, #7d5bf2 100%); color: #fff; }
+.brand-mark { width: 30px; height: 30px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; flex-shrink: 0; }
 .brand-name { font-weight: 700; font-size: 16px; letter-spacing: -.02em; }
 .top-actions { display: flex; align-items: center; gap: 10px; }
 .cta-pill {
@@ -310,10 +312,10 @@ main { position: relative; z-index: 1; }
 .os-tabs button { padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--ink-2); transition: background-color .3s, color .25s; }
 .os-tabs button.on { background: var(--surface); color: var(--ink); box-shadow: 0 4px 12px -6px rgba(0,0,0,.2); }
 .cmd-row {
-  display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 16px;
-  border-radius: 16px; background: #14161f; color: #f5f6fa; font-family: var(--mono); font-size: 13px;
+  display: flex; align-items: flex-start; gap: 12px; padding: 14px 14px 14px 16px;
+  border-radius: 16px; background: #14161f; color: #f5f6fa; font-family: var(--mono); font-size: 13px; line-height: 1.6;
 }
-.cmd-row code { flex: 1; overflow-x: auto; white-space: nowrap; }
+.cmd-row code { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-all; }
 .copy-pill {
   padding: 7px 14px; border-radius: 999px; background: rgba(255,255,255,.15); color: #fff; font-family: var(--font); font-size: 12px; font-weight: 600; flex-shrink: 0;
   transition: background-color .25s, border-radius .45s var(--spring);
@@ -349,7 +351,7 @@ footer { padding: 72px 0 110px; text-align: center; color: var(--ink-2); font-si
 <header class="topbar" id="topbar">
   <a href="#top" class="glass-pill">
     <span class="brand-mark" aria-hidden="true">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V7.5a1.5 1.5 0 0 1 2.7-.9L12 13l5.3-6.4a1.5 1.5 0 0 1 2.7.9V18"/></svg>
+      <img src="/logo.svg" alt="" width="30" height="30" style="display:block;width:100%;height:100%" />
     </span>
     <span class="brand-name">MuseDesk</span>
   </a>

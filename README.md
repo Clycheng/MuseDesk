@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/logo-wordmark.svg" alt="MuseDesk" width="420" />
+</p>
+
 # MuseDesk
 
 **Open-source remote vibecoding workbench** — command your local **Claude Code**, **OpenAI Codex**, and **Antigravity** agents from any browser through one unified, calm interface.
@@ -20,7 +24,7 @@ musedesk/
 └── prototype/           # Interactive Apple-style UI prototype
 ```
 
-## Self-Hosting Quickstart (Coming in M3)
+## Self-Hosting Quickstart
 
 ```bash
 cd deploy

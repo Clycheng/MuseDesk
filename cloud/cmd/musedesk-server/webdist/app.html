@@ -4,6 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>MuseDesk 工作台</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<meta name="theme-color" content="#0d132b" />
 <style>
 :root {
   color-scheme: light dark;
@@ -82,7 +84,7 @@ input, textarea { font: inherit; color: inherit; }
 .sb-head { display: flex; align-items: center; justify-content: space-between; padding: 22px 16px 14px 20px; }
 .brand-row { display: inline-flex; align-items: center; gap: 10px; border-radius: 10px; transition: opacity .2s; }
 .brand-row:hover { opacity: .85; }
-.app-icon { width: 32px; height: 32px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; background: linear-gradient(145deg, #64d2ff 0%, #0a84ff 50%, #7d5bf2 100%); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.35), 0 6px 14px -6px rgba(10,132,255,.7); }
+.app-icon { width: 34px; height: 34px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; box-shadow: 0 6px 14px -6px rgba(10,132,255,.55); }
 .brand { font-size: 24px; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; }
 .live { width: 7px; height: 7px; border-radius: 50%; background: var(--green); position: relative; flex-shrink: 0; }
 .live::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid var(--green); opacity: 0; animation: ping 2.4s var(--out) infinite; }
@@ -424,8 +426,8 @@ input, textarea { font: inherit; color: inherit; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* Command block & radar */
-.cmd { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 16px; border-radius: 14px; background: #1d1d1f; color: #f5f5f7; box-shadow: var(--shadow-md); }
-.cmd code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12.5px; white-space: nowrap; overflow-x: auto; }
+.cmd { display: flex; align-items: flex-start; gap: 10px; padding: 12px 12px 12px 16px; border-radius: 14px; background: #1d1d1f; color: #f5f5f7; box-shadow: var(--shadow-md); }
+.cmd code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
 .cmd code .dim { color: #8e8e93; }
 .copy-btn { height: 30px; padding: 0 12px; border-radius: 999px; background: rgba(255,255,255,.14); color: #fff; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; transition: background-color .25s, color .25s, transform .3s var(--spring); }
 .copy-btn:hover { background: rgba(255,255,255,.22); }
@@ -490,7 +492,7 @@ input, textarea { font: inherit; color: inherit; }
     <div class="sb-head">
       <div>
         <a href="/" class="brand-row" title="返回 MuseDesk 官网">
-          <span class="app-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V7.5a1.5 1.5 0 0 1 2.7-.9L12 13l5.3-6.4a1.5 1.5 0 0 1 2.7.9V18"/></svg></span>
+          <span class="app-icon" aria-hidden="true"><img src="/logo.svg" alt="" width="34" height="34" style="display:block;width:100%;height:100%" /></span>
           <span class="brand">MuseDesk</span>
         </a>
         <div class="host-wrap" id="host-wrap">
@@ -681,7 +683,7 @@ input, textarea { font: inherit; color: inherit; }
 <div class="overlay" id="login-sheet" data-kind="sheet">
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="login-title" style="width:min(410px,100%)">
     <div class="sheet-hero">
-      <div class="sheet-icon"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
+      <img src="/logo.svg" alt="MuseDesk" width="64" height="64" style="display:block;border-radius:16px;box-shadow:0 12px 26px -10px rgba(10,132,255,.55)" />
       <div class="sheet-title" id="login-title">登录 MuseDesk</div>
       <div class="sheet-sub" id="login-sub">登录后接入你的电脑，在任意浏览器指挥本机三个 AI 终端。</div>
     </div>
@@ -727,7 +729,7 @@ const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const SPRING = 'cubic-bezier(.32,.72,0,1)';
 
 const ICON = {
-  brand: '<span class="app-icon" style="width:38px;height:38px;border-radius:11px"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V7.5a1.5 1.5 0 0 1 2.7-.9L12 13l5.3-6.4a1.5 1.5 0 0 1 2.7.9V18"/></svg></span>',
+  brand: '<span class="app-icon" style="width:38px;height:38px;border-radius:10px"><img src="/logo.svg" alt="" width="38" height="38" style="display:block;width:100%;height:100%" /></span>',
   mac: '<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="8.5" width="18" height="7.5" rx="2.5"/><path d="M7.5 19h9"/></svg>',
   laptop: '<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="10" rx="1.8"/><path d="M2.5 19h19"/></svg>',
   cloud: '<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 17.9 9.6 4.4 4.4 0 0 1 17.5 18.5z"/></svg>',

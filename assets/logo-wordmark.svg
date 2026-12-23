@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 128" width="540" height="128" fill="none">
+  <defs>
+    <linearGradient id="md-bg" x1="20" y1="6" x2="108" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#19254A"/>
+      <stop offset="52%" stop-color="#0C1226"/>
+      <stop offset="100%" stop-color="#060812"/>
+    </linearGradient>
+    <radialGradient id="md-glow-l" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(24 22) scale(86)">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="md-glow-r" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(106 106) scale(92)">
+      <stop offset="0%" stop-color="#8B5CF6" stop-opacity="0.36"/>
+      <stop offset="100%" stop-color="#5E5CE6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="md-rim" x1="64" y1="6" x2="64" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="md-wing-r" x1="58" y1="74" x2="100" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="52%" stop-color="#7C5CFF"/>
+      <stop offset="100%" stop-color="#C084FC"/>
+    </linearGradient>
+    <linearGradient id="md-wing-l" x1="30" y1="40" x2="68" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="48%" stop-color="#0A84FF"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="md-spark" x1="64" y1="19" x2="64" y2="47" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFBEB"/>
+      <stop offset="52%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#FF9500"/>
+    </linearGradient>
+    <linearGradient id="md-word" x1="148" y1="36" x2="430" y2="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0A84FF"/>
+      <stop offset="58%" stop-color="#6E56CF"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <clipPath id="md-clip">
+      <rect x="6" y="6" width="116" height="116" rx="28"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#md-clip)">
+    <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#md-bg)"/>
+    <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#md-glow-l)"/>
+    <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#md-glow-r)"/>
+  </g>
+  <rect x="6.75" y="6.75" width="114.5" height="114.5" rx="27.25" stroke="url(#md-rim)" stroke-width="1.5"/>
+  <path d="M64 74 L84.8 48.2 C88.6 43.5 96 46.2 96 52.2 L96 93" stroke="url(#md-wing-r)" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 93 L32 52.2 C32 46.2 39.4 43.5 43.2 48.2 L64 74" stroke="url(#md-wing-l)" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M64 19.5 C65.1 28.1 68.4 31.4 77 32.5 C68.4 33.6 65.1 36.9 64 45.5 C62.9 36.9 59.6 33.6 51 32.5 C59.6 31.4 62.9 28.1 64 19.5 Z" fill="url(#md-spark)"/>
+
+  <text x="150" y="75" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="56" font-weight="800" letter-spacing="-2.2" fill="url(#md-word)">MuseDesk</text>
+  <text x="152" y="102" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif" font-size="16" font-weight="600" letter-spacing="0.2" fill="#6E7587">One Panel. Three AI Engines. Zero Friction.</text>
+</svg>

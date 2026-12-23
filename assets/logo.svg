@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512" fill="none">
+  <defs>
+    <!-- Deep Apple satin obsidian-indigo base -->
+    <linearGradient id="md-bg" x1="20" y1="6" x2="108" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#19254A"/>
+      <stop offset="52%" stop-color="#0C1226"/>
+      <stop offset="100%" stop-color="#060812"/>
+    </linearGradient>
+
+    <!-- Soft ambient aurora (zero harsh edges) -->
+    <radialGradient id="md-glow-l" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(24 22) scale(86)">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.32"/>
+      <stop offset="65%" stop-color="#0A84FF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="md-glow-r" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(106 106) scale(92)">
+      <stop offset="0%" stop-color="#8B5CF6" stop-opacity="0.36"/>
+      <stop offset="65%" stop-color="#5E5CE6" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#5E5CE6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="md-glow-top" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(64 26) scale(48)">
+      <stop offset="0%" stop-color="#FFB340" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#FFB340" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle Apple continuous inner rim -->
+    <linearGradient id="md-rim" x1="64" y1="6" x2="64" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    </linearGradient>
+
+    <!-- Right ribbon wing (Antigravity indigo -> luminous orchid violet) -->
+    <linearGradient id="md-wing-r" x1="58" y1="74" x2="100" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="52%" stop-color="#7C5CFF"/>
+      <stop offset="100%" stop-color="#C084FC"/>
+    </linearGradient>
+
+    <!-- Left ribbon wing (Codex ice-cyan -> Apple blue) -->
+    <linearGradient id="md-wing-l" x1="30" y1="40" x2="68" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="48%" stop-color="#0A84FF"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+
+    <!-- Warm Muse 4-point star (Claude amber-gold -> pure warm white top) -->
+    <linearGradient id="md-spark" x1="64" y1="19" x2="64" y2="47" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFBEB"/>
+      <stop offset="52%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#FF9500"/>
+    </linearGradient>
+
+    <clipPath id="md-clip">
+      <rect x="6" y="6" width="116" height="116" rx="28"/>
+    </clipPath>
+
+    <filter id="md-drop" x="14" y="14" width="100" height="100" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="5" stdDeviation="5.5" flood-color="#020617" flood-opacity="0.52"/>
+    </filter>
+    <filter id="md-wing-shadow" x="16" y="34" width="66" height="76" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="2" dy="3" stdDeviation="3.5" flood-color="#020617" flood-opacity="0.45"/>
+    </filter>
+    <filter id="md-star-glow" x="38" y="10" width="52" height="52" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0" stdDeviation="4.5" flood-color="#FFB340" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <!-- Squircle Base -->
+  <g clip-path="url(#md-clip)">
+    <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#md-bg)"/>
+    <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#md-glow-l)"/>
+    <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#md-glow-r)"/>
+    <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#md-glow-top)"/>
+  </g>
+  <rect x="6.75" y="6.75" width="114.5" height="114.5" rx="27.25" stroke="url(#md-rim)" stroke-width="1.5"/>
+
+  <!-- Sculpted Overlapping M Ribbon -->
+  <g filter="url(#md-drop)">
+    <!-- Back wing (Right: Indigo -> Violet) -->
+    <path d="M64 74 L84.8 48.2 C88.6 43.5 96 46.2 96 52.2 L96 93"
+          stroke="url(#md-wing-r)" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Front wing with subtle overlap depth shadow (Left: Cyan -> Apple Blue) -->
+    <g filter="url(#md-wing-shadow)">
+      <path d="M32 93 L32 52.2 C32 46.2 39.4 43.5 43.2 48.2 L64 74"
+            stroke="url(#md-wing-l)" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+
+  <!-- Luminous 4-Point Muse Spark -->
+  <g filter="url(#md-star-glow)">
+    <path d="M64 19.5 C65.1 28.1 68.4 31.4 77 32.5 C68.4 33.6 65.1 36.9 64 45.5 C62.9 36.9 59.6 33.6 51 32.5 C59.6 31.4 62.9 28.1 64 19.5 Z"
+          fill="url(#md-spark)"/>
+  </g>
+</svg>

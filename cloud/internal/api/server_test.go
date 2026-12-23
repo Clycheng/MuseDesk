@@ -235,4 +235,6 @@ func TestWebRoutesAndCleanWorkspace(t *testing.T) {
 	check("/", "一个面板", "")
 	check("/app", "新账号引导", "登录改造小组")
 	check("/demo", "登录改造小组", "")
+	check("/logo.svg", "<svg", "")
+	check("/favicon.svg", "<svg", "")
 }
