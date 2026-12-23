@@ -70,6 +70,8 @@ interface WorkspaceStore {
   answerPermission: (threadId: string, msgIndex: number, allow: boolean) => void;
   createAgent: (name: string, role: string, engine: EngineKey, workspacePath?: string) => boolean;
   switchAgentEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
+  setAgentPermission: (agentId: string, mode: 'auto' | 'ask') => void;
+  setAgentWorkspace: (agentId: string, workspacePath: string) => void;
   createGroup: (name: string, memberRawIds: string[], leadRawId: string, workspacePath?: string) => boolean;
   updateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead', agentRawId: string) => void;
   requestDiff: (threadId: string) => void;
@@ -366,6 +368,28 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     get().flash(`${a.name} 换成了 ${engine}`);
   },
 
+  setAgentPermission: (agentId, mode) => {
+    const a = get().agents.find((x) => x.id === agentId);
+    if (!a) return;
+    hostWS.send('agent.setPermission', '', a.rawId, { agentId: a.rawId, permissionMode: mode });
+    set({
+      agents: get().agents.map((x) => (x.id === agentId ? { ...x, permissionMode: mode } : x)),
+    });
+    get().flash(mode === 'auto' ? `${a.name} 已切为自动执行（免审批）` : `${a.name} 已切为手动审批`);
+  },
+
+  setAgentWorkspace: (agentId, workspacePath) => {
+    const a = get().agents.find((x) => x.id === agentId);
+    const trimmed = workspacePath.trim();
+    if (!a || !trimmed) return;
+    hostWS.send('agent.setWorkspace', '', a.rawId, { agentId: a.rawId, workspacePath: trimmed });
+    set({
+      agents: get().agents.map((x) => (x.id === agentId ? { ...x, workspace: trimmed } : x)),
+      threads: get().threads.map((t) => (t.agentId === agentId ? { ...t, workspace: trimmed } : t)),
+    });
+    get().flash(`已将 ${a.name} 的工作目录切换到 ${trimmed}`);
+  },
+
   createGroup: (name, memberRawIds, leadRawId, workspacePath) => {
     const ok = hostWS.send('group.create', '', '', {
       name,
@@ -591,6 +615,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         engine: ENG_TO_UI[String(a.engine)] || '反重力',
         grad: idx % GRADS.length,
         workspace: String(a.workspacePath || wsDefault),
+        permissionMode: a.permissionMode === 'ask' ? 'ask' : 'auto',
         status: (a.status as Agent['status']) || 'idle',
       }));
 
@@ -777,12 +802,37 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         accountLabel?: string;
         planLabel?: string;
         todayMessages?: number;
-        buckets?: Array<{ usedPercent?: number; resetsAt?: string; estimated?: boolean }>;
+        buckets?: Array<{ window?: string; label?: string; usedPercent?: number; resetsAt?: string; estimated?: boolean }>;
       };
       const ui = ENG_TO_UI[q.engine];
       if (!ui) return;
-      const primary = q.buckets?.[0];
+      const buckets = q.buckets ?? [];
+      const primary = buckets[0];
+      const usedPct = primary ? Math.max(0, Math.min(100, Math.round(primary.usedPercent || 0))) : 0;
+      const remPct = Math.max(0, 100 - usedPct);
+      const resetText = primary?.resetsAt ? fmtReset(primary.resetsAt) : primary?.estimated ? '按本机计数估算' : '';
+
+      let detail = '';
+      if (q.loggedIn) {
+        if (buckets.length > 1) {
+          const parts = buckets.slice(0, 3).map((bk) => {
+            const rem = Math.max(0, Math.min(100, 100 - Math.round(bk.usedPercent || 0)));
+            const lbl = bk.label || (bk.window === '5h' ? '5h' : '周额度');
+            return `${lbl} 剩 ${rem}%`;
+          });
+          detail = parts.join(' · ') + (resetText ? ` · ${resetText}` : '');
+        } else if (primary) {
+          if (primary.estimated) {
+            detail = `本机估算已用 ${usedPct}%`;
+          } else {
+            const lbl = primary.label || (primary.window === '5h' ? '5h 额度' : '周额度');
+            detail = `${lbl}剩 ${remPct}%（已用 ${usedPct}%）${resetText ? ` · ${resetText}` : ''}`;
+          }
+        }
+      }
+
       set({
+        probingEngines: false,
         hosts: get().hosts.map((h) => {
           if (h.id !== hostId) return h;
           return {
@@ -795,8 +845,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
               ...h.usage,
               [ui]: {
                 plan: q.loggedIn ? q.planLabel || (primary?.estimated ? '本地估算' : '已登录') : '未登录',
-                used: primary ? Math.round(primary.usedPercent || 0) : 0,
-                reset: primary?.resetsAt ? fmtReset(primary.resetsAt) : primary?.estimated ? '按本机计数估算' : '',
+                used: usedPct,
+                reset: resetText,
+                detail,
                 today: q.todayMessages || 0,
               },
             },

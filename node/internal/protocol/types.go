@@ -34,6 +34,7 @@ type Envelope struct {
 
 type QuotaBucket struct {
 	Window      string  `json:"window"`
+	Label       string  `json:"label,omitempty"`
 	UsedPercent float64 `json:"usedPercent"`
 	ResetsAt    *string `json:"resetsAt,omitempty"`
 	Estimated   bool    `json:"estimated,omitempty"`

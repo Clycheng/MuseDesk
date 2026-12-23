@@ -33,6 +33,7 @@ export interface UIEngineUsage {
   used: number;
   reset: string;
   today: number;
+  detail?: string;
 }
 
 export interface Host {
@@ -56,6 +57,7 @@ export interface Agent {
   engine: EngineKey;
   grad: number;
   workspace: string;
+  permissionMode?: 'auto' | 'ask';
   status: 'idle' | 'working' | 'waiting';
 }
 

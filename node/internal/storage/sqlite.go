@@ -13,12 +13,13 @@ import (
 )
 
 type AgentRow struct {
-	ID            string
-	Name          string
-	Role          string
-	Engine        string
-	WorkspacePath string
-	Status        string
+	ID             string
+	Name           string
+	Role           string
+	Engine         string
+	WorkspacePath  string
+	PermissionMode string
+	Status         string
 }
 
 type ThreadRow struct {
@@ -187,8 +188,9 @@ CREATE INDEX IF NOT EXISTS idx_docs_ws ON shared_docs(workspace_id, pinned DESC,
 		return nil, err
 	}
 
-	// Backward-compatible column migrations on existing threads table
+	// Backward-compatible column migrations on existing tables
 	for _, ddl := range []string{
+		`ALTER TABLE agents ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'auto'`,
 		`ALTER TABLE threads ADD COLUMN workspace_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE threads ADD COLUMN native_refs_json TEXT NOT NULL DEFAULT '{}'`,
 		`ALTER TABLE threads ADD COLUMN source_session_id TEXT NOT NULL DEFAULT ''`,
@@ -215,16 +217,21 @@ func (s *Store) SaveAgent(a AgentRow) error {
 	if s == nil {
 		return nil
 	}
+	pm := a.PermissionMode
+	if pm == "" {
+		pm = "auto"
+	}
 	_, err := s.db.Exec(`
-INSERT INTO agents(id, name, role, engine, workspace_path, status, created_at)
-VALUES(?, ?, ?, ?, ?, ?, ?)
+INSERT INTO agents(id, name, role, engine, workspace_path, permission_mode, status, created_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   name=excluded.name,
   role=excluded.role,
   engine=excluded.engine,
   workspace_path=excluded.workspace_path,
+  permission_mode=excluded.permission_mode,
   status=excluded.status`,
-		a.ID, a.Name, a.Role, a.Engine, a.WorkspacePath, a.Status, time.Now().UnixMilli(),
+		a.ID, a.Name, a.Role, a.Engine, a.WorkspacePath, pm, a.Status, time.Now().UnixMilli(),
 	)
 	return err
 }
@@ -271,14 +278,17 @@ func (s *Store) LoadAll() ([]AgentRow, []ThreadRow, map[string][]MessageRow, err
 		return nil, nil, nil, nil
 	}
 	var agents []AgentRow
-	rows, err := s.db.Query(`SELECT id, name, role, engine, workspace_path, status FROM agents ORDER BY created_at ASC`)
+	rows, err := s.db.Query(`SELECT id, name, role, engine, workspace_path, COALESCE(permission_mode, 'auto'), status FROM agents ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	for rows.Next() {
 		var a AgentRow
-		if err := rows.Scan(&a.ID, &a.Name, &a.Role, &a.Engine, &a.WorkspacePath, &a.Status); err == nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Role, &a.Engine, &a.WorkspacePath, &a.PermissionMode, &a.Status); err == nil {
 			a.Status = "idle"
+			if a.PermissionMode == "" {
+				a.PermissionMode = "auto"
+			}
 			agents = append(agents, a)
 		}
 	}
@@ -620,6 +630,32 @@ func (s *Store) ArchiveSummary() (ArchiveStats, error) {
 		}
 	}
 	return stats, nil
+}
+
+// CountTodayMessagesByEngine returns persisted assistant message counts per engine since local midnight.
+func (s *Store) CountTodayMessagesByEngine() map[string]int {
+	out := map[string]int{}
+	if s == nil {
+		return out
+	}
+	now := time.Now()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
+	rows, err := s.db.Query(`
+SELECT engine, COUNT(*) FROM messages
+WHERE sender != 'user' AND sender != 'system' AND engine != '' AND ts >= ?
+GROUP BY engine`, midnight)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var eng string
+		var cnt int
+		if rows.Scan(&eng, &cnt) == nil {
+			out[eng] = cnt
+		}
+	}
+	return out
 }
 
 func (s *Store) upsertFTS(kind, itemID, wsID, title, body string) {

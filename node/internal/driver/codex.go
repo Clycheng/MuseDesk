@@ -154,10 +154,13 @@ func (d *CodexDriver) Quota(ctx context.Context) (*protocol.EngineQuota, error) 
 		}
 		if json.Unmarshal(rlRaw, &rl) == nil && rl.RateLimits.Primary != nil {
 			win := "weekly"
+			lbl := "周额度"
 			if rl.RateLimits.Primary.WindowDurationMins <= 360 {
 				win = "5h"
+				lbl = "5h 额度"
 			} else if rl.RateLimits.Primary.WindowDurationMins <= 1440 {
 				win = "daily"
+				lbl = "日额度"
 			}
 			var rt *string
 			if rl.RateLimits.Primary.ResetsAt > 0 {
@@ -166,6 +169,7 @@ func (d *CodexDriver) Quota(ctx context.Context) (*protocol.EngineQuota, error) 
 			}
 			q.Buckets = append(q.Buckets, protocol.QuotaBucket{
 				Window:      win,
+				Label:       lbl,
 				UsedPercent: rl.RateLimits.Primary.UsedPercent,
 				ResetsAt:    rt,
 			})

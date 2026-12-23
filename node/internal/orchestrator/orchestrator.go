@@ -26,12 +26,13 @@ const (
 )
 
 type AgentRecord struct {
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Role          string            `json:"role"`
-	Engine        protocol.EngineID `json:"engine"`
-	WorkspacePath string            `json:"workspacePath"`
-	Status        string            `json:"status"`
+	ID             string                  `json:"id"`
+	Name           string                  `json:"name"`
+	Role           string                  `json:"role"`
+	Engine         protocol.EngineID       `json:"engine"`
+	WorkspacePath  string                  `json:"workspacePath"`
+	PermissionMode protocol.PermissionMode `json:"permissionMode"`
+	Status         string                  `json:"status"`
 }
 
 type MessageRecord struct {
@@ -78,6 +79,7 @@ type Orchestrator struct {
 	sessions         map[string]*activeSession // threadID+":"+agentID -> live EngineSession
 	permIndex        map[string]driver.EngineSession
 	lastQuotas       map[protocol.EngineID]*protocol.EngineQuota
+	lastQuotaAt      time.Time
 	lastEngines      []protocol.EngineStatus
 	seq              atomic.Uint64
 	emit             func(protocol.Envelope)
@@ -134,9 +136,13 @@ func (o *Orchestrator) restoreFromDB() {
 		return
 	}
 	for _, a := range agents {
+		pm := protocol.PermissionMode(a.PermissionMode)
+		if pm == "" {
+			pm = protocol.PermissionAuto
+		}
 		o.agents[a.ID] = &AgentRecord{
 			ID: a.ID, Name: a.Name, Role: a.Role, Engine: protocol.EngineID(a.Engine),
-			WorkspacePath: a.WorkspacePath, Status: "idle",
+			WorkspacePath: a.WorkspacePath, PermissionMode: pm, Status: "idle",
 		}
 	}
 	for _, t := range threads {
@@ -230,16 +236,23 @@ func (o *Orchestrator) DetectAll(ctx context.Context) []protocol.EngineStatus {
 	return res
 }
 
-func (o *Orchestrator) RefreshQuotas(ctx context.Context) []*protocol.EngineQuota {
+func (o *Orchestrator) RefreshQuotas(ctx context.Context, showProbing ...bool) []*protocol.EngineQuota {
+	announce := true
+	if len(showProbing) > 0 {
+		announce = showProbing[0]
+	}
 	if !o.probeMu.TryLock() {
 		o.emitCachedQuotas()
 		return nil
 	}
 	defer o.probeMu.Unlock()
 
-	o.sendEnv("host.probing", "", "", map[string]any{"probing": true})
-	defer o.sendEnv("host.probing", "", "", map[string]any{"probing": false})
+	if announce {
+		o.sendEnv("host.probing", "", "", map[string]any{"probing": true})
+		defer o.sendEnv("host.probing", "", "", map[string]any{"probing": false})
+	}
 
+	todayCounts := o.store.CountTodayMessagesByEngine()
 	order := []protocol.EngineID{protocol.EngineClaude, protocol.EngineCodex, protocol.EngineAntigravity}
 	results := make([]*protocol.EngineQuota, len(order))
 	var wg sync.WaitGroup
@@ -253,6 +266,9 @@ func (o *Orchestrator) RefreshQuotas(ctx context.Context) []*protocol.EngineQuot
 			defer wg.Done()
 			q, err := d.Quota(ctx)
 			if err == nil && q != nil {
+				if persisted := todayCounts[string(eid)]; persisted > q.TodayMessages {
+					q.TodayMessages = persisted
+				}
 				results[idx] = q
 				o.mu.Lock()
 				o.lastQuotas[eid] = q
@@ -267,6 +283,7 @@ func (o *Orchestrator) RefreshQuotas(ctx context.Context) []*protocol.EngineQuot
 	wg.Wait()
 
 	o.mu.Lock()
+	o.lastQuotaAt = time.Now()
 	caps := make([]protocol.EngineStatus, 0, len(order))
 	for _, eid := range order {
 		if q, ok := o.lastQuotas[eid]; ok && q != nil {
@@ -296,11 +313,16 @@ func (o *Orchestrator) RefreshQuotas(ctx context.Context) []*protocol.EngineQuot
 }
 
 func (o *Orchestrator) emitCachedQuotas() {
+	todayCounts := o.store.CountTodayMessagesByEngine()
 	o.mu.Lock()
 	cached := make([]*protocol.EngineQuota, 0, len(o.lastQuotas))
-	for _, q := range o.lastQuotas {
+	for eid, q := range o.lastQuotas {
 		if q != nil {
-			cached = append(cached, q)
+			cp := *q
+			if persisted := todayCounts[string(eid)]; persisted > cp.TodayMessages {
+				cp.TodayMessages = persisted
+			}
+			cached = append(cached, &cp)
 		}
 	}
 	caps := append([]protocol.EngineStatus(nil), o.lastEngines...)
@@ -342,6 +364,14 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		aid, _ := env.Body["agentId"].(string)
 		eng, _ := env.Body["engine"].(string)
 		_ = o.SwitchAgentEngine(aid, protocol.EngineID(eng))
+	case "agent.setPermission":
+		aid, _ := env.Body["agentId"].(string)
+		mode, _ := env.Body["permissionMode"].(string)
+		_ = o.SetAgentPermission(aid, protocol.PermissionMode(mode))
+	case "agent.setWorkspace":
+		aid, _ := env.Body["agentId"].(string)
+		wsPath, _ := env.Body["workspacePath"].(string)
+		_ = o.SetAgentWorkspace(aid, wsPath)
 	case "agent.create":
 		name, _ := env.Body["name"].(string)
 		role, _ := env.Body["role"].(string)
@@ -398,7 +428,7 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 			}
 		}
 	case "quota.refresh":
-		go o.RefreshQuotas(ctx)
+		go o.RefreshQuotas(ctx, true)
 
 	// --- Unified Session Archive & Shared Document Hub ---
 	case "archive.scan":
@@ -573,12 +603,13 @@ func (o *Orchestrator) AdoptSession(sessionID string, targetEngine protocol.Engi
 	o.mu.Lock()
 	aid := fmt.Sprintf("a_%d", time.Now().UnixNano())
 	a := &AgentRecord{
-		ID:            aid,
-		Name:          agentName,
-		Role:          role,
-		Engine:        targetEngine,
-		WorkspacePath: wsPath,
-		Status:        "idle",
+		ID:             aid,
+		Name:           agentName,
+		Role:           role,
+		Engine:         targetEngine,
+		WorkspacePath:  wsPath,
+		PermissionMode: protocol.PermissionAuto,
+		Status:         "idle",
 	}
 	o.agents[aid] = a
 
@@ -630,7 +661,7 @@ func (o *Orchestrator) AdoptSession(sessionID string, targetEngine protocol.Engi
 	o.threads[tid] = t
 
 	_ = o.store.SaveAgent(storage.AgentRow{
-		ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, Status: a.Status,
+		ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status,
 	})
 	_ = o.store.SaveThread(storage.ThreadRow{
 		ID: t.ID, Type: t.Type, Name: t.Name, AgentID: t.AgentID,
@@ -680,7 +711,14 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 		"docs":         docs,
 	})
 	o.emitCachedQuotas()
-	go o.RefreshQuotas(ctx)
+	o.mu.Lock()
+	lastAt := o.lastQuotaAt
+	o.mu.Unlock()
+	if lastAt.IsZero() {
+		go o.RefreshQuotas(ctx, true)
+	} else if time.Since(lastAt) > 2*time.Minute {
+		go o.RefreshQuotas(ctx, false)
+	}
 }
 
 func (o *Orchestrator) getThread(id string) *ThreadRecord {
@@ -721,7 +759,7 @@ func (o *Orchestrator) CreateAgent(name, role string, engine protocol.EngineID, 
 	if engine == "" {
 		engine = protocol.EngineAntigravity
 	}
-	a := &AgentRecord{ID: id, Name: name, Role: role, Engine: engine, WorkspacePath: ws, Status: "idle"}
+	a := &AgentRecord{ID: id, Name: name, Role: role, Engine: engine, WorkspacePath: ws, PermissionMode: protocol.PermissionAuto, Status: "idle"}
 	o.agents[id] = a
 	welcome := MessageRecord{From: id, Engine: engine, Text: fmt.Sprintf("你好，我是%s，由 %s 驱动。当前工作目录：%s", name, engine, ws), TS: time.Now().UnixMilli()}
 	t := &ThreadRecord{
@@ -730,7 +768,7 @@ func (o *Orchestrator) CreateAgent(name, role string, engine protocol.EngineID, 
 		Messages: []MessageRecord{welcome},
 	}
 	o.threads[t.ID] = t
-	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, Status: a.Status})
+	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status})
 	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, AgentID: t.AgentID, WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath, NativeRefs: t.NativeRefs})
 	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: welcome.From, Engine: string(welcome.Engine), Text: welcome.Text, TS: welcome.TS})
 	o.mu.Unlock()
@@ -853,7 +891,67 @@ func (o *Orchestrator) SwitchAgentEngine(agentID string, newEngine protocol.Engi
 		return fmt.Errorf("agent %s not found", agentID)
 	}
 	a.Engine = newEngine
-	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, Status: a.Status})
+	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status})
+	for k, as := range o.sessions {
+		if strings.HasSuffix(k, ":"+agentID) {
+			_ = as.sess.Close()
+			delete(o.sessions, k)
+		}
+	}
+	o.mu.Unlock()
+	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": a})
+	return nil
+}
+
+// SetAgentPermission switches an agent between auto-execute and manual approval modes.
+func (o *Orchestrator) SetAgentPermission(agentID string, mode protocol.PermissionMode) error {
+	if mode != protocol.PermissionAuto && mode != protocol.PermissionAsk {
+		mode = protocol.PermissionAuto
+	}
+	o.mu.Lock()
+	a, ok := o.agents[agentID]
+	if !ok {
+		o.mu.Unlock()
+		return fmt.Errorf("agent %s not found", agentID)
+	}
+	a.PermissionMode = mode
+	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status})
+	for k, as := range o.sessions {
+		if strings.HasSuffix(k, ":"+agentID) {
+			_ = as.sess.Close()
+			delete(o.sessions, k)
+		}
+	}
+	o.mu.Unlock()
+	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": a})
+	return nil
+}
+
+// SetAgentWorkspace updates an agent and its DM thread to operate inside a different project folder.
+func (o *Orchestrator) SetAgentWorkspace(agentID, wsPath string) error {
+	wsPath = strings.TrimSpace(wsPath)
+	if wsPath == "" {
+		return nil
+	}
+	wsID := o.lookupWorkspaceID(wsPath)
+	o.mu.Lock()
+	a, ok := o.agents[agentID]
+	if !ok {
+		o.mu.Unlock()
+		return fmt.Errorf("agent %s not found", agentID)
+	}
+	a.WorkspacePath = wsPath
+	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status})
+	if th, ok := o.threads["dm-"+agentID]; ok {
+		th.WorkspacePath = wsPath
+		th.WorkspaceID = wsID
+		_ = o.store.SaveThread(storage.ThreadRow{
+			ID: th.ID, Type: th.Type, Name: th.Name, AgentID: th.AgentID,
+			Members: th.Members, LeadAgentID: th.LeadAgentID,
+			WorkspaceID: th.WorkspaceID, WorkspacePath: th.WorkspacePath,
+			NativeRefs: th.NativeRefs, SourceSessionID: th.SourceSessionID,
+		})
+	}
 	for k, as := range o.sessions {
 		if strings.HasSuffix(k, ":"+agentID) {
 			_ = as.sess.Close()
@@ -1192,6 +1290,7 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	finalText := strings.TrimSpace(reply.String())
 	if finalText != "" {
 		o.appendMessage(threadID, MessageRecord{From: agentID, Engine: engineID, Text: finalText, TS: time.Now().UnixMilli()})
+		o.emitCachedQuotas()
 	}
 	if diff, err := workspace.InspectDiff(ctx, wsPath); err == nil && diff != nil {
 		n := len(diff.ChangedFiles)
@@ -1217,6 +1316,10 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 	if th, ok := o.threads[threadID]; ok && th.NativeRefs != nil {
 		resumeID = th.NativeRefs[string(drv.ID())]
 	}
+	permMode := protocol.PermissionAuto
+	if a, ok := o.agents[agentID]; ok && a.PermissionMode != "" {
+		permMode = a.PermissionMode
+	}
 	o.mu.Unlock()
 
 	skillsDir := ""
@@ -1228,7 +1331,7 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 		ResumeID:      resumeID,
 		BootstrapCtx:  o.BuildBootstrapContext(threadID),
 		SkillsDir:     skillsDir,
-		Permission:    protocol.PermissionAsk,
+		Permission:    permMode,
 	})
 	if err != nil {
 		return nil, err

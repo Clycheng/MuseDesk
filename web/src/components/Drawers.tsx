@@ -1,9 +1,9 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronRight, Plus, X } from 'lucide-react';
+import { ChevronRight, Plus, Shield, X, Zap } from 'lucide-react';
 import { APPLE_SPRING, ENGINES } from '@/lib/constants';
 import { AgentAvatar, GroupAvatar } from '@/components/Avatar';
-import type { Agent, DiffState, EngineKey, Host, Thread } from '@/types/musedesk';
+import type { Agent, DiffState, EngineKey, Host, Thread, WorkspaceInfo } from '@/types/musedesk';
 
 function DrawerShell({
   open,
@@ -73,7 +73,10 @@ export function SettingsDrawer({
   thread,
   agents,
   threads,
+  workspaces = [],
   onSwitchEngine,
+  onSetPermission,
+  onSetWorkspace,
   onGotoThread,
   onUpdateGroup,
 }: {
@@ -83,15 +86,25 @@ export function SettingsDrawer({
   thread: Thread | null;
   agents: Agent[];
   threads: Thread[];
+  workspaces?: WorkspaceInfo[];
   onSwitchEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
+  onSetPermission?: (agentId: string, mode: 'auto' | 'ask') => void;
+  onSetWorkspace?: (agentId: string, workspacePath: string) => void;
   onGotoThread: (threadId: string) => void;
   onUpdateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead', agentRawId: string) => void;
 }) {
+  const isDm = thread?.type === 'dm';
+  const dmAgent = isDm && thread ? agents.find((a) => a.id === thread.agentId) : undefined;
+  const [wsInput, setWsInput] = useState(dmAgent?.workspace || '');
+
+  useEffect(() => {
+    if (open && dmAgent) setWsInput(dmAgent.workspace);
+  }, [open, dmAgent]);
+
   if (!thread || !host) return null;
 
-  const isDm = thread.type === 'dm';
-  const dmAgent = isDm ? agents.find((a) => a.id === thread.agentId) : undefined;
   const hostAgents = agents.filter((a) => a.hostId === host.id);
+  const realWorkspaces = workspaces.filter((w) => w.id !== 'ws_shared' && w.rootPath);
 
   return (
     <DrawerShell open={open} onClose={onClose} title={isDm ? 'Agent 详情' : '群聊详情'}>
@@ -122,11 +135,85 @@ export function SettingsDrawer({
             <p className="mt-2 text-xs text-[var(--ink-2)]">切换引擎后，之前的上下文和当前代码目录都会完整保留。</p>
           </div>
 
+          {onSetPermission && (
+            <div>
+              <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">执行权限</div>
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--fill)] p-1">
+                <button
+                  type="button"
+                  onClick={() => onSetPermission(dmAgent.id, 'auto')}
+                  className={`inline-flex h-8.5 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition ${
+                    (dmAgent.permissionMode ?? 'auto') === 'auto'
+                      ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
+                      : 'text-[var(--ink-2)]'
+                  }`}
+                >
+                  <Zap size={13} className="text-amber-500" />
+                  自动执行
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSetPermission(dmAgent.id, 'ask')}
+                  className={`inline-flex h-8.5 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition ${
+                    dmAgent.permissionMode === 'ask'
+                      ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
+                      : 'text-[var(--ink-2)]'
+                  }`}
+                >
+                  <Shield size={13} className="text-[var(--accent)]" />
+                  手动审批
+                </button>
+              </div>
+              <p className="mt-1.5 text-xs text-[var(--ink-2)]">
+                自动执行模式下，Agent 可直接运行命令、改文件，不再每步卡住等你点允许。
+              </p>
+            </div>
+          )}
+
           <div>
             <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">工作目录</div>
-            <div className="rounded-2xl bg-[var(--fill-2)] px-4 py-3">
-              <div className="break-all font-mono text-xs font-medium">{dmAgent.workspace}</div>
-              <div className="mt-0.5 text-xs text-[var(--ink-2)]">运行在 {host.name}</div>
+            <div className="space-y-2 rounded-2xl bg-[var(--fill-2)] p-3.5">
+              {realWorkspaces.length > 0 && onSetWorkspace && (
+                <div className="flex flex-wrap gap-1.5">
+                  {realWorkspaces.slice(0, 6).map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => {
+                        setWsInput(w.rootPath);
+                        onSetWorkspace(dmAgent.id, w.rootPath);
+                      }}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                        dmAgent.workspace === w.rootPath
+                          ? 'bg-[var(--accent)] text-white'
+                          : 'bg-[var(--surface-solid)] text-[var(--ink-2)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {w.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {onSetWorkspace ? (
+                <div className="flex gap-1.5">
+                  <input
+                    value={wsInput}
+                    onChange={(e) => setWsInput(e.target.value)}
+                    className="h-8.5 min-w-0 flex-1 rounded-xl bg-[var(--surface-solid)] px-2.5 font-mono text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!wsInput.trim() || wsInput.trim() === dmAgent.workspace}
+                    onClick={() => onSetWorkspace(dmAgent.id, wsInput)}
+                    className="h-8.5 shrink-0 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-white disabled:opacity-40"
+                  >
+                    保存
+                  </button>
+                </div>
+              ) : (
+                <div className="break-all font-mono text-xs font-medium">{dmAgent.workspace}</div>
+              )}
+              <div className="text-xs text-[var(--ink-2)]">运行在 {host.name}</div>
             </div>
           </div>
 

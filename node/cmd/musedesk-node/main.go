@@ -28,7 +28,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const version = "0.3.0"
+const version = "0.3.1"
 
 func buildDrivers() map[protocol.EngineID]driver.EngineDriver {
 	return map[protocol.EngineID]driver.EngineDriver{
@@ -345,7 +345,7 @@ func startDaemon(cfg *config.NodeConfig) error {
 	conn = connector.New(
 		cfg,
 		func() {
-			orch.RefreshQuotas(ctx)
+			orch.RefreshQuotas(ctx, false)
 		},
 		func(raw []byte) {
 			orch.HandleIncoming(ctx, raw)
@@ -362,7 +362,7 @@ func startDaemon(cfg *config.NodeConfig) error {
 			case <-ctx.Done():
 				return
 			case <-quotaTicker.C:
-				orch.RefreshQuotas(ctx)
+				orch.RefreshQuotas(ctx, false)
 			case <-harvestTicker.C:
 				orch.RunHarvest(ctx)
 			}

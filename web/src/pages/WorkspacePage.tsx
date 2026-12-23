@@ -18,9 +18,11 @@ import {
   Plus,
   Search,
   Server,
+  Shield,
   Sparkles,
   UserPlus,
   Users,
+  Zap,
 } from 'lucide-react';
 import { APPLE_SPRING, ENGINE_FULL, ENGINES } from '@/lib/constants';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
@@ -79,6 +81,8 @@ export function WorkspacePage() {
     answerPermission,
     createAgent,
     switchAgentEngine,
+    setAgentPermission,
+    setAgentWorkspace,
     createGroup,
     updateGroup,
     requestDiff,
@@ -1097,7 +1101,7 @@ export function WorkspacePage() {
             </AnimatePresence>
 
             <div className="flex items-end gap-2 rounded-[26px] border border-[var(--sep)] bg-[var(--elevated)] p-2 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.28)] backdrop-blur-2xl focus-within:ring-4 focus-within:ring-[var(--accent-soft)]">
-              {activeThread.type === 'group' && (
+              {activeThread.type === 'group' ? (
                 <button
                   type="button"
                   onClick={() => setMentionOpen((v) => !v)}
@@ -1106,6 +1110,27 @@ export function WorkspacePage() {
                 >
                   @
                 </button>
+              ) : (
+                (() => {
+                  const a = agentById(activeThread.agentId);
+                  if (!a) return null;
+                  const isAuto = (a.permissionMode ?? 'auto') === 'auto';
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setAgentPermission(a.id, isAuto ? 'ask' : 'auto')}
+                      title={isAuto ? '当前：自动执行（免审批），点击切回手动审批' : '当前：手动审批，点击切为自动执行'}
+                      className={`inline-flex h-8.5 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-semibold transition ${
+                        isAuto
+                          ? 'bg-amber-500/15 text-amber-600 hover:bg-amber-500/25 dark:text-amber-400'
+                          : 'bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]'
+                      }`}
+                    >
+                      {isAuto ? <Zap size={13} /> : <Shield size={13} />}
+                      <span className="hidden sm:inline">{isAuto ? '自动' : '审批'}</span>
+                    </button>
+                  );
+                })()
               )}
               <textarea
                 rows={1}
@@ -1257,7 +1282,10 @@ export function WorkspacePage() {
         thread={activeThread}
         agents={agents}
         threads={threads}
+        workspaces={workspaces}
         onSwitchEngine={switchAgentEngine}
+        onSetPermission={setAgentPermission}
+        onSetWorkspace={setAgentWorkspace}
         onGotoThread={(tid) => selectThread(tid)}
         onUpdateGroup={updateGroup}
       />

@@ -117,8 +117,13 @@ func (d *AntigravityDriver) Quota(ctx context.Context) (*protocol.EngineQuota, e
 		Buckets:       []protocol.QuotaBucket{},
 	}
 	for _, g := range resp.Command.Data.Groups {
-		if !strings.Contains(strings.ToLower(g.Name), "gemini") && len(q.Buckets) > 0 {
-			continue
+		gLower := strings.ToLower(g.Name)
+		groupPrefix := g.Name
+		switch {
+		case strings.Contains(gLower, "gemini"):
+			groupPrefix = "Gemini"
+		case strings.Contains(gLower, "claude") || strings.Contains(gLower, "gpt"):
+			groupPrefix = "Claude/GPT"
 		}
 		for _, b := range g.Buckets {
 			used := math.Round((1.0 - b.RemainingFraction) * 100)
@@ -134,11 +139,17 @@ func (d *AntigravityDriver) Quota(ctx context.Context) (*protocol.EngineQuota, e
 				rt = &s
 			}
 			win := b.Window
-			if win != "5h" && win != "weekly" && win != "daily" && win != "monthly" {
+			winCN := "周额度"
+			if win == "5h" {
+				winCN = "5h"
+			} else if win == "daily" {
+				winCN = "日额度"
+			} else if win != "weekly" && win != "monthly" {
 				win = "weekly"
 			}
 			q.Buckets = append(q.Buckets, protocol.QuotaBucket{
 				Window:      win,
+				Label:       groupPrefix + " " + winCN,
 				UsedPercent: used,
 				ResetsAt:    rt,
 			})
@@ -153,6 +164,12 @@ func (d *AntigravityDriver) Quota(ctx context.Context) (*protocol.EngineQuota, e
 	return q, nil
 }
 
+type agyPendingPerm struct {
+	rpcID   json.RawMessage
+	allowID string
+	denyID  string
+}
+
 type agySession struct {
 	driver       *AntigravityDriver
 	cmd          *exec.Cmd
@@ -164,7 +181,7 @@ type agySession struct {
 	bootstrap    string
 	usedBoot     bool
 	pendingResp  sync.Map // int64 -> chan json.RawMessage
-	pendingPerm  sync.Map // requestID string -> json.RawMessage (jsonrpc id)
+	pendingPerm  sync.Map // requestID string -> agyPendingPerm
 	closed       sync.Once
 }
 
@@ -323,21 +340,71 @@ func (s *agySession) readLoop(r io.Reader) {
 		// Incoming permission callback from ACP server
 		if msg.Method == "session/request_permission" {
 			reqKey := fmt.Sprintf("agy_%d", time.Now().UnixNano())
-			s.pendingPerm.Store(reqKey, msg.ID)
 			var p struct {
 				ToolCall struct {
-					Title string `json:"title"`
+					Name     string         `json:"name"`
+					Title    string         `json:"title"`
+					Args     map[string]any `json:"args"`
+					RawInput map[string]any `json:"rawInput"`
 				} `json:"toolCall"`
+				Options []struct {
+					OptionID string `json:"optionId"`
+					Name     string `json:"name"`
+					Kind     string `json:"kind"`
+				} `json:"options"`
 			}
 			_ = json.Unmarshal(msg.Params, &p)
+
+			allowID, denyID := "allow", "deny"
+			if len(p.Options) > 0 {
+				allowID, denyID = "", ""
+				for _, opt := range p.Options {
+					kl := strings.ToLower(opt.Kind + " " + opt.OptionID)
+					if allowID == "" && (strings.Contains(kl, "allow_once") || strings.Contains(kl, "allow")) {
+						allowID = opt.OptionID
+					}
+					if denyID == "" && (strings.Contains(kl, "reject") || strings.Contains(kl, "deny")) {
+						denyID = opt.OptionID
+					}
+				}
+				if allowID == "" {
+					allowID = p.Options[0].OptionID
+				}
+			}
+			s.pendingPerm.Store(reqKey, agyPendingPerm{
+				rpcID:   msg.ID,
+				allowID: allowID,
+				denyID:  denyID,
+			})
+
 			action := p.ToolCall.Title
 			if action == "" {
+				action = p.ToolCall.Name
+			}
+			if action == "" {
 				action = "Antigravity 请求执行操作"
+			}
+			var cmdPtr *string
+			for _, m := range []map[string]any{p.ToolCall.RawInput, p.ToolCall.Args} {
+				if m == nil {
+					continue
+				}
+				for _, k := range []string{"CommandLine", "command", "Path", "path"} {
+					if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+						trimmed := strings.TrimSpace(v)
+						cmdPtr = &trimmed
+						break
+					}
+				}
+				if cmdPtr != nil {
+					break
+				}
 			}
 			s.emit(protocol.AgentEvent{
 				Kind:      "permission.requested",
 				RequestID: reqKey,
 				Action:    action,
+				Command:   cmdPtr,
 				RiskLevel: "medium",
 			})
 			continue
@@ -426,19 +493,26 @@ func (s *agySession) SendPrompt(ctx context.Context, text string) error {
 }
 
 func (s *agySession) AnswerPermission(_ context.Context, requestID string, allow bool) error {
-	rawID, ok := s.pendingPerm.LoadAndDelete(requestID)
+	val, ok := s.pendingPerm.LoadAndDelete(requestID)
 	if !ok {
 		return fmt.Errorf("unknown permission request %s", requestID)
 	}
-	outcome := "cancelled"
+	entry := val.(agyPendingPerm)
+	outcome := map[string]any{"outcome": "cancelled"}
 	if allow {
-		outcome = "selected"
+		opt := entry.allowID
+		if opt == "" {
+			opt = "allow"
+		}
+		outcome = map[string]any{"outcome": "selected", "optionId": opt}
+	} else if entry.denyID != "" {
+		outcome = map[string]any{"outcome": "selected", "optionId": entry.denyID}
 	}
 	return s.writeJSON(map[string]any{
 		"jsonrpc": "2.0",
-		"id":      rawID.(json.RawMessage),
+		"id":      entry.rpcID,
 		"result": map[string]any{
-			"outcome": map[string]any{"outcome": outcome, "optionId": "allow_once"},
+			"outcome": outcome,
 		},
 	})
 }

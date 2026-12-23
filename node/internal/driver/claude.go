@@ -145,7 +145,11 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 		"--verbose",
 		"--input-format", "stream-json",
 		"--output-format", "stream-json",
-		"--permission-prompts", "host",
+	}
+	if opts.Permission == protocol.PermissionAuto {
+		args = append(args, "--permission-mode", "bypassPermissions")
+	} else {
+		args = append(args, "--permission-prompts", "host")
 	}
 	if opts.ResumeID != "" {
 		args = append(args, "--resume", opts.ResumeID)

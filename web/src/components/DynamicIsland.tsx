@@ -145,15 +145,26 @@ export function DynamicIsland({
 
             {host && (
               <span className="ml-1 inline-flex items-center gap-1.5 border-l border-white/15 pl-2.5">
-                {ENGINES.map((e) => (
-                  <QuotaRing
-                    key={e}
-                    pct={host.engines[e]?.logged ? host.usage[e].used : 0}
-                    color={ENGINE_HEX[e]}
-                    size={17}
-                    stroke={2.6}
-                  />
-                ))}
+                {ENGINES.map((e) => {
+                  const logged = Boolean(host.engines[e]?.logged);
+                  const rem = logged ? Math.max(0, Math.min(100, 100 - host.usage[e].used)) : 0;
+                  const ringColor = !logged
+                    ? ENGINE_HEX[e]
+                    : rem <= 10
+                      ? '#ff453a'
+                      : rem <= 20
+                        ? '#ff9f0a'
+                        : ENGINE_HEX[e];
+                  return (
+                    <QuotaRing
+                      key={e}
+                      pct={rem}
+                      color={ringColor}
+                      size={17}
+                      stroke={2.6}
+                    />
+                  );
+                })}
               </span>
             )}
           </button>
@@ -211,27 +222,37 @@ export function DynamicIsland({
                     {ENGINES.map((e) => {
                       const logged = host.engines[e]?.logged;
                       const u = host.usage[e];
+                      const rem = logged ? Math.max(0, Math.min(100, 100 - u.used)) : 0;
+                      const ringColor = !logged
+                        ? ENGINE_HEX[e]
+                        : rem <= 10
+                          ? '#ff453a'
+                          : rem <= 20
+                            ? '#ff9f0a'
+                            : ENGINE_HEX[e];
                       return (
                         <div key={e} className="flex items-center gap-3.5 py-2.5">
-                          <QuotaRing pct={logged ? u.used : 0} color={ENGINE_HEX[e]} size={44} stroke={4.2} showLabel={logged} />
+                          <QuotaRing pct={rem} color={ringColor} size={44} stroke={4.2} showLabel={logged} />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 text-[14.5px] font-semibold">
                               <span>{e}</span>
                               <span className="text-xs font-medium text-white/55">{logged ? u.plan : '未登录'}</span>
-                              {logged && u.used >= 80 && (
+                              {logged && rem <= 20 && (
                                 <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-400">
-                                  偏高
+                                  余量低
                                 </span>
                               )}
                             </div>
-                            <div className="mt-0.5 truncate text-xs text-white/55">
-                              {logged ? u.reset || '实时同步自本机客户端' : '未在这台主机检测到登录态'}
+                            <div className="mt-0.5 text-xs leading-snug text-white/60">
+                              {logged
+                                ? u.detail || `剩余 ${rem}%${u.reset ? ` · ${u.reset}` : ''}`
+                                : '未在这台主机检测到登录态'}
                             </div>
                           </div>
                           {logged ? (
-                            <div className="text-right">
+                            <div className="shrink-0 text-right">
                               <div className="text-[16px] font-semibold tabular-nums">{u.today}</div>
-                              <div className="text-[11px] text-white/45">今日消息</div>
+                              <div className="text-[11px] text-white/45">今日回复</div>
                             </div>
                           ) : (
                             <button
@@ -240,7 +261,7 @@ export function DynamicIsland({
                                 setOpen(false);
                                 onOpenHostDetail?.();
                               }}
-                              className="rounded-full bg-[#0a84ff] px-3 py-1 text-xs font-semibold text-white"
+                              className="shrink-0 rounded-full bg-[#0a84ff] px-3 py-1 text-xs font-semibold text-white"
                             >
                               详情
                             </button>
@@ -269,7 +290,7 @@ export function DynamicIsland({
                   )}
 
                   <div className="mt-3 flex items-center justify-between text-[11px] text-white/45">
-                    <span>数据读取自本机客户端，不经过第三方代理</span>
+                    <span>圆环表示剩余可用额度，读取自本机客户端</span>
                     {onRefreshQuota && (
                       <button
                         type="button"
