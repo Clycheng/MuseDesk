@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, RefreshCw } from 'lucide-react';
+import { Check, Loader2, RefreshCw } from 'lucide-react';
 import { APPLE_SPRING, ENGINE_HEX, ENGINES } from '@/lib/constants';
+import type { WsConnectionStatus } from '@/lib/ws';
 import { QuotaRing } from '@/components/QuotaRing';
 import type { Agent, EngineKey, Host } from '@/types/musedesk';
 
@@ -10,6 +11,8 @@ interface DynamicIslandProps {
   host: Host | null;
   agents: Agent[];
   flashText: string | null;
+  wsStatus?: WsConnectionStatus;
+  probingEngines?: boolean;
   onOpenAuth?: () => void;
   onOpenWizard?: () => void;
   onOpenHostDetail?: () => void;
@@ -22,6 +25,8 @@ export function DynamicIsland({
   host,
   agents,
   flashText,
+  wsStatus = 'connected',
+  probingEngines = false,
   onOpenAuth,
   onOpenWizard,
   onOpenHostDetail,
@@ -103,10 +108,20 @@ export function DynamicIsland({
                 <span className="h-2 w-2 rounded-full bg-[#0a84ff] animate-pulse" />
                 <span>尚未接入主机 · 等待配对</span>
               </>
+            ) : wsStatus === 'connecting' || wsStatus === 'reconnecting' ? (
+              <>
+                <Loader2 size={14} className="animate-spin text-sky-400" />
+                <span>{wsStatus === 'reconnecting' ? `正在重连 ${host.name}…` : `正在连接 ${host.name}…`}</span>
+              </>
             ) : host.status !== 'online' ? (
               <>
                 <span className="h-2 w-2 rounded-full bg-[#ff9f0a]" />
                 <span className="text-white/70">{host.name} 离线</span>
+              </>
+            ) : probingEngines ? (
+              <>
+                <Loader2 size={14} className="animate-spin text-sky-400" />
+                <span>正在检测三个终端…</span>
               </>
             ) : waiting ? (
               <>
@@ -175,9 +190,21 @@ export function DynamicIsland({
               ) : (
                 <div>
                   <div className="mb-2 flex items-baseline justify-between">
-                    <span className="text-[16px] font-semibold tracking-tight">AI 实时额度</span>
+                    <span className="flex items-center gap-2 text-[16px] font-semibold tracking-tight">
+                      <span>AI 实时额度</span>
+                      {probingEngines && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-300">
+                          <Loader2 size={11} className="animate-spin" /> 检测中
+                        </span>
+                      )}
+                    </span>
                     <span className="text-xs text-white/50">
-                      {host.name} · {host.status === 'online' ? '在线' : '离线'}
+                      {host.name} ·{' '}
+                      {wsStatus === 'connecting' || wsStatus === 'reconnecting'
+                        ? '连接中…'
+                        : host.status === 'online'
+                          ? '在线'
+                          : '离线'}
                     </span>
                   </div>
                   <div className="divide-y divide-white/10">
@@ -246,10 +273,12 @@ export function DynamicIsland({
                     {onRefreshQuota && (
                       <button
                         type="button"
+                        disabled={probingEngines || host.status !== 'online'}
                         onClick={onRefreshQuota}
-                        className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300"
+                        className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 disabled:cursor-not-allowed disabled:opacity-45"
                       >
-                        <RefreshCw size={11} /> 刷新额度
+                        <RefreshCw size={11} className={probingEngines ? 'animate-spin' : ''} />
+                        {probingEngines ? '检测中…' : '刷新额度'}
                       </button>
                     )}
                   </div>

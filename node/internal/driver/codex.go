@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,8 @@ import (
 
 type CodexDriver struct {
 	todayMessages atomic.Int64
+	probeMu       sync.Mutex
+	lastQuota     *protocol.EngineQuota
 }
 
 func NewCodexDriver() *CodexDriver { return &CodexDriver{} }
@@ -40,6 +43,15 @@ func findCodexBinary() string {
 	return ""
 }
 
+func hasLocalCodexAuth() bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(home, ".codex", "auth.json"))
+	return err == nil && !st.IsDir() && st.Size() > 20
+}
+
 func (d *CodexDriver) Detect(ctx context.Context) (protocol.EngineStatus, error) {
 	bin := findCodexBinary()
 	st := protocol.EngineStatus{Engine: protocol.EngineCodex}
@@ -52,9 +64,13 @@ func (d *CodexDriver) Detect(ctx context.Context) (protocol.EngineStatus, error)
 		v := strings.TrimSpace(string(out))
 		st.Version = &v
 	}
-	if q, err := d.Quota(ctx); err == nil && q != nil && q.LoggedIn {
-		st.LoggedIn = true
+	if q, err := d.Quota(ctx); err == nil && q != nil {
+		st.LoggedIn = q.LoggedIn
 		st.AccountLabel = q.AccountLabel
+	} else if hasLocalCodexAuth() {
+		st.LoggedIn = true
+		lbl := "Codex 本地已登录"
+		st.AccountLabel = &lbl
 	}
 	return st, nil
 }
@@ -64,17 +80,44 @@ func (d *CodexDriver) Quota(ctx context.Context) (*protocol.EngineQuota, error) 
 	if bin == "" {
 		return &protocol.EngineQuota{Engine: protocol.EngineCodex, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
 	}
-	qctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	// Serialize probes so concurrent sync/ticker calls never contend on ~/.codex/*.lock
+	d.probeMu.Lock()
+	defer d.probeMu.Unlock()
+
+	qctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	sess, err := d.spawnAppServer(qctx, "")
 	if err != nil {
-		return &protocol.EngineQuota{Engine: protocol.EngineCodex, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+		// Transient failure/timeout: preserve last known good quota rather than flickering to unauthenticated
+		if d.lastQuota != nil {
+			cp := *d.lastQuota
+			cp.TodayMessages = int(d.todayMessages.Load())
+			return &cp, nil
+		}
+		if hasLocalCodexAuth() {
+			plan := "Codex"
+			lbl := "本地已登录（额度读取超时）"
+			return &protocol.EngineQuota{
+				Engine:        protocol.EngineCodex,
+				LoggedIn:      true,
+				AccountLabel:  &lbl,
+				PlanLabel:     &plan,
+				TodayMessages: int(d.todayMessages.Load()),
+				Buckets:       []protocol.QuotaBucket{},
+			}, nil
+		}
+		return nil, err
 	}
 	defer sess.Close()
 
 	accRaw, err := sess.call(qctx, "account/read", map[string]any{})
 	if err != nil {
-		return &protocol.EngineQuota{Engine: protocol.EngineCodex, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+		if d.lastQuota != nil {
+			cp := *d.lastQuota
+			cp.TodayMessages = int(d.todayMessages.Load())
+			return &cp, nil
+		}
+		return nil, err
 	}
 	var acc struct {
 		Account *struct {
@@ -84,6 +127,7 @@ func (d *CodexDriver) Quota(ctx context.Context) (*protocol.EngineQuota, error) 
 	}
 	_ = json.Unmarshal(accRaw, &acc)
 	if acc.Account == nil {
+		d.lastQuota = nil
 		return &protocol.EngineQuota{Engine: protocol.EngineCodex, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
 	}
 	email := acc.Account.Email
@@ -127,6 +171,8 @@ func (d *CodexDriver) Quota(ctx context.Context) (*protocol.EngineQuota, error) 
 			})
 		}
 	}
+	cp := *q
+	d.lastQuota = &cp
 	return q, nil
 }
 

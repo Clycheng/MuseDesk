@@ -71,9 +71,13 @@ func (c *Connector) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		started := time.Now()
 		err := c.connectOnce(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if time.Since(started) > 10*time.Second {
+			backoff = time.Second
 		}
 		log.Printf("relay disconnected (%v); reconnecting in %s...", err, backoff)
 		select {

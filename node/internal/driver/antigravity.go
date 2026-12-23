@@ -20,6 +20,8 @@ import (
 
 type AntigravityDriver struct {
 	todayMessages atomic.Int64
+	probeMu       sync.Mutex
+	lastQuota     *protocol.EngineQuota
 }
 
 func NewAntigravityDriver() *AntigravityDriver { return &AntigravityDriver{} }
@@ -68,11 +70,19 @@ func (d *AntigravityDriver) Quota(ctx context.Context) (*protocol.EngineQuota, e
 	if bin == "" {
 		return &protocol.EngineQuota{Engine: protocol.EngineAntigravity, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
 	}
-	qctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	d.probeMu.Lock()
+	defer d.probeMu.Unlock()
+
+	qctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(qctx, bin, "usage", "--json").Output()
 	if err != nil {
-		return &protocol.EngineQuota{Engine: protocol.EngineAntigravity, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+		if d.lastQuota != nil {
+			cp := *d.lastQuota
+			cp.TodayMessages = int(d.todayMessages.Load())
+			return &cp, nil
+		}
+		return nil, err
 	}
 	var resp struct {
 		Status  string `json:"status"`
@@ -91,6 +101,11 @@ func (d *AntigravityDriver) Quota(ctx context.Context) (*protocol.EngineQuota, e
 		} `json:"command"`
 	}
 	if err := json.Unmarshal(out, &resp); err != nil {
+		if d.lastQuota != nil {
+			cp := *d.lastQuota
+			cp.TodayMessages = int(d.todayMessages.Load())
+			return &cp, nil
+		}
 		return nil, err
 	}
 	plan := "Google AI"
@@ -128,6 +143,12 @@ func (d *AntigravityDriver) Quota(ctx context.Context) (*protocol.EngineQuota, e
 				ResetsAt:    rt,
 			})
 		}
+	}
+	if q.LoggedIn {
+		cp := *q
+		d.lastQuota = &cp
+	} else {
+		d.lastQuota = nil
 	}
 	return q, nil
 }

@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ChevronRight, Copy, Layers, Loader2, Server, Trash2, Users } from 'lucide-react';
 import { api } from '@/lib/api';
 import { APPLE_SPRING, ENGINE_FULL, ENGINES, fmtCountdown, ROLES } from '@/lib/constants';
+import type { WsConnectionStatus } from '@/lib/ws';
 import { AgentAvatar, EngineLogo, HostIcon } from '@/components/Avatar';
 import type { Agent, EngineKey, Host, PairCodeResponse, Skill, User } from '@/types/musedesk';
 
@@ -51,31 +52,62 @@ export function CreateAgentModal({
   onClose,
   host,
   existingCount,
+  wsStatus = 'connected',
+  probingEngines = false,
+  creating = false,
   onCreate,
 }: {
   open: boolean;
   onClose: () => void;
   host: Host | null;
   existingCount: number;
-  onCreate: (name: string, role: string, engine: EngineKey) => void;
+  wsStatus?: WsConnectionStatus;
+  probingEngines?: boolean;
+  creating?: boolean;
+  onCreate: (name: string, role: string, engine: EngineKey) => boolean | void;
 }) {
   const preferred = (host && ENGINES.find((e) => host.engines[e]?.logged)) || '反重力';
   const [name, setName] = useState('');
   const [role, setRole] = useState('前端工程师');
   const [engine, setEngine] = useState<EngineKey>(preferred);
+  const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
     if (open) {
       setName('');
       setRole('前端工程师');
       setEngine((host && ENGINES.find((e) => host.engines[e]?.logged)) || '反重力');
+      setSubmitted(false);
     }
-  }, [open, host]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
-  const logged = host ? host.engines[engine]?.logged : false;
+  useEffect(() => {
+    if (submitted && !creating && open) {
+      setSubmitted(false);
+      onClose();
+    }
+  }, [submitted, creating, open, onClose]);
+
+  const logged = host ? Boolean(host.engines[engine]?.logged) : false;
+  const isConnecting = wsStatus === 'connecting' || wsStatus === 'reconnecting';
+  const hostOnline = Boolean(host && host.status === 'online' && wsStatus === 'connected');
+  const canCreate = hostOnline && !probingEngines && logged && !creating;
+
+  const buttonLabel = creating
+    ? '创建中…'
+    : isConnecting
+      ? '连接主机中…'
+      : probingEngines
+        ? '检测终端中…'
+        : !hostOnline
+          ? '主机未在线'
+          : !logged
+            ? '该引擎未登录'
+            : '创建';
 
   return (
-    <ModalShell open={open} onClose={onClose}>
+    <ModalShell open={open} onClose={creating ? () => {} : onClose}>
       <div className="flex flex-col items-center text-center">
         <AgentAvatar name={name.trim() || '?'} grad={existingCount} size={72} />
         <h2 className="mt-3 text-[21px] font-bold tracking-tight">创建 Agent</h2>
@@ -117,44 +149,75 @@ export function CreateAgentModal({
         </div>
 
         <div>
-          <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">驱动它的 AI</div>
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--fill)] p-1">
-            {ENGINES.map((e) => (
-              <button
-                key={e}
-                type="button"
-                onClick={() => setEngine(e)}
-                className={`h-8 rounded-lg text-[13px] font-semibold transition ${
-                  engine === e ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)]'
-                }`}
-              >
-                {e}
-              </button>
-            ))}
+          <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
+            <span>驱动它的 AI</span>
+            {(isConnecting || probingEngines) && (
+              <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
+                <Loader2 size={12} className="animate-spin" />
+                {isConnecting ? '正在连接主机…' : '正在检测三个终端…'}
+              </span>
+            )}
           </div>
-          <p className={`mt-2 text-xs ${logged ? 'text-[var(--ink-2)]' : 'text-red-500'}`}>
-            {host
-              ? logged
-                ? `运行在 ${host.name}，使用本机已登录的 ${ENGINE_FULL[engine]}。`
-                : `${ENGINE_FULL[engine]} 在 ${host.name} 上尚未登录，建议先选已登录引擎。`
-              : '请先接入主机。'}
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--fill)] p-1">
+            {ENGINES.map((e) => {
+              const eLogged = Boolean(host?.engines[e]?.logged);
+              return (
+                <button
+                  key={e}
+                  type="button"
+                  onClick={() => setEngine(e)}
+                  className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg text-[13px] font-semibold transition ${
+                    engine === e ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)]'
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${eLogged ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
+                  {e}
+                </button>
+              );
+            })}
+          </div>
+          <p className={`mt-2 text-xs leading-relaxed ${isConnecting || probingEngines || logged ? 'text-[var(--ink-2)]' : 'text-red-500'}`}>
+            {!host
+              ? '请先接入主机。'
+              : isConnecting
+                ? `正在建立与 ${host.name} 的加密通道，请稍候…`
+                : probingEngines
+                  ? `正在实时检测 ${host.name} 上三个终端的登录状态…`
+                  : !hostOnline
+                    ? `${host.name} 当前离线，请先在本机启动 musedesk-node start。`
+                    : logged
+                      ? `运行在 ${host.name}，使用本机已登录的 ${ENGINE_FULL[engine]}。`
+                      : `${ENGINE_FULL[engine]} 在 ${host.name} 上尚未登录。请切换绿点已登录引擎，或在本机终端执行 ${
+                          engine === 'Claude' ? 'claude auth login' : engine === 'Codex' ? 'codex login' : 'agy auth login'
+                        }。`}
           </p>
         </div>
       </div>
 
       <div className="mt-6 flex gap-2.5">
-        <button type="button" onClick={onClose} className="h-10.5 flex-1 rounded-full bg-[var(--fill)] text-sm font-semibold">
+        <button
+          type="button"
+          disabled={creating}
+          onClick={onClose}
+          className="h-10.5 flex-1 rounded-full bg-[var(--fill)] text-sm font-semibold disabled:opacity-45"
+        >
           取消
         </button>
         <button
           type="button"
+          disabled={!canCreate}
           onClick={() => {
-            onCreate(name.trim() || `${role}${existingCount + 1}`, role, engine);
-            onClose();
+            const ok = onCreate(name.trim() || `${role}${existingCount + 1}`, role, engine);
+            if (ok === true) {
+              setSubmitted(true);
+            } else if (ok === undefined) {
+              onClose();
+            }
           }}
-          className="h-10.5 flex-1 rounded-full bg-[var(--accent)] text-sm font-semibold text-white shadow-[0_8px_18px_-8px_var(--accent)]"
+          className="inline-flex h-10.5 flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] text-sm font-semibold text-white shadow-[0_8px_18px_-8px_var(--accent)] transition disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
         >
-          创建
+          {(creating || isConnecting || probingEngines) && <Loader2 size={15} className="animate-spin" />}
+          {buttonLabel}
         </button>
       </div>
     </ModalShell>
@@ -165,29 +228,44 @@ export function CreateGroupModal({
   open,
   onClose,
   agents,
+  wsStatus = 'connected',
+  creating = false,
   onCreate,
 }: {
   open: boolean;
   onClose: () => void;
   agents: Agent[];
-  onCreate: (name: string, memberRawIds: string[], leadRawId: string) => void;
+  wsStatus?: WsConnectionStatus;
+  creating?: boolean;
+  onCreate: (name: string, memberRawIds: string[], leadRawId: string) => boolean | void;
 }) {
   const [name, setName] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
   const [err, setErr] = useState('');
+  const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
     if (open) {
       setName('');
       setPicked([]);
       setErr('');
+      setSubmitted(false);
     }
   }, [open]);
+
+  useEffect(() => {
+    if (submitted && !creating && open) {
+      setSubmitted(false);
+      onClose();
+    }
+  }, [submitted, creating, open, onClose]);
 
   const toggle = (rawId: string) => {
     setErr('');
     setPicked((prev) => (prev.includes(rawId) ? prev.filter((x) => x !== rawId) : [...prev, rawId]));
   };
+
+  const canCreate = picked.length >= 2 && wsStatus === 'connected' && !creating;
 
   return (
     <ModalShell open={open} onClose={onClose}>
@@ -260,22 +338,30 @@ export function CreateGroupModal({
       </div>
 
       <div className="mt-6 flex gap-2.5">
-        <button type="button" onClick={onClose} className="h-10.5 flex-1 rounded-full bg-[var(--fill)] text-sm font-semibold">
+        <button
+          type="button"
+          disabled={creating}
+          onClick={onClose}
+          className="h-10.5 flex-1 rounded-full bg-[var(--fill)] text-sm font-semibold disabled:opacity-45"
+        >
           取消
         </button>
         <button
           type="button"
+          disabled={!canCreate}
           onClick={() => {
             if (picked.length < 2) {
               setErr('至少选 2 个 Agent 才能拉群');
               return;
             }
-            onCreate(name.trim(), picked, picked[0]);
-            onClose();
+            const ok = onCreate(name.trim(), picked, picked[0]);
+            if (ok === true) setSubmitted(true);
+            else if (ok === undefined) onClose();
           }}
-          className="h-10.5 flex-1 rounded-full bg-[var(--accent)] text-sm font-semibold text-white"
+          className="inline-flex h-10.5 flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-45"
         >
-          创建群聊
+          {creating && <Loader2 size={15} className="animate-spin" />}
+          {creating ? '创建中…' : wsStatus !== 'connected' ? '连接主机中…' : picked.length < 2 ? '至少选 2 位成员' : '创建群聊'}
         </button>
       </div>
     </ModalShell>

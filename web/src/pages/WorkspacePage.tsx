@@ -9,6 +9,7 @@ import {
   FileDiff,
   Info,
   Layers,
+  Loader2,
   Menu,
   MoreHorizontal,
   Plus,
@@ -48,6 +49,10 @@ export function WorkspacePage() {
     skills,
     flashText,
     diff,
+    wsStatus,
+    probingEngines,
+    creatingAgent,
+    creatingGroup,
     boot,
     syncServer,
     setUser,
@@ -608,6 +613,8 @@ export function WorkspacePage() {
             host={activeHost}
             agents={agents}
             flashText={flashText}
+            wsStatus={wsStatus}
+            probingEngines={probingEngines}
             onOpenWizard={() => setWizardModal(true)}
             onOpenHostDetail={() => setHostModal(true)}
             onRefreshQuota={refreshQuotas}
@@ -745,8 +752,12 @@ export function WorkspacePage() {
                           key={e}
                           className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs font-semibold"
                         >
-                          <span className={`h-1.5 w-1.5 rounded-full ${ok ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
-                          {ENGINE_FULL[e]} · {ok ? '已登录' : '未登录'}
+                          {probingEngines ? (
+                            <Loader2 size={11} className="animate-spin text-[var(--accent)]" />
+                          ) : (
+                            <span className={`h-1.5 w-1.5 rounded-full ${ok ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
+                          )}
+                          {ENGINE_FULL[e]} · {probingEngines ? '检测中…' : ok ? '已登录' : '未登录'}
                         </span>
                       );
                     })}
@@ -754,10 +765,12 @@ export function WorkspacePage() {
                   <div className="mt-6 flex gap-2.5">
                     <button
                       type="button"
+                      disabled={wsStatus !== 'connected' || probingEngines}
                       onClick={() => setAgentModal(true)}
-                      className="h-10.5 rounded-full bg-[var(--accent)] px-5 text-sm font-semibold text-white shadow-[0_8px_18px_-8px_var(--accent)]"
+                      className="inline-flex h-10.5 items-center gap-1.5 rounded-full bg-[var(--accent)] px-5 text-sm font-semibold text-white shadow-[0_8px_18px_-8px_var(--accent)] disabled:cursor-not-allowed disabled:opacity-45"
                     >
-                      创建第一个 Agent
+                      {(wsStatus !== 'connected' || probingEngines) && <Loader2 size={15} className="animate-spin" />}
+                      {wsStatus !== 'connected' ? '连接主机中…' : probingEngines ? '检测终端中…' : '创建第一个 Agent'}
                     </button>
                     <button
                       type="button"
@@ -982,18 +995,19 @@ export function WorkspacePage() {
         onClose={() => setAgentModal(false)}
         host={activeHost}
         existingCount={hostAgents.length}
-        onCreate={(n, r, e) => {
-          createAgent(n, r, e);
-        }}
+        wsStatus={wsStatus}
+        probingEngines={probingEngines}
+        creating={creatingAgent}
+        onCreate={(n, r, e) => createAgent(n, r, e)}
       />
 
       <CreateGroupModal
         open={groupModal}
         onClose={() => setGroupModal(false)}
         agents={hostAgents}
-        onCreate={(n, members, lead) => {
-          createGroup(n, members, lead);
-        }}
+        wsStatus={wsStatus}
+        creating={creatingGroup}
+        onCreate={(n, members, lead) => createGroup(n, members, lead)}
       />
 
       <SkillsModal

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -168,19 +169,26 @@ func newPairCmd() *cobra.Command {
 				return fmt.Errorf("keygen: %w", err)
 			}
 
-			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 			drvs := buildDrivers()
-			var engines []map[string]any
-			for _, id := range []protocol.EngineID{protocol.EngineClaude, protocol.EngineCodex, protocol.EngineAntigravity} {
-				st, _ := drvs[id].Detect(ctx)
-				engines = append(engines, map[string]any{
-					"engine":       st.Engine,
-					"installed":    st.Installed,
-					"version":      ptrStr(st.Version),
-					"loggedIn":     st.LoggedIn,
-					"accountLabel": ptrStr(st.AccountLabel),
-				})
+			order := []protocol.EngineID{protocol.EngineClaude, protocol.EngineCodex, protocol.EngineAntigravity}
+			engines := make([]map[string]any, len(order))
+			var wg sync.WaitGroup
+			for i, id := range order {
+				wg.Add(1)
+				go func(idx int, eid protocol.EngineID) {
+					defer wg.Done()
+					st, _ := drvs[eid].Detect(ctx)
+					engines[idx] = map[string]any{
+						"engine":       st.Engine,
+						"installed":    st.Installed,
+						"version":      ptrStr(st.Version),
+						"loggedIn":     st.LoggedIn,
+						"accountLabel": ptrStr(st.AccountLabel),
+					}
+				}(i, id)
 			}
+			wg.Wait()
 			cancel()
 
 			kind := "linux"
@@ -287,15 +295,7 @@ func startDaemon(cfg *config.NodeConfig) error {
 	conn = connector.New(
 		cfg,
 		func() {
-			engines := orch.DetectAll(ctx)
-			conn.SendEnvelope(protocol.Envelope{
-				V:      protocol.ProtocolVersion,
-				ID:     fmt.Sprintf("cap_%d", time.Now().UnixNano()),
-				Type:   "host.capabilities",
-				HostID: cfg.HostID,
-				TS:     time.Now().UnixMilli(),
-				Body:   map[string]any{"engines": engines},
-			})
+			// Run one unified single-flight parallel probe (capabilities + real quotas)
 			orch.RefreshQuotas(ctx)
 		},
 		func(raw []byte) {
@@ -304,7 +304,7 @@ func startDaemon(cfg *config.NodeConfig) error {
 	)
 
 	go func() {
-		t := time.NewTicker(60 * time.Second)
+		t := time.NewTicker(3 * time.Minute)
 		defer t.Stop()
 		for {
 			select {

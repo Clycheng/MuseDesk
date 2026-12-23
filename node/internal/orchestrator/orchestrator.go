@@ -58,6 +58,7 @@ type activeSession struct {
 
 type Orchestrator struct {
 	mu               sync.Mutex
+	probeMu          sync.Mutex
 	hostID           string
 	dataDir          string
 	defaultWorkspace string
@@ -69,6 +70,8 @@ type Orchestrator struct {
 	threads          map[string]*ThreadRecord
 	sessions         map[string]*activeSession // threadID+":"+agentID -> live EngineSession
 	permIndex        map[string]driver.EngineSession
+	lastQuotas       map[protocol.EngineID]*protocol.EngineQuota
+	lastEngines      []protocol.EngineStatus
 	seq              atomic.Uint64
 	emit             func(protocol.Envelope)
 }
@@ -88,6 +91,7 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		threads:          map[string]*ThreadRecord{},
 		sessions:         map[string]*activeSession{},
 		permIndex:        map[string]driver.EngineSession{},
+		lastQuotas:       map[protocol.EngineID]*protocol.EngineQuota{},
 		emit:             emit,
 	}
 	o.restoreFromDB()
@@ -148,39 +152,122 @@ func (o *Orchestrator) sendEnv(typ, threadID, agentID string, body map[string]an
 
 func (o *Orchestrator) DetectAll(ctx context.Context) []protocol.EngineStatus {
 	order := []protocol.EngineID{protocol.EngineClaude, protocol.EngineCodex, protocol.EngineAntigravity}
-	out := make([]protocol.EngineStatus, 0, len(order))
-	for _, id := range order {
+	out := make([]protocol.EngineStatus, len(order))
+	var wg sync.WaitGroup
+	for i, id := range order {
 		drv, ok := o.drivers[id]
 		if !ok {
 			continue
 		}
-		st, err := drv.Detect(ctx)
-		if err != nil {
-			st = protocol.EngineStatus{Engine: id}
+		wg.Add(1)
+		go func(idx int, eid protocol.EngineID, d driver.EngineDriver) {
+			defer wg.Done()
+			st, err := d.Detect(ctx)
+			if err != nil {
+				st = protocol.EngineStatus{Engine: eid}
+			}
+			out[idx] = st
+		}(i, id, drv)
+	}
+	wg.Wait()
+	res := make([]protocol.EngineStatus, 0, len(order))
+	for _, st := range out {
+		if st.Engine != "" {
+			res = append(res, st)
 		}
-		out = append(out, st)
+	}
+	o.mu.Lock()
+	o.lastEngines = res
+	o.mu.Unlock()
+	return res
+}
+
+func (o *Orchestrator) RefreshQuotas(ctx context.Context) []*protocol.EngineQuota {
+	// Single-flight: avoid overlapping subprocess probes contending on engine locks.
+	if !o.probeMu.TryLock() {
+		o.emitCachedQuotas()
+		return nil
+	}
+	defer o.probeMu.Unlock()
+
+	o.sendEnv("host.probing", "", "", map[string]any{"probing": true})
+	defer o.sendEnv("host.probing", "", "", map[string]any{"probing": false})
+
+	order := []protocol.EngineID{protocol.EngineClaude, protocol.EngineCodex, protocol.EngineAntigravity}
+	results := make([]*protocol.EngineQuota, len(order))
+	var wg sync.WaitGroup
+	for i, id := range order {
+		drv, ok := o.drivers[id]
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, eid protocol.EngineID, d driver.EngineDriver) {
+			defer wg.Done()
+			q, err := d.Quota(ctx)
+			if err == nil && q != nil {
+				results[idx] = q
+				o.mu.Lock()
+				o.lastQuotas[eid] = q
+				o.mu.Unlock()
+				o.sendEnv("agent.event", "", "", map[string]any{
+					"kind":  "quota.updated",
+					"quota": q,
+				})
+			}
+		}(i, id, drv)
+	}
+	wg.Wait()
+
+	// Also push updated capabilities derived from successful quota probes
+	o.mu.Lock()
+	caps := make([]protocol.EngineStatus, 0, len(order))
+	for _, eid := range order {
+		if q, ok := o.lastQuotas[eid]; ok && q != nil {
+			caps = append(caps, protocol.EngineStatus{
+				Engine:       eid,
+				Installed:    true,
+				LoggedIn:     q.LoggedIn,
+				AccountLabel: q.AccountLabel,
+			})
+		}
+	}
+	if len(caps) > 0 {
+		o.lastEngines = caps
+	}
+	o.mu.Unlock()
+	if len(caps) > 0 {
+		o.sendEnv("host.capabilities", "", "", map[string]any{"engines": caps})
+	}
+
+	var out []*protocol.EngineQuota
+	for _, q := range results {
+		if q != nil {
+			out = append(out, q)
+		}
 	}
 	return out
 }
 
-func (o *Orchestrator) RefreshQuotas(ctx context.Context) []*protocol.EngineQuota {
-	order := []protocol.EngineID{protocol.EngineClaude, protocol.EngineCodex, protocol.EngineAntigravity}
-	var out []*protocol.EngineQuota
-	for _, id := range order {
-		drv, ok := o.drivers[id]
-		if !ok {
-			continue
-		}
-		q, err := drv.Quota(ctx)
-		if err == nil && q != nil {
-			out = append(out, q)
-			o.sendEnv("agent.event", "", "", map[string]any{
-				"kind":  "quota.updated",
-				"quota": q,
-			})
+func (o *Orchestrator) emitCachedQuotas() {
+	o.mu.Lock()
+	cached := make([]*protocol.EngineQuota, 0, len(o.lastQuotas))
+	for _, q := range o.lastQuotas {
+		if q != nil {
+			cached = append(cached, q)
 		}
 	}
-	return out
+	caps := append([]protocol.EngineStatus(nil), o.lastEngines...)
+	o.mu.Unlock()
+	if len(caps) > 0 {
+		o.sendEnv("host.capabilities", "", "", map[string]any{"engines": caps})
+	}
+	for _, q := range cached {
+		o.sendEnv("agent.event", "", "", map[string]any{
+			"kind":  "quota.updated",
+			"quota": q,
+		})
+	}
 }
 
 // HandleIncoming dispatches a command envelope received from the cloud relay.
@@ -291,6 +378,7 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 		"threads":   threads,
 		"skills":    skills,
 	})
+	o.emitCachedQuotas()
 	go o.RefreshQuotas(ctx)
 }
 

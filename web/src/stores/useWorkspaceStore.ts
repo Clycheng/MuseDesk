@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { api } from '@/lib/api';
 import { blankUsage, ENG_TO_UI, fmtReset, GRADS, mapEngineList, UI_TO_ENG } from '@/lib/constants';
-import { hostWS } from '@/lib/ws';
+import { hostWS, type WsConnectionStatus } from '@/lib/ws';
 import type { Agent, ChatMessage, DiffState, EngineInfo, EngineKey, Host, Skill, Thread, User, WsEnvelope } from '@/types/musedesk';
 
 interface WorkspaceStore {
@@ -16,6 +16,10 @@ interface WorkspaceStore {
   skills: Skill[];
   flashText: string | null;
   diff: DiffState;
+  wsStatus: WsConnectionStatus;
+  probingEngines: boolean;
+  creatingAgent: boolean;
+  creatingGroup: boolean;
 
   boot: () => Promise<void>;
   syncServer: (preferredHostId?: string) => Promise<void>;
@@ -57,6 +61,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   skills: [],
   flashText: null,
   diff: { loading: false, branch: '', changedFiles: [], diffText: '' },
+  wsStatus: 'idle',
+  probingEngines: false,
+  creatingAgent: false,
+  creatingGroup: false,
 
   flash: (text) => {
     set({ flashText: text });
@@ -128,7 +136,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set({ user: me.data.user, skills, hosts, activeHostId: nextHostId });
 
     if (hostWS.currentHostId() !== nextHostId) {
-      hostWS.connect(nextHostId, (env) => get().handleEnvelope(env));
+      set({ probingEngines: true });
+      hostWS.connect(
+        nextHostId,
+        (env) => get().handleEnvelope(env),
+        (status) => set({ wsStatus: status }),
+      );
     }
   },
 
@@ -143,13 +156,17 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       threads: [],
       activeThreadId: null,
       skills: [],
+      wsStatus: 'idle',
+      probingEngines: false,
+      creatingAgent: false,
+      creatingGroup: false,
     });
   },
 
   selectHost: (hostId) => {
     if (!hostId) {
       hostWS.disconnect();
-      set({ activeHostId: '', activeThreadId: null });
+      set({ activeHostId: '', activeThreadId: null, wsStatus: 'idle', probingEngines: false });
       return;
     }
     const { threads, hosts } = get();
@@ -157,8 +174,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       threads.find((t) => t.type === 'group' && t.hostId === hostId) ??
       threads.find((t) => t.hostId === hostId) ??
       null;
-    set({ activeHostId: hostId, activeThreadId: first ? first.id : null });
-    hostWS.connect(hostId, (env) => get().handleEnvelope(env));
+    set({ activeHostId: hostId, activeThreadId: first ? first.id : null, probingEngines: true });
+    hostWS.connect(
+      hostId,
+      (env) => get().handleEnvelope(env),
+      (status) => set({ wsStatus: status }),
+    );
     const h = hosts.find((x) => x.id === hostId);
     if (h) get().flash(`已切换到 ${h.name}`);
   },
@@ -218,6 +239,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       get().flash('主机当前未在线，无法创建 Agent');
       return false;
     }
+    set({ creatingAgent: true });
+    window.setTimeout(() => {
+      if (get().creatingAgent) set({ creatingAgent: false });
+    }, 8000);
     get().flash(`正在创建 ${name}…`);
     return true;
   },
@@ -257,6 +282,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       get().flash('主机当前未在线，无法创建群聊');
       return false;
     }
+    set({ creatingGroup: true });
+    window.setTimeout(() => {
+      if (get().creatingGroup) set({ creatingGroup: false });
+    }, 8000);
     get().flash('正在创建群聊…');
     return true;
   },
@@ -286,8 +315,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
 
   refreshQuotas: () => {
+    set({ probingEngines: true });
     hostWS.send('quota.refresh', '', '', {});
-    get().flash('正在向主机刷新额度…');
+    get().flash('正在检测三个终端并刷新额度…');
+    window.setTimeout(() => {
+      if (get().probingEngines) set({ probingEngines: false });
+    }, 28000);
   },
 
   installSkill: async (source) => {
@@ -351,6 +384,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       const online = Boolean(b.online);
       set({
         hosts: get().hosts.map((h) => (h.id === hostId ? { ...h, status: online ? 'online' : 'offline' } : h)),
+        probingEngines: online ? get().probingEngines : false,
       });
       if (online) {
         const h = get().hosts.find((x) => x.id === hostId);
@@ -360,10 +394,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return;
     }
 
+    if (env.type === 'host.probing') {
+      set({ probingEngines: Boolean(b.probing) });
+      return;
+    }
+
     if (env.type === 'host.capabilities' && Array.isArray(b.engines)) {
       const mapped = mapEngineList(b.engines as EngineInfo[]);
       set({
         hosts: get().hosts.map((h) => (h.id === hostId ? { ...h, engines: mapped } : h)),
+        probingEngines: false,
       });
       return;
     }
@@ -423,6 +463,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       set({
         agents: mergedAgents,
         threads: mergedThreads,
+        creatingAgent: false,
+        creatingGroup: false,
         activeThreadId: get().activeHostId === hostId && !stillValid ? (first ? first.id : null) : curActive,
       });
       return;
@@ -434,6 +476,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       env.type === 'group.updated' ||
       env.type === 'agent.updated'
     ) {
+      set({ creatingAgent: false, creatingGroup: false });
       hostWS.send('host.sync', '', '', {});
       return;
     }

@@ -20,6 +20,8 @@ import (
 
 type ClaudeDriver struct {
 	todayMessages atomic.Int64
+	probeMu       sync.Mutex
+	lastStatus    *protocol.EngineStatus
 }
 
 func NewClaudeDriver() *ClaudeDriver { return &ClaudeDriver{} }
@@ -59,13 +61,19 @@ func (d *ClaudeDriver) Detect(ctx context.Context) (protocol.EngineStatus, error
 	if bin == "" {
 		return st, nil
 	}
+	d.probeMu.Lock()
+	defer d.probeMu.Unlock()
+
 	st.Installed = true
 	st.BinPath = &bin
-	if out, err := exec.CommandContext(ctx, bin, "--version").CombinedOutput(); err == nil {
+	pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(pctx, bin, "--version").CombinedOutput(); err == nil {
 		v := strings.TrimSpace(string(out))
 		st.Version = &v
 	}
-	if out, err := exec.CommandContext(ctx, bin, "auth", "status").Output(); err == nil {
+	out, err := exec.CommandContext(pctx, bin, "auth", "status").Output()
+	if err == nil {
 		var authSt struct {
 			LoggedIn   bool   `json:"loggedIn"`
 			Email      string `json:"email"`
@@ -78,7 +86,13 @@ func (d *ClaudeDriver) Detect(ctx context.Context) (protocol.EngineStatus, error
 			} else if authSt.LoggedIn && authSt.AuthMethod != "" {
 				st.AccountLabel = &authSt.AuthMethod
 			}
+			cp := st
+			d.lastStatus = &cp
+			return st, nil
 		}
+	}
+	if d.lastStatus != nil {
+		return *d.lastStatus, nil
 	}
 	return st, nil
 }
