@@ -1,0 +1,1061 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  Copy,
+  FileDiff,
+  Info,
+  Layers,
+  Menu,
+  MoreHorizontal,
+  Plus,
+  Search,
+  Server,
+  Sparkles,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import { APPLE_SPRING, ENGINE_FULL, ENGINES } from '@/lib/constants';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
+import { AgentAvatar, EnginePill, GroupAvatar, HostIcon } from '@/components/Avatar';
+import { DynamicIsland } from '@/components/DynamicIsland';
+import { AuthModal } from '@/components/AuthModal';
+import { OnboardingGuide } from '@/components/OnboardingGuide';
+import {
+  AccountModal,
+  AddHostWizardModal,
+  CreateAgentModal,
+  CreateGroupModal,
+  HostDetailModal,
+  SkillsModal,
+} from '@/components/Modals';
+import { DiffDrawer, SettingsDrawer } from '@/components/Drawers';
+import type { Agent, Thread } from '@/types/musedesk';
+
+export function WorkspacePage() {
+  const {
+    initialized,
+    booted,
+    user,
+    hosts,
+    activeHostId,
+    agents,
+    threads,
+    activeThreadId,
+    skills,
+    flashText,
+    diff,
+    boot,
+    syncServer,
+    setUser,
+    logout,
+    selectHost,
+    selectThread,
+    flash,
+    sendMessage,
+    answerPermission,
+    createAgent,
+    switchAgentEngine,
+    createGroup,
+    updateGroup,
+    requestDiff,
+    commitWorkspace,
+    refreshQuotas,
+    installSkill,
+    toggleSkill,
+    deleteSkill,
+    deleteHost,
+  } = useWorkspaceStore();
+
+  const [search, setSearch] = useState('');
+  const [input, setInput] = useState('');
+  const [sbOpen, setSbOpen] = useState(false);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [hostMenuOpen, setHostMenuOpen] = useState(false);
+  const [mentionOpen, setMentionOpen] = useState(false);
+
+  const [agentModal, setAgentModal] = useState(false);
+  const [groupModal, setGroupModal] = useState(false);
+  const [skillsModal, setSkillsModal] = useState(false);
+  const [wizardModal, setWizardModal] = useState(false);
+  const [hostModal, setHostModal] = useState(false);
+  const [accountModal, setAccountModal] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [copiedStart, setCopiedStart] = useState(false);
+
+  const feedRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    document.title = 'MuseDesk 工作台';
+    void boot();
+  }, [boot]);
+
+  const activeHost = useMemo(() => hosts.find((h) => h.id === activeHostId) ?? null, [hosts, activeHostId]);
+  const activeThread = useMemo(() => threads.find((t) => t.id === activeThreadId) ?? null, [threads, activeThreadId]);
+  const hostAgents = useMemo(() => (activeHost ? agents.filter((a) => a.hostId === activeHost.id) : []), [agents, activeHost]);
+  const hostGroups = useMemo(
+    () =>
+      activeHost
+        ? threads.filter((t) => t.type === 'group' && t.hostId === activeHost.id && (!search.trim() || t.name.includes(search.trim())))
+        : [],
+    [threads, activeHost, search],
+  );
+  const filteredAgents = useMemo(
+    () => hostAgents.filter((a) => !search.trim() || a.name.includes(search.trim()) || a.role.includes(search.trim())),
+    [hostAgents, search],
+  );
+
+  useEffect(() => {
+    if (feedRef.current) {
+      feedRef.current.scrollTop = feedRef.current.scrollHeight;
+    }
+  }, [activeThread?.messages.length, activeThread?.typing.length, activeThreadId]);
+
+  const agentById = (id: string): Agent | undefined => agents.find((a) => a.id === id);
+  const dmOf = (agentId: string): Thread | undefined => threads.find((t) => t.type === 'dm' && t.agentId === agentId);
+
+  const lastText = (t?: Thread) => {
+    if (!t) return '';
+    const m = [...t.messages].reverse().find((x) => x.from !== 'system');
+    if (!m) return '暂无消息';
+    const who = m.from === 'user' ? '我' : agentById(m.from)?.name || 'Agent';
+    return t.type === 'group' ? `${who}：${m.text}` : m.text;
+  };
+
+  const handleSend = () => {
+    if (!input.trim()) return;
+    sendMessage(input);
+    setInput('');
+    setMentionOpen(false);
+  };
+
+  const enabledSkillsCount = skills.filter((s) => s.enabled).length;
+  const userInitial = (user?.displayName || user?.email || 'M').slice(0, 1).toUpperCase();
+  const startCmd = '~/.musedesk/bin/musedesk-node start';
+
+  const renderMessageText = (text: string) => {
+    const names = hostAgents.map((a) => a.name).filter(Boolean);
+    if (names.length === 0) return text;
+    const escaped = names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const parts = text.split(new RegExp(`(@(?:${escaped.join('|')}))`, 'g'));
+    return parts.map((part, idx) =>
+      part.startsWith('@') && names.includes(part.slice(1)) ? (
+        <span key={idx} className="font-semibold underline decoration-current/40 underline-offset-2">
+          {part}
+        </span>
+      ) : (
+        <span key={idx}>{part}</span>
+      ),
+    );
+  };
+
+  return (
+    <div
+      className="relative grid h-screen grid-cols-1 overflow-hidden bg-[var(--bg)] text-[var(--ink)] md:grid-cols-[300px_minmax(0,1fr)]"
+      onClick={() => {
+        setPlusOpen(false);
+        setHostMenuOpen(false);
+        setMentionOpen(false);
+      }}
+    >
+      {/* Ambient Light */}
+      <div
+        className="pointer-events-none fixed inset-0 z-0"
+        style={{
+          background:
+            'radial-gradient(38% 34% at 18% 12%, rgba(0,113,227,0.12), transparent 70%), radial-gradient(34% 30% at 86% 88%, rgba(175,82,222,0.10), transparent 70%)',
+        }}
+        aria-hidden="true"
+      />
+
+      {/* Mobile Scrim */}
+      {sbOpen && <div onClick={() => setSbOpen(false)} className="fixed inset-0 z-30 bg-black/25 backdrop-blur-xs md:hidden" />}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 flex w-[300px] flex-col border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:translate-x-0 ${
+          sbOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex items-center justify-between px-4.5 pt-5 pb-3.5">
+          <div>
+            <Link to="/" className="inline-flex items-center gap-2.5 transition hover:opacity-85" title="返回 MuseDesk 官网">
+              <img src="/logo.svg" alt="" width={34} height={34} className="rounded-[9px] shadow-sm" />
+              <span className="text-[23px] font-bold tracking-tight">MuseDesk</span>
+            </Link>
+
+            <div className="relative mt-1" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!user) return;
+                  setHostMenuOpen((v) => !v);
+                  setPlusOpen(false);
+                }}
+                className="-ml-1.5 inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-xs text-[var(--ink-2)] hover:bg-[var(--fill-2)]"
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    activeHost?.status === 'online' ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'
+                  }`}
+                />
+                <span className="max-w-[165px] truncate">{activeHost ? activeHost.name : user ? '尚未接入主机' : '未登录'}</span>
+                <ChevronDown size={12} className={`transition-transform ${hostMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              <AnimatePresence>
+                {hostMenuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.92, y: -6 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.94, y: -4 }}
+                    transition={APPLE_SPRING}
+                    className="absolute top-full left-0 z-50 mt-2 w-[272px] rounded-2xl bg-[var(--surface-solid)] p-1.5 shadow-[0_24px_60px_-14px_rgba(0,0,0,0.28)] ring-1 ring-black/8 dark:ring-white/10"
+                  >
+                    {hosts.length === 0 ? (
+                      <div className="px-3 py-2 text-xs text-[var(--ink-3)]">还没有已接入的主机</div>
+                    ) : (
+                      hosts.map((h) => (
+                        <button
+                          key={h.id}
+                          type="button"
+                          onClick={() => {
+                            setHostMenuOpen(false);
+                            selectHost(h.id);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl p-2 text-left hover:bg-[var(--fill-2)]"
+                        >
+                          <HostIcon kind={h.kind} size={34} />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-semibold">{h.name}</div>
+                            <div className="text-xs text-[var(--ink-2)]">
+                              {h.status === 'online' ? '在线' : '离线'} · {h.os}
+                            </div>
+                          </div>
+                          {h.id === activeHostId && <Check size={15} className="text-[var(--accent)]" />}
+                        </button>
+                      ))
+                    )}
+
+                    <div className="my-1.5 h-px bg-[var(--sep)]" />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHostMenuOpen(false);
+                        setWizardModal(true);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl p-2 text-left text-sm font-semibold hover:bg-[var(--fill-2)]"
+                    >
+                      <span className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                        <Plus size={15} />
+                      </span>
+                      接入新主机
+                    </button>
+
+                    {activeHost && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHostMenuOpen(false);
+                          setHostModal(true);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl p-2 text-left text-sm font-semibold hover:bg-[var(--fill-2)]"
+                      >
+                        <span className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                          <Info size={15} />
+                        </span>
+                        主机详情
+                      </button>
+                    )}
+
+                    <div className="my-1.5 h-px bg-[var(--sep)]" />
+                    <Link
+                      to="/demo"
+                      className="flex w-full items-center gap-2.5 rounded-xl p-2 text-sm font-semibold hover:bg-[var(--fill-2)]"
+                    >
+                      <span className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                        <Sparkles size={15} />
+                      </span>
+                      体验交互演示
+                    </Link>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
+
+          <div className="relative" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => {
+                if (!user) return;
+                setPlusOpen((v) => !v);
+                setHostMenuOpen(false);
+              }}
+              className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-[0_6px_14px_-6px_var(--accent)] transition hover:brightness-110 active:scale-90"
+              aria-label="创建"
+            >
+              <Plus size={17} className={`transition-transform duration-300 ${plusOpen ? 'rotate-45' : ''}`} />
+            </button>
+
+            <AnimatePresence>
+              {plusOpen && (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.9, y: -6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.92, y: -4 }}
+                  transition={APPLE_SPRING}
+                  className="absolute top-full right-0 z-50 mt-2.5 w-[248px] rounded-2xl bg-[var(--surface-solid)] p-1.5 shadow-[0_24px_60px_-14px_rgba(0,0,0,0.28)] ring-1 ring-black/8 dark:ring-white/10"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusOpen(false);
+                      if (!activeHost) {
+                        flash('请先接入你的第一台主机');
+                        setWizardModal(true);
+                        return;
+                      }
+                      setAgentModal(true);
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left hover:bg-[var(--fill-2)]"
+                  >
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                      <UserPlus size={18} />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold">创建 Agent</div>
+                      <div className="text-xs text-[var(--ink-2)]">一个 Agent 就是一个对话</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusOpen(false);
+                      if (!activeHost) {
+                        flash('请先接入你的第一台主机');
+                        setWizardModal(true);
+                        return;
+                      }
+                      setGroupModal(true);
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left hover:bg-[var(--fill-2)]"
+                  >
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                      <Users size={18} />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold">发起群聊</div>
+                      <div className="text-xs text-[var(--ink-2)]">让几个 Agent 一起干活</div>
+                    </div>
+                  </button>
+
+                  <div className="my-1.5 h-px bg-[var(--sep)]" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusOpen(false);
+                      setWizardModal(true);
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left hover:bg-[var(--fill-2)]"
+                  >
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                      <Server size={18} />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold">接入主机</div>
+                      <div className="text-xs text-[var(--ink-2)]">生成配对码连接你的电脑</div>
+                    </div>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+
+        {/* Search */}
+        <div className="relative mx-4 mb-2">
+          <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--ink-3)]" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="搜索 Agent 或群聊"
+            className="h-8.5 w-full rounded-xl bg-[var(--fill)] pr-3 pl-8.5 text-sm outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
+          />
+        </div>
+
+        {/* Sidebar list */}
+        <div className="flex-1 overflow-y-auto px-2 pb-3">
+          {!user ? (
+            <div className="px-3 pt-4 text-[13px] text-[var(--ink-3)]">登录后这里会显示你的主机、Agent 与群聊。</div>
+          ) : !activeHost ? (
+            <div className="mx-2 mt-3 rounded-2xl bg-[var(--fill-2)] p-4">
+              <div className="text-sm font-semibold">还没有接入主机</div>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--ink-2)]">
+                按照右侧 3 步引导在电脑终端运行一行命令，连上后这里就会显示你的群聊与 Agent。
+              </p>
+              <button
+                type="button"
+                onClick={() => setWizardModal(true)}
+                className="mt-3 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-white"
+              >
+                接入我的电脑
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="px-3 pt-3 pb-1.5 text-xs font-semibold text-[var(--ink-2)]">群聊</div>
+              {hostGroups.length === 0 ? (
+                <div className="px-3 py-1 text-xs text-[var(--ink-3)]">还没有群聊，点右上角 + 发起</div>
+              ) : (
+                hostGroups.map((t) => {
+                  const active = t.id === activeThreadId;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        selectThread(t.id);
+                        setSbOpen(false);
+                      }}
+                      className={`relative flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition ${
+                        active ? 'text-white' : 'hover:bg-[var(--fill-2)]'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="sidebar-active"
+                          transition={APPLE_SPRING}
+                          className="absolute inset-0 rounded-2xl bg-[var(--accent)] shadow-[0_8px_18px_-10px_var(--accent)]"
+                        />
+                      )}
+                      <span className="relative z-10">
+                        <GroupAvatar
+                          members={t.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
+                          fallbackName={t.name}
+                          size={42}
+                        />
+                      </span>
+                      <span className="relative z-10 min-w-0 flex-1">
+                        <span className="flex items-baseline justify-between gap-2">
+                          <span className="truncate text-[14.5px] font-semibold">{t.name}</span>
+                          <span className={`shrink-0 text-xs ${active ? 'text-white/80' : 'text-[var(--ink-3)]'}`}>
+                            {t.members.length} 人
+                          </span>
+                        </span>
+                        <span className={`block truncate text-xs ${active ? 'text-white/80' : 'text-[var(--ink-2)]'}`}>
+                          {t.typing.length > 0 ? `${agentById(t.typing[0])?.name || 'Agent'} 正在输入…` : lastText(t)}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+
+              <div className="px-3 pt-4 pb-1.5 text-xs font-semibold text-[var(--ink-2)]">Agent</div>
+              {filteredAgents.length === 0 ? (
+                <div className="px-3 py-1 text-xs text-[var(--ink-3)]">
+                  {search.trim() ? '没有匹配结果' : '还没有 Agent，点右上角 + 创建一个'}
+                </div>
+              ) : (
+                filteredAgents.map((a) => {
+                  const dm = dmOf(a.id);
+                  if (!dm) return null;
+                  const active = dm.id === activeThreadId;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        selectThread(dm.id);
+                        setSbOpen(false);
+                      }}
+                      className={`relative flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition ${
+                        active ? 'text-white' : 'hover:bg-[var(--fill-2)]'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="sidebar-active"
+                          transition={APPLE_SPRING}
+                          className="absolute inset-0 rounded-2xl bg-[var(--accent)] shadow-[0_8px_18px_-10px_var(--accent)]"
+                        />
+                      )}
+                      <span className="relative z-10">
+                        <AgentAvatar name={a.name} grad={a.grad} size={42} status={a.status} />
+                      </span>
+                      <span className="relative z-10 min-w-0 flex-1">
+                        <span className="flex items-baseline justify-between gap-2">
+                          <span className="truncate text-[14.5px] font-semibold">{a.name}</span>
+                          <span className={`shrink-0 text-xs ${active ? 'text-white/80' : 'text-[var(--ink-3)]'}`}>
+                            {a.engine}
+                          </span>
+                        </span>
+                        <span className={`block truncate text-xs ${active ? 'text-white/80' : 'text-[var(--ink-2)]'}`}>
+                          {a.status === 'working' ? '正在工作…' : a.status === 'waiting' ? '等你确认' : lastText(dm)}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Sidebar footer */}
+        <div className="flex items-center gap-2 border-t border-[var(--sep)] p-3.5">
+          <button
+            type="button"
+            onClick={() => user && setSkillsModal(true)}
+            className="flex h-10.5 flex-1 items-center gap-2 rounded-2xl bg-[var(--fill-2)] px-3 text-sm font-medium hover:bg-[var(--fill)]"
+          >
+            <Layers size={16} className="text-[var(--accent)]" />
+            <span>全局技能</span>
+            <span className="ml-auto rounded-full bg-[var(--fill)] px-2 py-0.5 text-xs text-[var(--ink-2)]">
+              {enabledSkillsCount}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => user && setAccountModal(true)}
+            aria-label="账号与设置"
+            className="inline-flex h-10.5 w-10.5 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 to-blue-600 font-semibold text-white"
+          >
+            {userInitial}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <main className="relative z-10 flex min-h-0 min-w-0 flex-col">
+        <header className="relative z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-[var(--sep)] bg-[var(--surface)] px-4 backdrop-blur-2xl sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSbOpen(true)}
+              className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-full bg-[var(--fill)] md:hidden"
+              aria-label="打开列表"
+            >
+              <Menu size={16} />
+            </button>
+
+            {!user || !activeHost ? (
+              <div className="flex min-w-0 items-center gap-3">
+                <img src="/logo.svg" alt="" width={36} height={36} className="rounded-[10px] shadow-xs" />
+                <div className="min-w-0">
+                  <div className="truncate text-[15.5px] font-semibold">
+                    {user ? '开始使用 MuseDesk' : 'MuseDesk'}
+                  </div>
+                  <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
+                    {user ? '3 步接入你的第一台电脑' : '远程 AI 协同工作台'}
+                  </div>
+                </div>
+              </div>
+            ) : !activeThread ? (
+              <div className="flex min-w-0 items-center gap-3">
+                <HostIcon kind={activeHost.kind} size={36} />
+                <div className="min-w-0">
+                  <div className="truncate text-[15.5px] font-semibold">{activeHost.name}</div>
+                  <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
+                    {activeHost.status === 'online' ? '在线' : '离线'} · 已识别{' '}
+                    {ENGINES.filter((e) => activeHost.engines[e]?.logged).length} 个已登录终端
+                  </div>
+                </div>
+              </div>
+            ) : activeThread.type === 'group' ? (
+              <div className="flex min-w-0 items-center gap-3">
+                <GroupAvatar
+                  members={activeThread.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
+                  fallbackName={activeThread.name}
+                  size={36}
+                />
+                <div className="min-w-0">
+                  <div className="truncate text-[15.5px] font-semibold">{activeThread.name}</div>
+                  <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
+                    {activeThread.members.length} 位成员 · 共用工作目录
+                  </div>
+                </div>
+              </div>
+            ) : (
+              (() => {
+                const a = agentById(activeThread.agentId);
+                return (
+                  <div className="flex min-w-0 items-center gap-3">
+                    <AgentAvatar name={a?.name || 'A'} grad={a?.grad || 0} size={36} />
+                    <div className="min-w-0">
+                      <div className="truncate text-[15.5px] font-semibold">{a?.name || 'Agent'}</div>
+                      <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
+                        {a ? `${a.role} · 由 ${a.engine} 驱动` : ''}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()
+            )}
+          </div>
+
+          <DynamicIsland
+            authenticated={Boolean(user)}
+            host={activeHost}
+            agents={agents}
+            flashText={flashText}
+            onOpenWizard={() => setWizardModal(true)}
+            onOpenHostDetail={() => setHostModal(true)}
+            onRefreshQuota={refreshQuotas}
+          />
+
+          <div className="flex items-center gap-2">
+            {(!user || !activeHost) && (
+              <Link
+                to="/demo"
+                className="inline-flex h-8.5 items-center rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold hover:bg-[var(--fill-strong)]"
+              >
+                体验演示
+              </Link>
+            )}
+
+            {activeHost && activeThread && (
+              <button
+                type="button"
+                onClick={() => {
+                  requestDiff(activeThread.id);
+                  setDiffOpen(true);
+                }}
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold hover:bg-[var(--fill-strong)]"
+              >
+                <FileDiff size={14} className="text-[#34c759]" />
+                <span className="hidden sm:inline">改动</span>
+                {activeThread.changes > 0 && (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[11px] text-white">
+                    {activeThread.changes}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {activeHost && (
+              <button
+                type="button"
+                onClick={() => (activeThread ? setSettingsOpen(true) : setHostModal(true))}
+                aria-label="详情和设置"
+                className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-full bg-[var(--fill)] hover:bg-[var(--fill-strong)]"
+              >
+                <MoreHorizontal size={16} />
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Feed / Onboarding / Empty Host / Chat Thread */}
+        <div ref={feedRef} className="flex-1 overflow-y-auto px-4 pt-6 pb-36 sm:px-6">
+          <div className="mx-auto flex max-w-[780px] flex-col gap-3.5">
+            {!user ? null : !activeHost ? (
+              <OnboardingGuide
+                user={user}
+                onHostDetected={async () => {
+                  await syncServer();
+                  flash('主机配对成功，已自动进入工作台');
+                }}
+              />
+            ) : !activeThread ? (
+              activeHost.status !== 'online' ? (
+                <div className="mx-auto flex max-w-[540px] flex-col items-center pt-12 text-center">
+                  <HostIcon kind={activeHost.kind} size={64} />
+                  <h2 className="mt-4 text-[22px] font-bold">{activeHost.name} 当前离线</h2>
+                  <p className="mt-1.5 text-sm leading-relaxed text-[var(--ink-2)]">
+                    请在你的电脑终端启动 musedesk-node 守护进程，启动后页面会自动重连并同步 Agent 和真实额度。
+                  </p>
+                  <div className="mt-5 flex w-full items-center gap-3 rounded-2xl bg-[#14161f] p-3.5 text-left font-mono text-xs text-zinc-100 shadow-md">
+                    <code className="min-w-0 flex-1 break-words whitespace-pre-wrap">
+                      <span className="text-zinc-500">$ </span>
+                      {startCmd}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(startCmd).catch(() => {});
+                        setCopiedStart(true);
+                        window.setTimeout(() => setCopiedStart(false), 1600);
+                      }}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 font-sans text-xs font-semibold ${
+                        copiedStart ? 'bg-[#30d158] text-black' : 'bg-white/15 text-white'
+                      }`}
+                    >
+                      {copiedStart ? <Check size={12} /> : <Copy size={12} />}
+                      {copiedStart ? '已复制' : '复制'}
+                    </button>
+                  </div>
+                  <div className="mt-5 flex flex-wrap justify-center gap-2">
+                    {ENGINES.map((e) => {
+                      const ok = activeHost.engines[e]?.logged;
+                      return (
+                        <span
+                          key={e}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs font-semibold"
+                        >
+                          <span className={`h-1.5 w-1.5 rounded-full ${ok ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
+                          {ENGINE_FULL[e]} · {ok ? '已登录' : '未登录'}
+                        </span>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-6 flex gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void syncServer();
+                        flash('正在检测主机状态…');
+                      }}
+                      className="h-10.5 rounded-full bg-[var(--accent)] px-5 text-sm font-semibold text-white"
+                    >
+                      重新检测状态
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHostModal(true)}
+                      className="h-10.5 rounded-full bg-[var(--fill)] px-5 text-sm font-semibold"
+                    >
+                      主机详情
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mx-auto flex max-w-[540px] flex-col items-center pt-14 text-center">
+                  <span className="inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                    <UserPlus size={30} />
+                  </span>
+                  <h2 className="mt-4 text-[22px] font-bold">{activeHost.name} 已在线，准备就绪</h2>
+                  <p className="mt-1.5 text-sm text-[var(--ink-2)]">
+                    这台主机还没有 Agent。创建你的第一个 Agent，它会直接使用本机已登录的 AI 引擎和代码目录为你干活。
+                  </p>
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    {ENGINES.map((e) => {
+                      const ok = activeHost.engines[e]?.logged;
+                      return (
+                        <span
+                          key={e}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs font-semibold"
+                        >
+                          <span className={`h-1.5 w-1.5 rounded-full ${ok ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
+                          {ENGINE_FULL[e]} · {ok ? '已登录' : '未登录'}
+                        </span>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-6 flex gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setAgentModal(true)}
+                      className="h-10.5 rounded-full bg-[var(--accent)] px-5 text-sm font-semibold text-white shadow-[0_8px_18px_-8px_var(--accent)]"
+                    >
+                      创建第一个 Agent
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSkillsModal(true)}
+                      className="h-10.5 rounded-full bg-[var(--fill)] px-5 text-sm font-semibold"
+                    >
+                      配置全局技能
+                    </button>
+                  </div>
+                </div>
+              )
+            ) : (
+              <>
+                {activeThread.messages.map((m, i) => {
+                  if (m.from === 'system') {
+                    return (
+                      <div key={m.id} className="self-center rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs text-[var(--ink-2)]">
+                        {m.text}
+                      </div>
+                    );
+                  }
+                  if (m.from === 'user') {
+                    return (
+                      <motion.div
+                        key={m.id}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="flex justify-end"
+                      >
+                        <div className="max-w-[min(560px,82%)] rounded-[20px] rounded-br-md bg-[var(--accent)] px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-white shadow-[0_6px_16px_-10px_var(--accent)]">
+                          {renderMessageText(m.text)}
+                        </div>
+                      </motion.div>
+                    );
+                  }
+                  const sender = agentById(m.from);
+                  const prev = activeThread.messages[i - 1];
+                  const cont = prev && prev.from === m.from;
+                  const eng = m.engine || sender?.engine || '反重力';
+                  return (
+                    <motion.div
+                      key={m.id}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className={`flex items-start gap-2.5 ${cont ? '-mt-2' : ''}`}
+                    >
+                      <div className={`w-7.5 shrink-0 ${cont ? '' : 'pt-5'}`}>
+                        {!cont && <AgentAvatar name={sender?.name || 'A'} grad={sender?.grad || 0} size={30} />}
+                      </div>
+                      <div className="flex min-w-0 max-w-[min(620px,85%)] flex-col items-start gap-1.5">
+                        {!cont && (
+                          <div className="flex items-center gap-1.5 pl-1 text-xs font-medium text-[var(--ink-2)]">
+                            <span>{sender?.name || 'Agent'}</span>
+                            <EnginePill engine={eng} />
+                            {activeThread.type === 'group' && activeThread.lead === sender?.id && (
+                              <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold">组长</span>
+                            )}
+                          </div>
+                        )}
+                        {m.steps && (
+                          <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill-2)] px-2.5 py-1 text-xs text-[var(--ink-2)]">
+                            <Check size={12} className="text-[#34c759]" strokeWidth={2.8} />
+                            {m.steps}
+                          </div>
+                        )}
+                        {m.text && (
+                          <div className="rounded-[20px] rounded-bl-md bg-[var(--bubble-in)] px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap shadow-xs ring-1 ring-black/5 dark:ring-white/8">
+                            {renderMessageText(m.text)}
+                          </div>
+                        )}
+                        {m.approval && !m.approval.done && (
+                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-[var(--surface-solid)] px-4 py-3 shadow-md">
+                            <div>
+                              <div className="text-xs font-semibold text-amber-500">需要你确认</div>
+                              <code className="font-mono text-xs">{m.approval.cmd}</code>
+                            </div>
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => answerPermission(activeThread.id, i, false)}
+                                className="h-8 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold"
+                              >
+                                拒绝
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => answerPermission(activeThread.id, i, true)}
+                                className="h-8 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white"
+                              >
+                                允许
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </motion.div>
+                  );
+                })}
+
+                {activeThread.typing.map((aid) => {
+                  const a = agentById(aid);
+                  if (!a) return null;
+                  return (
+                    <div key={aid} className="flex items-start gap-2.5">
+                      <div className="w-7.5 pt-5">
+                        <AgentAvatar name={a.name} grad={a.grad} size={30} />
+                      </div>
+                      <div>
+                        <div className="mb-1 pl-1 text-xs text-[var(--ink-2)]">{a.name}</div>
+                        <div className="inline-flex gap-1 rounded-[20px] rounded-bl-md bg-[var(--bubble-in)] px-4 py-3.5 shadow-xs">
+                          <i className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--ink-3)]" />
+                          <i className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--ink-3)] [animation-delay:0.15s]" />
+                          <i className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--ink-3)] [animation-delay:0.3s]" />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Floating Composer */}
+        {activeHost && activeThread && (
+          <div
+            className="absolute bottom-4 left-1/2 z-20 w-[min(780px,calc(100%-32px))] -translate-x-1/2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <AnimatePresence>
+              {mentionOpen && activeThread.type === 'group' && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.95 }}
+                  className="mb-2.5 flex flex-wrap gap-1.5 rounded-2xl bg-[var(--elevated)] p-2 shadow-xl backdrop-blur-2xl"
+                >
+                  {activeThread.members.map((id) => {
+                    const a = agentById(id);
+                    if (!a) return null;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          setInput((prev) => `${prev.endsWith('@') ? prev.slice(0, -1) : prev}@${a.name} `);
+                          setMentionOpen(false);
+                        }}
+                        className="inline-flex h-9 items-center gap-2 rounded-full bg-[var(--fill-2)] pr-3 pl-1 text-sm font-medium hover:bg-[var(--fill)]"
+                      >
+                        <AgentAvatar name={a.name} grad={a.grad} size={28} />
+                        {a.name}
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <div className="flex items-end gap-2 rounded-[26px] border border-[var(--sep)] bg-[var(--elevated)] p-2 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.28)] backdrop-blur-2xl focus-within:ring-4 focus-within:ring-[var(--accent-soft)]">
+              {activeThread.type === 'group' && (
+                <button
+                  type="button"
+                  onClick={() => setMentionOpen((v) => !v)}
+                  className="inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] font-semibold text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"
+                  aria-label="@ 群成员"
+                >
+                  @
+                </button>
+              )}
+              <textarea
+                rows={1}
+                value={input}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setInput(val);
+                  if (activeThread.type === 'group' && val.endsWith('@')) setMentionOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    handleSend();
+                  }
+                }}
+                placeholder={
+                  activeThread.type === 'group'
+                    ? '发消息，@ 某位成员直接派活'
+                    : `给 ${agentById(activeThread.agentId)?.name || 'Agent'} 发消息`
+                }
+                className="max-h-40 min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] outline-none placeholder:text-[var(--ink-3)]"
+              />
+              <button
+                type="button"
+                onClick={handleSend}
+                disabled={!input.trim()}
+                aria-label="发送"
+                className={`inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full transition ${
+                  input.trim() ? 'scale-100 bg-[var(--accent)] text-white' : 'scale-90 bg-[var(--fill)] text-[var(--ink-3)]'
+                }`}
+              >
+                <ArrowUp size={17} strokeWidth={2.6} />
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Modals & Drawers */}
+      {booted && !user && (
+        <AuthModal
+          defaultMode={initialized ? 'login' : 'register'}
+          onSuccess={async (u) => {
+            setUser(u);
+            await syncServer();
+            flash(`欢迎，${u.displayName || u.email}`);
+          }}
+        />
+      )}
+
+      <CreateAgentModal
+        open={agentModal}
+        onClose={() => setAgentModal(false)}
+        host={activeHost}
+        existingCount={hostAgents.length}
+        onCreate={(n, r, e) => {
+          createAgent(n, r, e);
+        }}
+      />
+
+      <CreateGroupModal
+        open={groupModal}
+        onClose={() => setGroupModal(false)}
+        agents={hostAgents}
+        onCreate={(n, members, lead) => {
+          createGroup(n, members, lead);
+        }}
+      />
+
+      <SkillsModal
+        open={skillsModal}
+        onClose={() => setSkillsModal(false)}
+        skills={skills}
+        onInstall={installSkill}
+        onToggle={toggleSkill}
+        onDelete={deleteSkill}
+      />
+
+      <AddHostWizardModal
+        open={wizardModal}
+        onClose={() => setWizardModal(false)}
+        existingHostIds={hosts.map((h) => h.id)}
+        onPaired={async (hostId) => {
+          await syncServer(hostId);
+        }}
+        onCreateAgent={() => setAgentModal(true)}
+      />
+
+      <HostDetailModal
+        open={hostModal}
+        onClose={() => setHostModal(false)}
+        host={activeHost}
+        agentCount={hostAgents.length}
+        enabledSkillCount={enabledSkillsCount}
+        onAddHost={() => setWizardModal(true)}
+        onRemoveHost={deleteHost}
+      />
+
+      <AccountModal
+        open={accountModal}
+        onClose={() => setAccountModal(false)}
+        user={user}
+        hostCount={hosts.length}
+        agentCount={agents.length}
+        skillCount={enabledSkillsCount}
+        activeHost={activeHost}
+        onOpenHost={() => (activeHost ? setHostModal(true) : setWizardModal(true))}
+        onOpenSkills={() => setSkillsModal(true)}
+        onLogout={logout}
+      />
+
+      <SettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        host={activeHost}
+        thread={activeThread}
+        agents={agents}
+        threads={threads}
+        onSwitchEngine={switchAgentEngine}
+        onGotoThread={(tid) => selectThread(tid)}
+        onUpdateGroup={updateGroup}
+      />
+
+      <DiffDrawer
+        open={diffOpen}
+        onClose={() => setDiffOpen(false)}
+        diff={diff}
+        onCommit={() => activeThread && commitWorkspace(activeThread.id)}
+      />
+    </div>
+  );
+}

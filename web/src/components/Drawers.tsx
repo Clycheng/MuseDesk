@@ -1,0 +1,348 @@
+import { useEffect, type ReactNode } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ChevronRight, Plus, X } from 'lucide-react';
+import { APPLE_SPRING, ENGINES } from '@/lib/constants';
+import { AgentAvatar, GroupAvatar } from '@/components/Avatar';
+import type { Agent, DiffState, EngineKey, Host, Thread } from '@/types/musedesk';
+
+function DrawerShell({
+  open,
+  onClose,
+  title,
+  footer,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+          className="fixed inset-0 z-50 bg-black/25 backdrop-blur-md"
+        >
+          <motion.div
+            initial={{ x: '105%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '105%' }}
+            transition={APPLE_SPRING}
+            className="absolute top-3 right-3 bottom-3 flex w-[min(410px,calc(100%-24px))] flex-col overflow-hidden rounded-[26px] bg-[var(--surface-solid)] shadow-[0_32px_70px_-16px_rgba(0,0,0,0.3)] ring-1 ring-black/5 dark:ring-white/10"
+          >
+            <div className="flex items-center justify-between px-5 pt-4.5 pb-2">
+              <span className="text-[17px] font-semibold tracking-tight">{title}</span>
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"
+                aria-label="关闭"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 pb-5">{children}</div>
+            {footer && <div className="flex justify-end gap-2.5 border-t border-[var(--sep)] px-5 py-3.5">{footer}</div>}
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+export function SettingsDrawer({
+  open,
+  onClose,
+  host,
+  thread,
+  agents,
+  threads,
+  onSwitchEngine,
+  onGotoThread,
+  onUpdateGroup,
+}: {
+  open: boolean;
+  onClose: () => void;
+  host: Host | null;
+  thread: Thread | null;
+  agents: Agent[];
+  threads: Thread[];
+  onSwitchEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
+  onGotoThread: (threadId: string) => void;
+  onUpdateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead', agentRawId: string) => void;
+}) {
+  if (!thread || !host) return null;
+
+  const isDm = thread.type === 'dm';
+  const dmAgent = isDm ? agents.find((a) => a.id === thread.agentId) : undefined;
+  const hostAgents = agents.filter((a) => a.hostId === host.id);
+
+  return (
+    <DrawerShell open={open} onClose={onClose} title={isDm ? 'Agent 详情' : '群聊详情'}>
+      {isDm && dmAgent ? (
+        <div className="space-y-4">
+          <div className="flex flex-col items-center py-2 text-center">
+            <AgentAvatar name={dmAgent.name} grad={dmAgent.grad} size={74} />
+            <div className="mt-2.5 text-xl font-bold">{dmAgent.name}</div>
+            <div className="text-xs text-[var(--ink-2)]">{dmAgent.role}</div>
+          </div>
+
+          <div>
+            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">驱动它的 AI</div>
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--fill)] p-1">
+              {ENGINES.map((e) => (
+                <button
+                  key={e}
+                  type="button"
+                  onClick={() => onSwitchEngine(thread.id, dmAgent.id, e)}
+                  className={`h-8 rounded-lg text-[13px] font-semibold transition ${
+                    dmAgent.engine === e ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)]'
+                  }`}
+                >
+                  {e}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-[var(--ink-2)]">切换引擎后，之前的上下文和当前代码目录都会完整保留。</p>
+          </div>
+
+          <div>
+            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">工作目录</div>
+            <div className="rounded-2xl bg-[var(--fill-2)] px-4 py-3">
+              <div className="break-all font-mono text-xs font-medium">{dmAgent.workspace}</div>
+              <div className="mt-0.5 text-xs text-[var(--ink-2)]">运行在 {host.name}</div>
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">所在群聊</div>
+            <div className="divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)]">
+              {threads.filter((g) => g.type === 'group' && g.members.includes(dmAgent.id)).length === 0 ? (
+                <div className="px-4 py-3 text-xs text-[var(--ink-3)]">还没有加入群聊</div>
+              ) : (
+                threads
+                  .filter((g) => g.type === 'group' && g.members.includes(dmAgent.id))
+                  .map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onGotoThread(g.id);
+                      }}
+                      className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[var(--fill)]"
+                    >
+                      <GroupAvatar
+                        members={g.members.map((id) => agents.find((x) => x.id === id)).filter(Boolean) as Agent[]}
+                        fallbackName={g.name}
+                        size={30}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium">{g.name}</div>
+                        <div className="text-xs text-[var(--ink-2)]">{g.members.length} 位成员</div>
+                      </div>
+                      <ChevronRight size={15} className="text-[var(--ink-3)]" />
+                    </button>
+                  ))
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-col items-center py-2 text-center">
+            <GroupAvatar
+              members={thread.members.map((id) => agents.find((x) => x.id === id)).filter(Boolean) as Agent[]}
+              fallbackName={thread.name}
+              size={74}
+            />
+            <div className="mt-2.5 text-xl font-bold">{thread.name}</div>
+            <div className="text-xs text-[var(--ink-2)]">{thread.members.length} 位成员 · 共用工作目录</div>
+          </div>
+
+          <div>
+            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">成员</div>
+            <div className="divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)]">
+              {thread.members.map((id) => {
+                const a = agents.find((x) => x.id === id);
+                if (!a) return null;
+                const isLead = thread.lead === id;
+                return (
+                  <div key={id} className="flex items-center gap-3 px-3.5 py-2.5">
+                    <AgentAvatar name={a.name} grad={a.grad} size={34} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-sm font-medium">
+                        <span className="truncate">{a.name}</span>
+                        {isLead && <span className="rounded-full bg-[var(--fill-strong)] px-2 py-0.5 text-[10.5px]">组长</span>}
+                      </div>
+                      <div className="text-xs text-[var(--ink-2)]">
+                        {a.role} · {a.engine}
+                      </div>
+                    </div>
+                    {!isLead && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateGroup(thread.id, 'setLead', a.rawId);
+                            onClose();
+                          }}
+                          className="rounded-md px-2 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                        >
+                          设为组长
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateGroup(thread.id, 'remove', a.rawId);
+                            onClose();
+                          }}
+                          className="rounded-md px-2 py-1 text-xs font-medium text-red-500 hover:bg-red-500/10"
+                        >
+                          移出
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">拉人进群</div>
+            <div className="divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)]">
+              {hostAgents.filter((a) => !thread.members.includes(a.id)).length === 0 ? (
+                <div className="px-4 py-3 text-xs text-[var(--ink-3)]">当前主机的所有 Agent 都在群里了</div>
+              ) : (
+                hostAgents
+                  .filter((a) => !thread.members.includes(a.id))
+                  .map((a) => (
+                    <div key={a.id} className="flex items-center gap-3 px-3.5 py-2.5">
+                      <AgentAvatar name={a.name} grad={a.grad} size={34} />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium">{a.name}</div>
+                        <div className="text-xs text-[var(--ink-2)]">
+                          {a.role} · {a.engine}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateGroup(thread.id, 'add', a.rawId);
+                          onClose();
+                        }}
+                        className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-full bg-[var(--accent)] text-white"
+                        aria-label={`拉 ${a.name} 进群`}
+                      >
+                        <Plus size={15} />
+                      </button>
+                    </div>
+                  ))
+              )}
+            </div>
+            <p className="mt-2 text-xs text-[var(--ink-2)]">全群共用一份代码，写入租约保证同一时刻只有一位成员改文件。</p>
+          </div>
+        </div>
+      )}
+    </DrawerShell>
+  );
+}
+
+export function DiffDrawer({
+  open,
+  onClose,
+  diff,
+  onCommit,
+}: {
+  open: boolean;
+  onClose: () => void;
+  diff: DiffState;
+  onCommit: () => void;
+}) {
+  return (
+    <DrawerShell
+      open={open}
+      onClose={onClose}
+      title="代码改动"
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="h-9.5 rounded-full bg-[var(--fill)] px-4 text-sm font-semibold">
+            关闭
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onCommit();
+              onClose();
+            }}
+            className="h-9.5 rounded-full bg-[var(--accent)] px-4.5 text-sm font-semibold text-white"
+          >
+            提交代码
+          </button>
+        </>
+      }
+    >
+      <p className="mb-3 text-xs text-[var(--ink-2)]">
+        {diff.loading
+          ? '正在向主机获取 Git 状态…'
+          : diff.changedFiles.length > 0
+            ? `分支 ${diff.branch}，共 ${diff.changedFiles.length} 个改动文件。`
+            : `分支 ${diff.branch || 'HEAD'} 干净，暂无未提交改动。`}
+      </p>
+
+      <div className="divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)]">
+        {diff.changedFiles.length === 0 ? (
+          <div className="px-4 py-3 text-xs text-[var(--ink-3)]">{diff.loading ? '读取中…' : '暂无未提交改动'}</div>
+        ) : (
+          diff.changedFiles.map((f) => (
+            <div key={f} className="flex items-center justify-between gap-2 px-4 py-2.5">
+              <span className="truncate font-mono text-xs font-medium">{f}</span>
+              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-bold text-amber-500">变更</span>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="mt-3.5 overflow-x-auto rounded-2xl bg-[#14161f] py-3 font-mono text-xs leading-6 text-zinc-200">
+        {diff.diffText ? (
+          diff.diffText
+            .split('\n')
+            .slice(0, 140)
+            .map((line, i) => (
+              <div
+                key={i}
+                className={`px-4 whitespace-pre ${
+                  line.startsWith('+') && !line.startsWith('+++')
+                    ? 'bg-emerald-500/15 text-emerald-400'
+                    : line.startsWith('@@')
+                      ? 'text-zinc-500'
+                      : ''
+                }`}
+              >
+                {line || ' '}
+              </div>
+            ))
+        ) : (
+          <div className="px-4 text-zinc-500">{diff.loading ? '等待主机返回 diff…' : '工作区干净'}</div>
+        )}
+      </div>
+    </DrawerShell>
+  );
+}

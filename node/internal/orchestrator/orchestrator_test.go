@@ -69,7 +69,9 @@ func TestEngineSwitchSharesContextAndGroupMentionsRelay(t *testing.T) {
 
 	var mu sync.Mutex
 	var emitted []protocol.Envelope
-	orch := New("hst_1", t.TempDir(), t.TempDir(), map[protocol.EngineID]driver.EngineDriver{
+	dataDir := t.TempDir()
+	wsDir := t.TempDir()
+	orch := New("hst_1", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
 		protocol.EngineAntigravity: dAgy,
 		protocol.EngineCodex:       dCodex,
 		protocol.EngineClaude:      dClaude,
@@ -78,6 +80,7 @@ func TestEngineSwitchSharesContextAndGroupMentionsRelay(t *testing.T) {
 		emitted = append(emitted, env)
 		mu.Unlock()
 	})
+	defer orch.Close()
 
 	// Create clean agents & group explicitly (new nodes start empty with zero mock records)
 	a1 := orch.CreateAgent("前端小助手", "前端工程师", protocol.EngineAntigravity)
@@ -107,5 +110,13 @@ func TestEngineSwitchSharesContextAndGroupMentionsRelay(t *testing.T) {
 	orch.HandleUserMessage(context.Background(), dmID, "刚才我说用什么包管理器？")
 	if !strings.Contains(dClaude.lastBoot, "用 pnpm") {
 		t.Fatalf("expected claude after switch to inherit DM history, got: %q", dClaude.lastBoot)
+	}
+
+	// Reopen orchestrator on the same dataDir to verify SQLite persistence
+	_ = orch.Close()
+	reopened := New("hst_1", dataDir, wsDir, nil, nil, nil)
+	defer reopened.Close()
+	if len(reopened.agents) != 3 || len(reopened.threads) != 4 {
+		t.Fatalf("expected persisted 3 agents & 4 threads after restart, got %d agents & %d threads", len(reopened.agents), len(reopened.threads))
 	}
 }

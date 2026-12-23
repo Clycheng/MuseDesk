@@ -2,79 +2,59 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"embed"
-	"encoding/hex"
 	"io/fs"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
-	"github.com/musedesk/musedesk/cloud/internal/api"
-	"github.com/musedesk/musedesk/cloud/internal/store"
+	"github.com/musedesk/musedesk/cloud/internal/config"
+	"github.com/musedesk/musedesk/cloud/internal/handler"
+	"github.com/musedesk/musedesk/cloud/internal/repo"
 )
 
 //go:embed all:webdist
 var embeddedWeb embed.FS
 
-const version = "0.1.0"
-
-func envOr(key, fallback string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		return v
-	}
-	return fallback
-}
+const version = "0.2.0"
 
 func main() {
-	listenAddr := envOr("MUSEDESK_LISTEN", ":8080")
-	dataDir := envOr("MUSEDESK_DATA_DIR", "./data")
-	publicURL := strings.TrimSpace(os.Getenv("MUSEDESK_PUBLIC_URL"))
-	allowSignup := strings.EqualFold(envOr("MUSEDESK_ALLOW_SIGNUP", "false"), "true")
-	secureCookies := strings.EqualFold(envOr("MUSEDESK_SECURE_COOKIES", "false"), "true")
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
 
-	secretHex := strings.TrimSpace(os.Getenv("MUSEDESK_JWT_SECRET"))
-	if secretHex == "" {
-		b := make([]byte, 32)
-		_, _ = rand.Read(b)
-		secretHex = hex.EncodeToString(b)
-		log.Println("WARNING: MUSEDESK_JWT_SECRET is unset; generated ephemeral secret for this run")
-	}
-
-	st, err := store.Open(dataDir)
+	cfg := config.Load(version)
+	store, err := repo.Open(cfg.DataDir, cfg.DatabaseURL)
 	if err != nil {
-		log.Fatalf("open store: %v", err)
+		slog.Error("failed to open database", "err", err)
+		os.Exit(1)
 	}
+	defer store.Close()
 
 	webFS, err := fs.Sub(embeddedWeb, "webdist")
 	if err != nil {
-		log.Fatalf("embed webdist: %v", err)
+		slog.Error("failed to mount embedded webdist", "err", err)
+		os.Exit(1)
 	}
 
-	srv := api.NewServer(api.Config{
-		JWTSecret:     []byte(secretHex),
-		AllowSignup:   allowSignup,
-		PublicURL:     publicURL,
-		SecureCookies: secureCookies,
-		Version:       version,
-		WebFS:         webFS,
-		DownloadsDir:  strings.TrimSpace(os.Getenv("MUSEDESK_DOWNLOADS_DIR")),
-	}, st)
-
+	srv := handler.New(cfg, store, webFS)
 	httpServer := &http.Server{
-		Addr:              listenAddr,
-		Handler:           srv.Handler(),
+		Addr:              cfg.ListenAddr,
+		Handler:           srv.Engine(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	go func() {
-		log.Printf("musedesk-server v%s listening on %s (data=%s, allowSignup=%v)", version, listenAddr, dataDir, allowSignup)
+		slog.Info("musedesk-server listening",
+			"version", version,
+			"addr", cfg.ListenAddr,
+			"db", store.Driver(),
+			"allowSignup", cfg.AllowSignup,
+		)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("listen: %v", err)
+			slog.Error("http server error", "err", err)
+			os.Exit(1)
 		}
 	}()
 
@@ -82,7 +62,7 @@ func main() {
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
 
-	log.Println("shutting down musedesk-server...")
+	slog.Info("shutting down musedesk-server...")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(ctx)

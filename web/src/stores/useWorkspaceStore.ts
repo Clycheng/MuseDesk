@@ -1,0 +1,619 @@
+import { create } from 'zustand';
+import { api } from '@/lib/api';
+import { blankUsage, ENG_TO_UI, fmtReset, GRADS, mapEngineList, UI_TO_ENG } from '@/lib/constants';
+import { hostWS } from '@/lib/ws';
+import type { Agent, ChatMessage, DiffState, EngineInfo, EngineKey, Host, Skill, Thread, User, WsEnvelope } from '@/types/musedesk';
+
+interface WorkspaceStore {
+  initialized: boolean;
+  booted: boolean;
+  user: User | null;
+  hosts: Host[];
+  activeHostId: string;
+  agents: Agent[];
+  threads: Thread[];
+  activeThreadId: string | null;
+  skills: Skill[];
+  flashText: string | null;
+  diff: DiffState;
+
+  boot: () => Promise<void>;
+  syncServer: (preferredHostId?: string) => Promise<void>;
+  setUser: (user: User | null) => void;
+  logout: () => Promise<void>;
+  selectHost: (hostId: string) => void;
+  selectThread: (threadId: string | null) => void;
+  flash: (text: string) => void;
+
+  sendMessage: (text: string) => void;
+  answerPermission: (threadId: string, msgIndex: number, allow: boolean) => void;
+  createAgent: (name: string, role: string, engine: EngineKey) => boolean;
+  switchAgentEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
+  createGroup: (name: string, memberRawIds: string[], leadRawId: string) => boolean;
+  updateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead', agentRawId: string) => void;
+  requestDiff: (threadId: string) => void;
+  commitWorkspace: (threadId: string, message?: string) => void;
+  refreshQuotas: () => void;
+
+  installSkill: (source: string) => Promise<boolean>;
+  toggleSkill: (name: string, enabled: boolean) => Promise<void>;
+  deleteSkill: (name: string) => Promise<void>;
+  deleteHost: (hostId: string) => Promise<boolean>;
+  handleEnvelope: (env: WsEnvelope) => void;
+}
+
+let flashTimer: number | null = null;
+const streamingMsgId: Record<string, string> = {};
+
+export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
+  initialized: true,
+  booted: false,
+  user: null,
+  hosts: [],
+  activeHostId: '',
+  agents: [],
+  threads: [],
+  activeThreadId: null,
+  skills: [],
+  flashText: null,
+  diff: { loading: false, branch: '', changedFiles: [], diffText: '' },
+
+  flash: (text) => {
+    set({ flashText: text });
+    if (flashTimer !== null) window.clearTimeout(flashTimer);
+    flashTimer = window.setTimeout(() => set({ flashText: null }), 2600);
+  },
+
+  boot: async () => {
+    try {
+      const h = await api.health();
+      if (h.ok) set({ initialized: Boolean(h.data.initialized) });
+      await get().syncServer();
+    } finally {
+      set({ booted: true });
+    }
+  },
+
+  setUser: (user) => set({ user }),
+
+  syncServer: async (preferredHostId) => {
+    const me = await api.me();
+    if (!me.ok || !me.data.user) {
+      hostWS.disconnect();
+      set({ user: null, hosts: [], activeHostId: '', agents: [], threads: [], activeThreadId: null, skills: [] });
+      return;
+    }
+
+    const [skRes, hostRes] = await Promise.all([api.listSkills(), api.listHosts()]);
+    const skills: Skill[] = skRes.ok && Array.isArray(skRes.data.skills)
+      ? skRes.data.skills.map((s) => ({
+          name: s.name,
+          source: s.source,
+          description: s.description || (s.source ? `来自 ${s.source}` : ''),
+          enabled: s.enabled !== false,
+        }))
+      : [];
+
+    const prevMap = new Map(get().hosts.map((h) => [h.id, h]));
+    const hosts: Host[] = hostRes.ok && Array.isArray(hostRes.data.hosts)
+      ? hostRes.data.hosts.map((rh) => {
+          const old = prevMap.get(rh.id);
+          return {
+            id: rh.id,
+            name: rh.name,
+            kind: rh.kind || 'mac',
+            os: rh.os || '',
+            arch: rh.arch || '',
+            status: rh.status || 'offline',
+            engines: mapEngineList(rh.engines),
+            usage: old ? old.usage : blankUsage(),
+          };
+        })
+      : [];
+
+    if (hosts.length === 0) {
+      hostWS.disconnect();
+      set({ user: me.data.user, skills, hosts: [], activeHostId: '', agents: [], threads: [], activeThreadId: null });
+      return;
+    }
+
+    const curHost = get().activeHostId;
+    const nextHostId =
+      preferredHostId && hosts.some((h) => h.id === preferredHostId)
+        ? preferredHostId
+        : hosts.some((h) => h.id === curHost)
+          ? curHost
+          : hosts[0].id;
+
+    set({ user: me.data.user, skills, hosts, activeHostId: nextHostId });
+
+    if (hostWS.currentHostId() !== nextHostId) {
+      hostWS.connect(nextHostId, (env) => get().handleEnvelope(env));
+    }
+  },
+
+  logout: async () => {
+    await api.logout();
+    hostWS.disconnect();
+    set({
+      user: null,
+      hosts: [],
+      activeHostId: '',
+      agents: [],
+      threads: [],
+      activeThreadId: null,
+      skills: [],
+    });
+  },
+
+  selectHost: (hostId) => {
+    if (!hostId) {
+      hostWS.disconnect();
+      set({ activeHostId: '', activeThreadId: null });
+      return;
+    }
+    const { threads, hosts } = get();
+    const first =
+      threads.find((t) => t.type === 'group' && t.hostId === hostId) ??
+      threads.find((t) => t.hostId === hostId) ??
+      null;
+    set({ activeHostId: hostId, activeThreadId: first ? first.id : null });
+    hostWS.connect(hostId, (env) => get().handleEnvelope(env));
+    const h = hosts.find((x) => x.id === hostId);
+    if (h) get().flash(`已切换到 ${h.name}`);
+  },
+
+  selectThread: (threadId) => set({ activeThreadId: threadId }),
+
+  sendMessage: (text) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const { activeThreadId, threads } = get();
+    const t = threads.find((x) => x.id === activeThreadId);
+    if (!t) return;
+
+    const userMsg: ChatMessage = { id: `u_${Date.now()}`, from: 'user', text: trimmed };
+    const sent = hostWS.send('thread.send', t.rawId || t.id, '', { threadId: t.rawId || t.id, text: trimmed });
+    const extra: ChatMessage[] = sent
+      ? []
+      : [{ id: `sys_${Date.now()}`, from: 'system', text: '主机当前未在线，连接恢复后请重试。' }];
+
+    set({
+      threads: threads.map((x) =>
+        x.id === t.id ? { ...x, messages: [...x.messages, userMsg, ...extra] } : x,
+      ),
+    });
+  },
+
+  answerPermission: (threadId, msgIndex, allow) => {
+    const t = get().threads.find((x) => x.id === threadId);
+    const msg = t?.messages[msgIndex];
+    if (!t || !msg?.approval) return;
+    hostWS.send('permission.answer', t.rawId || t.id, '', {
+      requestId: msg.approval.reqId,
+      allow,
+    });
+    set({
+      threads: get().threads.map((x) =>
+        x.id === threadId
+          ? {
+              ...x,
+              messages: x.messages.map((m, i) =>
+                i === msgIndex && m.approval ? { ...m, approval: { ...m.approval, done: true } } : m,
+              ),
+            }
+          : x,
+      ),
+    });
+    get().flash(allow ? `已允许执行 ${msg.approval.cmd}` : '已拒绝执行');
+  },
+
+  createAgent: (name, role, engine) => {
+    const ok = hostWS.send('agent.create', '', '', {
+      name,
+      role,
+      engine: UI_TO_ENG[engine] || 'antigravity',
+    });
+    if (!ok) {
+      get().flash('主机当前未在线，无法创建 Agent');
+      return false;
+    }
+    get().flash(`正在创建 ${name}…`);
+    return true;
+  },
+
+  switchAgentEngine: (threadId, agentId, engine) => {
+    const a = get().agents.find((x) => x.id === agentId);
+    const t = get().threads.find((x) => x.id === threadId);
+    if (!a || !t || a.engine === engine) return;
+    hostWS.send('agent.switchEngine', t.rawId || t.id, a.rawId, {
+      agentId: a.rawId,
+      engine: UI_TO_ENG[engine] || 'antigravity',
+    });
+    set({
+      agents: get().agents.map((x) => (x.id === agentId ? { ...x, engine } : x)),
+      threads: get().threads.map((x) =>
+        x.id === threadId
+          ? {
+              ...x,
+              messages: [
+                ...x.messages,
+                { id: `sys_${Date.now()}`, from: 'system', text: `${a.name} 换成了 ${engine}，共享上下文已保留` },
+              ],
+            }
+          : x,
+      ),
+    });
+    get().flash(`${a.name} 换成了 ${engine}`);
+  },
+
+  createGroup: (name, memberRawIds, leadRawId) => {
+    const ok = hostWS.send('group.create', '', '', {
+      name,
+      members: memberRawIds,
+      leadAgentId: leadRawId,
+    });
+    if (!ok) {
+      get().flash('主机当前未在线，无法创建群聊');
+      return false;
+    }
+    get().flash('正在创建群聊…');
+    return true;
+  },
+
+  updateGroup: (threadId, action, agentRawId) => {
+    const t = get().threads.find((x) => x.id === threadId);
+    if (!t) return;
+    hostWS.send('group.update', t.rawId || t.id, '', {
+      threadId: t.rawId || t.id,
+      action,
+      agentId: agentRawId,
+    });
+    get().flash(action === 'add' ? '已邀请成员进群' : action === 'remove' ? '已移出群聊' : '已更换组长');
+  },
+
+  requestDiff: (threadId) => {
+    const t = get().threads.find((x) => x.id === threadId);
+    if (!t) return;
+    set({ diff: { loading: true, branch: '', changedFiles: [], diffText: '' } });
+    hostWS.send('workspace.diff', t.rawId || t.id, '', {});
+  },
+
+  commitWorkspace: (threadId, message = 'chore: commit from MuseDesk') => {
+    const t = get().threads.find((x) => x.id === threadId);
+    if (!t) return;
+    hostWS.send('workspace.commit', t.rawId || t.id, '', { message });
+  },
+
+  refreshQuotas: () => {
+    hostWS.send('quota.refresh', '', '', {});
+    get().flash('正在向主机刷新额度…');
+  },
+
+  installSkill: async (source) => {
+    const trimmed = source.trim();
+    if (!trimmed) return false;
+    const r = await api.installSkill(trimmed, `来自 ${trimmed}，自动同步到所有在线主机`);
+    if (!r.ok || !r.data.skill) {
+      get().flash(r.data.message || '安装失败');
+      return false;
+    }
+    const sk = r.data.skill;
+    set({
+      skills: [
+        { name: sk.name, source: sk.source, description: sk.description, enabled: sk.enabled !== false },
+        ...get().skills.filter((x) => x.name !== sk.name),
+      ],
+    });
+    get().flash(`已安装并同步 ${sk.name}`);
+    return true;
+  },
+
+  toggleSkill: async (name, enabled) => {
+    set({
+      skills: get().skills.map((s) => (s.name === name ? { ...s, enabled } : s)),
+    });
+    await api.toggleSkill(name, enabled);
+  },
+
+  deleteSkill: async (name) => {
+    const r = await api.deleteSkill(name);
+    if (r.ok) {
+      set({ skills: get().skills.filter((s) => s.name !== name) });
+      get().flash(`已移除技能 ${name}`);
+    }
+  },
+
+  deleteHost: async (hostId) => {
+    const target = get().hosts.find((h) => h.id === hostId);
+    const r = await api.deleteHost(hostId);
+    if (!r.ok) {
+      get().flash(r.data.message || '解绑失败');
+      return false;
+    }
+    const remaining = get().hosts.filter((h) => h.id !== hostId);
+    set({
+      hosts: remaining,
+      agents: get().agents.filter((a) => a.hostId !== hostId),
+      threads: get().threads.filter((t) => t.hostId !== hostId),
+    });
+    if (remaining.length > 0) get().selectHost(remaining[0].id);
+    else get().selectHost('');
+    if (target) get().flash(`已解绑 ${target.name}`);
+    return true;
+  },
+
+  handleEnvelope: (env) => {
+    const hostId = env.hostId || hostWS.currentHostId();
+    const b = (env.body ?? {}) as Record<string, unknown>;
+
+    if (env.type === 'host.status') {
+      const online = Boolean(b.online);
+      set({
+        hosts: get().hosts.map((h) => (h.id === hostId ? { ...h, status: online ? 'online' : 'offline' } : h)),
+      });
+      if (online) {
+        const h = get().hosts.find((x) => x.id === hostId);
+        if (h) get().flash(`${h.name} 已在线`);
+        hostWS.send('host.sync', '', '', {});
+      }
+      return;
+    }
+
+    if (env.type === 'host.capabilities' && Array.isArray(b.engines)) {
+      const mapped = mapEngineList(b.engines as EngineInfo[]);
+      set({
+        hosts: get().hosts.map((h) => (h.id === hostId ? { ...h, engines: mapped } : h)),
+      });
+      return;
+    }
+
+    if (env.type === 'host.state') {
+      const wsDefault = String(b.workspace || '主机工作区');
+      const rawAgents = (b.agents as Array<Record<string, unknown>>) || [];
+      const rawThreads = (b.threads as Array<Record<string, unknown>>) || [];
+
+      const newAgents: Agent[] = rawAgents.map((a, idx) => ({
+        id: `${hostId}:${String(a.id)}`,
+        rawId: String(a.id),
+        hostId,
+        name: String(a.name || 'Agent'),
+        role: String(a.role || '开发助手'),
+        engine: ENG_TO_UI[String(a.engine)] || '反重力',
+        grad: idx % GRADS.length,
+        workspace: String(a.workspacePath || wsDefault),
+        status: (a.status as Agent['status']) || 'idle',
+      }));
+
+      const newThreads: Thread[] = rawThreads.map((t) => {
+        const mapFrom = (f: string) => (f === 'user' || f === 'system' ? f : `${hostId}:${f}`);
+        const rawMsgs = (t.messages as Array<Record<string, unknown>>) || [];
+        return {
+          id: `${hostId}:${String(t.id)}`,
+          rawId: String(t.id),
+          hostId,
+          type: (t.type as 'dm' | 'group') || 'dm',
+          name: String(t.name || ''),
+          agentId: t.agentId ? `${hostId}:${String(t.agentId)}` : '',
+          members: ((t.members as string[]) || []).map((m) => `${hostId}:${m}`),
+          lead: t.leadAgentId ? `${hostId}:${String(t.leadAgentId)}` : '',
+          workspace: String(t.workspacePath || wsDefault),
+          changes: 0,
+          writer: null,
+          typing: [],
+          messages: rawMsgs.map((m, idx) => ({
+            id: `${String(t.id)}_m_${idx}`,
+            from: mapFrom(String(m.from || 'system')),
+            engine: ENG_TO_UI[String(m.engine || '')],
+            text: String(m.text || ''),
+            steps: m.steps ? String(m.steps) : undefined,
+          })),
+        };
+      });
+
+      const mergedAgents = [...get().agents.filter((a) => a.hostId !== hostId), ...newAgents];
+      const mergedThreads = [...get().threads.filter((t) => t.hostId !== hostId), ...newThreads];
+      const curActive = get().activeThreadId;
+      const stillValid = curActive && mergedThreads.some((t) => t.id === curActive && t.hostId === get().activeHostId);
+      const first =
+        mergedThreads.find((t) => t.type === 'group' && t.hostId === hostId) ??
+        mergedThreads.find((t) => t.hostId === hostId) ??
+        null;
+
+      set({
+        agents: mergedAgents,
+        threads: mergedThreads,
+        activeThreadId: get().activeHostId === hostId && !stillValid ? (first ? first.id : null) : curActive,
+      });
+      return;
+    }
+
+    if (
+      env.type === 'agent.created' ||
+      env.type === 'group.created' ||
+      env.type === 'group.updated' ||
+      env.type === 'agent.updated'
+    ) {
+      hostWS.send('host.sync', '', '', {});
+      return;
+    }
+
+    if (env.type === 'workspace.diff.result' && b.diff) {
+      const d = b.diff as { branch?: string; changedFiles?: string[]; diffText?: string };
+      set({
+        diff: {
+          loading: false,
+          branch: d.branch || 'HEAD',
+          changedFiles: d.changedFiles || [],
+          diffText: d.diffText || '',
+        },
+      });
+      return;
+    }
+
+    if (env.type === 'workspace.commit.result') {
+      const ok = Boolean(b.ok);
+      get().flash(ok ? '代码已在主机提交' : `提交失败：${String(b.error || '')}`);
+      if (ok && get().activeThreadId) {
+        set({
+          threads: get().threads.map((t) => (t.id === get().activeThreadId ? { ...t, changes: 0 } : t)),
+        });
+      }
+      return;
+    }
+
+    if (env.type !== 'agent.event') return;
+
+    if (b.kind === 'quota.updated' && b.quota) {
+      const q = b.quota as {
+        engine: string;
+        loggedIn?: boolean;
+        accountLabel?: string;
+        planLabel?: string;
+        todayMessages?: number;
+        buckets?: Array<{ usedPercent?: number; resetsAt?: string; estimated?: boolean }>;
+      };
+      const ui = ENG_TO_UI[q.engine];
+      if (!ui) return;
+      const primary = q.buckets?.[0];
+      set({
+        hosts: get().hosts.map((h) => {
+          if (h.id !== hostId) return h;
+          return {
+            ...h,
+            engines: {
+              ...h.engines,
+              [ui]: { logged: Boolean(q.loggedIn), installed: true, account: q.accountLabel || (q.loggedIn ? '已登录' : '') },
+            },
+            usage: {
+              ...h.usage,
+              [ui]: {
+                plan: q.loggedIn ? q.planLabel || (primary?.estimated ? '本地估算' : '已登录') : '未登录',
+                used: primary ? Math.round(primary.usedPercent || 0) : 0,
+                reset: primary?.resetsAt ? fmtReset(primary.resetsAt) : primary?.estimated ? '按本机计数估算' : '',
+                today: q.todayMessages || 0,
+              },
+            },
+          };
+        }),
+      });
+      return;
+    }
+
+    const tid = `${hostId}:${env.threadId || ''}`;
+    const aid = env.agentId ? `${hostId}:${env.agentId}` : '';
+    const streamKey = `${tid}:${aid}`;
+    const agent = aid ? get().agents.find((a) => a.id === aid) : undefined;
+
+    if (b.kind === 'turn.started') {
+      delete streamingMsgId[streamKey];
+      set({
+        agents: get().agents.map((a) => (a.id === aid ? { ...a, status: 'working' } : a)),
+        threads: get().threads.map((t) =>
+          t.id === tid && aid && !t.typing.includes(aid) ? { ...t, typing: [...t.typing, aid] } : t,
+        ),
+      });
+    } else if (b.kind === 'message.delta' && b.delta) {
+      const delta = String(b.delta);
+      const existingId = streamingMsgId[streamKey];
+      set({
+        threads: get().threads.map((t) => {
+          if (t.id !== tid) return t;
+          const typing = t.typing.filter((x) => x !== aid);
+          if (existingId && t.messages.some((m) => m.id === existingId)) {
+            return {
+              ...t,
+              typing,
+              messages: t.messages.map((m) => (m.id === existingId ? { ...m, text: m.text + delta } : m)),
+            };
+          }
+          const newId = `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          streamingMsgId[streamKey] = newId;
+          return {
+            ...t,
+            typing,
+            messages: [
+              ...t.messages,
+              { id: newId, from: aid || t.agentId, engine: agent?.engine || '反重力', text: delta },
+            ],
+          };
+        }),
+      });
+    } else if (b.kind === 'tool.started' || b.kind === 'tool.completed') {
+      const stepText = String(b.summary || b.name || '');
+      const existingId = streamingMsgId[streamKey];
+      set({
+        threads: get().threads.map((t) => {
+          if (t.id !== tid) return t;
+          if (existingId && t.messages.some((m) => m.id === existingId)) {
+            return {
+              ...t,
+              messages: t.messages.map((m) => (m.id === existingId ? { ...m, steps: stepText || m.steps } : m)),
+            };
+          }
+          const newId = `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          streamingMsgId[streamKey] = newId;
+          return {
+            ...t,
+            messages: [
+              ...t.messages,
+              { id: newId, from: aid || t.agentId, engine: agent?.engine || '反重力', text: '', steps: stepText },
+            ],
+          };
+        }),
+      });
+    } else if (b.kind === 'permission.requested') {
+      set({
+        agents: get().agents.map((a) => (a.id === aid ? { ...a, status: 'waiting' } : a)),
+        threads: get().threads.map((t) =>
+          t.id === tid
+            ? {
+                ...t,
+                typing: t.typing.filter((x) => x !== aid),
+                messages: [
+                  ...t.messages,
+                  {
+                    id: `perm_${Date.now()}`,
+                    from: aid || t.agentId,
+                    engine: agent?.engine || '反重力',
+                    text: String(b.action || '需要你确认执行操作'),
+                    approval: {
+                      reqId: String(b.requestId || ''),
+                      cmd: String(b.command || b.action || ''),
+                      done: false,
+                    },
+                  },
+                ],
+              }
+            : t,
+        ),
+      });
+    } else if (b.kind === 'files.changed') {
+      set({
+        threads: get().threads.map((t) => (t.id === tid ? { ...t, changes: Number(b.changedFiles || 0) } : t)),
+      });
+    } else if (b.kind === 'error') {
+      set({
+        agents: get().agents.map((a) => (a.id === aid ? { ...a, status: 'idle' } : a)),
+        threads: get().threads.map((t) =>
+          t.id === tid
+            ? {
+                ...t,
+                typing: t.typing.filter((x) => x !== aid),
+                messages: [
+                  ...t.messages,
+                  { id: `err_${Date.now()}`, from: 'system', text: `提示：${String(b.message || b.code || '执行异常')}` },
+                ],
+              }
+            : t,
+        ),
+      });
+    } else if (b.kind === 'turn.completed') {
+      delete streamingMsgId[streamKey];
+      set({
+        agents: get().agents.map((a) => (a.id === aid ? { ...a, status: 'idle' } : a)),
+        threads: get().threads.map((t) => (t.id === tid ? { ...t, typing: t.typing.filter((x) => x !== aid) } : t)),
+      });
+    }
+  },
+}));

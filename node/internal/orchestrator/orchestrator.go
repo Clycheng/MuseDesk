@@ -14,6 +14,7 @@ import (
 	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/skillhub"
+	"github.com/musedesk/musedesk/node/internal/storage"
 	"github.com/musedesk/musedesk/node/internal/workspace"
 )
 
@@ -63,6 +64,7 @@ type Orchestrator struct {
 	drivers          map[protocol.EngineID]driver.EngineDriver
 	skills           *skillhub.Hub
 	leases           *workspace.LeaseManager
+	store            *storage.Store
 	agents           map[string]*AgentRecord
 	threads          map[string]*ThreadRecord
 	sessions         map[string]*activeSession // threadID+":"+agentID -> live EngineSession
@@ -73,6 +75,7 @@ type Orchestrator struct {
 
 func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID]driver.EngineDriver, skills *skillhub.Hub, emit func(protocol.Envelope)) *Orchestrator {
 	_ = os.MkdirAll(filepath.Join(dataDir, "threads"), 0o700)
+	st, _ := storage.Open(dataDir)
 	o := &Orchestrator{
 		hostID:           hostID,
 		dataDir:          dataDir,
@@ -80,13 +83,50 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		drivers:          drivers,
 		skills:           skills,
 		leases:           workspace.NewLeaseManager(),
+		store:            st,
 		agents:           map[string]*AgentRecord{},
 		threads:          map[string]*ThreadRecord{},
 		sessions:         map[string]*activeSession{},
 		permIndex:        map[string]driver.EngineSession{},
 		emit:             emit,
 	}
+	o.restoreFromDB()
 	return o
+}
+
+func (o *Orchestrator) Close() error {
+	if o.store != nil {
+		return o.store.Close()
+	}
+	return nil
+}
+
+func (o *Orchestrator) restoreFromDB() {
+	if o.store == nil {
+		return
+	}
+	agents, threads, msgs, err := o.store.LoadAll()
+	if err != nil {
+		return
+	}
+	for _, a := range agents {
+		o.agents[a.ID] = &AgentRecord{
+			ID: a.ID, Name: a.Name, Role: a.Role, Engine: protocol.EngineID(a.Engine),
+			WorkspacePath: a.WorkspacePath, Status: "idle",
+		}
+	}
+	for _, t := range threads {
+		rec := &ThreadRecord{
+			ID: t.ID, Type: t.Type, Name: t.Name, AgentID: t.AgentID,
+			Members: t.Members, LeadAgentID: t.LeadAgentID, WorkspacePath: t.WorkspacePath,
+		}
+		for _, m := range msgs[t.ID] {
+			rec.Messages = append(rec.Messages, MessageRecord{
+				From: m.From, Engine: protocol.EngineID(m.Engine), Text: m.Text, Steps: m.Steps, TS: m.TS,
+			})
+		}
+		o.threads[t.ID] = rec
+	}
 }
 
 func (o *Orchestrator) sendEnv(typ, threadID, agentID string, body map[string]any) {
@@ -271,11 +311,15 @@ func (o *Orchestrator) CreateAgent(name, role string, engine protocol.EngineID) 
 	}
 	a := &AgentRecord{ID: id, Name: name, Role: role, Engine: engine, WorkspacePath: o.defaultWorkspace, Status: "idle"}
 	o.agents[id] = a
+	welcome := MessageRecord{From: id, Engine: engine, Text: fmt.Sprintf("你好，我是%s，由 %s 驱动。", name, engine), TS: time.Now().UnixMilli()}
 	t := &ThreadRecord{
 		ID: "dm-" + id, Type: "dm", AgentID: id, WorkspacePath: o.defaultWorkspace,
-		Messages: []MessageRecord{{From: id, Engine: engine, Text: fmt.Sprintf("你好，我是%s，由 %s 驱动。", name, engine), TS: time.Now().UnixMilli()}},
+		Messages: []MessageRecord{welcome},
 	}
 	o.threads[t.ID] = t
+	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, Status: a.Status})
+	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, AgentID: t.AgentID, WorkspacePath: t.WorkspacePath})
+	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: welcome.From, Engine: string(welcome.Engine), Text: welcome.Text, TS: welcome.TS})
 	o.mu.Unlock()
 	o.sendEnv("agent.created", t.ID, a.ID, map[string]any{"agent": a, "thread": t})
 	return a
@@ -307,6 +351,7 @@ func (o *Orchestrator) CreateGroup(name string, members []string, leadID string)
 	}
 	id := fmt.Sprintf("g_%d", time.Now().UnixNano())
 	leadName := o.agents[leadID].Name
+	sysMsg := MessageRecord{From: "system", Text: fmt.Sprintf("群聊已创建，%s 担任组长；全群共用同一份代码与上下文。", leadName), TS: time.Now().UnixMilli()}
 	t := &ThreadRecord{
 		ID:            id,
 		Type:          "group",
@@ -314,11 +359,11 @@ func (o *Orchestrator) CreateGroup(name string, members []string, leadID string)
 		Members:       valid,
 		LeadAgentID:   leadID,
 		WorkspacePath: o.defaultWorkspace,
-		Messages: []MessageRecord{
-			{From: "system", Text: fmt.Sprintf("群聊已创建，%s 担任组长；全群共用同一份代码与上下文。", leadName), TS: time.Now().UnixMilli()},
-		},
+		Messages:      []MessageRecord{sysMsg},
 	}
 	o.threads[id] = t
+	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, Name: t.Name, Members: t.Members, LeadAgentID: t.LeadAgentID, WorkspacePath: t.WorkspacePath})
+	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
 	o.mu.Unlock()
 	o.sendEnv("group.created", t.ID, "", map[string]any{"thread": t})
 	return t
@@ -370,6 +415,7 @@ func (o *Orchestrator) UpdateGroup(threadID, action, agentID string) {
 			}
 		}
 	}
+	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, Name: t.Name, Members: t.Members, LeadAgentID: t.LeadAgentID, WorkspacePath: t.WorkspacePath})
 	o.mu.Unlock()
 	o.sendEnv("group.updated", threadID, "", map[string]any{"threadId": threadID})
 }
@@ -384,6 +430,7 @@ func (o *Orchestrator) SwitchAgentEngine(agentID string, newEngine protocol.Engi
 		return fmt.Errorf("agent %s not found", agentID)
 	}
 	a.Engine = newEngine
+	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, Status: a.Status})
 	for k, as := range o.sessions {
 		if strings.HasSuffix(k, ":"+agentID) {
 			_ = as.sess.Close()
@@ -413,6 +460,7 @@ func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
 	if t, ok := o.threads[threadID]; ok {
 		t.Messages = append(t.Messages, msg)
 	}
+	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: threadID, From: msg.From, Engine: string(msg.Engine), Text: msg.Text, Steps: msg.Steps, TS: msg.TS})
 	o.mu.Unlock()
 	// Append to canonical JSONL thread ledger
 	p := filepath.Join(o.dataDir, "threads", threadID+".jsonl")

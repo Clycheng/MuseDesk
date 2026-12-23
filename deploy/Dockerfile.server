@@ -1,10 +1,21 @@
+# Stage 1: Build React 19 + TypeScript + Tailwind CSS v4 frontend
+FROM node:22-alpine AS web-builder
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json* ./
+RUN npm install --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
+# Stage 2: Test & build Go + Gin + GORM server with embedded React dist
 FROM golang:1.26.2-bookworm AS cloud-builder
 WORKDIR /src/cloud
 COPY cloud/go.mod cloud/go.sum* ./
 RUN go mod download || true
 COPY cloud/ ./
+COPY --from=web-builder /src/web/dist/ ./cmd/musedesk-server/webdist/
 RUN go mod tidy && go test -v ./... && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/musedesk-server ./cmd/musedesk-server
 
+# Stage 3: Test & cross-compile Go + Cobra + SQLite host daemon binaries
 FROM golang:1.26.2-bookworm AS node-builder
 WORKDIR /src/node
 COPY node/go.mod node/go.sum* ./
@@ -17,6 +28,7 @@ RUN go mod tidy && go test -v ./... \
  && CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/downloads/musedesk-node-linux-amd64   ./cmd/musedesk-node \
  && CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/downloads/musedesk-node-linux-arm64   ./cmd/musedesk-node
 
+# Stage 4: Minimal production runtime
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=cloud-builder /out/musedesk-server /usr/local/bin/musedesk-server

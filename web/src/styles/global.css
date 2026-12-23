@@ -1,0 +1,153 @@
+@import "tailwindcss";
+
+@property --mood-page { syntax: "<color>"; inherits: true; initial-value: #f5f7fc; }
+@property --mood-surface { syntax: "<color>"; inherits: true; initial-value: #ffffff; }
+@property --mood-block { syntax: "<color>"; inherits: true; initial-value: #eaf0fa; }
+@property --mood-accent { syntax: "<color>"; inherits: true; initial-value: #0071e3; }
+@property --mood-accent-soft { syntax: "<color>"; inherits: true; initial-value: #dfeeff; }
+@property --mood-blob-a { syntax: "<color>"; inherits: true; initial-value: #cfe6ff; }
+@property --mood-blob-b { syntax: "<color>"; inherits: true; initial-value: #e6dcff; }
+
+:root {
+  color-scheme: light dark;
+  --bg: #f5f5f7;
+  --surface: rgba(255, 255, 255, 0.78);
+  --surface-solid: #ffffff;
+  --sidebar: rgba(250, 250, 252, 0.75);
+  --elevated: rgba(255, 255, 255, 0.9);
+  --fill: rgba(118, 118, 128, 0.12);
+  --fill-2: rgba(118, 118, 128, 0.07);
+  --fill-strong: rgba(120, 120, 128, 0.2);
+  --sep: rgba(60, 60, 67, 0.13);
+  --ink: #14161f;
+  --ink-2: #5e6373;
+  --ink-3: #9b9fa9;
+  --accent: #0071e3;
+  --accent-soft: rgba(0, 113, 227, 0.12);
+  --bubble-in: #ffffff;
+  --code-bg: #14161f;
+
+  --mood-page: #f5f7fc;
+  --mood-surface: #ffffff;
+  --mood-block: #eaf0fa;
+  --mood-accent: #0071e3;
+  --mood-accent-soft: #dfeeff;
+  --mood-blob-a: #cfe6ff;
+  --mood-blob-b: #e6dcff;
+
+  --spring-css: cubic-bezier(0.22, 1, 0.36, 1);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring-css: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+  }
+}
+
+.landing-shell[data-mood="blue"]   { --mood-page: #f5f7fc; --mood-surface: #ffffff; --mood-block: #eaf0fa; --mood-accent: #0071e3; --mood-accent-soft: #dfeeff; --mood-blob-a: #cfe6ff; --mood-blob-b: #e6dcff; }
+.landing-shell[data-mood="violet"] { --mood-page: #f7f5fc; --mood-surface: #ffffff; --mood-block: #efeaf8; --mood-accent: #6e56cf; --mood-accent-soft: #ece6ff; --mood-blob-a: #e2d8ff; --mood-blob-b: #d6ecff; }
+.landing-shell[data-mood="teal"]   { --mood-page: #f3f9fa; --mood-surface: #ffffff; --mood-block: #e5f2f5; --mood-accent: #0d9488; --mood-accent-soft: #d9f3ef; --mood-blob-a: #c9f0eb; --mood-blob-b: #d8e9ff; }
+.landing-shell[data-mood="amber"]  { --mood-page: #faf6f1; --mood-surface: #ffffff; --mood-block: #f2ebe1; --mood-accent: #d97706; --mood-accent-soft: #feefd8; --mood-blob-a: #fde6c4; --mood-blob-b: #f3e0ff; }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --surface: rgba(22, 22, 24, 0.76);
+    --surface-solid: #1c1c1e;
+    --sidebar: rgba(22, 22, 24, 0.76);
+    --elevated: rgba(44, 44, 46, 0.9);
+    --fill: rgba(118, 118, 128, 0.24);
+    --fill-2: rgba(118, 118, 128, 0.14);
+    --fill-strong: rgba(120, 120, 128, 0.36);
+    --sep: rgba(84, 84, 88, 0.5);
+    --ink: #f5f5f7;
+    --ink-2: #98989d;
+    --ink-3: #636366;
+    --accent: #0a84ff;
+    --accent-soft: rgba(10, 132, 255, 0.22);
+    --bubble-in: #262628;
+    --code-bg: #0c0d12;
+  }
+  .landing-shell[data-mood="blue"]   { --mood-page: #07080c; --mood-surface: #12141c; --mood-block: #1a1e2a; --mood-accent: #0a84ff; --mood-accent-soft: #112847; --mood-blob-a: #0e2444; --mood-blob-b: #22143d; }
+  .landing-shell[data-mood="violet"] { --mood-page: #09070f; --mood-surface: #141220; --mood-block: #1e1b2f; --mood-accent: #8b73ff; --mood-accent-soft: #251c47; --mood-blob-a: #241747; --mood-blob-b: #102442; }
+  .landing-shell[data-mood="teal"]   { --mood-page: #060b0c; --mood-surface: #10191c; --mood-block: #172429; --mood-accent: #2dd4bf; --mood-accent-soft: #103330; --mood-blob-a: #0c2f33; --mood-blob-b: #13223b; }
+  .landing-shell[data-mood="amber"]  { --mood-page: #0c0907; --mood-surface: #191410; --mood-block: #261f19; --mood-accent: #ff9f0a; --mood-accent-soft: #3a250a; --mood-blob-a: #382208; --mood-blob-b: #241538; }
+}
+
+html {
+  scroll-behavior: smooth;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+.landing-shell {
+  min-height: 100vh;
+  background: var(--mood-page);
+  color: var(--ink);
+  transition:
+    --mood-page 0.75s cubic-bezier(0.22, 1, 0.36, 1),
+    --mood-surface 0.75s cubic-bezier(0.22, 1, 0.36, 1),
+    --mood-block 0.75s cubic-bezier(0.22, 1, 0.36, 1),
+    --mood-accent 0.75s cubic-bezier(0.22, 1, 0.36, 1),
+    --mood-accent-soft 0.75s cubic-bezier(0.22, 1, 0.36, 1),
+    --mood-blob-a 0.75s cubic-bezier(0.22, 1, 0.36, 1),
+    --mood-blob-b 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tactile-pill {
+  border-radius: 999px;
+  transition: border-radius 0.5s var(--spring-css), transform 0.3s var(--spring-css), background-color 0.25s, filter 0.2s;
+}
+.tactile-pill:hover {
+  border-radius: 16px;
+}
+.tactile-pill:active {
+  transform: scale(0.96);
+}
+
+.tactile-card {
+  border-radius: 28px;
+  transition: border-radius 0.55s var(--spring-css), transform 0.45s var(--spring-css), box-shadow 0.3s;
+}
+.tactile-card:hover {
+  border-radius: 20px;
+  transform: translateY(-3px);
+}
+
+@keyframes marqueeScroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marqueeScroll 32s linear infinite;
+}
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+@keyframes eqPulse {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+.eq-bar {
+  transform-origin: bottom;
+  animation: eqPulse 1s ease-in-out infinite;
+}
+.eq-bar:nth-child(2) { animation-delay: -0.35s; }
+.eq-bar:nth-child(3) { animation-delay: -0.7s; }
+
+@keyframes radarPing {
+  0% { transform: scale(0.45); opacity: 0.75; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+.radar-ring {
+  animation: radarPing 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.radar-ring:nth-child(2) { animation-delay: 0.75s; }
+.radar-ring:nth-child(3) { animation-delay: 1.5s; }
