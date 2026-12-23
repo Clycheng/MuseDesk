@@ -2,7 +2,33 @@ import { create } from 'zustand';
 import { api } from '@/lib/api';
 import { blankUsage, ENG_TO_UI, fmtReset, GRADS, mapEngineList, UI_TO_ENG } from '@/lib/constants';
 import { hostWS, type WsConnectionStatus } from '@/lib/ws';
-import type { Agent, ChatMessage, DiffState, EngineInfo, EngineKey, Host, Skill, Thread, User, WsEnvelope } from '@/types/musedesk';
+import type {
+  Agent,
+  ArchivedSession,
+  ArchivePreviewMessage,
+  ArchivePreviewState,
+  ArchiveStats,
+  ChatMessage,
+  DiffState,
+  DocReaderState,
+  EngineInfo,
+  EngineKey,
+  Host,
+  SharedDoc,
+  Skill,
+  Thread,
+  User,
+  WorkspaceInfo,
+  WsEnvelope,
+} from '@/types/musedesk';
+
+const emptyArchiveStats: ArchiveStats = {
+  workspaceCount: 0,
+  sessionCount: 0,
+  docCount: 0,
+  adoptedCount: 0,
+  byEngine: {},
+};
 
 interface WorkspaceStore {
   initialized: boolean;
@@ -21,23 +47,44 @@ interface WorkspaceStore {
   creatingAgent: boolean;
   creatingGroup: boolean;
 
+  workspaces: WorkspaceInfo[];
+  selectedWorkspaceId: string;
+  archiveStats: ArchiveStats;
+  archiveSessions: ArchivedSession[];
+  archiveLoading: boolean;
+  archivePreview: ArchivePreviewState;
+  adoptingSessionId: string | null;
+  sharedDocs: SharedDoc[];
+  docReader: DocReaderState;
+
   boot: () => Promise<void>;
   syncServer: (preferredHostId?: string) => Promise<void>;
   setUser: (user: User | null) => void;
   logout: () => Promise<void>;
   selectHost: (hostId: string) => void;
   selectThread: (threadId: string | null) => void;
+  selectWorkspace: (wsId: string) => void;
   flash: (text: string) => void;
 
   sendMessage: (text: string) => void;
   answerPermission: (threadId: string, msgIndex: number, allow: boolean) => void;
-  createAgent: (name: string, role: string, engine: EngineKey) => boolean;
+  createAgent: (name: string, role: string, engine: EngineKey, workspacePath?: string) => boolean;
   switchAgentEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
-  createGroup: (name: string, memberRawIds: string[], leadRawId: string) => boolean;
+  createGroup: (name: string, memberRawIds: string[], leadRawId: string, workspacePath?: string) => boolean;
   updateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead', agentRawId: string) => void;
   requestDiff: (threadId: string) => void;
   commitWorkspace: (threadId: string, message?: string) => void;
   refreshQuotas: () => void;
+
+  scanArchive: () => void;
+  listArchive: (workspaceId?: string, engine?: string, query?: string) => void;
+  previewSession: (sessionId: string) => void;
+  adoptSession: (sessionId: string, targetEngine: EngineKey, mode: 'native' | 'handoff') => boolean;
+  listDocs: (workspaceId?: string, query?: string) => void;
+  readDoc: (docId: string) => void;
+  clearDocReader: () => void;
+  pinDoc: (docId: string, pinned: boolean) => void;
+  saveDoc: (workspaceId: string, title: string, content: string, pinned: boolean) => boolean;
 
   installSkill: (source: string) => Promise<boolean>;
   toggleSkill: (name: string, enabled: boolean) => Promise<void>;
@@ -66,6 +113,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   creatingAgent: false,
   creatingGroup: false,
 
+  workspaces: [],
+  selectedWorkspaceId: 'all',
+  archiveStats: emptyArchiveStats,
+  archiveSessions: [],
+  archiveLoading: false,
+  archivePreview: { loading: false, sessionId: '', session: null, messages: [] },
+  adoptingSessionId: null,
+  sharedDocs: [],
+  docReader: { loading: false, docId: '', doc: null, content: '' },
+
   flash: (text) => {
     set({ flashText: text });
     if (flashTimer !== null) window.clearTimeout(flashTimer);
@@ -88,7 +145,19 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const me = await api.me();
     if (!me.ok || !me.data.user) {
       hostWS.disconnect();
-      set({ user: null, hosts: [], activeHostId: '', agents: [], threads: [], activeThreadId: null, skills: [] });
+      set({
+        user: null,
+        hosts: [],
+        activeHostId: '',
+        agents: [],
+        threads: [],
+        activeThreadId: null,
+        skills: [],
+        workspaces: [],
+        archiveStats: emptyArchiveStats,
+        archiveSessions: [],
+        sharedDocs: [],
+      });
       return;
     }
 
@@ -160,13 +229,27 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       probingEngines: false,
       creatingAgent: false,
       creatingGroup: false,
+      workspaces: [],
+      selectedWorkspaceId: 'all',
+      archiveStats: emptyArchiveStats,
+      archiveSessions: [],
+      sharedDocs: [],
     });
   },
 
   selectHost: (hostId) => {
     if (!hostId) {
       hostWS.disconnect();
-      set({ activeHostId: '', activeThreadId: null, wsStatus: 'idle', probingEngines: false });
+      set({
+        activeHostId: '',
+        activeThreadId: null,
+        wsStatus: 'idle',
+        probingEngines: false,
+        workspaces: [],
+        archiveStats: emptyArchiveStats,
+        archiveSessions: [],
+        sharedDocs: [],
+      });
       return;
     }
     const { threads, hosts } = get();
@@ -174,7 +257,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       threads.find((t) => t.type === 'group' && t.hostId === hostId) ??
       threads.find((t) => t.hostId === hostId) ??
       null;
-    set({ activeHostId: hostId, activeThreadId: first ? first.id : null, probingEngines: true });
+    set({
+      activeHostId: hostId,
+      activeThreadId: first ? first.id : null,
+      probingEngines: true,
+      selectedWorkspaceId: 'all',
+      workspaces: [],
+      archiveStats: emptyArchiveStats,
+      archiveSessions: [],
+      sharedDocs: [],
+    });
     hostWS.connect(
       hostId,
       (env) => get().handleEnvelope(env),
@@ -185,6 +277,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
 
   selectThread: (threadId) => set({ activeThreadId: threadId }),
+  selectWorkspace: (wsId) => set({ selectedWorkspaceId: wsId || 'all' }),
 
   sendMessage: (text) => {
     const trimmed = text.trim();
@@ -229,11 +322,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     get().flash(allow ? `已允许执行 ${msg.approval.cmd}` : '已拒绝执行');
   },
 
-  createAgent: (name, role, engine) => {
+  createAgent: (name, role, engine, workspacePath) => {
     const ok = hostWS.send('agent.create', '', '', {
       name,
       role,
       engine: UI_TO_ENG[engine] || 'antigravity',
+      ...(workspacePath ? { workspacePath } : {}),
     });
     if (!ok) {
       get().flash('主机当前未在线，无法创建 Agent');
@@ -263,7 +357,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
               ...x,
               messages: [
                 ...x.messages,
-                { id: `sys_${Date.now()}`, from: 'system', text: `${a.name} 换成了 ${engine}，共享上下文已保留` },
+                { id: `sys_${Date.now()}`, from: 'system', text: `${a.name} 换成了 ${engine}，历史上下文与共享文档已保留` },
               ],
             }
           : x,
@@ -272,11 +366,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     get().flash(`${a.name} 换成了 ${engine}`);
   },
 
-  createGroup: (name, memberRawIds, leadRawId) => {
+  createGroup: (name, memberRawIds, leadRawId, workspacePath) => {
     const ok = hostWS.send('group.create', '', '', {
       name,
       members: memberRawIds,
       leadAgentId: leadRawId,
+      ...(workspacePath ? { workspacePath } : {}),
     });
     if (!ok) {
       get().flash('主机当前未在线，无法创建群聊');
@@ -321,6 +416,80 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     window.setTimeout(() => {
       if (get().probingEngines) set({ probingEngines: false });
     }, 28000);
+  },
+
+  scanArchive: () => {
+    set({ archiveLoading: true });
+    const ok = hostWS.send('archive.scan', '', '', {});
+    if (!ok) {
+      set({ archiveLoading: false });
+      get().flash('主机当前未在线，无法扫描');
+      return;
+    }
+    get().flash('正在扫描本机三端会话与共享文档…');
+  },
+
+  listArchive: (workspaceId = 'all', engine = 'all', query = '') => {
+    set({ archiveLoading: true });
+    const ok = hostWS.send('archive.list', '', '', { workspaceId, engine, query });
+    if (!ok) set({ archiveLoading: false });
+  },
+
+  previewSession: (sessionId) => {
+    set({ archivePreview: { loading: true, sessionId, session: null, messages: [] } });
+    hostWS.send('archive.preview', '', '', { sessionId });
+  },
+
+  adoptSession: (sessionId, targetEngine, mode) => {
+    const ok = hostWS.send('archive.adopt', '', '', {
+      sessionId,
+      targetEngine: UI_TO_ENG[targetEngine] || 'antigravity',
+      mode,
+    });
+    if (!ok) {
+      get().flash('主机当前未在线，无法接管会话');
+      return false;
+    }
+    set({ adoptingSessionId: sessionId });
+    window.setTimeout(() => {
+      if (get().adoptingSessionId === sessionId) set({ adoptingSessionId: null });
+    }, 10000);
+    get().flash('正在导入历史记录并接管会话…');
+    return true;
+  },
+
+  listDocs: (workspaceId = 'all', query = '') => {
+    hostWS.send('doc.list', '', '', { workspaceId, query });
+  },
+
+  readDoc: (docId) => {
+    set({ docReader: { loading: true, docId, doc: null, content: '' } });
+    hostWS.send('doc.read', '', '', { docId });
+  },
+
+  clearDocReader: () => {
+    set({ docReader: { loading: false, docId: '', doc: null, content: '' } });
+  },
+
+  pinDoc: (docId, pinned) => {
+    set({
+      sharedDocs: get().sharedDocs.map((d) => (d.id === docId ? { ...d, pinned } : d)),
+      docReader:
+        get().docReader.docId === docId && get().docReader.doc
+          ? { ...get().docReader, doc: { ...get().docReader.doc!, pinned } }
+          : get().docReader,
+    });
+    hostWS.send('doc.pin', '', '', { docId, pinned });
+    get().flash(pinned ? '已钉选为三引擎共享上下文' : '已取消钉选');
+  },
+
+  saveDoc: (workspaceId, title, content, pinned) => {
+    const ok = hostWS.send('doc.save', '', '', { workspaceId, title, content, pinned });
+    if (!ok) {
+      get().flash('主机当前未在线，无法保存文档');
+      return false;
+    }
+    return true;
   },
 
   installSkill: async (source) => {
@@ -437,6 +606,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           agentId: t.agentId ? `${hostId}:${String(t.agentId)}` : '',
           members: ((t.members as string[]) || []).map((m) => `${hostId}:${m}`),
           lead: t.leadAgentId ? `${hostId}:${String(t.leadAgentId)}` : '',
+          workspaceId: t.workspaceId ? String(t.workspaceId) : undefined,
           workspace: String(t.workspacePath || wsDefault),
           changes: 0,
           writer: null,
@@ -460,13 +630,106 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         mergedThreads.find((t) => t.hostId === hostId) ??
         null;
 
-      set({
+      const patch: Partial<WorkspaceStore> = {
         agents: mergedAgents,
         threads: mergedThreads,
         creatingAgent: false,
         creatingGroup: false,
         activeThreadId: get().activeHostId === hostId && !stillValid ? (first ? first.id : null) : curActive,
+      };
+      if (Array.isArray(b.workspaces)) patch.workspaces = b.workspaces as WorkspaceInfo[];
+      if (b.archiveStats && typeof b.archiveStats === 'object') patch.archiveStats = b.archiveStats as ArchiveStats;
+      if (Array.isArray(b.docs)) patch.sharedDocs = b.docs as SharedDoc[];
+
+      set(patch);
+      return;
+    }
+
+    if (env.type === 'archive.state') {
+      const patch: Partial<WorkspaceStore> = { archiveLoading: false };
+      if (Array.isArray(b.workspaces)) patch.workspaces = b.workspaces as WorkspaceInfo[];
+      if (b.stats && typeof b.stats === 'object') patch.archiveStats = b.stats as ArchiveStats;
+      if (Array.isArray(b.docs)) patch.sharedDocs = b.docs as SharedDoc[];
+      set(patch);
+      return;
+    }
+
+    if (env.type === 'archive.list.result') {
+      set({
+        archiveLoading: false,
+        workspaces: Array.isArray(b.workspaces) ? (b.workspaces as WorkspaceInfo[]) : get().workspaces,
+        archiveSessions: Array.isArray(b.sessions) ? (b.sessions as ArchivedSession[]) : [],
+        sharedDocs: Array.isArray(b.docs) ? (b.docs as SharedDoc[]) : get().sharedDocs,
+        archiveStats: b.stats && typeof b.stats === 'object' ? (b.stats as ArchiveStats) : get().archiveStats,
       });
+      return;
+    }
+
+    if (env.type === 'archive.preview.result') {
+      const sid = String(b.sessionId || '');
+      if (get().archivePreview.sessionId && get().archivePreview.sessionId !== sid) return;
+      set({
+        archivePreview: {
+          loading: false,
+          sessionId: sid,
+          session: (b.session as ArchivedSession) || null,
+          messages: Array.isArray(b.messages) ? (b.messages as ArchivePreviewMessage[]) : [],
+          error: b.ok === false ? String(b.error || '读取预览失败') : undefined,
+        },
+      });
+      return;
+    }
+
+    if (env.type === 'archive.adopt.result') {
+      set({ adoptingSessionId: null });
+      if (!b.ok) {
+        get().flash(`接管失败：${String(b.error || '未知错误')}`);
+        return;
+      }
+      const rawThread = b.thread as Record<string, unknown> | undefined;
+      if (rawThread?.id) {
+        set({ activeThreadId: `${hostId}:${String(rawThread.id)}` });
+      }
+      const sid = String(b.sessionId || '');
+      if (sid && rawThread?.id) {
+        set({
+          archiveSessions: get().archiveSessions.map((s) =>
+            s.id === sid ? { ...s, adoptedThreadId: String(rawThread.id) } : s,
+          ),
+        });
+      }
+      get().flash('已接管历史会话，现在可以直接继续对话');
+      return;
+    }
+
+    if (env.type === 'doc.list.result') {
+      if (Array.isArray(b.docs)) set({ sharedDocs: b.docs as SharedDoc[] });
+      return;
+    }
+
+    if (env.type === 'doc.read.result') {
+      set({
+        docReader: {
+          loading: false,
+          docId: String(b.docId || ''),
+          doc: (b.doc as SharedDoc) || null,
+          content: String(b.content || ''),
+          error: b.ok === false ? String(b.error || '无法读取文档') : undefined,
+        },
+      });
+      return;
+    }
+
+    if (env.type === 'doc.save.result') {
+      if (!b.ok) {
+        get().flash(`保存失败：${String(b.error || '')}`);
+        return;
+      }
+      const patch: Partial<WorkspaceStore> = {};
+      if (Array.isArray(b.docs)) patch.sharedDocs = b.docs as SharedDoc[];
+      if (b.stats && typeof b.stats === 'object') patch.archiveStats = b.stats as ArchiveStats;
+      set(patch);
+      get().flash('共享文档已保存，三引擎均可读取');
       return;
     }
 

@@ -3,10 +3,13 @@ import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUp,
+  BookOpen,
   Check,
   ChevronDown,
   Copy,
   FileDiff,
+  FolderGit2,
+  History,
   Info,
   Layers,
   Loader2,
@@ -25,6 +28,8 @@ import { AgentAvatar, EnginePill, GroupAvatar, HostIcon } from '@/components/Ava
 import { DynamicIsland } from '@/components/DynamicIsland';
 import { AuthModal } from '@/components/AuthModal';
 import { OnboardingGuide } from '@/components/OnboardingGuide';
+import { ArchiveModal } from '@/components/ArchiveModal';
+import { DocsDrawer } from '@/components/DocsDrawer';
 import {
   AccountModal,
   AddHostWizardModal,
@@ -53,12 +58,22 @@ export function WorkspacePage() {
     probingEngines,
     creatingAgent,
     creatingGroup,
+    workspaces,
+    selectedWorkspaceId,
+    archiveStats,
+    archiveSessions,
+    archiveLoading,
+    archivePreview,
+    adoptingSessionId,
+    sharedDocs,
+    docReader,
     boot,
     syncServer,
     setUser,
     logout,
     selectHost,
     selectThread,
+    selectWorkspace,
     flash,
     sendMessage,
     answerPermission,
@@ -69,6 +84,14 @@ export function WorkspacePage() {
     requestDiff,
     commitWorkspace,
     refreshQuotas,
+    scanArchive,
+    listArchive,
+    previewSession,
+    adoptSession,
+    readDoc,
+    clearDocReader,
+    pinDoc,
+    saveDoc,
     installSkill,
     toggleSkill,
     deleteSkill,
@@ -84,6 +107,8 @@ export function WorkspacePage() {
 
   const [agentModal, setAgentModal] = useState(false);
   const [groupModal, setGroupModal] = useState(false);
+  const [archiveModal, setArchiveModal] = useState(false);
+  const [docsOpen, setDocsOpen] = useState(false);
   const [skillsModal, setSkillsModal] = useState(false);
   const [wizardModal, setWizardModal] = useState(false);
   const [hostModal, setHostModal] = useState(false);
@@ -101,18 +126,46 @@ export function WorkspacePage() {
 
   const activeHost = useMemo(() => hosts.find((h) => h.id === activeHostId) ?? null, [hosts, activeHostId]);
   const activeThread = useMemo(() => threads.find((t) => t.id === activeThreadId) ?? null, [threads, activeThreadId]);
+  const activeWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === selectedWorkspaceId) ?? null,
+    [workspaces, selectedWorkspaceId],
+  );
   const hostAgents = useMemo(() => (activeHost ? agents.filter((a) => a.hostId === activeHost.id) : []), [agents, activeHost]);
+  const matchesWorkspace = (wsPath?: string, wsId?: string) => {
+    if (!activeWorkspace) return true;
+    if (wsId && wsId === activeWorkspace.id) return true;
+    if (wsPath && activeWorkspace.rootPath && wsPath.startsWith(activeWorkspace.rootPath)) return true;
+    return false;
+  };
   const hostGroups = useMemo(
     () =>
       activeHost
-        ? threads.filter((t) => t.type === 'group' && t.hostId === activeHost.id && (!search.trim() || t.name.includes(search.trim())))
+        ? threads.filter(
+            (t) =>
+              t.type === 'group' &&
+              t.hostId === activeHost.id &&
+              matchesWorkspace(t.workspace, t.workspaceId) &&
+              (!search.trim() || t.name.includes(search.trim())),
+          )
         : [],
-    [threads, activeHost, search],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [threads, activeHost, activeWorkspace, search],
   );
   const filteredAgents = useMemo(
-    () => hostAgents.filter((a) => !search.trim() || a.name.includes(search.trim()) || a.role.includes(search.trim())),
-    [hostAgents, search],
+    () =>
+      hostAgents.filter(
+        (a) =>
+          matchesWorkspace(a.workspace) &&
+          (!search.trim() || a.name.includes(search.trim()) || a.role.includes(search.trim())),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hostAgents, activeWorkspace, search],
   );
+  const activeDocsWorkspaceId = activeThread?.workspaceId || selectedWorkspaceId || 'all';
+  const visibleDocsCount = useMemo(() => {
+    if (!activeDocsWorkspaceId || activeDocsWorkspaceId === 'all') return sharedDocs.length;
+    return sharedDocs.filter((d) => d.workspaceId === activeDocsWorkspaceId || d.workspaceId === 'ws_shared').length;
+  }, [sharedDocs, activeDocsWorkspaceId]);
 
   useEffect(() => {
     if (feedRef.current) {
@@ -361,6 +414,28 @@ export function WorkspacePage() {
                     </div>
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusOpen(false);
+                      if (!activeHost) {
+                        flash('请先接入你的第一台主机');
+                        setWizardModal(true);
+                        return;
+                      }
+                      setArchiveModal(true);
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left hover:bg-[var(--fill-2)]"
+                  >
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
+                      <History size={18} />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold">接管历史会话</div>
+                      <div className="text-xs text-[var(--ink-2)]">导入本机 CC / Codex / 反重力记录</div>
+                    </div>
+                  </button>
+
                   <div className="my-1.5 h-px bg-[var(--sep)]" />
 
                   <button
@@ -385,7 +460,7 @@ export function WorkspacePage() {
           </div>
         </div>
 
-        {/* Search */}
+        {/* Search + Project Switcher + Archive Summary */}
         <div className="relative mx-4 mb-2">
           <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--ink-3)]" />
           <input
@@ -396,6 +471,47 @@ export function WorkspacePage() {
             className="h-8.5 w-full rounded-xl bg-[var(--fill)] pr-3 pl-8.5 text-sm outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
           />
         </div>
+
+        {user && activeHost && (workspaces.length > 1 || archiveStats.sessionCount > 0) && (
+          <div className="mx-4 mb-2 space-y-1.5">
+            {workspaces.filter((w) => w.id !== 'ws_shared').length > 0 && (
+              <div className="relative flex items-center">
+                <FolderGit2 size={13} className="pointer-events-none absolute left-2.5 text-[var(--ink-3)]" />
+                <select
+                  value={selectedWorkspaceId}
+                  onChange={(e) => selectWorkspace(e.target.value)}
+                  aria-label="切换项目工作区"
+                  className="h-8 w-full appearance-none rounded-xl bg-[var(--fill-2)] pr-7 pl-7.5 text-xs font-medium outline-none hover:bg-[var(--fill)]"
+                >
+                  <option value="all">全部项目 ({workspaces.filter((w) => w.id !== 'ws_shared').length})</option>
+                  {workspaces
+                    .filter((w) => w.id !== 'ws_shared')
+                    .map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} {w.sessionCount > 0 ? `(${w.sessionCount})` : ''}
+                      </option>
+                    ))}
+                </select>
+                <ChevronDown size={12} className="pointer-events-none absolute right-2.5 text-[var(--ink-3)]" />
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setArchiveModal(true);
+                setSbOpen(false);
+              }}
+              className="flex w-full items-center gap-2 rounded-xl bg-[var(--accent-soft)]/75 px-2.5 py-2 text-left text-xs font-semibold text-[var(--accent)] transition hover:bg-[var(--accent-soft)]"
+            >
+              <History size={14} className="shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                历史汇总 · {archiveStats.sessionCount} 会话 / {archiveStats.docCount} 文档
+              </span>
+              <span className="shrink-0 rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] text-white">接管</span>
+            </button>
+          </div>
+        )}
 
         {/* Sidebar list */}
         <div className="flex-1 overflow-y-auto px-2 pb-3">
@@ -630,6 +746,22 @@ export function WorkspacePage() {
               </Link>
             )}
 
+            {activeHost && (
+              <button
+                type="button"
+                onClick={() => setDocsOpen(true)}
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold hover:bg-[var(--fill-strong)]"
+              >
+                <BookOpen size={14} className="text-[var(--accent)]" />
+                <span className="hidden sm:inline">共享文档</span>
+                {visibleDocsCount > 0 && (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--accent-soft)] px-1.5 text-[11px] text-[var(--accent)]">
+                    {visibleDocsCount}
+                  </span>
+                )}
+              </button>
+            )}
+
             {activeHost && activeThread && (
               <button
                 type="button"
@@ -762,7 +894,41 @@ export function WorkspacePage() {
                       );
                     })}
                   </div>
-                  <div className="mt-6 flex gap-2.5">
+                  {archiveStats.sessionCount > 0 && (
+                    <div className="mt-5 w-full rounded-2xl bg-[var(--surface-solid)] p-4 text-left shadow-sm ring-1 ring-black/6 dark:ring-white/10">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-sm font-bold">
+                          <History size={16} className="text-[var(--accent)]" />
+                          已为你汇总本机历史记录
+                        </div>
+                        <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent)]">
+                          {archiveStats.sessionCount} 条会话 · {archiveStats.docCount} 份文档
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-2)]">
+                        已按项目只读索引 {archiveStats.workspaceCount} 个工作区（Claude {archiveStats.byEngine?.claude || 0} / Codex{' '}
+                        {archiveStats.byEngine?.codex || 0} / 反重力 {archiveStats.byEngine?.antigravity || 0}）。点开即可预览并一键原引擎续聊或跨引擎接手。
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setArchiveModal(true)}
+                          className="h-9 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white shadow-[0_6px_14px_-6px_var(--accent)]"
+                        >
+                          浏览并接管历史会话
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDocsOpen(true)}
+                          className="h-9 rounded-full bg-[var(--fill)] px-4 text-xs font-semibold"
+                        >
+                          查看共享文档 ({archiveStats.docCount})
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="mt-6 flex flex-wrap justify-center gap-2.5">
                     <button
                       type="button"
                       disabled={wsStatus !== 'connected' || probingEngines}
@@ -770,7 +936,7 @@ export function WorkspacePage() {
                       className="inline-flex h-10.5 items-center gap-1.5 rounded-full bg-[var(--accent)] px-5 text-sm font-semibold text-white shadow-[0_8px_18px_-8px_var(--accent)] disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       {(wsStatus !== 'connected' || probingEngines) && <Loader2 size={15} className="animate-spin" />}
-                      {wsStatus !== 'connected' ? '连接主机中…' : probingEngines ? '检测终端中…' : '创建第一个 Agent'}
+                      {wsStatus !== 'connected' ? '连接主机中…' : probingEngines ? '检测终端中…' : '创建新 Agent'}
                     </button>
                     <button
                       type="button"
@@ -995,10 +1161,42 @@ export function WorkspacePage() {
         onClose={() => setAgentModal(false)}
         host={activeHost}
         existingCount={hostAgents.length}
+        workspaces={workspaces}
+        defaultWorkspacePath={activeWorkspace?.rootPath || ''}
         wsStatus={wsStatus}
         probingEngines={probingEngines}
         creating={creatingAgent}
-        onCreate={(n, r, e) => createAgent(n, r, e)}
+        onCreate={(n, r, e, wsPath) => createAgent(n, r, e, wsPath)}
+      />
+
+      <ArchiveModal
+        open={archiveModal}
+        onClose={() => setArchiveModal(false)}
+        host={activeHost}
+        workspaces={workspaces}
+        stats={archiveStats}
+        sessions={archiveSessions}
+        loading={archiveLoading}
+        preview={archivePreview}
+        adoptingSessionId={adoptingSessionId}
+        initialWorkspaceId={selectedWorkspaceId}
+        onList={listArchive}
+        onScan={scanArchive}
+        onPreview={previewSession}
+        onAdopt={adoptSession}
+      />
+
+      <DocsDrawer
+        open={docsOpen}
+        onClose={() => setDocsOpen(false)}
+        workspaces={workspaces}
+        activeWorkspaceId={activeDocsWorkspaceId}
+        docs={sharedDocs}
+        reader={docReader}
+        onRead={readDoc}
+        onClearReader={clearDocReader}
+        onPin={pinDoc}
+        onSave={saveDoc}
       />
 
       <CreateGroupModal

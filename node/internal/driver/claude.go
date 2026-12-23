@@ -174,6 +174,7 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 		events:    make(chan protocol.AgentEvent, 128),
 		sessionID: opts.ResumeID,
 		bootstrap: opts.BootstrapCtx,
+		usedBoot:  opts.ResumeID != "",
 	}
 	go s.readLoop(stdout)
 	return s, nil

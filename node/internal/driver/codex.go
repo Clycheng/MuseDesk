@@ -253,6 +253,31 @@ func (d *CodexDriver) OpenSession(ctx context.Context, opts SessionOptions) (Eng
 	if opts.Permission == protocol.PermissionAuto {
 		approval = "never"
 	}
+	// If resuming an existing Codex thread, try native thread/resume first
+	if opts.ResumeID != "" {
+		resumeParams := map[string]any{
+			"threadId":       opts.ResumeID,
+			"cwd":            cwd,
+			"approvalPolicy": approval,
+		}
+		if raw, err := s.call(ctx, "thread/resume", resumeParams); err == nil {
+			var res struct {
+				Thread struct {
+					ID string `json:"id"`
+				} `json:"thread"`
+			}
+			_ = json.Unmarshal(raw, &res)
+			if res.Thread.ID != "" {
+				s.threadID = res.Thread.ID
+			} else {
+				s.threadID = opts.ResumeID
+			}
+			// Native resume already holds full Codex history; avoid duplicating bootstrap unless needed
+			s.usedBoot = true
+			return s, nil
+		}
+	}
+
 	params := map[string]any{
 		"cwd":            cwd,
 		"approvalPolicy": approval,

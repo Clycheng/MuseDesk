@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -21,13 +22,16 @@ type AgentRow struct {
 }
 
 type ThreadRow struct {
-	ID            string
-	Type          string
-	Name          string
-	AgentID       string
-	Members       []string
-	LeadAgentID   string
-	WorkspacePath string
+	ID              string
+	Type            string
+	Name            string
+	AgentID         string
+	Members         []string
+	LeadAgentID     string
+	WorkspaceID     string
+	WorkspacePath   string
+	NativeRefs      map[string]string
+	SourceSessionID string
 }
 
 type MessageRow struct {
@@ -39,8 +43,59 @@ type MessageRow struct {
 	TS       int64
 }
 
+type WorkspaceRow struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	RootPath     string `json:"rootPath"`
+	GitCommonDir string `json:"gitCommonDir,omitempty"`
+	SessionCount int    `json:"sessionCount"`
+	DocCount     int    `json:"docCount"`
+	LastActiveAt int64  `json:"lastActiveAt"`
+}
+
+type ImportedSessionRow struct {
+	ID              string `json:"id"`
+	WorkspaceID     string `json:"workspaceId"`
+	WorkspaceName   string `json:"workspaceName,omitempty"`
+	WorkspacePath   string `json:"workspacePath"`
+	SourceEngine    string `json:"sourceEngine"`
+	NativeSessionID string `json:"nativeSessionId"`
+	SourceFile      string `json:"sourceFile"`
+	Title           string `json:"title"`
+	Preview         string `json:"preview"`
+	GitBranch       string `json:"gitBranch,omitempty"`
+	MessageCount    int    `json:"messageCount"`
+	LastActiveAt    int64  `json:"lastActiveAt"`
+	FileMtime       int64  `json:"-"`
+	FileSize        int64  `json:"-"`
+	AdoptedThreadID string `json:"adoptedThreadId,omitempty"`
+}
+
+type SharedDocRow struct {
+	ID              string `json:"id"`
+	WorkspaceID     string `json:"workspaceId"`
+	WorkspaceName   string `json:"workspaceName,omitempty"`
+	SourceEngine    string `json:"sourceEngine"`
+	SourceSessionID string `json:"sourceSessionId,omitempty"`
+	Title           string `json:"title"`
+	SourcePath      string `json:"sourcePath"`
+	MirrorPath      string `json:"mirrorPath"`
+	Pinned          bool   `json:"pinned"`
+	Summary         string `json:"summary"`
+	UpdatedAt       int64  `json:"updatedAt"`
+}
+
+type ArchiveStats struct {
+	WorkspaceCount int            `json:"workspaceCount"`
+	SessionCount   int            `json:"sessionCount"`
+	DocCount       int            `json:"docCount"`
+	AdoptedCount   int            `json:"adoptedCount"`
+	ByEngine       map[string]int `json:"byEngine"`
+}
+
 type Store struct {
-	db *sql.DB
+	db     *sql.DB
+	hasFTS bool
 }
 
 func Open(dataDir string) (*Store, error) {
@@ -85,12 +140,68 @@ CREATE TABLE IF NOT EXISTS messages (
   ts INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, id);
+
+CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  root_path TEXT NOT NULL UNIQUE,
+  git_common_dir TEXT NOT NULL DEFAULT '',
+  last_active_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS imported_sessions (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  workspace_path TEXT NOT NULL,
+  source_engine TEXT NOT NULL,
+  native_session_id TEXT NOT NULL,
+  source_file TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  preview TEXT NOT NULL DEFAULT '',
+  git_branch TEXT NOT NULL DEFAULT '',
+  message_count INTEGER NOT NULL DEFAULT 0,
+  last_active_at INTEGER NOT NULL DEFAULT 0,
+  file_mtime INTEGER NOT NULL DEFAULT 0,
+  file_size INTEGER NOT NULL DEFAULT 0,
+  adopted_thread_id TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_imported_ws ON imported_sessions(workspace_id, last_active_at DESC);
+CREATE INDEX IF NOT EXISTS idx_imported_engine ON imported_sessions(source_engine, last_active_at DESC);
+
+CREATE TABLE IF NOT EXISTS shared_docs (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  source_engine TEXT NOT NULL,
+  source_session_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  source_path TEXT NOT NULL UNIQUE,
+  mirror_path TEXT NOT NULL DEFAULT '',
+  pinned INTEGER NOT NULL DEFAULT 0,
+  summary TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_docs_ws ON shared_docs(workspace_id, pinned DESC, updated_at DESC);
 `
 	if _, err := db.Exec(schema); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+
+	// Backward-compatible column migrations on existing threads table
+	for _, ddl := range []string{
+		`ALTER TABLE threads ADD COLUMN workspace_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE threads ADD COLUMN native_refs_json TEXT NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE threads ADD COLUMN source_session_id TEXT NOT NULL DEFAULT ''`,
+	} {
+		_, _ = db.Exec(ddl)
+	}
+
+	hasFTS := false
+	if _, err := db.Exec(`CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(kind UNINDEXED, item_id UNINDEXED, workspace_id UNINDEXED, title, body)`); err == nil {
+		hasFTS = true
+	}
+
+	return &Store{db: db, hasFTS: hasFTS}, nil
 }
 
 func (s *Store) Close() error {
@@ -123,15 +234,23 @@ func (s *Store) SaveThread(t ThreadRow) error {
 		return nil
 	}
 	memJSON, _ := json.Marshal(t.Members)
+	refs := t.NativeRefs
+	if refs == nil {
+		refs = map[string]string{}
+	}
+	refsJSON, _ := json.Marshal(refs)
 	_, err := s.db.Exec(`
-INSERT INTO threads(id, type, name, agent_id, members_json, lead_agent_id, workspace_path, created_at)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO threads(id, type, name, agent_id, members_json, lead_agent_id, workspace_id, workspace_path, native_refs_json, source_session_id, created_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   name=excluded.name,
   members_json=excluded.members_json,
   lead_agent_id=excluded.lead_agent_id,
-  workspace_path=excluded.workspace_path`,
-		t.ID, t.Type, t.Name, t.AgentID, string(memJSON), t.LeadAgentID, t.WorkspacePath, time.Now().UnixMilli(),
+  workspace_id=excluded.workspace_id,
+  workspace_path=excluded.workspace_path,
+  native_refs_json=excluded.native_refs_json,
+  source_session_id=excluded.source_session_id`,
+		t.ID, t.Type, t.Name, t.AgentID, string(memJSON), t.LeadAgentID, t.WorkspaceID, t.WorkspacePath, string(refsJSON), t.SourceSessionID, time.Now().UnixMilli(),
 	)
 	return err
 }
@@ -166,15 +285,17 @@ func (s *Store) LoadAll() ([]AgentRow, []ThreadRow, map[string][]MessageRow, err
 	_ = rows.Close()
 
 	var threads []ThreadRow
-	trows, err := s.db.Query(`SELECT id, type, name, agent_id, members_json, lead_agent_id, workspace_path FROM threads ORDER BY created_at ASC`)
+	trows, err := s.db.Query(`SELECT id, type, name, agent_id, members_json, lead_agent_id, workspace_id, workspace_path, native_refs_json, source_session_id FROM threads ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	for trows.Next() {
 		var t ThreadRow
-		var memJSON string
-		if err := trows.Scan(&t.ID, &t.Type, &t.Name, &t.AgentID, &memJSON, &t.LeadAgentID, &t.WorkspacePath); err == nil {
+		var memJSON, refsJSON string
+		if err := trows.Scan(&t.ID, &t.Type, &t.Name, &t.AgentID, &memJSON, &t.LeadAgentID, &t.WorkspaceID, &t.WorkspacePath, &refsJSON, &t.SourceSessionID); err == nil {
 			_ = json.Unmarshal([]byte(memJSON), &t.Members)
+			t.NativeRefs = map[string]string{}
+			_ = json.Unmarshal([]byte(refsJSON), &t.NativeRefs)
 			threads = append(threads, t)
 		}
 	}
@@ -193,4 +314,318 @@ func (s *Store) LoadAll() ([]AgentRow, []ThreadRow, map[string][]MessageRow, err
 	}
 	_ = mrows.Close()
 	return agents, threads, msgs, nil
+}
+
+func (s *Store) UpsertWorkspace(w WorkspaceRow) error {
+	if s == nil {
+		return nil
+	}
+	_, err := s.db.Exec(`
+INSERT INTO workspaces(id, name, root_path, git_common_dir, last_active_at)
+VALUES(?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+  name=excluded.name,
+  root_path=excluded.root_path,
+  git_common_dir=CASE WHEN excluded.git_common_dir != '' THEN excluded.git_common_dir ELSE workspaces.git_common_dir END,
+  last_active_at=MAX(workspaces.last_active_at, excluded.last_active_at)`,
+		w.ID, w.Name, w.RootPath, w.GitCommonDir, w.LastActiveAt,
+	)
+	return err
+}
+
+func (s *Store) ListWorkspaces() ([]WorkspaceRow, error) {
+	out := make([]WorkspaceRow, 0)
+	if s == nil {
+		return out, nil
+	}
+	rows, err := s.db.Query(`
+SELECT
+  w.id,
+  w.name,
+  w.root_path,
+  w.git_common_dir,
+  w.last_active_at,
+  (SELECT COUNT(*) FROM imported_sessions s WHERE s.workspace_id = w.id) AS scount,
+  (SELECT COUNT(*) FROM shared_docs d WHERE d.workspace_id = w.id) AS dcount
+FROM workspaces w
+ORDER BY w.last_active_at DESC, scount DESC, w.name ASC`)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var w WorkspaceRow
+		if err := rows.Scan(&w.ID, &w.Name, &w.RootPath, &w.GitCommonDir, &w.LastActiveAt, &w.SessionCount, &w.DocCount); err == nil {
+			out = append(out, w)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) GetImportedSessionByFile(sourceFile string) (*ImportedSessionRow, error) {
+	if s == nil {
+		return nil, nil
+	}
+	var r ImportedSessionRow
+	err := s.db.QueryRow(`
+SELECT id, workspace_id, workspace_path, source_engine, native_session_id, source_file, title, preview, git_branch, message_count, last_active_at, file_mtime, file_size, adopted_thread_id
+FROM imported_sessions WHERE source_file = ?`, sourceFile).Scan(
+		&r.ID, &r.WorkspaceID, &r.WorkspacePath, &r.SourceEngine, &r.NativeSessionID, &r.SourceFile,
+		&r.Title, &r.Preview, &r.GitBranch, &r.MessageCount, &r.LastActiveAt, &r.FileMtime, &r.FileSize, &r.AdoptedThreadID,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (s *Store) GetImportedSession(id string) (*ImportedSessionRow, error) {
+	if s == nil {
+		return nil, nil
+	}
+	var r ImportedSessionRow
+	err := s.db.QueryRow(`
+SELECT s.id, s.workspace_id, COALESCE(w.name, ''), s.workspace_path, s.source_engine, s.native_session_id, s.source_file, s.title, s.preview, s.git_branch, s.message_count, s.last_active_at, s.file_mtime, s.file_size, s.adopted_thread_id
+FROM imported_sessions s
+LEFT JOIN workspaces w ON w.id = s.workspace_id
+WHERE s.id = ?`, id).Scan(
+		&r.ID, &r.WorkspaceID, &r.WorkspaceName, &r.WorkspacePath, &r.SourceEngine, &r.NativeSessionID, &r.SourceFile,
+		&r.Title, &r.Preview, &r.GitBranch, &r.MessageCount, &r.LastActiveAt, &r.FileMtime, &r.FileSize, &r.AdoptedThreadID,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (s *Store) UpsertImportedSession(r ImportedSessionRow) error {
+	if s == nil {
+		return nil
+	}
+	_, err := s.db.Exec(`
+INSERT INTO imported_sessions(
+  id, workspace_id, workspace_path, source_engine, native_session_id, source_file,
+  title, preview, git_branch, message_count, last_active_at, file_mtime, file_size, adopted_thread_id
+)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(source_file) DO UPDATE SET
+  workspace_id=excluded.workspace_id,
+  workspace_path=excluded.workspace_path,
+  source_engine=excluded.source_engine,
+  native_session_id=excluded.native_session_id,
+  title=excluded.title,
+  preview=excluded.preview,
+  git_branch=excluded.git_branch,
+  message_count=excluded.message_count,
+  last_active_at=excluded.last_active_at,
+  file_mtime=excluded.file_mtime,
+  file_size=excluded.file_size`,
+		r.ID, r.WorkspaceID, r.WorkspacePath, r.SourceEngine, r.NativeSessionID, r.SourceFile,
+		r.Title, r.Preview, r.GitBranch, r.MessageCount, r.LastActiveAt, r.FileMtime, r.FileSize, r.AdoptedThreadID,
+	)
+	if err == nil && s.hasFTS {
+		s.upsertFTS("session", r.ID, r.WorkspaceID, r.Title, r.Preview+" "+r.GitBranch+" "+r.WorkspacePath)
+	}
+	return err
+}
+
+func (s *Store) MarkSessionAdopted(sessionID, threadID string) error {
+	if s == nil {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE imported_sessions SET adopted_thread_id = ? WHERE id = ?`, threadID, sessionID)
+	return err
+}
+
+func (s *Store) ListImportedSessions(workspaceID, engine, query string, limit int) ([]ImportedSessionRow, error) {
+	out := make([]ImportedSessionRow, 0)
+	if s == nil {
+		return out, nil
+	}
+	if limit <= 0 || limit > 300 {
+		limit = 120
+	}
+	conds := []string{"1=1"}
+	args := []any{}
+	if workspaceID != "" && workspaceID != "all" {
+		conds = append(conds, "s.workspace_id = ?")
+		args = append(args, workspaceID)
+	}
+	if engine != "" && engine != "all" {
+		conds = append(conds, "s.source_engine = ?")
+		args = append(args, engine)
+	}
+	q := strings.TrimSpace(query)
+	if q != "" {
+		like := "%" + q + "%"
+		conds = append(conds, "(s.title LIKE ? OR s.preview LIKE ? OR s.workspace_path LIKE ? OR s.git_branch LIKE ? OR COALESCE(w.name,'') LIKE ?)")
+		args = append(args, like, like, like, like, like)
+	}
+	args = append(args, limit)
+	sqlText := fmt.Sprintf(`
+SELECT s.id, s.workspace_id, COALESCE(w.name, ''), s.workspace_path, s.source_engine, s.native_session_id, s.source_file,
+       s.title, s.preview, s.git_branch, s.message_count, s.last_active_at, s.file_mtime, s.file_size, s.adopted_thread_id
+FROM imported_sessions s
+LEFT JOIN workspaces w ON w.id = s.workspace_id
+WHERE %s
+ORDER BY s.last_active_at DESC
+LIMIT ?`, strings.Join(conds, " AND "))
+
+	rows, err := s.db.Query(sqlText, args...)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r ImportedSessionRow
+		if err := rows.Scan(
+			&r.ID, &r.WorkspaceID, &r.WorkspaceName, &r.WorkspacePath, &r.SourceEngine, &r.NativeSessionID, &r.SourceFile,
+			&r.Title, &r.Preview, &r.GitBranch, &r.MessageCount, &r.LastActiveAt, &r.FileMtime, &r.FileSize, &r.AdoptedThreadID,
+		); err == nil {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) UpsertSharedDoc(d SharedDocRow) error {
+	if s == nil {
+		return nil
+	}
+	pin := 0
+	if d.Pinned {
+		pin = 1
+	}
+	_, err := s.db.Exec(`
+INSERT INTO shared_docs(id, workspace_id, source_engine, source_session_id, title, source_path, mirror_path, pinned, summary, updated_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(source_path) DO UPDATE SET
+  workspace_id=excluded.workspace_id,
+  source_engine=excluded.source_engine,
+  source_session_id=CASE WHEN excluded.source_session_id != '' THEN excluded.source_session_id ELSE shared_docs.source_session_id END,
+  title=excluded.title,
+  mirror_path=excluded.mirror_path,
+  summary=excluded.summary,
+  updated_at=excluded.updated_at`,
+		d.ID, d.WorkspaceID, d.SourceEngine, d.SourceSessionID, d.Title, d.SourcePath, d.MirrorPath, pin, d.Summary, d.UpdatedAt,
+	)
+	if err == nil && s.hasFTS {
+		s.upsertFTS("doc", d.ID, d.WorkspaceID, d.Title, d.Summary)
+	}
+	return err
+}
+
+func (s *Store) GetSharedDoc(id string) (*SharedDocRow, error) {
+	if s == nil {
+		return nil, nil
+	}
+	var d SharedDocRow
+	var pin int
+	err := s.db.QueryRow(`
+SELECT d.id, d.workspace_id, COALESCE(w.name, ''), d.source_engine, d.source_session_id, d.title, d.source_path, d.mirror_path, d.pinned, d.summary, d.updated_at
+FROM shared_docs d
+LEFT JOIN workspaces w ON w.id = d.workspace_id
+WHERE d.id = ?`, id).Scan(
+		&d.ID, &d.WorkspaceID, &d.WorkspaceName, &d.SourceEngine, &d.SourceSessionID, &d.Title, &d.SourcePath, &d.MirrorPath, &pin, &d.Summary, &d.UpdatedAt,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.Pinned = pin != 0
+	return &d, nil
+}
+
+func (s *Store) SetSharedDocPinned(id string, pinned bool) error {
+	if s == nil {
+		return nil
+	}
+	pin := 0
+	if pinned {
+		pin = 1
+	}
+	_, err := s.db.Exec(`UPDATE shared_docs SET pinned = ? WHERE id = ?`, pin, id)
+	return err
+}
+
+func (s *Store) ListSharedDocs(workspaceID, query string) ([]SharedDocRow, error) {
+	out := make([]SharedDocRow, 0)
+	if s == nil {
+		return out, nil
+	}
+	conds := []string{"1=1"}
+	args := []any{}
+	if workspaceID != "" && workspaceID != "all" {
+		conds = append(conds, "(d.workspace_id = ? OR d.workspace_id = 'ws_shared')")
+		args = append(args, workspaceID)
+	}
+	q := strings.TrimSpace(query)
+	if q != "" {
+		like := "%" + q + "%"
+		conds = append(conds, "(d.title LIKE ? OR d.summary LIKE ? OR d.source_path LIKE ?)")
+		args = append(args, like, like, like)
+	}
+	sqlText := fmt.Sprintf(`
+SELECT d.id, d.workspace_id, COALESCE(w.name, ''), d.source_engine, d.source_session_id, d.title, d.source_path, d.mirror_path, d.pinned, d.summary, d.updated_at
+FROM shared_docs d
+LEFT JOIN workspaces w ON w.id = d.workspace_id
+WHERE %s
+ORDER BY d.pinned DESC, d.updated_at DESC
+LIMIT 150`, strings.Join(conds, " AND "))
+
+	rows, err := s.db.Query(sqlText, args...)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d SharedDocRow
+		var pin int
+		if err := rows.Scan(
+			&d.ID, &d.WorkspaceID, &d.WorkspaceName, &d.SourceEngine, &d.SourceSessionID, &d.Title, &d.SourcePath, &d.MirrorPath, &pin, &d.Summary, &d.UpdatedAt,
+		); err == nil {
+			d.Pinned = pin != 0
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) ArchiveSummary() (ArchiveStats, error) {
+	stats := ArchiveStats{ByEngine: map[string]int{}}
+	if s == nil {
+		return stats, nil
+	}
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM workspaces`).Scan(&stats.WorkspaceCount)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM imported_sessions`).Scan(&stats.SessionCount)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM imported_sessions WHERE adopted_thread_id != ''`).Scan(&stats.AdoptedCount)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM shared_docs`).Scan(&stats.DocCount)
+	rows, err := s.db.Query(`SELECT source_engine, COUNT(*) FROM imported_sessions GROUP BY source_engine`)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var eng string
+			var cnt int
+			if rows.Scan(&eng, &cnt) == nil {
+				stats.ByEngine[eng] = cnt
+			}
+		}
+	}
+	return stats, nil
+}
+
+func (s *Store) upsertFTS(kind, itemID, wsID, title, body string) {
+	if !s.hasFTS || s.db == nil {
+		return
+	}
+	_, _ = s.db.Exec(`DELETE FROM memory_fts WHERE kind = ? AND item_id = ?`, kind, itemID)
+	_, _ = s.db.Exec(`INSERT INTO memory_fts(kind, item_id, workspace_id, title, body) VALUES(?, ?, ?, ?, ?)`, kind, itemID, wsID, title, body)
 }

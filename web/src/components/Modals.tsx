@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronRight, Copy, Layers, Loader2, Server, Trash2, Users } from 'lucide-react';
+import { Check, ChevronRight, Copy, FolderGit2, Layers, Loader2, Server, Trash2, Users } from 'lucide-react';
 import { api } from '@/lib/api';
 import { APPLE_SPRING, ENGINE_FULL, ENGINES, fmtCountdown, ROLES } from '@/lib/constants';
 import type { WsConnectionStatus } from '@/lib/ws';
 import { AgentAvatar, EngineLogo, HostIcon } from '@/components/Avatar';
-import type { Agent, EngineKey, Host, PairCodeResponse, Skill, User } from '@/types/musedesk';
+import type { Agent, EngineKey, Host, PairCodeResponse, Skill, User, WorkspaceInfo } from '@/types/musedesk';
 
 function ModalShell({ open, onClose, wide, children }: { open: boolean; onClose: () => void; wide?: boolean; children: ReactNode }) {
   useEffect(() => {
@@ -52,6 +52,8 @@ export function CreateAgentModal({
   onClose,
   host,
   existingCount,
+  workspaces = [],
+  defaultWorkspacePath = '',
   wsStatus = 'connected',
   probingEngines = false,
   creating = false,
@@ -61,22 +63,28 @@ export function CreateAgentModal({
   onClose: () => void;
   host: Host | null;
   existingCount: number;
+  workspaces?: WorkspaceInfo[];
+  defaultWorkspacePath?: string;
   wsStatus?: WsConnectionStatus;
   probingEngines?: boolean;
   creating?: boolean;
-  onCreate: (name: string, role: string, engine: EngineKey) => boolean | void;
+  onCreate: (name: string, role: string, engine: EngineKey, workspacePath?: string) => boolean | void;
 }) {
   const preferred = (host && ENGINES.find((e) => host.engines[e]?.logged)) || '反重力';
   const [name, setName] = useState('');
   const [role, setRole] = useState('前端工程师');
   const [engine, setEngine] = useState<EngineKey>(preferred);
+  const [workspacePath, setWorkspacePath] = useState(defaultWorkspacePath);
   const [submitted, setSubmitted] = useState(false);
+
+  const realWorkspaces = workspaces.filter((w) => w.id !== 'ws_shared' && w.rootPath);
 
   useEffect(() => {
     if (open) {
       setName('');
       setRole('前端工程师');
       setEngine((host && ENGINES.find((e) => host.engines[e]?.logged)) || '反重力');
+      setWorkspacePath(defaultWorkspacePath || realWorkspaces[0]?.rootPath || '');
       setSubmitted(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -149,6 +157,39 @@ export function CreateAgentModal({
         </div>
 
         <div>
+          <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
+            <span className="inline-flex items-center gap-1">
+              <FolderGit2 size={12} /> 项目工作目录
+            </span>
+            {realWorkspaces.length > 0 && <span className="font-normal text-[var(--ink-3)]">已自动发现本机项目</span>}
+          </div>
+          {realWorkspaces.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {realWorkspaces.slice(0, 6).map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => setWorkspacePath(w.rootPath)}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                    workspacePath === w.rootPath
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]'
+                      : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
+                  }`}
+                >
+                  {w.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <input
+            value={workspacePath}
+            onChange={(e) => setWorkspacePath(e.target.value)}
+            placeholder="留空则使用主机默认目录，例如 /Users/lucno/Documents/leappulse"
+            className="h-10 w-full rounded-xl bg-[var(--fill-2)] px-3.5 font-mono text-xs outline-none focus:bg-[var(--surface-solid)] focus:ring-2 focus:ring-[var(--accent)]"
+          />
+        </div>
+
+        <div>
           <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
             <span>驱动它的 AI</span>
             {(isConnecting || probingEngines) && (
@@ -207,7 +248,7 @@ export function CreateAgentModal({
           type="button"
           disabled={!canCreate}
           onClick={() => {
-            const ok = onCreate(name.trim() || `${role}${existingCount + 1}`, role, engine);
+            const ok = onCreate(name.trim() || `${role}${existingCount + 1}`, role, engine, workspacePath.trim() || undefined);
             if (ok === true) {
               setSubmitted(true);
             } else if (ok === undefined) {

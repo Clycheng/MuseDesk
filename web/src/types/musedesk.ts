@@ -83,6 +83,7 @@ export interface Thread {
   agentId: string;
   members: string[];
   lead: string;
+  workspaceId?: string;
   workspace: string;
   changes: number;
   writer: string | null;
@@ -95,6 +96,78 @@ export interface Skill {
   source?: string;
   description: string;
   enabled: boolean;
+}
+
+export interface WorkspaceInfo {
+  id: string;
+  name: string;
+  rootPath: string;
+  gitCommonDir?: string;
+  sessionCount: number;
+  docCount: number;
+  lastActiveAt: number;
+}
+
+export interface ArchivedSession {
+  id: string;
+  workspaceId: string;
+  workspaceName?: string;
+  workspacePath: string;
+  sourceEngine: BackendEngineID;
+  nativeSessionId: string;
+  sourceFile: string;
+  title: string;
+  preview: string;
+  gitBranch?: string;
+  messageCount: number;
+  lastActiveAt: number;
+  adoptedThreadId?: string;
+}
+
+export interface ArchiveStats {
+  workspaceCount: number;
+  sessionCount: number;
+  docCount: number;
+  adoptedCount: number;
+  byEngine: Record<string, number>;
+}
+
+export interface ArchivePreviewMessage {
+  from: 'user' | 'assistant' | string;
+  engine: string;
+  text: string;
+  steps?: string;
+  ts: number;
+}
+
+export interface ArchivePreviewState {
+  loading: boolean;
+  sessionId: string;
+  session: ArchivedSession | null;
+  messages: ArchivePreviewMessage[];
+  error?: string;
+}
+
+export interface SharedDoc {
+  id: string;
+  workspaceId: string;
+  workspaceName?: string;
+  sourceEngine: string;
+  sourceSessionId?: string;
+  title: string;
+  sourcePath: string;
+  mirrorPath: string;
+  pinned: boolean;
+  summary: string;
+  updatedAt: number;
+}
+
+export interface DocReaderState {
+  loading: boolean;
+  docId: string;
+  doc: SharedDoc | null;
+  content: string;
+  error?: string;
 }
 
 export interface DiffState {

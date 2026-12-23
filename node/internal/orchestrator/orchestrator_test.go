@@ -2,11 +2,14 @@ package orchestrator
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/musedesk/musedesk/node/internal/driver"
+	"github.com/musedesk/musedesk/node/internal/harvester"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
 
@@ -40,11 +43,12 @@ func (f *fakeSession) Events() <-chan protocol.AgentEvent { return f.events }
 func (f *fakeSession) Close() error                       { return nil }
 
 type fakeDriver struct {
-	id           protocol.EngineID
-	reply        string
-	lastBoot     string
-	openCount    int
-	mu           sync.Mutex
+	id         protocol.EngineID
+	reply      string
+	lastBoot   string
+	lastResume string
+	openCount  int
+	mu         sync.Mutex
 }
 
 func (d *fakeDriver) ID() protocol.EngineID { return d.id }
@@ -59,7 +63,12 @@ func (d *fakeDriver) OpenSession(_ context.Context, opts driver.SessionOptions) 
 	defer d.mu.Unlock()
 	d.openCount++
 	d.lastBoot = opts.BootstrapCtx
-	return &fakeSession{id: "s1", bootstrap: opts.BootstrapCtx, reply: d.reply, events: make(chan protocol.AgentEvent, 16)}, nil
+	d.lastResume = opts.ResumeID
+	nid := "s1"
+	if opts.ResumeID != "" {
+		nid = opts.ResumeID
+	}
+	return &fakeSession{id: nid, bootstrap: opts.BootstrapCtx, reply: d.reply, events: make(chan protocol.AgentEvent, 16)}, nil
 }
 
 func TestEngineSwitchSharesContextAndGroupMentionsRelay(t *testing.T) {
@@ -82,7 +91,6 @@ func TestEngineSwitchSharesContextAndGroupMentionsRelay(t *testing.T) {
 	})
 	defer orch.Close()
 
-	// Create clean agents & group explicitly (new nodes start empty with zero mock records)
 	a1 := orch.CreateAgent("前端小助手", "前端工程师", protocol.EngineAntigravity)
 	a2 := orch.CreateAgent("后端老张", "后端工程师", protocol.EngineCodex)
 	a3 := orch.CreateAgent("审查小王", "代码审查", protocol.EngineClaude)
@@ -91,7 +99,6 @@ func TestEngineSwitchSharesContextAndGroupMentionsRelay(t *testing.T) {
 		t.Fatal("expected group to be created")
 	}
 
-	// Group message without @ goes to lead (a1 -> antigravity), which @mentions 后端老张 (a2 -> codex)
 	orch.HandleUserMessage(context.Background(), grp.ID, "一起加一个验证码功能")
 
 	if dAgy.openCount != 1 || dCodex.openCount != 1 {
@@ -101,7 +108,6 @@ func TestEngineSwitchSharesContextAndGroupMentionsRelay(t *testing.T) {
 		t.Fatalf("expected codex bootstrap context to include prior agent reply, got: %q", dCodex.lastBoot)
 	}
 
-	// Switch a1 from antigravity to claude and send DM -> claude receives shared history
 	dmID := "dm-" + a1.ID
 	orch.HandleUserMessage(context.Background(), dmID, "先记一下：用 pnpm")
 	if err := orch.SwitchAgentEngine(a1.ID, protocol.EngineClaude); err != nil {
@@ -112,11 +118,74 @@ func TestEngineSwitchSharesContextAndGroupMentionsRelay(t *testing.T) {
 		t.Fatalf("expected claude after switch to inherit DM history, got: %q", dClaude.lastBoot)
 	}
 
-	// Reopen orchestrator on the same dataDir to verify SQLite persistence
 	_ = orch.Close()
 	reopened := New("hst_1", dataDir, wsDir, nil, nil, nil)
 	defer reopened.Close()
 	if len(reopened.agents) != 3 || len(reopened.threads) != 4 {
 		t.Fatalf("expected persisted 3 agents & 4 threads after restart, got %d agents & %d threads", len(reopened.agents), len(reopened.threads))
+	}
+}
+
+func TestArchiveAdoptNativeResumeAndCrossEngineSharedDocs(t *testing.T) {
+	home := t.TempDir()
+	dataDir := t.TempDir()
+	projDir := filepath.Join(home, "Documents", "leappulse")
+	_ = os.MkdirAll(projDir, 0o755)
+	_ = os.WriteFile(filepath.Join(projDir, "CLAUDE.md"), []byte("# LeapPulse Spec\nUse Go + React 19 strictly.\n"), 0o644)
+
+	ccDir := filepath.Join(home, ".claude", "projects", "-leappulse")
+	_ = os.MkdirAll(ccDir, 0o755)
+	ccFile := filepath.Join(ccDir, "cc-native-777.jsonl")
+	ccContent := strings.Join([]string{
+		`{"type":"custom-title","customTitle":"LeapPulse SSO 改造","sessionId":"cc-native-777"}`,
+		`{"type":"user","cwd":"` + projDir + `","gitBranch":"feat/sso","sessionId":"cc-native-777","timestamp":"2026-12-22T09:00:00Z","message":{"role":"user","content":"先设计 Google SSO 回调流程"}}`,
+		`{"type":"assistant","cwd":"` + projDir + `","gitBranch":"feat/sso","sessionId":"cc-native-777","timestamp":"2026-12-22T09:01:00Z","message":{"role":"assistant","content":[{"type":"text","text":"已完成 OAuth state 校验设计。"}]}}`,
+	}, "\n") + "\n"
+	_ = os.WriteFile(ccFile, []byte(ccContent), 0o600)
+
+	dClaude := &fakeDriver{id: protocol.EngineClaude, reply: "Claude 原会话已续接。"}
+	dCodex := &fakeDriver{id: protocol.EngineCodex, reply: "Codex 已跨引擎接力完成。"}
+
+	orch := New("hst_1", dataDir, projDir, map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineClaude: dClaude,
+		protocol.EngineCodex:  dCodex,
+	}, nil, nil)
+	defer orch.Close()
+
+	h := harvester.New(harvester.Config{HomeDir: home, DataDir: dataDir}, orch.Store())
+	orch.SetHarvester(h)
+	stats := orch.RunHarvest(context.Background())
+	if stats.SessionCount != 1 || stats.DocCount < 1 {
+		t.Fatalf("expected 1 session and >=1 doc, got %+v", stats)
+	}
+
+	// Pin the CLAUDE.md shared doc
+	docs, _ := orch.Store().ListSharedDocs("all", "")
+	if len(docs) == 0 {
+		t.Fatal("expected discovered CLAUDE.md doc")
+	}
+	_ = orch.Store().SetSharedDocPinned(docs[0].ID, true)
+
+	// 1. Adopt natively with Claude -> verify ResumeID passed to ClaudeDriver
+	sessions, _ := orch.Store().ListImportedSessions("all", "all", "", 10)
+	thread, agent, err := orch.AdoptSession(sessions[0].ID, protocol.EngineClaude, "native")
+	if err != nil {
+		t.Fatalf("adopt native failed: %v", err)
+	}
+	orch.HandleUserMessage(context.Background(), thread.ID, "继续实现回调接口")
+	if dClaude.lastResume != "cc-native-777" {
+		t.Fatalf("expected Claude native resume ID cc-native-777, got %q", dClaude.lastResume)
+	}
+
+	// 2. Switch engine to Codex -> verify L0 pinned shared doc + L2 imported history are injected!
+	if err := orch.SwitchAgentEngine(agent.ID, protocol.EngineCodex); err != nil {
+		t.Fatal(err)
+	}
+	orch.HandleUserMessage(context.Background(), thread.ID, "帮我补单测")
+	if !strings.Contains(dCodex.lastBoot, "Use Go + React 19 strictly") {
+		t.Fatalf("expected Codex L0 bootstrap to contain pinned shared doc, got: %q", dCodex.lastBoot)
+	}
+	if !strings.Contains(dCodex.lastBoot, "OAuth state 校验设计") {
+		t.Fatalf("expected Codex L2 bootstrap to contain imported Claude history, got: %q", dCodex.lastBoot)
 	}
 }

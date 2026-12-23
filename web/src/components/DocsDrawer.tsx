@@ -1,0 +1,336 @@
+import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ArrowLeft, BookOpen, Check, Copy, FileText, Loader2, Pin, Plus, X } from 'lucide-react';
+import { APPLE_SPRING } from '@/lib/constants';
+import type { DocReaderState, SharedDoc, WorkspaceInfo } from '@/types/musedesk';
+
+function sourceLabel(src: string): string {
+  switch (src) {
+    case 'antigravity':
+      return '反重力';
+    case 'claude':
+      return 'Claude';
+    case 'codex':
+      return 'Codex';
+    case 'musedesk':
+      return 'MuseDesk';
+    case 'workspace':
+      return '仓库文档';
+    default:
+      return src;
+  }
+}
+
+export function DocsDrawer({
+  open,
+  onClose,
+  workspaces,
+  activeWorkspaceId,
+  docs,
+  reader,
+  onRead,
+  onClearReader,
+  onPin,
+  onSave,
+}: {
+  open: boolean;
+  onClose: () => void;
+  workspaces: WorkspaceInfo[];
+  activeWorkspaceId: string;
+  docs: SharedDoc[];
+  reader: DocReaderState;
+  onRead: (docId: string) => void;
+  onClearReader: () => void;
+  onPin: (docId: string, pinned: boolean) => void;
+  onSave: (workspaceId: string, title: string, content: string, pinned: boolean) => boolean;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [title, setTitle] = useState('');
+  const [content, setContent] = useState('');
+  const [wsId, setWsId] = useState(activeWorkspaceId === 'all' ? 'ws_shared' : activeWorkspaceId);
+  const [pinned, setPinned] = useState(true);
+  const [copiedPath, setCopiedPath] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setCreating(false);
+      onClearReader();
+      return;
+    }
+    setWsId(activeWorkspaceId === 'all' ? 'ws_shared' : activeWorkspaceId);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const visibleDocs = useMemo(() => {
+    if (!activeWorkspaceId || activeWorkspaceId === 'all') return docs;
+    return docs.filter((d) => d.workspaceId === activeWorkspaceId || d.workspaceId === 'ws_shared');
+  }, [docs, activeWorkspaceId]);
+
+  const handleSave = () => {
+    if (!title.trim() || !content.trim()) return;
+    if (onSave(wsId, title.trim(), content.trim(), pinned)) {
+      setTitle('');
+      setContent('');
+      setCreating(false);
+    }
+  };
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+          className="fixed inset-0 z-50 bg-black/25 backdrop-blur-md"
+        >
+          <motion.div
+            initial={{ x: '105%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '105%' }}
+            transition={APPLE_SPRING}
+            className="absolute top-3 right-3 bottom-3 flex w-[min(480px,calc(100%-24px))] flex-col overflow-hidden rounded-[26px] bg-[var(--surface-solid)] shadow-[0_32px_70px_-16px_rgba(0,0,0,0.3)] ring-1 ring-black/5 dark:ring-white/10"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--sep)] px-5 py-4">
+              <div className="flex min-w-0 items-center gap-2">
+                {reader.docId ? (
+                  <button
+                    type="button"
+                    onClick={onClearReader}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fill)] hover:bg-[var(--fill-strong)]"
+                    aria-label="返回列表"
+                  >
+                    <ArrowLeft size={15} />
+                  </button>
+                ) : (
+                  <BookOpen size={18} className="text-[var(--accent)]" />
+                )}
+                <span className="truncate text-[16.5px] font-semibold tracking-tight">
+                  {reader.doc ? reader.doc.title : creating ? '新建共享文档' : '三引擎共享文档'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {!reader.docId && !creating && (
+                  <button
+                    type="button"
+                    onClick={() => setCreating(true)}
+                    className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-white"
+                  >
+                    <Plus size={14} /> 新建
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="关闭"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto px-5 py-4">
+              {creating ? (
+                <div className="space-y-3.5">
+                  <p className="text-xs leading-relaxed text-[var(--ink-2)]">
+                    文档会保存在本机 <code className="font-mono">~/.musedesk/data/workspaces/</code>（不污染你的 Git 仓库），Claude、Codex 与反重力三个引擎都能直接读取。
+                  </p>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[var(--ink-2)]">标题</label>
+                    <input
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="例如：架构规范 / 发布检查清单"
+                      className="h-10 w-full rounded-xl bg-[var(--fill-2)] px-3 text-sm outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[var(--ink-2)]">归属项目</label>
+                    <select
+                      value={wsId}
+                      onChange={(e) => setWsId(e.target.value)}
+                      className="h-10 w-full rounded-xl bg-[var(--fill-2)] px-3 text-sm outline-none"
+                    >
+                      <option value="ws_shared">全局共享知识库（所有项目可见）</option>
+                      {workspaces
+                        .filter((w) => w.id !== 'ws_shared')
+                        .map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[var(--ink-2)]">Markdown 内容</label>
+                    <textarea
+                      rows={10}
+                      value={content}
+                      onChange={(e) => setContent(e.target.value)}
+                      placeholder="# 项目约定&#10;- 后端使用 Go + Gin&#10;- 前端使用 React 19 + Tailwind"
+                      className="w-full rounded-xl bg-[var(--fill-2)] p-3 font-mono text-xs leading-relaxed outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-[var(--ink-2)]">
+                    <input
+                      type="checkbox"
+                      checked={pinned}
+                      onChange={(e) => setPinned(e.target.checked)}
+                      className="rounded"
+                    />
+                    钉选为共享上下文（切引擎或建新会话时自动注入）
+                  </label>
+                  <div className="flex gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setCreating(false)}
+                      className="h-9.5 flex-1 rounded-full bg-[var(--fill)] text-xs font-semibold"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!title.trim() || !content.trim()}
+                      onClick={handleSave}
+                      className="h-9.5 flex-1 rounded-full bg-[var(--accent)] text-xs font-semibold text-white disabled:opacity-45"
+                    >
+                      保存并共享给三引擎
+                    </button>
+                  </div>
+                </div>
+              ) : reader.docId ? (
+                reader.loading ? (
+                  <div className="flex items-center justify-center gap-2 py-16 text-xs text-[var(--ink-2)]">
+                    <Loader2 size={16} className="animate-spin text-[var(--accent)]" />
+                    正在读取文档…
+                  </div>
+                ) : reader.error ? (
+                  <div className="rounded-2xl bg-red-500/10 p-4 text-xs text-red-500">{reader.error}</div>
+                ) : (
+                  <div className="space-y-3">
+                    {reader.doc && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--fill-2)] px-3.5 py-2.5 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium text-[var(--ink-2)]">
+                            来源：{sourceLabel(reader.doc.sourceEngine)}
+                            {reader.doc.workspaceName ? ` · ${reader.doc.workspaceName}` : ''}
+                          </div>
+                          <div className="truncate font-mono text-[11px] text-[var(--ink-3)]">
+                            {reader.doc.mirrorPath || reader.doc.sourcePath}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const p = reader.doc?.mirrorPath || reader.doc?.sourcePath || '';
+                              navigator.clipboard?.writeText(p).catch(() => {});
+                              setCopiedPath(true);
+                              window.setTimeout(() => setCopiedPath(false), 1500);
+                            }}
+                            className="inline-flex h-7.5 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 text-[11px] font-semibold"
+                          >
+                            {copiedPath ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedPath ? '已复制路径' : '复制路径'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onPin(reader.doc!.id, !reader.doc!.pinned)}
+                            className={`inline-flex h-7.5 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold ${
+                              reader.doc.pinned
+                                ? 'bg-[var(--accent)] text-white'
+                                : 'bg-[var(--fill)] text-[var(--ink-2)]'
+                            }`}
+                          >
+                            <Pin size={12} />
+                            {reader.doc.pinned ? '已钉选共享' : '钉选共享'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    <pre className="overflow-x-auto rounded-2xl bg-[var(--fill-2)] p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[var(--ink)]">
+                      {reader.content}
+                    </pre>
+                  </div>
+                )
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-xs leading-relaxed text-[var(--ink-2)]">
+                    已汇总本机三端与仓库中的方案、架构及计划文档。点击图钉「钉选」后，Claude、Codex 与反重力在切换引擎或协作时会自动共享这些文档。
+                  </p>
+
+                  {visibleDocs.length === 0 ? (
+                    <div className="rounded-2xl bg-[var(--fill-2)] p-6 text-center text-xs text-[var(--ink-3)]">
+                      暂无共享文档。点击右上角「新建」即可创建一份三引擎都能直接读取的 Markdown 规范或笔记。
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {visibleDocs.map((d) => (
+                        <div
+                          key={d.id}
+                          className={`group rounded-2xl p-3.5 transition ${
+                            d.pinned
+                              ? 'bg-[var(--accent-soft)]/70 ring-1 ring-[var(--accent)]/30'
+                              : 'bg-[var(--fill-2)] hover:bg-[var(--fill)]'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => onRead(d.id)}
+                              className="min-w-0 flex-1 text-left"
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <FileText size={14} className="shrink-0 text-[var(--accent)]" />
+                                <span className="truncate text-[13.5px] font-semibold">{d.title}</span>
+                              </div>
+                              <div className="mt-1 line-clamp-2 text-xs text-[var(--ink-2)]">
+                                {d.summary || d.sourcePath}
+                              </div>
+                              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-3)]">
+                                <span className="rounded-full bg-[var(--surface-solid)] px-2 py-0.5 font-medium">
+                                  {sourceLabel(d.sourceEngine)}
+                                </span>
+                                {d.workspaceName && <span>{d.workspaceName}</span>}
+                                {d.pinned && (
+                                  <span className="font-semibold text-[var(--accent)]">· 三引擎自动共享</span>
+                                )}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onPin(d.id, !d.pinned)}
+                              title={d.pinned ? '取消钉选' : '钉选为三引擎共享上下文'}
+                              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition ${
+                                d.pinned
+                                  ? 'bg-[var(--accent)] text-white'
+                                  : 'bg-[var(--surface-solid)] text-[var(--ink-3)] hover:text-[var(--accent)]'
+                              }`}
+                            >
+                              <Pin size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}

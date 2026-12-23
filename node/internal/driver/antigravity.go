@@ -213,10 +213,21 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 		return nil, fmt.Errorf("acp initialize: %w", err)
 	}
 
-	// 2. session/new (or session/load if resuming)
+	// 2. session/load if resuming an existing native session, else session/new
 	cwd := opts.WorkspacePath
 	if cwd == "" {
 		cwd, _ = os.Getwd()
+	}
+	if opts.ResumeID != "" {
+		if _, err := s.call(ctx, "session/load", map[string]any{
+			"sessionId":  opts.ResumeID,
+			"cwd":        cwd,
+			"mcpServers": []any{},
+		}); err == nil {
+			s.sessionID = opts.ResumeID
+			s.usedBoot = true
+			return s, nil
+		}
 	}
 	raw, err := s.call(ctx, "session/new", map[string]any{
 		"cwd":        cwd,
