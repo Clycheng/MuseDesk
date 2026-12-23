@@ -1,0 +1,315 @@
+package driver
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/musedesk/musedesk/node/internal/protocol"
+)
+
+type ClaudeDriver struct {
+	todayMessages atomic.Int64
+}
+
+func NewClaudeDriver() *ClaudeDriver { return &ClaudeDriver{} }
+
+func (d *ClaudeDriver) ID() protocol.EngineID { return protocol.EngineClaude }
+
+func findClaudeBinary() string {
+	if p, err := exec.LookPath("claude"); err == nil {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	for _, cand := range []string{
+		filepath.Join(home, ".local", "bin", "claude"),
+		"/usr/local/bin/claude",
+		"/opt/homebrew/bin/claude",
+	} {
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			return cand
+		}
+	}
+	// Auto-locate Claude Code bundled inside Claude Desktop on macOS
+	base := filepath.Join(home, "Library", "Application Support", "Claude", "claude-code")
+	matches, err := filepath.Glob(filepath.Join(base, "*", "*", "claude.app", "Contents", "MacOS", "claude"))
+	if err == nil && len(matches) > 0 {
+		sort.Strings(matches)
+		return matches[len(matches)-1]
+	}
+	return ""
+}
+
+func (d *ClaudeDriver) Detect(ctx context.Context) (protocol.EngineStatus, error) {
+	bin := findClaudeBinary()
+	st := protocol.EngineStatus{Engine: protocol.EngineClaude}
+	if bin == "" {
+		return st, nil
+	}
+	st.Installed = true
+	st.BinPath = &bin
+	if out, err := exec.CommandContext(ctx, bin, "--version").CombinedOutput(); err == nil {
+		v := strings.TrimSpace(string(out))
+		st.Version = &v
+	}
+	if out, err := exec.CommandContext(ctx, bin, "auth", "status").Output(); err == nil {
+		var authSt struct {
+			LoggedIn   bool   `json:"loggedIn"`
+			Email      string `json:"email"`
+			AuthMethod string `json:"authMethod"`
+		}
+		if json.Unmarshal(out, &authSt) == nil {
+			st.LoggedIn = authSt.LoggedIn
+			if authSt.Email != "" {
+				st.AccountLabel = &authSt.Email
+			} else if authSt.LoggedIn && authSt.AuthMethod != "" {
+				st.AccountLabel = &authSt.AuthMethod
+			}
+		}
+	}
+	return st, nil
+}
+
+func (d *ClaudeDriver) Quota(ctx context.Context) (*protocol.EngineQuota, error) {
+	st, _ := d.Detect(ctx)
+	plan := "Claude"
+	q := &protocol.EngineQuota{
+		Engine:        protocol.EngineClaude,
+		LoggedIn:      st.LoggedIn,
+		AccountLabel:  st.AccountLabel,
+		PlanLabel:     &plan,
+		TodayMessages: int(d.todayMessages.Load()),
+		Buckets:       []protocol.QuotaBucket{},
+	}
+	if st.LoggedIn {
+		// Claude CLI does not expose remaining subscription percentage yet; mark estimated.
+		est := float64(d.todayMessages.Load())
+		if est > 95 {
+			est = 95
+		}
+		q.Buckets = append(q.Buckets, protocol.QuotaBucket{
+			Window:      "daily",
+			UsedPercent: est,
+			Estimated:   true,
+		})
+	}
+	return q, nil
+}
+
+type claudeSession struct {
+	driver    *ClaudeDriver
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	stdinMu   sync.Mutex
+	events    chan protocol.AgentEvent
+	sessionID string
+	bootstrap string
+	usedBoot  bool
+	closed    sync.Once
+}
+
+func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (EngineSession, error) {
+	bin := findClaudeBinary()
+	if bin == "" {
+		return nil, fmt.Errorf("claude binary not found")
+	}
+	args := []string{
+		"--print",
+		"--verbose",
+		"--input-format", "stream-json",
+		"--output-format", "stream-json",
+		"--permission-prompts", "host",
+	}
+	if opts.ResumeID != "" {
+		args = append(args, "--resume", opts.ResumeID)
+	}
+	cmd := exec.Command(bin, args...)
+	if opts.WorkspacePath != "" {
+		cmd.Dir = opts.WorkspacePath
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stderr = io.Discard
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+
+	s := &claudeSession{
+		driver:    d,
+		cmd:       cmd,
+		stdin:     stdin,
+		events:    make(chan protocol.AgentEvent, 128),
+		sessionID: opts.ResumeID,
+		bootstrap: opts.BootstrapCtx,
+	}
+	go s.readLoop(stdout)
+	return s, nil
+}
+
+func (s *claudeSession) writeJSON(v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	s.stdinMu.Lock()
+	defer s.stdinMu.Unlock()
+	_, err = s.stdin.Write(append(b, '\n'))
+	return err
+}
+
+func (s *claudeSession) readLoop(r io.Reader) {
+	defer close(s.events)
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var ev struct {
+			Type      string `json:"type"`
+			Subtype   string `json:"subtype"`
+			SessionID string `json:"session_id"`
+			IsError   bool   `json:"is_error"`
+			Result    string `json:"result"`
+			RequestID string `json:"request_id"`
+			Message   *struct {
+				Content []struct {
+					Type  string         `json:"type"`
+					Text  string         `json:"text"`
+					ID    string         `json:"id"`
+					Name  string         `json:"name"`
+					Input map[string]any `json:"input"`
+				} `json:"content"`
+			} `json:"message"`
+			Request *struct {
+				Subtype  string         `json:"subtype"`
+				ToolName string         `json:"tool_name"`
+				Input    map[string]any `json:"input"`
+			} `json:"request"`
+		}
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		if ev.SessionID != "" {
+			s.sessionID = ev.SessionID
+		}
+		switch ev.Type {
+		case "assistant":
+			if ev.Message != nil {
+				for _, blk := range ev.Message.Content {
+					switch blk.Type {
+					case "text":
+						if blk.Text != "" {
+							s.emit(protocol.AgentEvent{Kind: "message.delta", Delta: blk.Text})
+						}
+					case "tool_use":
+						s.emit(protocol.AgentEvent{Kind: "tool.started", CallID: blk.ID, Name: blk.Name, Summary: blk.Name})
+					}
+				}
+			}
+		case "control_request":
+			if ev.Request != nil && ev.Request.Subtype == "can_use_tool" {
+				var cmdPtr *string
+				if rawCmd, ok := ev.Request.Input["command"].(string); ok && rawCmd != "" {
+					cmdPtr = &rawCmd
+				}
+				s.emit(protocol.AgentEvent{
+					Kind:      "permission.requested",
+					RequestID: ev.RequestID,
+					Action:    "Claude 请求使用工具：" + ev.Request.ToolName,
+					Command:   cmdPtr,
+					RiskLevel: "medium",
+				})
+			}
+		case "result":
+			st := "completed"
+			if ev.IsError {
+				st = "failed"
+				s.emit(protocol.AgentEvent{Kind: "error", Code: "claude_error", Message: ev.Result})
+			}
+			s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: fmt.Sprintf("turn_%d", time.Now().UnixNano()), Status: st})
+		}
+	}
+}
+
+func (s *claudeSession) emit(ev protocol.AgentEvent) {
+	select {
+	case s.events <- ev:
+	default:
+	}
+}
+
+func (s *claudeSession) NativeID() string { return s.sessionID }
+
+func (s *claudeSession) SendPrompt(_ context.Context, text string) error {
+	if s.bootstrap != "" && !s.usedBoot {
+		text = "<shared_context>\n" + s.bootstrap + "\n</shared_context>\n\n" + text
+		s.usedBoot = true
+	}
+	turnID := fmt.Sprintf("turn_%d", time.Now().UnixNano())
+	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: turnID, Engine: protocol.EngineClaude})
+	s.driver.todayMessages.Add(1)
+	return s.writeJSON(map[string]any{
+		"type": "user",
+		"message": map[string]any{
+			"role":    "user",
+			"content": text,
+		},
+	})
+}
+
+func (s *claudeSession) AnswerPermission(_ context.Context, requestID string, allow bool) error {
+	behavior := "deny"
+	if allow {
+		behavior = "allow"
+	}
+	return s.writeJSON(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": requestID,
+			"response": map[string]any{
+				"behavior": behavior,
+			},
+		},
+	})
+}
+
+func (s *claudeSession) Interrupt(_ context.Context) error {
+	if s.cmd != nil && s.cmd.Process != nil {
+		return s.cmd.Process.Signal(os.Interrupt)
+	}
+	return nil
+}
+
+func (s *claudeSession) Events() <-chan protocol.AgentEvent { return s.events }
+
+func (s *claudeSession) Close() error {
+	s.closed.Do(func() {
+		_ = s.stdin.Close()
+		if s.cmd != nil && s.cmd.Process != nil {
+			_ = s.cmd.Process.Kill()
+		}
+	})
+	return nil
+}

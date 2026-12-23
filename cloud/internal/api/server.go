@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -28,6 +30,7 @@ type Config struct {
 	SecureCookies bool
 	Version       string
 	WebFS         fs.FS
+	DownloadsDir  string
 }
 
 type Server struct {
@@ -77,6 +80,8 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
+	s.mux.HandleFunc("GET /install.sh", s.handleInstallScript)
+	s.mux.HandleFunc("GET /downloads/{file}", s.handleDownloadBinary)
 
 	// Auth
 	s.mux.HandleFunc("POST /api/auth/register", s.handleRegister)
@@ -298,8 +303,89 @@ func (s *Server) handleCreatePairCode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"code":      pc.Code,
 		"expiresAt": pc.ExpiresAt,
-		"command":   fmt.Sprintf("musedesk-node pair --server %s --code %s", strings.TrimRight(baseURL, "/"), pc.Code),
+		"command":   fmt.Sprintf("curl -fsSL %s/install.sh | sh -s -- --pair %s", strings.TrimRight(baseURL, "/"), pc.Code),
 	})
+}
+
+func (s *Server) requestBaseURL(r *http.Request) string {
+	if s.cfg.PublicURL != "" {
+		return strings.TrimRight(s.cfg.PublicURL, "/")
+	}
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
+	base := s.requestBaseURL(r)
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+SERVER="%s"
+PAIR_CODE=""
+WORKSPACE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --pair) PAIR_CODE="${2:-}"; shift 2 ;;
+    --workspace) WORKSPACE="${2:-}"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+
+OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+ARCH=$(uname -m)
+case "$ARCH" in
+  arm64|aarch64) ARCH="arm64" ;;
+  x86_64|amd64)  ARCH="amd64" ;;
+  *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
+esac
+case "$OS" in
+  darwin|linux) ;;
+  *) echo "Unsupported OS: $OS" >&2; exit 1 ;;
+esac
+
+BIN_DIR="$HOME/.musedesk/bin"
+BIN="$BIN_DIR/musedesk-node"
+mkdir -p "$BIN_DIR"
+echo "Downloading musedesk-node (${OS}/${ARCH}) from ${SERVER}..."
+curl -fsSL "${SERVER}/downloads/musedesk-node-${OS}-${ARCH}" -o "$BIN"
+chmod +x "$BIN"
+echo "Installed $BIN"
+
+if [ -n "$PAIR_CODE" ]; then
+  if [ -n "$WORKSPACE" ]; then
+    exec "$BIN" pair --server "$SERVER" --code "$PAIR_CODE" --workspace "$WORKSPACE"
+  else
+    exec "$BIN" pair --server "$SERVER" --code "$PAIR_CODE"
+  fi
+else
+  "$BIN" doctor
+fi
+`, base)
+	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(script))
+}
+
+func (s *Server) handleDownloadBinary(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.DownloadsDir == "" {
+		writeError(w, http.StatusNotFound, "not_found", "downloads not configured")
+		return
+	}
+	name := filepath.Base(r.PathValue("file"))
+	if !strings.HasPrefix(name, "musedesk-node-") || strings.Contains(name, "..") {
+		writeError(w, http.StatusBadRequest, "invalid_file", "invalid binary name")
+		return
+	}
+	full := filepath.Join(s.cfg.DownloadsDir, name)
+	if _, err := os.Stat(full); err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "binary not available")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	http.ServeFile(w, r, full)
 }
 
 func (s *Server) handleClaimHost(w http.ResponseWriter, r *http.Request) {

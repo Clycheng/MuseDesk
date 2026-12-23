@@ -1,0 +1,571 @@
+package orchestrator
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/musedesk/musedesk/node/internal/driver"
+	"github.com/musedesk/musedesk/node/internal/protocol"
+	"github.com/musedesk/musedesk/node/internal/skillhub"
+	"github.com/musedesk/musedesk/node/internal/workspace"
+)
+
+const (
+	MaxGroupRelayHops = 6
+	hotWindowTurns    = 6
+)
+
+type AgentRecord struct {
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Role          string            `json:"role"`
+	Engine        protocol.EngineID `json:"engine"`
+	WorkspacePath string            `json:"workspacePath"`
+	Status        string            `json:"status"`
+}
+
+type MessageRecord struct {
+	From   string            `json:"from"` // "user" | agentID | "system"
+	Engine protocol.EngineID `json:"engine,omitempty"`
+	Text   string            `json:"text"`
+	Steps  string            `json:"steps,omitempty"`
+	TS     int64             `json:"ts"`
+}
+
+type ThreadRecord struct {
+	ID            string          `json:"id"`
+	Type          string          `json:"type"` // "dm" | "group"
+	Name          string          `json:"name,omitempty"`
+	AgentID       string          `json:"agentId,omitempty"`
+	Members       []string        `json:"members,omitempty"`
+	LeadAgentID   string          `json:"leadAgentId,omitempty"`
+	WorkspacePath string          `json:"workspacePath"`
+	Messages      []MessageRecord `json:"messages"`
+}
+
+type activeSession struct {
+	engine protocol.EngineID
+	sess   driver.EngineSession
+}
+
+type Orchestrator struct {
+	mu               sync.Mutex
+	hostID           string
+	dataDir          string
+	defaultWorkspace string
+	drivers          map[protocol.EngineID]driver.EngineDriver
+	skills           *skillhub.Hub
+	leases           *workspace.LeaseManager
+	agents           map[string]*AgentRecord
+	threads          map[string]*ThreadRecord
+	sessions         map[string]*activeSession // threadID+":"+agentID -> live EngineSession
+	permIndex        map[string]driver.EngineSession
+	seq              atomic.Uint64
+	emit             func(protocol.Envelope)
+}
+
+func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID]driver.EngineDriver, skills *skillhub.Hub, emit func(protocol.Envelope)) *Orchestrator {
+	_ = os.MkdirAll(filepath.Join(dataDir, "threads"), 0o700)
+	o := &Orchestrator{
+		hostID:           hostID,
+		dataDir:          dataDir,
+		defaultWorkspace: defaultWorkspace,
+		drivers:          drivers,
+		skills:           skills,
+		leases:           workspace.NewLeaseManager(),
+		agents:           map[string]*AgentRecord{},
+		threads:          map[string]*ThreadRecord{},
+		sessions:         map[string]*activeSession{},
+		permIndex:        map[string]driver.EngineSession{},
+		emit:             emit,
+	}
+	o.seedDefaults()
+	return o
+}
+
+func (o *Orchestrator) seedDefaults() {
+	ws := o.defaultWorkspace
+	a1 := &AgentRecord{ID: "a1", Name: "前端小助手", Role: "前端工程师", Engine: protocol.EngineAntigravity, WorkspacePath: ws, Status: "idle"}
+	a2 := &AgentRecord{ID: "a2", Name: "后端老张", Role: "后端工程师", Engine: protocol.EngineCodex, WorkspacePath: ws, Status: "idle"}
+	a3 := &AgentRecord{ID: "a3", Name: "审查小王", Role: "代码审查", Engine: protocol.EngineClaude, WorkspacePath: ws, Status: "idle"}
+	for _, a := range []*AgentRecord{a1, a2, a3} {
+		o.agents[a.ID] = a
+		o.threads["dm-"+a.ID] = &ThreadRecord{
+			ID: "dm-" + a.ID, Type: "dm", AgentID: a.ID, WorkspacePath: ws,
+			Messages: []MessageRecord{{From: a.ID, Engine: a.Engine, Text: fmt.Sprintf("你好，我是%s（%s），当前由 %s 驱动，已连接到这台主机。", a.Name, a.Role, a.Engine), TS: time.Now().UnixMilli()}},
+		}
+	}
+	o.threads["g1"] = &ThreadRecord{
+		ID: "g1", Type: "group", Name: "开发协同群", Members: []string{"a1", "a2", "a3"}, LeadAgentID: "a1", WorkspacePath: ws,
+		Messages: []MessageRecord{{From: "system", Text: "全群共用同一份代码与上下文；@ 某位成员直接派活，不 @ 时由组长安排。", TS: time.Now().UnixMilli()}},
+	}
+}
+
+func (o *Orchestrator) sendEnv(typ, threadID, agentID string, body map[string]any) {
+	if o.emit == nil {
+		return
+	}
+	o.emit(protocol.Envelope{
+		V:        protocol.ProtocolVersion,
+		ID:       fmt.Sprintf("ev_%d", time.Now().UnixNano()),
+		Seq:      o.seq.Add(1),
+		Type:     typ,
+		HostID:   o.hostID,
+		ThreadID: threadID,
+		AgentID:  agentID,
+		TS:       time.Now().UnixMilli(),
+		Body:     body,
+	})
+}
+
+func (o *Orchestrator) DetectAll(ctx context.Context) []protocol.EngineStatus {
+	order := []protocol.EngineID{protocol.EngineClaude, protocol.EngineCodex, protocol.EngineAntigravity}
+	out := make([]protocol.EngineStatus, 0, len(order))
+	for _, id := range order {
+		drv, ok := o.drivers[id]
+		if !ok {
+			continue
+		}
+		st, err := drv.Detect(ctx)
+		if err != nil {
+			st = protocol.EngineStatus{Engine: id}
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+func (o *Orchestrator) RefreshQuotas(ctx context.Context) []*protocol.EngineQuota {
+	order := []protocol.EngineID{protocol.EngineClaude, protocol.EngineCodex, protocol.EngineAntigravity}
+	var out []*protocol.EngineQuota
+	for _, id := range order {
+		drv, ok := o.drivers[id]
+		if !ok {
+			continue
+		}
+		q, err := drv.Quota(ctx)
+		if err == nil && q != nil {
+			out = append(out, q)
+			o.sendEnv("agent.event", "", "", map[string]any{
+				"kind":  "quota.updated",
+				"quota": q,
+			})
+		}
+	}
+	return out
+}
+
+// HandleIncoming dispatches a command envelope received from the cloud relay.
+func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
+	var env protocol.Envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return
+	}
+	switch env.Type {
+	case "host.sync":
+		o.handleSync(ctx)
+	case "thread.send":
+		text, _ := env.Body["text"].(string)
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		if tid != "" && strings.TrimSpace(text) != "" {
+			go o.HandleUserMessage(ctx, tid, text)
+		}
+	case "permission.answer":
+		reqID, _ := env.Body["requestId"].(string)
+		allow, _ := env.Body["allow"].(bool)
+		_ = o.AnswerPermission(ctx, reqID, allow)
+	case "agent.switchEngine":
+		aid, _ := env.Body["agentId"].(string)
+		eng, _ := env.Body["engine"].(string)
+		_ = o.SwitchAgentEngine(aid, protocol.EngineID(eng))
+	case "agent.create":
+		name, _ := env.Body["name"].(string)
+		role, _ := env.Body["role"].(string)
+		eng, _ := env.Body["engine"].(string)
+		o.CreateAgent(name, role, protocol.EngineID(eng))
+	case "workspace.diff":
+		ws := o.defaultWorkspace
+		if t := o.getThread(env.ThreadID); t != nil && t.WorkspacePath != "" {
+			ws = t.WorkspacePath
+		}
+		diff, _ := workspace.InspectDiff(ctx, ws)
+		o.sendEnv("workspace.diff.result", env.ThreadID, "", map[string]any{"diff": diff})
+	case "workspace.commit":
+		msg, _ := env.Body["message"].(string)
+		ws := o.defaultWorkspace
+		if t := o.getThread(env.ThreadID); t != nil && t.WorkspacePath != "" {
+			ws = t.WorkspacePath
+		}
+		out, err := workspace.CommitAll(ctx, ws, msg)
+		o.sendEnv("workspace.commit.result", env.ThreadID, "", map[string]any{"ok": err == nil, "output": out, "error": errString(err)})
+	case "skill.sync":
+		if o.skills != nil {
+			if action, _ := env.Body["action"].(string); action == "install" {
+				if skMap, ok := env.Body["skill"].(map[string]any); ok {
+					if src, _ := skMap["source"].(string); src != "" {
+						go func() {
+							sk, err := o.skills.Install(context.Background(), src)
+							o.sendEnv("skill.sync.result", "", "", map[string]any{"ok": err == nil, "skill": sk, "error": errString(err)})
+						}()
+					}
+				}
+			}
+		}
+	case "quota.refresh":
+		go o.RefreshQuotas(ctx)
+	}
+}
+
+func (o *Orchestrator) handleSync(ctx context.Context) {
+	o.mu.Lock()
+	agents := make([]*AgentRecord, 0, len(o.agents))
+	for _, a := range o.agents {
+		cp := *a
+		agents = append(agents, &cp)
+	}
+	threads := make([]*ThreadRecord, 0, len(o.threads))
+	for _, t := range o.threads {
+		cp := *t
+		threads = append(threads, &cp)
+	}
+	o.mu.Unlock()
+
+	var skills []skillhub.Skill
+	if o.skills != nil {
+		skills = o.skills.List()
+	}
+	o.sendEnv("host.state", "", "", map[string]any{
+		"workspace": o.defaultWorkspace,
+		"agents":    agents,
+		"threads":   threads,
+		"skills":    skills,
+	})
+	go o.RefreshQuotas(ctx)
+}
+
+func (o *Orchestrator) getThread(id string) *ThreadRecord {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.threads[id]
+}
+
+func (o *Orchestrator) CreateAgent(name, role string, engine protocol.EngineID) *AgentRecord {
+	o.mu.Lock()
+	id := fmt.Sprintf("a_%d", time.Now().UnixNano())
+	if name == "" {
+		name = "新助手"
+	}
+	if engine == "" {
+		engine = protocol.EngineAntigravity
+	}
+	a := &AgentRecord{ID: id, Name: name, Role: role, Engine: engine, WorkspacePath: o.defaultWorkspace, Status: "idle"}
+	o.agents[id] = a
+	t := &ThreadRecord{
+		ID: "dm-" + id, Type: "dm", AgentID: id, WorkspacePath: o.defaultWorkspace,
+		Messages: []MessageRecord{{From: id, Engine: engine, Text: fmt.Sprintf("你好，我是%s，由 %s 驱动。", name, engine), TS: time.Now().UnixMilli()}},
+	}
+	o.threads[t.ID] = t
+	o.mu.Unlock()
+	o.sendEnv("agent.created", t.ID, a.ID, map[string]any{"agent": a, "thread": t})
+	return a
+}
+
+// SwitchAgentEngine changes an agent's engine and closes its old native session
+// so the next prompt seamlessly bootstraps the new engine with shared thread history.
+func (o *Orchestrator) SwitchAgentEngine(agentID string, newEngine protocol.EngineID) error {
+	o.mu.Lock()
+	a, ok := o.agents[agentID]
+	if !ok {
+		o.mu.Unlock()
+		return fmt.Errorf("agent %s not found", agentID)
+	}
+	a.Engine = newEngine
+	for k, as := range o.sessions {
+		if strings.HasSuffix(k, ":"+agentID) {
+			_ = as.sess.Close()
+			delete(o.sessions, k)
+		}
+	}
+	o.mu.Unlock()
+	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": a})
+	return nil
+}
+
+func (o *Orchestrator) AnswerPermission(ctx context.Context, requestID string, allow bool) error {
+	o.mu.Lock()
+	sess, ok := o.permIndex[requestID]
+	if ok {
+		delete(o.permIndex, requestID)
+	}
+	o.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("permission request %s not found", requestID)
+	}
+	return sess.AnswerPermission(ctx, requestID, allow)
+}
+
+func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
+	o.mu.Lock()
+	if t, ok := o.threads[threadID]; ok {
+		t.Messages = append(t.Messages, msg)
+	}
+	o.mu.Unlock()
+	// Append to canonical JSONL thread ledger
+	p := filepath.Join(o.dataDir, "threads", threadID+".jsonl")
+	if f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		if b, err := json.Marshal(msg); err == nil {
+			_, _ = f.Write(append(b, '\n'))
+		}
+		_ = f.Close()
+	}
+}
+
+// BuildBootstrapContext assembles L1+L2 shared conversation context when handing off
+// across engines or inviting a new agent into a group chat.
+func (o *Orchestrator) BuildBootstrapContext(threadID string) string {
+	o.mu.Lock()
+	t, ok := o.threads[threadID]
+	if !ok || len(t.Messages) == 0 {
+		o.mu.Unlock()
+		return ""
+	}
+	msgs := make([]MessageRecord, len(t.Messages))
+	copy(msgs, t.Messages)
+	names := map[string]string{}
+	for id, a := range o.agents {
+		names[id] = a.Name
+	}
+	o.mu.Unlock()
+
+	start := 0
+	if len(msgs) > hotWindowTurns {
+		start = len(msgs) - hotWindowTurns
+	}
+	var sb strings.Builder
+	sb.WriteString("Recent shared thread history (across engines):\n")
+	for _, m := range msgs[start:] {
+		who := m.From
+		if who == "user" {
+			who = "User"
+		} else if n, ok := names[who]; ok {
+			who = n
+		}
+		sb.WriteString(fmt.Sprintf("- [%s]: %s\n", who, m.Text))
+	}
+	return sb.String()
+}
+
+// ResolveRecipients determines which agents should answer a message in a thread.
+func (o *Orchestrator) ResolveRecipients(threadID, text string) []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	t, ok := o.threads[threadID]
+	if !ok {
+		return nil
+	}
+	if t.Type == "dm" {
+		if t.AgentID != "" {
+			return []string{t.AgentID}
+		}
+		return nil
+	}
+	var mentioned []string
+	for _, mid := range t.Members {
+		if a, ok := o.agents[mid]; ok && strings.Contains(text, "@"+a.Name) {
+			mentioned = append(mentioned, mid)
+		}
+	}
+	if len(mentioned) > 0 {
+		return mentioned
+	}
+	if t.LeadAgentID != "" {
+		return []string{t.LeadAgentID}
+	}
+	if len(t.Members) > 0 {
+		return []string{t.Members[0]}
+	}
+	return nil
+}
+
+func (o *Orchestrator) HandleUserMessage(ctx context.Context, threadID, text string) {
+	o.appendMessage(threadID, MessageRecord{From: "user", Text: text, TS: time.Now().UnixMilli()})
+	recipients := o.ResolveRecipients(threadID, text)
+	o.dispatchChain(ctx, threadID, text, recipients, 0)
+}
+
+func (o *Orchestrator) dispatchChain(ctx context.Context, threadID, prompt string, agentIDs []string, hop int) {
+	if hop >= MaxGroupRelayHops {
+		o.sendEnv("agent.event", threadID, "", map[string]any{
+			"kind":    "error",
+			"code":    "relay_limit_reached",
+			"message": fmt.Sprintf("群聊自动接力达到上限（%d 次），已暂停等待你确认。", MaxGroupRelayHops),
+		})
+		return
+	}
+	for _, aid := range agentIDs {
+		replyText := o.runAgentTurn(ctx, threadID, aid, prompt)
+		if replyText == "" {
+			continue
+		}
+		// Check if the agent @mentioned another member in a group chat
+		t := o.getThread(threadID)
+		if t != nil && t.Type == "group" {
+			var next []string
+			o.mu.Lock()
+			for _, mid := range t.Members {
+				if mid == aid {
+					continue
+				}
+				if a, ok := o.agents[mid]; ok && strings.Contains(replyText, "@"+a.Name) {
+					next = append(next, mid)
+				}
+			}
+			o.mu.Unlock()
+			if len(next) > 0 {
+				o.dispatchChain(ctx, threadID, fmt.Sprintf("上一位同事回复并 @ 了你：\n%s", replyText), next, hop+1)
+			}
+		}
+	}
+}
+
+func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prompt string) string {
+	o.mu.Lock()
+	a, ok := o.agents[agentID]
+	t := o.threads[threadID]
+	if !ok || t == nil {
+		o.mu.Unlock()
+		return ""
+	}
+	engineID := a.Engine
+	wsPath := t.WorkspacePath
+	a.Status = "working"
+	o.mu.Unlock()
+
+	defer func() {
+		o.mu.Lock()
+		if a, ok := o.agents[agentID]; ok {
+			a.Status = "idle"
+		}
+		o.mu.Unlock()
+	}()
+
+	drv, ok := o.drivers[engineID]
+	if !ok {
+		o.sendEnv("agent.event", threadID, agentID, map[string]any{
+			"kind": "error", "code": "driver_missing", "message": "engine driver not registered: " + string(engineID),
+		})
+		return ""
+	}
+
+	// Acquire workspace write lease (serialize writers cleanly)
+	for {
+		if err := o.leases.Acquire(wsPath, agentID); err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	defer o.leases.Release(wsPath, agentID)
+
+	sess, err := o.getOrOpenSession(ctx, threadID, agentID, drv, wsPath)
+	if err != nil {
+		o.sendEnv("agent.event", threadID, agentID, map[string]any{
+			"kind": "error", "code": "session_open_failed", "message": err.Error(),
+		})
+		return ""
+	}
+
+	if err := sess.SendPrompt(ctx, prompt); err != nil {
+		o.sendEnv("agent.event", threadID, agentID, map[string]any{
+			"kind": "error", "code": "send_failed", "message": err.Error(),
+		})
+		return ""
+	}
+
+	var reply strings.Builder
+	for ev := range sess.Events() {
+		if ev.Kind == "permission.requested" {
+			o.mu.Lock()
+			o.permIndex[ev.RequestID] = sess
+			if a, ok := o.agents[agentID]; ok {
+				a.Status = "waiting"
+			}
+			o.mu.Unlock()
+		}
+		if ev.Kind == "message.delta" {
+			reply.WriteString(ev.Delta)
+		}
+		bodyBytes, _ := json.Marshal(ev)
+		var bodyMap map[string]any
+		_ = json.Unmarshal(bodyBytes, &bodyMap)
+		o.sendEnv("agent.event", threadID, agentID, bodyMap)
+
+		if ev.Kind == "turn.completed" {
+			break
+		}
+	}
+
+	finalText := strings.TrimSpace(reply.String())
+	if finalText != "" {
+		o.appendMessage(threadID, MessageRecord{From: agentID, Engine: engineID, Text: finalText, TS: time.Now().UnixMilli()})
+	}
+	if diff, err := workspace.InspectDiff(ctx, wsPath); err == nil && diff != nil {
+		n := len(diff.ChangedFiles)
+		o.sendEnv("agent.event", threadID, agentID, map[string]any{
+			"kind": "files.changed", "changedFiles": n,
+		})
+	}
+	return finalText
+}
+
+func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID string, drv driver.EngineDriver, wsPath string) (driver.EngineSession, error) {
+	key := threadID + ":" + agentID
+	o.mu.Lock()
+	if cur, ok := o.sessions[key]; ok && cur.engine == drv.ID() {
+		o.mu.Unlock()
+		return cur.sess, nil
+	}
+	if cur, ok := o.sessions[key]; ok {
+		_ = cur.sess.Close()
+		delete(o.sessions, key)
+	}
+	o.mu.Unlock()
+
+	skillsDir := ""
+	if o.skills != nil {
+		skillsDir = o.skills.SharedDir()
+	}
+	sess, err := drv.OpenSession(ctx, driver.SessionOptions{
+		WorkspacePath: wsPath,
+		BootstrapCtx:  o.BuildBootstrapContext(threadID),
+		SkillsDir:     skillsDir,
+		Permission:    protocol.PermissionAsk,
+	})
+	if err != nil {
+		return nil, err
+	}
+	o.mu.Lock()
+	o.sessions[key] = &activeSession{engine: drv.ID(), sess: sess}
+	o.mu.Unlock()
+	return sess, nil
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}

@@ -1,0 +1,486 @@
+package driver
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/musedesk/musedesk/node/internal/protocol"
+)
+
+type CodexDriver struct {
+	todayMessages atomic.Int64
+}
+
+func NewCodexDriver() *CodexDriver { return &CodexDriver{} }
+
+func (d *CodexDriver) ID() protocol.EngineID { return protocol.EngineCodex }
+
+func findCodexBinary() string {
+	if p, err := exec.LookPath("codex"); err == nil {
+		return p
+	}
+	for _, cand := range []string{
+		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+		"/usr/local/bin/codex",
+		"/opt/homebrew/bin/codex",
+	} {
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			return cand
+		}
+	}
+	return ""
+}
+
+func (d *CodexDriver) Detect(ctx context.Context) (protocol.EngineStatus, error) {
+	bin := findCodexBinary()
+	st := protocol.EngineStatus{Engine: protocol.EngineCodex}
+	if bin == "" {
+		return st, nil
+	}
+	st.Installed = true
+	st.BinPath = &bin
+	if out, err := exec.CommandContext(ctx, bin, "--version").CombinedOutput(); err == nil {
+		v := strings.TrimSpace(string(out))
+		st.Version = &v
+	}
+	if q, err := d.Quota(ctx); err == nil && q != nil && q.LoggedIn {
+		st.LoggedIn = true
+		st.AccountLabel = q.AccountLabel
+	}
+	return st, nil
+}
+
+func (d *CodexDriver) Quota(ctx context.Context) (*protocol.EngineQuota, error) {
+	bin := findCodexBinary()
+	if bin == "" {
+		return &protocol.EngineQuota{Engine: protocol.EngineCodex, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	qctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	defer cancel()
+	sess, err := d.spawnAppServer(qctx, "")
+	if err != nil {
+		return &protocol.EngineQuota{Engine: protocol.EngineCodex, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	defer sess.Close()
+
+	accRaw, err := sess.call(qctx, "account/read", map[string]any{})
+	if err != nil {
+		return &protocol.EngineQuota{Engine: protocol.EngineCodex, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	var acc struct {
+		Account *struct {
+			Email    string `json:"email"`
+			PlanType string `json:"planType"`
+		} `json:"account"`
+	}
+	_ = json.Unmarshal(accRaw, &acc)
+	if acc.Account == nil {
+		return &protocol.EngineQuota{Engine: protocol.EngineCodex, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	email := acc.Account.Email
+	plan := acc.Account.PlanType
+	q := &protocol.EngineQuota{
+		Engine:        protocol.EngineCodex,
+		LoggedIn:      true,
+		AccountLabel:  &email,
+		PlanLabel:     &plan,
+		TodayMessages: int(d.todayMessages.Load()),
+		Buckets:       []protocol.QuotaBucket{},
+	}
+
+	rlRaw, err := sess.call(qctx, "account/rateLimits/read", map[string]any{})
+	if err == nil {
+		var rl struct {
+			RateLimits struct {
+				Primary *struct {
+					UsedPercent        float64 `json:"usedPercent"`
+					WindowDurationMins int     `json:"windowDurationMins"`
+					ResetsAt           int64   `json:"resetsAt"`
+				} `json:"primary"`
+			} `json:"rateLimits"`
+		}
+		if json.Unmarshal(rlRaw, &rl) == nil && rl.RateLimits.Primary != nil {
+			win := "weekly"
+			if rl.RateLimits.Primary.WindowDurationMins <= 360 {
+				win = "5h"
+			} else if rl.RateLimits.Primary.WindowDurationMins <= 1440 {
+				win = "daily"
+			}
+			var rt *string
+			if rl.RateLimits.Primary.ResetsAt > 0 {
+				s := time.Unix(rl.RateLimits.Primary.ResetsAt, 0).UTC().Format(time.RFC3339)
+				rt = &s
+			}
+			q.Buckets = append(q.Buckets, protocol.QuotaBucket{
+				Window:      win,
+				UsedPercent: rl.RateLimits.Primary.UsedPercent,
+				ResetsAt:    rt,
+			})
+		}
+	}
+	return q, nil
+}
+
+type codexSession struct {
+	driver      *CodexDriver
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	stdinMu     sync.Mutex
+	events      chan protocol.AgentEvent
+	nextID      atomic.Int64
+	threadID    string
+	activeTurn  string
+	bootstrap   string
+	usedBoot    bool
+	pendingResp sync.Map // int64 -> chan json.RawMessage
+	pendingPerm sync.Map // requestID -> json.RawMessage (rpc id)
+	closed      sync.Once
+}
+
+func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string) (*codexSession, error) {
+	bin := findCodexBinary()
+	if bin == "" {
+		return nil, fmt.Errorf("codex binary not found")
+	}
+	cmd := exec.Command(bin, "app-server")
+	if cwd != "" {
+		cmd.Dir = cwd
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stderr = io.Discard
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	s := &codexSession{
+		driver: d,
+		cmd:    cmd,
+		stdin:  stdin,
+		events: make(chan protocol.AgentEvent, 128),
+	}
+	go s.readLoop(stdout)
+
+	if _, err := s.call(ctx, "initialize", map[string]any{
+		"clientInfo": map[string]any{"name": "musedesk-node", "version": "0.1.0"},
+	}); err != nil {
+		_ = s.Close()
+		return nil, fmt.Errorf("codex initialize: %w", err)
+	}
+	_ = s.writeJSON(map[string]any{"jsonrpc": "2.0", "method": "initialized"})
+	return s, nil
+}
+
+func (d *CodexDriver) OpenSession(ctx context.Context, opts SessionOptions) (EngineSession, error) {
+	cwd := opts.WorkspacePath
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	s, err := d.spawnAppServer(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	s.bootstrap = opts.BootstrapCtx
+
+	// Mount unified ~/.agents/skills natively via Codex app-server API
+	if opts.SkillsDir != "" {
+		_, _ = s.call(ctx, "skills/extraRoots/set", map[string]any{
+			"extraRoots": []string{opts.SkillsDir},
+		})
+	}
+
+	approval := "on-request"
+	if opts.Permission == protocol.PermissionAuto {
+		approval = "never"
+	}
+	params := map[string]any{
+		"cwd":            cwd,
+		"approvalPolicy": approval,
+	}
+	if opts.Permission == protocol.PermissionReadOnly {
+		params["sandbox"] = "read-only"
+	}
+	raw, err := s.call(ctx, "thread/start", params)
+	if err != nil {
+		_ = s.Close()
+		return nil, fmt.Errorf("codex thread/start: %w", err)
+	}
+	var res struct {
+		Thread struct {
+			ID string `json:"id"`
+		} `json:"thread"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil || res.Thread.ID == "" {
+		_ = s.Close()
+		return nil, fmt.Errorf("codex thread/start missing thread id")
+	}
+	s.threadID = res.Thread.ID
+	return s, nil
+}
+
+func (s *codexSession) writeJSON(v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	s.stdinMu.Lock()
+	defer s.stdinMu.Unlock()
+	_, err = s.stdin.Write(append(b, '\n'))
+	return err
+}
+
+func (s *codexSession) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	id := s.nextID.Add(1)
+	ch := make(chan json.RawMessage, 1)
+	s.pendingResp.Store(id, ch)
+	defer s.pendingResp.Delete(id)
+	if err := s.writeJSON(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"method":  method,
+		"params":  params,
+	}); err != nil {
+		return nil, err
+	}
+	select {
+	case raw := <-ch:
+		var env struct {
+			Result json.RawMessage `json:"result"`
+			Error  *struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			return nil, err
+		}
+		if env.Error != nil {
+			return nil, fmt.Errorf("codex rpc %d: %s", env.Error.Code, env.Error.Message)
+		}
+		return env.Result, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *codexSession) readLoop(r io.Reader) {
+	defer close(s.events)
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &msg) != nil {
+			continue
+		}
+		if msg.Method == "" && len(msg.ID) > 0 {
+			var numID int64
+			if json.Unmarshal(msg.ID, &numID) == nil {
+				if chAny, ok := s.pendingResp.Load(numID); ok {
+					chAny.(chan json.RawMessage) <- json.RawMessage(line)
+				}
+			}
+			continue
+		}
+		switch msg.Method {
+		case "item/agentMessage/delta":
+			var p struct {
+				Delta string `json:"delta"`
+			}
+			if json.Unmarshal(msg.Params, &p) == nil && p.Delta != "" {
+				s.emit(protocol.AgentEvent{Kind: "message.delta", Delta: p.Delta})
+			}
+		case "item/started":
+			var p struct {
+				Item struct {
+					ID      string `json:"id"`
+					Type    string `json:"type"`
+					Command string `json:"command"`
+				} `json:"item"`
+			}
+			if json.Unmarshal(msg.Params, &p) == nil && (p.Item.Type == "commandExecution" || p.Item.Type == "fileChange") {
+				summary := p.Item.Command
+				if summary == "" {
+					summary = p.Item.Type
+				}
+				s.emit(protocol.AgentEvent{Kind: "tool.started", CallID: p.Item.ID, Name: p.Item.Type, Summary: summary})
+			}
+		case "item/completed":
+			var p struct {
+				Item struct {
+					ID      string `json:"id"`
+					Type    string `json:"type"`
+					Command string `json:"command"`
+				} `json:"item"`
+			}
+			if json.Unmarshal(msg.Params, &p) == nil && (p.Item.Type == "commandExecution" || p.Item.Type == "fileChange") {
+				ok := true
+				summary := p.Item.Command
+				if summary == "" {
+					summary = p.Item.Type
+				}
+				s.emit(protocol.AgentEvent{Kind: "tool.completed", CallID: p.Item.ID, OK: &ok, Summary: summary})
+			}
+		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+			reqKey := fmt.Sprintf("cdx_%d", time.Now().UnixNano())
+			s.pendingPerm.Store(reqKey, msg.ID)
+			var p struct {
+				Command string `json:"command"`
+				Reason  string `json:"reason"`
+			}
+			_ = json.Unmarshal(msg.Params, &p)
+			action := "Codex 请求批准执行"
+			if p.Reason != "" {
+				action = p.Reason
+			}
+			var cmdPtr *string
+			if p.Command != "" {
+				cmdPtr = &p.Command
+			}
+			s.emit(protocol.AgentEvent{
+				Kind:      "permission.requested",
+				RequestID: reqKey,
+				Action:    action,
+				Command:   cmdPtr,
+				RiskLevel: "medium",
+			})
+		case "account/rateLimits/updated":
+			var p struct {
+				RateLimits struct {
+					PlanType string `json:"planType"`
+					Primary  *struct {
+						UsedPercent        float64 `json:"usedPercent"`
+						WindowDurationMins int     `json:"windowDurationMins"`
+						ResetsAt           int64   `json:"resetsAt"`
+					} `json:"primary"`
+				} `json:"rateLimits"`
+			}
+			if json.Unmarshal(msg.Params, &p) == nil && p.RateLimits.Primary != nil {
+				plan := p.RateLimits.PlanType
+				rt := time.Unix(p.RateLimits.Primary.ResetsAt, 0).UTC().Format(time.RFC3339)
+				s.emit(protocol.AgentEvent{
+					Kind: "quota.updated",
+					Quota: &protocol.EngineQuota{
+						Engine:        protocol.EngineCodex,
+						LoggedIn:      true,
+						PlanLabel:     &plan,
+						TodayMessages: int(s.driver.todayMessages.Load()),
+						Buckets: []protocol.QuotaBucket{{
+							Window:      "weekly",
+							UsedPercent: p.RateLimits.Primary.UsedPercent,
+							ResetsAt:    &rt,
+						}},
+					},
+				})
+			}
+		case "turn/completed":
+			var p struct {
+				Turn struct {
+					ID     string `json:"id"`
+					Status string `json:"status"`
+				} `json:"turn"`
+			}
+			_ = json.Unmarshal(msg.Params, &p)
+			st := "completed"
+			if p.Turn.Status == "failed" {
+				st = "failed"
+			} else if p.Turn.Status == "interrupted" {
+				st = "interrupted"
+			}
+			s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: p.Turn.ID, Status: st})
+		}
+	}
+}
+
+func (s *codexSession) emit(ev protocol.AgentEvent) {
+	select {
+	case s.events <- ev:
+	default:
+	}
+}
+
+func (s *codexSession) NativeID() string { return s.threadID }
+
+func (s *codexSession) SendPrompt(ctx context.Context, text string) error {
+	if s.bootstrap != "" && !s.usedBoot {
+		text = "<shared_context>\n" + s.bootstrap + "\n</shared_context>\n\n" + text
+		s.usedBoot = true
+	}
+	s.driver.todayMessages.Add(1)
+	raw, err := s.call(ctx, "turn/start", map[string]any{
+		"threadId": s.threadID,
+		"input":    []map[string]any{{"type": "text", "text": text}},
+	})
+	if err != nil {
+		return err
+	}
+	var res struct {
+		Turn struct {
+			ID string `json:"id"`
+		} `json:"turn"`
+	}
+	_ = json.Unmarshal(raw, &res)
+	s.activeTurn = res.Turn.ID
+	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: res.Turn.ID, Engine: protocol.EngineCodex})
+	return nil
+}
+
+func (s *codexSession) AnswerPermission(_ context.Context, requestID string, allow bool) error {
+	rawID, ok := s.pendingPerm.LoadAndDelete(requestID)
+	if !ok {
+		return fmt.Errorf("unknown permission request %s", requestID)
+	}
+	decision := "decline"
+	if allow {
+		decision = "accept"
+	}
+	return s.writeJSON(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      rawID.(json.RawMessage),
+		"result":  map[string]any{"decision": decision},
+	})
+}
+
+func (s *codexSession) Interrupt(ctx context.Context) error {
+	if s.activeTurn == "" {
+		return nil
+	}
+	_, err := s.call(ctx, "turn/interrupt", map[string]any{
+		"threadId": s.threadID,
+		"turnId":   s.activeTurn,
+	})
+	return err
+}
+
+func (s *codexSession) Events() <-chan protocol.AgentEvent { return s.events }
+
+func (s *codexSession) Close() error {
+	s.closed.Do(func() {
+		_ = s.stdin.Close()
+		if s.cmd != nil && s.cmd.Process != nil {
+			_ = s.cmd.Process.Kill()
+		}
+	})
+	return nil
+}

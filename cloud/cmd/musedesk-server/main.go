@@ -62,6 +62,7 @@ func main() {
 		SecureCookies: secureCookies,
 		Version:       version,
 		WebFS:         webFS,
+		DownloadsDir:  strings.TrimSpace(os.Getenv("MUSEDESK_DOWNLOADS_DIR")),
 	}, st)
 
 	httpServer := &http.Server{

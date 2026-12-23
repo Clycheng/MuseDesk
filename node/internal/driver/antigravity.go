@@ -1,0 +1,432 @@
+package driver
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/musedesk/musedesk/node/internal/protocol"
+)
+
+type AntigravityDriver struct {
+	todayMessages atomic.Int64
+}
+
+func NewAntigravityDriver() *AntigravityDriver { return &AntigravityDriver{} }
+
+func (d *AntigravityDriver) ID() protocol.EngineID { return protocol.EngineAntigravity }
+
+func findAgyBinary() string {
+	if p, err := exec.LookPath("agy"); err == nil {
+		return p
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		for _, cand := range []string{
+			filepath.Join(home, ".local", "bin", "agy"),
+			"/usr/local/bin/agy",
+			"/opt/homebrew/bin/agy",
+		} {
+			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+				return cand
+			}
+		}
+	}
+	return ""
+}
+
+func (d *AntigravityDriver) Detect(ctx context.Context) (protocol.EngineStatus, error) {
+	bin := findAgyBinary()
+	st := protocol.EngineStatus{Engine: protocol.EngineAntigravity}
+	if bin == "" {
+		return st, nil
+	}
+	st.Installed = true
+	st.BinPath = &bin
+	if out, err := exec.CommandContext(ctx, bin, "--version").CombinedOutput(); err == nil {
+		v := strings.TrimSpace(string(out))
+		st.Version = &v
+	}
+	if q, err := d.Quota(ctx); err == nil && q != nil && q.LoggedIn {
+		st.LoggedIn = true
+		st.AccountLabel = q.AccountLabel
+	}
+	return st, nil
+}
+
+func (d *AntigravityDriver) Quota(ctx context.Context) (*protocol.EngineQuota, error) {
+	bin := findAgyBinary()
+	if bin == "" {
+		return &protocol.EngineQuota{Engine: protocol.EngineAntigravity, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	qctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(qctx, bin, "usage", "--json").Output()
+	if err != nil {
+		return &protocol.EngineQuota{Engine: protocol.EngineAntigravity, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	var resp struct {
+		Status  string `json:"status"`
+		Command struct {
+			Data struct {
+				Groups []struct {
+					Name    string `json:"name"`
+					Buckets []struct {
+						ID                string  `json:"id"`
+						Window            string  `json:"window"`
+						RemainingFraction float64 `json:"remaining_fraction"`
+						ResetTime         string  `json:"reset_time"`
+					} `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, err
+	}
+	plan := "Google AI"
+	q := &protocol.EngineQuota{
+		Engine:        protocol.EngineAntigravity,
+		LoggedIn:      resp.Status == "SUCCESS",
+		PlanLabel:     &plan,
+		TodayMessages: int(d.todayMessages.Load()),
+		Buckets:       []protocol.QuotaBucket{},
+	}
+	for _, g := range resp.Command.Data.Groups {
+		if !strings.Contains(strings.ToLower(g.Name), "gemini") && len(q.Buckets) > 0 {
+			continue
+		}
+		for _, b := range g.Buckets {
+			used := math.Round((1.0 - b.RemainingFraction) * 100)
+			if used < 0 {
+				used = 0
+			}
+			if used > 100 {
+				used = 100
+			}
+			var rt *string
+			if b.ResetTime != "" {
+				s := b.ResetTime
+				rt = &s
+			}
+			win := b.Window
+			if win != "5h" && win != "weekly" && win != "daily" && win != "monthly" {
+				win = "weekly"
+			}
+			q.Buckets = append(q.Buckets, protocol.QuotaBucket{
+				Window:      win,
+				UsedPercent: used,
+				ResetsAt:    rt,
+			})
+		}
+	}
+	return q, nil
+}
+
+type agySession struct {
+	driver       *AntigravityDriver
+	cmd          *exec.Cmd
+	stdin        io.WriteCloser
+	stdinMu      sync.Mutex
+	events       chan protocol.AgentEvent
+	nextID       atomic.Int64
+	sessionID    string
+	bootstrap    string
+	usedBoot     bool
+	pendingResp  sync.Map // int64 -> chan json.RawMessage
+	pendingPerm  sync.Map // requestID string -> json.RawMessage (jsonrpc id)
+	closed       sync.Once
+}
+
+func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions) (EngineSession, error) {
+	bin := findAgyBinary()
+	if bin == "" {
+		return nil, fmt.Errorf("agy binary not found")
+	}
+	args := []string{"acp", "--disable-telemetry"}
+	if opts.Permission == protocol.PermissionAuto {
+		args = append(args, "--dangerously-skip-permissions")
+	}
+	cmd := exec.Command(bin, args...)
+	if opts.WorkspacePath != "" {
+		cmd.Dir = opts.WorkspacePath
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stderr = io.Discard
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+
+	s := &agySession{
+		driver:    d,
+		cmd:       cmd,
+		stdin:     stdin,
+		events:    make(chan protocol.AgentEvent, 128),
+		bootstrap: opts.BootstrapCtx,
+	}
+	go s.readLoop(stdout)
+
+	// 1. initialize
+	if _, err := s.call(ctx, "initialize", map[string]any{
+		"protocolVersion":    1,
+		"clientCapabilities": map[string]any{},
+		"clientInfo":         map[string]any{"name": "musedesk-node", "version": "0.1.0"},
+	}); err != nil {
+		_ = s.Close()
+		return nil, fmt.Errorf("acp initialize: %w", err)
+	}
+
+	// 2. session/new (or session/load if resuming)
+	cwd := opts.WorkspacePath
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	raw, err := s.call(ctx, "session/new", map[string]any{
+		"cwd":        cwd,
+		"mcpServers": []any{},
+	})
+	if err != nil {
+		_ = s.Close()
+		return nil, fmt.Errorf("acp session/new: %w", err)
+	}
+	var newRes struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(raw, &newRes); err != nil || newRes.SessionID == "" {
+		_ = s.Close()
+		return nil, fmt.Errorf("acp session/new missing sessionId")
+	}
+	s.sessionID = newRes.SessionID
+	return s, nil
+}
+
+func (s *agySession) writeJSON(v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	s.stdinMu.Lock()
+	defer s.stdinMu.Unlock()
+	_, err = s.stdin.Write(append(b, '\n'))
+	return err
+}
+
+func (s *agySession) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	id := s.nextID.Add(1)
+	ch := make(chan json.RawMessage, 1)
+	s.pendingResp.Store(id, ch)
+	defer s.pendingResp.Delete(id)
+	if err := s.writeJSON(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"method":  method,
+		"params":  params,
+	}); err != nil {
+		return nil, err
+	}
+	select {
+	case raw := <-ch:
+		var env struct {
+			Result json.RawMessage `json:"result"`
+			Error  *struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			return nil, err
+		}
+		if env.Error != nil {
+			return nil, fmt.Errorf("rpc %d: %s", env.Error.Code, env.Error.Message)
+		}
+		return env.Result, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *agySession) readLoop(r io.Reader) {
+	defer close(s.events)
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &msg) != nil {
+			continue
+		}
+		// Response to our RPC request
+		if msg.Method == "" && len(msg.ID) > 0 {
+			var numID int64
+			if json.Unmarshal(msg.ID, &numID) == nil {
+				if chAny, ok := s.pendingResp.Load(numID); ok {
+					chAny.(chan json.RawMessage) <- json.RawMessage(line)
+				}
+			}
+			continue
+		}
+		// Incoming permission callback from ACP server
+		if msg.Method == "session/request_permission" {
+			reqKey := fmt.Sprintf("agy_%d", time.Now().UnixNano())
+			s.pendingPerm.Store(reqKey, msg.ID)
+			var p struct {
+				ToolCall struct {
+					Title string `json:"title"`
+				} `json:"toolCall"`
+			}
+			_ = json.Unmarshal(msg.Params, &p)
+			action := p.ToolCall.Title
+			if action == "" {
+				action = "Antigravity 请求执行操作"
+			}
+			s.emit(protocol.AgentEvent{
+				Kind:      "permission.requested",
+				RequestID: reqKey,
+				Action:    action,
+				RiskLevel: "medium",
+			})
+			continue
+		}
+		if msg.Method == "session/update" {
+			var p struct {
+				Update struct {
+					SessionUpdate string `json:"sessionUpdate"`
+					Content       struct {
+						Type string `json:"type"`
+						Text string `json:"text"`
+					} `json:"content"`
+					ToolCallID string `json:"toolCallId"`
+					Title      string `json:"title"`
+					Status     string `json:"status"`
+				} `json:"update"`
+			}
+			if json.Unmarshal(msg.Params, &p) != nil {
+				continue
+			}
+			switch p.Update.SessionUpdate {
+			case "agent_message_chunk":
+				if p.Update.Content.Text != "" {
+					s.emit(protocol.AgentEvent{Kind: "message.delta", Delta: p.Update.Content.Text})
+				}
+			case "agent_thought_chunk":
+				if p.Update.Content.Text != "" {
+					s.emit(protocol.AgentEvent{Kind: "thought.delta", Delta: p.Update.Content.Text})
+				}
+			case "tool_call":
+				s.emit(protocol.AgentEvent{Kind: "tool.started", CallID: p.Update.ToolCallID, Name: p.Update.Title, Summary: p.Update.Title})
+			case "tool_call_update":
+				if p.Update.Status == "completed" || p.Update.Status == "failed" {
+					ok := p.Update.Status == "completed"
+					s.emit(protocol.AgentEvent{Kind: "tool.completed", CallID: p.Update.ToolCallID, OK: &ok, Summary: p.Update.Title})
+				}
+			}
+		}
+	}
+}
+
+func (s *agySession) emit(ev protocol.AgentEvent) {
+	select {
+	case s.events <- ev:
+	default:
+	}
+}
+
+func (s *agySession) NativeID() string { return s.sessionID }
+
+func (s *agySession) SendPrompt(ctx context.Context, text string) error {
+	if s.bootstrap != "" && !s.usedBoot {
+		text = "<shared_context>\n" + s.bootstrap + "\n</shared_context>\n\n" + text
+		s.usedBoot = true
+	}
+	turnID := fmt.Sprintf("turn_%d", time.Now().UnixNano())
+	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: turnID, Engine: protocol.EngineAntigravity})
+	s.driver.todayMessages.Add(1)
+
+	go func() {
+		raw, err := s.call(ctx, "session/prompt", map[string]any{
+			"sessionId": s.sessionID,
+			"prompt":    []map[string]any{{"type": "text", "text": text}},
+		})
+		if err != nil {
+			s.emit(protocol.AgentEvent{Kind: "error", Code: "agy_prompt_error", Message: err.Error()})
+			s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: turnID, Status: "failed"})
+			return
+		}
+		var res struct {
+			Usage struct {
+				InputTokens  int `json:"inputTokens"`
+				OutputTokens int `json:"outputTokens"`
+			} `json:"usage"`
+		}
+		_ = json.Unmarshal(raw, &res)
+		s.emit(protocol.AgentEvent{
+			Kind:         "turn.completed",
+			TurnID:       turnID,
+			Status:       "completed",
+			InputTokens:  res.Usage.InputTokens,
+			OutputTokens: res.Usage.OutputTokens,
+		})
+	}()
+	return nil
+}
+
+func (s *agySession) AnswerPermission(_ context.Context, requestID string, allow bool) error {
+	rawID, ok := s.pendingPerm.LoadAndDelete(requestID)
+	if !ok {
+		return fmt.Errorf("unknown permission request %s", requestID)
+	}
+	outcome := "cancelled"
+	if allow {
+		outcome = "selected"
+	}
+	return s.writeJSON(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      rawID.(json.RawMessage),
+		"result": map[string]any{
+			"outcome": map[string]any{"outcome": outcome, "optionId": "allow_once"},
+		},
+	})
+}
+
+func (s *agySession) Interrupt(_ context.Context) error {
+	return s.writeJSON(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/cancel",
+		"params":  map[string]any{"sessionId": s.sessionID},
+	})
+}
+
+func (s *agySession) Events() <-chan protocol.AgentEvent { return s.events }
+
+func (s *agySession) Close() error {
+	s.closed.Do(func() {
+		_ = s.stdin.Close()
+		if s.cmd != nil && s.cmd.Process != nil {
+			_ = s.cmd.Process.Kill()
+		}
+	})
+	return nil
+}
