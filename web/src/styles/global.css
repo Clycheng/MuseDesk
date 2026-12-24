@@ -107,23 +107,47 @@ html {
 }
 
 .tactile-pill {
-  border-radius: 999px;
-  transition: border-radius 0.5s var(--spring-css), transform 0.3s var(--spring-css), background-color 0.25s, filter 0.2s;
+  position: relative;
+  cursor: pointer;
+  border-radius: 26px;
+  will-change: transform, border-radius;
+  transition:
+    border-radius 0.42s var(--spring-css),
+    transform 0.36s var(--spring-css),
+    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.22s ease,
+    filter 0.22s ease,
+    opacity 0.22s ease;
 }
 .tactile-pill:hover {
-  border-radius: 16px;
+  border-radius: 14px;
+  transform: translateY(-2px) scale(1.015);
+  filter: brightness(1.04);
+  box-shadow: 0 16px 32px -14px rgba(15, 23, 42, 0.28);
 }
 .tactile-pill:active {
-  transform: scale(0.96);
+  border-radius: 12px;
+  transform: translateY(0) scale(0.96);
+  filter: brightness(0.98);
+  transition-duration: 0.14s;
 }
 
 .tactile-card {
   border-radius: 28px;
-  transition: border-radius 0.55s var(--spring-css), transform 0.45s var(--spring-css), box-shadow 0.3s;
+  transition:
+    border-radius 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .tactile-card:hover {
-  border-radius: 20px;
+  border-radius: 22px;
   transform: translateY(-3px);
+}
+
+button:not(:disabled),
+a[href] {
+  cursor: pointer;
 }
 
 @keyframes marqueeScroll {
