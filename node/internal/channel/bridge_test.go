@@ -298,3 +298,15 @@ func TestWeixinAESMediaUploadAndDecryptRoundTrip(t *testing.T) {
 		t.Fatalf("expected file_item payload, got %s", sentPayloads[1])
 	}
 }
+
+func TestExtractFileLinksIncludesHTMLAndBlocksCode(t *testing.T) {
+	items := extractFileLinksFromText(
+		"预览图：[demo.html](file:///tmp/demo.html) 和 [main.go](file:///tmp/main.go) 以及 [arch.png](file:///tmp/arch.png)",
+	)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 deliverable items (.html + .png), got %d: %+v", len(items), items)
+	}
+	if !isHTMLFilePath(items[0].Path) || items[1].Name != "arch.png" {
+		t.Fatalf("unexpected extracted items: %+v", items)
+	}
+}

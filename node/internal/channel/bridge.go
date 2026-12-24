@@ -306,6 +306,22 @@ func (b *Bridge) sendMediaItems(target OutboundTarget, items []outboundMediaItem
 		if err != nil || st.IsDir() || st.Size() <= 0 || st.Size() > maxChannelMediaBytes {
 			continue
 		}
+		// If this is a local HTML file, render a visual PNG preview first (best-effort)
+		// so mobile IM users (WeChat / Feishu) immediately see the rendered page in chat.
+		if isHTMLFilePath(p) {
+			if pngPath, cleanup, rerr := renderHTMLPreviewPNG(context.Background(), p); rerr == nil && pngPath != "" {
+				previewName := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)) + "-preview.png"
+				pctx, pcancel := context.WithTimeout(context.Background(), 30*time.Second)
+				if perr := adapter.SendMedia(pctx, target, pngPath, previewName, "image/png"); perr != nil {
+					slog.Warn("channel send html preview failed", "channel", target.Channel, "path", p, "err", perr)
+				}
+				pcancel()
+				if cleanup != nil {
+					cleanup()
+				}
+			}
+		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		err = adapter.SendMedia(ctx, target, p, it.Name, it.MimeType)
 		cancel()
@@ -350,10 +366,11 @@ func extractFileLinksFromText(text string) []outboundMediaItem {
 		if !filepath.IsAbs(p) {
 			continue
 		}
-		// Only auto-echo images and common deliverable documents (avoid echoing every .go/.ts source link in prose!)
+		// Only auto-echo images, rendered HTML previews, and common deliverable documents
+		// (avoid echoing every .go/.ts source link in prose!)
 		ext := strings.ToLower(filepath.Ext(p))
 		switch ext {
-		case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".zip", ".csv", ".xlsx", ".docx", ".pptx":
+		case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".html", ".htm", ".pdf", ".zip", ".csv", ".xlsx", ".docx", ".pptx":
 			out = append(out, outboundMediaItem{Path: p, Name: filepath.Base(p)})
 		}
 	}

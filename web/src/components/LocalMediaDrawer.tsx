@@ -5,6 +5,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Code2,
   Copy,
   Download,
   Eye,
@@ -12,17 +13,23 @@ import {
   FileCode2,
   FileText,
   Folder,
+  Globe,
   HardDrive,
   Home,
   Image as ImageIcon,
   Loader2,
+  Maximize2,
+  Minimize2,
+  Monitor,
   RefreshCw,
   Search,
   ShieldCheck,
+  Smartphone,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { MarkdownBody } from '@/components/MarkdownBody';
 import { APPLE_SPRING } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import type { LocalFSEntry, LocalFSShortcut, LocalFileViewerState, LocalImageCacheItem } from '@/stores/useWorkspaceStore';
@@ -681,6 +688,26 @@ export function LocalFilePreviewModal({
 }) {
   const { pick } = useT();
   const [copied, setCopied] = useState(false);
+  const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview');
+  const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [expanded, setExpanded] = useState(false);
+
+  const extLower = (viewer.ext || viewer.name.split('.').pop() || '').toLowerCase();
+  const isPDF = viewer.mimeType === 'application/pdf' || extLower === 'pdf';
+  const isHTML =
+    viewer.isText &&
+    (extLower === 'html' || extLower === 'htm' || viewer.mimeType.toLowerCase().includes('text/html'));
+  const isMarkdown =
+    viewer.isText &&
+    (extLower === 'md' || extLower === 'markdown' || viewer.mimeType.toLowerCase().includes('markdown'));
+  const canRender = Boolean(viewer.textContent) && (isHTML || isMarkdown);
+
+  useEffect(() => {
+    if (!viewer.open) return;
+    setViewMode(isHTML || isMarkdown ? 'preview' : 'source');
+    setViewport('desktop');
+    setExpanded(isHTML);
+  }, [viewer.open, viewer.path, isHTML, isMarkdown]);
 
   useEffect(() => {
     if (!viewer.open) return;
@@ -691,7 +718,7 @@ export function LocalFilePreviewModal({
     return () => document.removeEventListener('keydown', onKey);
   }, [viewer.open, onClose]);
 
-  const isPDF = viewer.mimeType === 'application/pdf' || viewer.ext === 'pdf';
+  const showRendered = canRender && viewMode === 'preview';
 
   return (
     <AnimatePresence>
@@ -703,20 +730,24 @@ export function LocalFilePreviewModal({
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-[78] flex items-center justify-center bg-black/45 p-2.5 backdrop-blur-md sm:p-5"
+          className="fixed inset-0 z-[78] flex items-center justify-center bg-black/50 p-2 backdrop-blur-md sm:p-4"
         >
           <motion.div
             initial={{ opacity: 0, y: 18, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.96 }}
             transition={APPLE_SPRING}
-            className="flex max-h-[88vh] w-full max-w-[820px] flex-col overflow-hidden rounded-[26px] bg-[var(--surface-solid)] shadow-[0_32px_80px_-16px_rgba(0,0,0,0.4)] ring-1 ring-black/8 dark:ring-white/10"
+            className={`flex flex-col overflow-hidden rounded-[24px] bg-[var(--surface-solid)] shadow-[0_32px_80px_-16px_rgba(0,0,0,0.45)] ring-1 ring-black/8 transition-[width,max-width,height] duration-200 dark:ring-white/10 ${
+              expanded
+                ? 'h-[92vh] w-[96vw] max-w-[1640px]'
+                : 'max-h-[88vh] w-full max-w-[900px]'
+            }`}
           >
             {/* Header */}
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--sep)] px-4 py-3.5 sm:px-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--sep)] px-4 py-3 sm:px-5">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                  <FileCode2 size={17} />
+                  {isHTML ? <Globe size={17} /> : <FileCode2 size={17} />}
                 </span>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -727,13 +758,85 @@ export function LocalFilePreviewModal({
                       </span>
                     )}
                   </div>
-                  <div className="truncate font-mono text-[11px] text-[var(--ink-3)]" title={viewer.path}>
+                  <div className="max-w-[320px] truncate font-mono text-[11px] text-[var(--ink-3)] sm:max-w-[440px]" title={viewer.path}>
                     {viewer.path}
                   </div>
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                {/* Preview / Source Segmented Toggle for HTML & Markdown */}
+                {canRender && (
+                  <div className="inline-flex items-center rounded-full bg-[var(--fill)] p-0.5 ring-1 ring-black/5 dark:ring-white/8">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('preview')}
+                      className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-semibold transition ${
+                        viewMode === 'preview'
+                          ? 'bg-[var(--surface-solid)] text-[var(--accent)] shadow-xs'
+                          : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <Eye size={12} />
+                      <span>{pick('渲染预览', 'Preview')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('source')}
+                      className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-semibold transition ${
+                        viewMode === 'source'
+                          ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
+                          : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <Code2 size={12} />
+                      <span>{pick('源码', 'Source')}</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Desktop / Mobile Viewport Toggle for HTML Preview */}
+                {showRendered && isHTML && (
+                  <div className="hidden items-center rounded-full bg-[var(--fill)] p-0.5 ring-1 ring-black/5 sm:inline-flex dark:ring-white/8">
+                    <button
+                      type="button"
+                      onClick={() => setViewport('desktop')}
+                      title={pick('桌面宽度', 'Desktop width')}
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition ${
+                        viewport === 'desktop'
+                          ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
+                          : 'text-[var(--ink-3)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <Monitor size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewport('mobile')}
+                      title={pick('手机宽度 (390px)', 'Mobile width (390px)')}
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition ${
+                        viewport === 'mobile'
+                          ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
+                          : 'text-[var(--ink-3)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <Smartphone size={13} />
+                    </button>
+                  </div>
+                )}
+
+                {/* Expand / Restore Toggle */}
+                {(isHTML || isPDF || viewer.isText) && (
+                  <button
+                    type="button"
+                    onClick={() => setExpanded((v) => !v)}
+                    title={expanded ? pick('还原窗口', 'Restore size') : pick('展开全屏', 'Expand view')}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
+                  >
+                    {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                  </button>
+                )}
+
                 {viewer.isText && viewer.textContent && (
                   <button
                     type="button"
@@ -769,7 +872,13 @@ export function LocalFilePreviewModal({
             </div>
 
             {/* Body */}
-            <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-5">
+            <div
+              className={`min-h-0 flex-1 overflow-auto ${
+                showRendered && isHTML
+                  ? 'flex justify-center bg-[var(--fill-2)]/70 p-2.5 sm:p-4'
+                  : 'p-4 sm:p-5'
+              }`}
+            >
               {viewer.loading ? (
                 <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
                   <Loader2 size={26} className="animate-spin text-[var(--accent)]" />
@@ -783,6 +892,22 @@ export function LocalFilePreviewModal({
                 <div className="rounded-2xl bg-red-500/10 px-4 py-4 text-center text-xs font-medium text-red-600 dark:text-red-400">
                   {viewer.error}
                 </div>
+              ) : showRendered && isHTML ? (
+                <iframe
+                  key={`${viewer.path}-${viewport}`}
+                  sandbox="allow-scripts allow-forms"
+                  srcDoc={viewer.textContent}
+                  title={viewer.name}
+                  className={`rounded-2xl border border-[var(--sep)] bg-white shadow-lg transition-[width] duration-200 ${
+                    viewport === 'mobile'
+                      ? 'h-full min-h-[68vh] w-[390px] max-w-full'
+                      : 'h-full min-h-[72vh] w-full'
+                  }`}
+                />
+              ) : showRendered && isMarkdown ? (
+                <div className="mx-auto max-w-[780px] rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)] p-5 shadow-xs sm:p-7">
+                  <MarkdownBody text={viewer.textContent} />
+                </div>
               ) : viewer.isText ? (
                 <pre className="overflow-x-auto rounded-2xl bg-[#12141c] p-4 font-mono text-[12.5px] leading-relaxed text-zinc-100">
                   <code>{viewer.textContent}</code>
@@ -791,7 +916,7 @@ export function LocalFilePreviewModal({
                 <iframe
                   src={viewer.dataUrl}
                   title={viewer.name}
-                  className="h-[68vh] w-full rounded-2xl border border-[var(--sep)] bg-white"
+                  className="h-[72vh] w-full rounded-2xl border border-[var(--sep)] bg-white"
                 />
               ) : (
                 <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
@@ -818,7 +943,9 @@ export function LocalFilePreviewModal({
             {/* Footer */}
             <div className="flex items-center justify-center gap-1.5 border-t border-[var(--sep)] bg-[var(--fill-2)]/40 px-4 py-2 text-[11px] text-[var(--ink-3)]">
               <ShieldCheck size={12} className="text-emerald-500" />
-              {pick('仅按需读取非敏感文件，已自动拦截 .env / .ssh / 私钥等凭证路径', 'On-demand read only — .env, .ssh, and private keys are blocked automatically')}
+              {showRendered && isHTML
+                ? pick('安全沙箱隔离渲染（禁止访问工作台 Cookie 与本地凭证）· 云端 0 存储', 'Rendered inside isolated sandbox (no access to cookies or local credentials) · Zero cloud storage')
+                : pick('仅按需读取非敏感文件，已自动拦截 .env / .ssh / 私钥等凭证路径', 'On-demand read only — .env, .ssh, and private keys are blocked automatically')}
             </div>
           </motion.div>
         </motion.div>
