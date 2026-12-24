@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronRight, Eraser, Pencil, Plus, Shield, Trash2, X, Zap } from 'lucide-react';
+import { Check, ChevronRight, Eraser, FolderOpen, Pencil, Plus, Shield, Trash2, X, Zap } from 'lucide-react';
 import { APPLE_SPRING, ENGINES, ROLES } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import { AgentAvatar, EnginePill, GroupAvatar } from '@/components/Avatar';
@@ -109,6 +109,7 @@ export function SettingsDrawer({
   const [nameInput, setNameInput] = useState(dmAgent?.name || '');
   const [roleInput, setRoleInput] = useState(dmAgent?.role || '');
   const [engineInput, setEngineInput] = useState<EngineKey>(dmAgent?.engine || 'Antigravity');
+  const [permInput, setPermInput] = useState<'auto' | 'ask'>(dmAgent?.permissionMode ?? 'auto');
   const [editingProfile, setEditingProfile] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState(thread?.name || '');
   const [editingGroupName, setEditingGroupName] = useState(false);
@@ -125,6 +126,7 @@ export function SettingsDrawer({
       setNameInput(dmAgent.name);
       setRoleInput(dmAgent.role);
       setEngineInput(dmAgent.engine);
+      setPermInput(dmAgent.permissionMode ?? 'auto');
       setEditingProfile(false);
     }
     if (open && thread && !isDm) {
@@ -139,6 +141,28 @@ export function SettingsDrawer({
   const realWorkspaces = workspaces.filter(
     (w) => w.id !== 'ws_shared' && w.rootPath && w.name !== 'Codex 任务区' && w.name !== 'Claude 临时工作区',
   );
+  const isGeneralWs = (p: string) => p === '__general__' || p.includes('/.musedesk/general');
+  const currentPerm = dmAgent?.permissionMode ?? 'auto';
+  const hasProfileChanges = Boolean(
+    dmAgent &&
+      (nameInput.trim() !== dmAgent.name ||
+        roleInput.trim() !== dmAgent.role ||
+        engineInput !== dmAgent.engine ||
+        permInput !== currentPerm ||
+        (wsInput.trim() !== '' &&
+          wsInput.trim() !== dmAgent.workspace &&
+          !(wsInput.trim() === '__general__' && isGeneralWs(dmAgent.workspace)))),
+  );
+
+  const resetProfileDraft = () => {
+    if (!dmAgent) return;
+    setNameInput(dmAgent.name);
+    setRoleInput(dmAgent.role);
+    setEngineInput(dmAgent.engine);
+    setPermInput(dmAgent.permissionMode ?? 'auto');
+    setWsInput(dmAgent.workspace);
+    setEditingProfile(false);
+  };
 
   return (
     <DrawerShell open={open} onClose={onClose} title={isDm ? pick('Agent 详情', 'Agent Details') : pick('群聊详情', 'Group Details')}>
@@ -150,16 +174,14 @@ export function SettingsDrawer({
               <>
                 <div className="mt-2.5 flex items-center gap-1.5">
                   <span className="text-xl font-bold">{dmAgent.name}</span>
-                  {onUpdateProfile && (
-                    <button
-                      type="button"
-                      onClick={() => setEditingProfile(true)}
-                      title={pick('编辑名称、角色与 AI 引擎', 'Edit name, role & AI engine')}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
-                    >
-                      <Pencil size={13} />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setEditingProfile(true)}
+                    title={pick('编辑 Agent 信息', 'Edit Agent settings')}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
+                  >
+                    <Pencil size={13} />
+                  </button>
                 </div>
                 <div className="mt-1 flex items-center gap-2 text-xs text-[var(--ink-2)]">
                   <span>{dmAgent.role}</span>
@@ -168,13 +190,13 @@ export function SettingsDrawer({
                 </div>
               </>
             ) : (
-              <div className="mt-3 w-full space-y-2.5 rounded-2xl bg-[var(--fill-2)] p-3.5 text-left">
+              <div className="mt-3 w-full space-y-3 rounded-2xl bg-[var(--fill-2)] p-3.5 text-left">
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('名称', 'Name')}</label>
                   <input
                     value={nameInput}
                     onChange={(e) => setNameInput(e.target.value)}
-                    placeholder="例如：MuseDesk 负责人"
+                    placeholder={pick('例如：MuseDesk 负责人', 'e.g. MuseDesk Lead')}
                     className="h-9 w-full rounded-xl bg-[var(--surface-solid)] px-3 text-sm font-medium outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
@@ -183,7 +205,7 @@ export function SettingsDrawer({
                   <input
                     value={roleInput}
                     onChange={(e) => setRoleInput(e.target.value)}
-                    placeholder="例如：全栈开发 / 产品经理"
+                    placeholder={pick('例如：全栈开发 / 产品经理', 'e.g. Full-Stack Engineer')}
                     className="h-9 w-full rounded-xl bg-[var(--surface-solid)] px-3 text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                   <div className="mt-1.5 flex flex-wrap gap-1">
@@ -219,32 +241,108 @@ export function SettingsDrawer({
                       </button>
                     ))}
                   </div>
+                  <p className="mt-1 text-[11px] text-[var(--ink-3)]">
+                    {pick('切换引擎后，之前的上下文和当前代码目录都会完整保留。', 'Switching engines preserves all conversation context and workspace.')}
+                  </p>
                 </div>
+                {onSetPermission && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('执行权限', 'Execution Mode')}</label>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-solid)] p-1">
+                      <button
+                        type="button"
+                        onClick={() => setPermInput('auto')}
+                        className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition ${
+                          permInput === 'auto' ? 'bg-[var(--accent)] text-white shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        <Zap size={12} className={permInput === 'auto' ? 'text-amber-200' : 'text-amber-500'} />
+                        {pick('自动执行', 'Auto Execute')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPermInput('ask')}
+                        className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition ${
+                          permInput === 'ask' ? 'bg-[var(--accent)] text-white shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        <Shield size={12} className={permInput === 'ask' ? 'text-white' : 'text-[var(--accent)]'} />
+                        {pick('手动审批', 'Ask Approval')}
+                      </button>
+                    </div>
+                    <p className="mt-1 text-[11px] text-[var(--ink-3)]">
+                      {permInput === 'auto'
+                        ? pick('自动执行模式下，Agent 可直接运行命令与改文件。', 'Agent runs commands and edits files without pausing on every step.')
+                        : pick('手动审批模式下，每次执行命令都会先弹出确认卡片。', 'Prompts for your approval before running shell commands.')}
+                    </p>
+                  </div>
+                )}
+                {onSetWorkspace && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('工作目录', 'Workspace Directory')}</label>
+                    <div className="mb-1.5 flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setWsInput('__general__')}
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                          isGeneralWs(wsInput)
+                            ? 'bg-[var(--accent)] text-white'
+                            : 'bg-[var(--surface-solid)] text-[var(--ink-2)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {pick('不绑定项目（通用）', 'General (Unbound)')}
+                      </button>
+                      {realWorkspaces.slice(0, 6).map((w) => (
+                        <button
+                          key={w.id}
+                          type="button"
+                          onClick={() => setWsInput(w.rootPath)}
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                            wsInput === w.rootPath
+                              ? 'bg-[var(--accent)] text-white'
+                              : 'bg-[var(--surface-solid)] text-[var(--ink-2)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {w.name}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      value={wsInput === '__general__' ? '' : wsInput}
+                      onChange={(e) => setWsInput(e.target.value)}
+                      placeholder={pick('留空为通用目录，或输入项目绝对路径…', 'Leave blank for general workspace, or enter folder path…')}
+                      className="h-8.5 w-full rounded-xl bg-[var(--surface-solid)] px-2.5 font-mono text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    />
+                  </div>
+                )}
                 <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      setNameInput(dmAgent.name);
-                      setRoleInput(dmAgent.role);
-                      setEngineInput(dmAgent.engine);
-                      setEditingProfile(false);
-                    }}
+                    onClick={resetProfileDraft}
                     className="h-8 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold text-[var(--ink-2)]"
                   >
                     {pick('取消', 'Cancel')}
                   </button>
                   <button
                     type="button"
-                    disabled={
-                      !nameInput.trim() ||
-                      (nameInput.trim() === dmAgent.name && roleInput.trim() === dmAgent.role && engineInput === dmAgent.engine)
-                    }
+                    disabled={!nameInput.trim() || !hasProfileChanges}
                     onClick={() => {
                       if (nameInput.trim() !== dmAgent.name || roleInput.trim() !== dmAgent.role) {
                         onUpdateProfile?.(dmAgent.id, nameInput.trim(), roleInput.trim() || dmAgent.role);
                       }
                       if (engineInput !== dmAgent.engine) {
                         onSwitchEngine(thread.id, dmAgent.id, engineInput);
+                      }
+                      if (onSetPermission && permInput !== currentPerm) {
+                        onSetPermission(dmAgent.id, permInput);
+                      }
+                      const nextWs = wsInput.trim() || '__general__';
+                      if (
+                        onSetWorkspace &&
+                        nextWs !== dmAgent.workspace &&
+                        !(nextWs === '__general__' && isGeneralWs(dmAgent.workspace))
+                      ) {
+                        onSetWorkspace(dmAgent.id, nextWs);
                       }
                       setEditingProfile(false);
                     }}
@@ -258,126 +356,63 @@ export function SettingsDrawer({
             )}
           </div>
 
-          <div>
-            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{pick('AI 引擎', 'AI Engine')}</div>
-            <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--fill)] p-1">
-              {ENGINES.map((e) => (
-                <button
-                  key={e}
-                  type="button"
-                  onClick={() => onSwitchEngine(thread.id, dmAgent.id, e)}
-                  className={`h-8 rounded-lg text-[13px] font-semibold transition ${
-                    dmAgent.engine === e ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)]'
-                  }`}
-                >
-                  {e}
-                </button>
-              ))}
-            </div>
-            <p className="mt-2 text-xs text-[var(--ink-2)]">切换引擎后，之前的上下文和当前代码目录都会完整保留。</p>
-          </div>
-
-          {onSetPermission && (
+          {!editingProfile && (
             <div>
-              <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{pick('执行权限', 'Execution Mode')}</div>
-              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--fill)] p-1">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-semibold text-[var(--ink-2)]">{pick('Agent 配置', 'Agent Configuration')}</span>
                 <button
                   type="button"
-                  onClick={() => onSetPermission(dmAgent.id, 'auto')}
-                  className={`inline-flex h-8.5 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition ${
-                    (dmAgent.permissionMode ?? 'auto') === 'auto'
-                      ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
-                      : 'text-[var(--ink-2)]'
-                  }`}
+                  onClick={() => setEditingProfile(true)}
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
                 >
-                  <Zap size={13} className="text-amber-500" />
-                  {pick('自动执行', 'Auto Execute')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSetPermission(dmAgent.id, 'ask')}
-                  className={`inline-flex h-8.5 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition ${
-                    dmAgent.permissionMode === 'ask'
-                      ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
-                      : 'text-[var(--ink-2)]'
-                  }`}
-                >
-                  <Shield size={13} className="text-[var(--accent)]" />
-                  {pick('手动审批', 'Ask Approval')}
+                  <Pencil size={11} />
+                  {pick('修改', 'Edit')}
                 </button>
               </div>
-              <p className="mt-1.5 text-xs text-[var(--ink-2)]">
-                自动执行模式下，Agent 可直接运行命令、改文件，不再每步卡住等你点允许。
-              </p>
+              <div className="divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)]">
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-xs font-medium text-[var(--ink-2)]">{pick('AI 引擎', 'AI Engine')}</span>
+                  <EnginePill engine={dmAgent.engine} />
+                </div>
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-xs font-medium text-[var(--ink-2)]">{pick('执行权限', 'Execution Mode')}</span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-solid)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)]">
+                    {currentPerm === 'ask' ? (
+                      <>
+                        <Shield size={12} className="text-[var(--accent)]" />
+                        {pick('手动审批', 'Ask Approval')}
+                      </>
+                    ) : (
+                      <>
+                        <Zap size={12} className="text-amber-500" />
+                        {pick('自动执行', 'Auto Execute')}
+                      </>
+                    )}
+                  </span>
+                </div>
+                <div className="space-y-1 px-4 py-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[var(--ink-2)]">{pick('工作目录', 'Workspace Directory')}</span>
+                    <span className="text-[11px] text-[var(--ink-3)]">{pick(`运行在 ${host.name}`, `Running on ${host.name}`)}</span>
+                  </div>
+                  <div className="flex items-start gap-1.5 pt-0.5 font-mono text-xs font-medium break-all text-[var(--ink)]">
+                    <FolderOpen size={13} className="mt-0.5 shrink-0 text-[var(--ink-3)]" />
+                    <span>
+                      {isGeneralWs(dmAgent.workspace)
+                        ? pick('不绑定项目（通用目录）', 'General (Unbound)')
+                        : dmAgent.workspace}
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
           <div>
-            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{pick('工作目录', 'Workspace Directory')}</div>
-            <div className="space-y-2 rounded-2xl bg-[var(--fill-2)] p-3.5">
-              {onSetWorkspace && (
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setWsInput('__general__');
-                      onSetWorkspace(dmAgent.id, '__general__');
-                    }}
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                      dmAgent.workspace.includes('/.musedesk/general')
-                        ? 'bg-[var(--accent)] text-white'
-                        : 'bg-[var(--surface-solid)] text-[var(--ink-2)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    不绑定项目（通用）
-                  </button>
-                  {realWorkspaces.slice(0, 6).map((w) => (
-                    <button
-                      key={w.id}
-                      type="button"
-                      onClick={() => {
-                        setWsInput(w.rootPath);
-                        onSetWorkspace(dmAgent.id, w.rootPath);
-                      }}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                        dmAgent.workspace === w.rootPath
-                          ? 'bg-[var(--accent)] text-white'
-                          : 'bg-[var(--surface-solid)] text-[var(--ink-2)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      {w.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {onSetWorkspace ? (
-                <div className="flex gap-1.5">
-                  <input
-                    value={wsInput}
-                    onChange={(e) => setWsInput(e.target.value)}
-                    className="h-8.5 min-w-0 flex-1 rounded-xl bg-[var(--surface-solid)] px-2.5 font-mono text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                  />
-                  <button
-                    type="button"
-                    disabled={!wsInput.trim() || wsInput.trim() === dmAgent.workspace}
-                    onClick={() => onSetWorkspace(dmAgent.id, wsInput)}
-                    className="h-8.5 shrink-0 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-white disabled:opacity-40"
-                  >
-                    保存
-                  </button>
-                </div>
-              ) : (
-                <div className="break-all font-mono text-xs font-medium">{dmAgent.workspace}</div>
-              )}
-              <div className="text-xs text-[var(--ink-2)]">运行在 {host.name}</div>
-            </div>
-          </div>
-
-          <div>
-            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">所在群聊</div>
+            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{pick('所在群聊', 'Groups')}</div>
             <div className="divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)]">
               {threads.filter((g) => g.type === 'group' && g.members.includes(dmAgent.id)).length === 0 ? (
-                <div className="px-4 py-3 text-xs text-[var(--ink-3)]">还没有加入群聊</div>
+                <div className="px-4 py-3 text-xs text-[var(--ink-3)]">{pick('还没有加入群聊', 'Not in any group yet')}</div>
               ) : (
                 threads
                   .filter((g) => g.type === 'group' && g.members.includes(dmAgent.id))
@@ -398,7 +433,7 @@ export function SettingsDrawer({
                       />
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-medium">{g.name}</div>
-                        <div className="text-xs text-[var(--ink-2)]">{g.members.length} 位成员</div>
+                        <div className="text-xs text-[var(--ink-2)]">{pick(`${g.members.length} 位成员`, `${g.members.length} members`)}</div>
                       </div>
                       <ChevronRight size={15} className="text-[var(--ink-3)]" />
                     </button>
