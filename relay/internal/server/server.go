@@ -414,10 +414,14 @@ func (s *Server) handleInstallScript(c *gin.Context) {
 set -eu
 SERVER="%s"
 CODE=""
+WORKSPACE=""
+HOST_NAME=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --server) SERVER="$2"; shift 2 ;;
-    --code) CODE="$2"; shift 2 ;;
+    --server) SERVER="${2:-}"; shift 2 ;;
+    --code|--pair) CODE="${2:-}"; shift 2 ;;
+    --workspace) WORKSPACE="${2:-}"; shift 2 ;;
+    --name) HOST_NAME="${2:-}"; shift 2 ;;
     *) shift ;;
   esac
 done
@@ -426,15 +430,34 @@ ARCH=$(uname -m)
 case "$ARCH" in
   x86_64|amd64) ARCH="amd64" ;;
   arm64|aarch64) ARCH="arm64" ;;
+  *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
 esac
 mkdir -p "$HOME/.musedesk/bin"
 BIN="$HOME/.musedesk/bin/musedesk-node"
-curl -fsSL "$SERVER/downloads/musedesk-node-$OS-$ARCH" -o "$BIN"
-chmod +x "$BIN"
-if [ -n "$CODE" ]; then
-  exec "$BIN" pair --server "$SERVER" --code "$CODE"
+TMP_BIN="${BIN}.tmp.$$"
+trap 'rm -f "$TMP_BIN"' EXIT
+curl -fsSL "$SERVER/downloads/musedesk-node-$OS-$ARCH" -o "$TMP_BIN"
+chmod +x "$TMP_BIN"
+if [ "$OS" = "darwin" ]; then
+  xattr -d com.apple.quarantine "$TMP_BIN" >/dev/null 2>&1 || true
+  if command -v codesign >/dev/null 2>&1; then
+    codesign --force --sign - "$TMP_BIN" >/dev/null 2>&1 || true
+  fi
 fi
+mv -f "$TMP_BIN" "$BIN"
+trap - EXIT
 echo "Installed $BIN"
+if [ -n "$CODE" ]; then
+  set -- pair --server "$SERVER" --code "$CODE"
+  if [ -n "$WORKSPACE" ]; then
+    set -- "$@" --workspace "$WORKSPACE"
+  fi
+  if [ -n "$HOST_NAME" ]; then
+    set -- "$@" --name "$HOST_NAME"
+  fi
+  exec "$BIN" "$@"
+fi
+"$BIN" doctor
 `, origin)
 	c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(script))
 }
