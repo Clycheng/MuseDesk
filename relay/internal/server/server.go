@@ -222,8 +222,6 @@ func (s *Server) handleClaimHost(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "配对码无效或已过期"})
 		return
 	}
-	hostID := "hst_" + store.RandomHex(12)
-	deviceToken := "dtk_" + store.RandomHex(24)
 	name := strings.TrimSpace(body.Name)
 	if name == "" {
 		name = "My Host"
@@ -233,6 +231,23 @@ func (s *Server) handleClaimHost(c *gin.Context) {
 		kind = "mac"
 	}
 	now := time.Now().UnixMilli()
+	hostID := "hst_" + store.RandomHex(12)
+	createdAt := now
+	// Reuse existing host record when the same machine re-pairs (matches publicKey or name+os+arch)
+	if existing, lerr := s.store.ListHosts(); lerr == nil {
+		for _, eh := range existing {
+			sameKey := body.PublicKey != "" && eh.PublicKey == body.PublicKey
+			sameMachine := eh.Name == name && eh.OS == body.OS && eh.Arch == body.Arch
+			if sameKey || sameMachine {
+				hostID = eh.ID
+				if eh.CreatedAt > 0 {
+					createdAt = eh.CreatedAt
+				}
+				break
+			}
+		}
+	}
+	deviceToken := "dtk_" + store.RandomHex(24)
 	h := store.Host{
 		ID:              hostID,
 		Name:            name,
@@ -243,7 +258,7 @@ func (s *Server) handleClaimHost(c *gin.Context) {
 		DeviceTokenHash: store.HashToken(deviceToken),
 		Engines:         body.Engines,
 		LastSeenAt:      now,
-		CreatedAt:       now,
+		CreatedAt:       createdAt,
 	}
 	if err := s.store.SaveHost(h); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": "保存主机失败"})

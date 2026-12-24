@@ -45,6 +45,7 @@ import {
   SkillsModal,
 } from '@/components/Modals';
 import { DiffDrawer, SettingsDrawer } from '@/components/Drawers';
+import { MarkdownBody } from '@/components/MarkdownBody';
 import type { Agent, ArchivedSession, PendingAttachment, Thread } from '@/types/musedesk';
 
 async function readFileAsPendingAttachment(file: File): Promise<PendingAttachment | null> {
@@ -1177,8 +1178,8 @@ export function WorkspacePage() {
                           </div>
                         )}
                         {m.text && (
-                          <div className="rounded-[20px] rounded-bl-md bg-[var(--bubble-in)] px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap shadow-xs ring-1 ring-black/5 dark:ring-white/8">
-                            {renderMessageText(m.text)}
+                          <div className="rounded-[20px] rounded-bl-md bg-[var(--bubble-in)] px-4 py-3 shadow-xs ring-1 ring-black/5 dark:ring-white/8">
+                            <MarkdownBody text={m.text} agentNames={hostAgents.map((a) => a.name).filter(Boolean)} />
                           </div>
                         )}
                         {m.approval && !m.approval.done && (
