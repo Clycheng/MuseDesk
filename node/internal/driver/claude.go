@@ -226,11 +226,16 @@ func (s *claudeSession) readLoop(r io.Reader) {
 			RequestID string `json:"request_id"`
 			Message   *struct {
 				Content []struct {
-					Type  string         `json:"type"`
-					Text  string         `json:"text"`
-					ID    string         `json:"id"`
-					Name  string         `json:"name"`
-					Input map[string]any `json:"input"`
+					Type   string         `json:"type"`
+					Text   string         `json:"text"`
+					ID     string         `json:"id"`
+					Name   string         `json:"name"`
+					Input  map[string]any `json:"input"`
+					Source *struct {
+						Type      string `json:"type"`
+						MediaType string `json:"media_type"`
+						Data      string `json:"data"`
+					} `json:"source"`
 				} `json:"content"`
 			} `json:"message"`
 			Request *struct {
@@ -256,6 +261,21 @@ func (s *claudeSession) readLoop(r io.Reader) {
 						}
 					case "tool_use":
 						s.emit(protocol.AgentEvent{Kind: "tool.started", CallID: blk.ID, Name: blk.Name, Summary: blk.Name})
+					case "image":
+						if blk.Source != nil && blk.Source.Data != "" {
+							mime := blk.Source.MediaType
+							if mime == "" {
+								mime = "image/png"
+							}
+							s.emit(protocol.AgentEvent{
+								Kind: "attachment.added",
+								Attachments: []protocol.Attachment{{
+									Name:       "generated.png",
+									MimeType:   mime,
+									PreviewURL: "data:" + mime + ";base64," + blk.Source.Data,
+								}},
+							})
+						}
 					}
 				}
 			}

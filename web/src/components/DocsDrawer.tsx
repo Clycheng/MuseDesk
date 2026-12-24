@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowLeft, BookOpen, Check, Copy, FileText, Loader2, Pin, Plus, X } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
+import { AppleSelect } from '@/components/AppleSelect';
 import type { DocReaderState, SharedDoc, WorkspaceInfo } from '@/types/musedesk';
 
 function sourceLabel(src: string): string {
@@ -157,20 +158,18 @@ export function DocsDrawer({
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[var(--ink-2)]">归属项目</label>
-                    <select
+                    <AppleSelect
                       value={wsId}
-                      onChange={(e) => setWsId(e.target.value)}
-                      className="h-10 w-full rounded-xl bg-[var(--fill-2)] px-3 text-sm outline-none"
-                    >
-                      <option value="ws_shared">全局共享知识库（所有项目可见）</option>
-                      {workspaces
-                        .filter((w) => w.id !== 'ws_shared')
-                        .map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {w.name}
-                          </option>
-                        ))}
-                    </select>
+                      onChange={setWsId}
+                      ariaLabel="归属项目"
+                      size="md"
+                      options={[
+                        { value: 'ws_shared', label: '全局共享知识库', description: '所有项目可见' },
+                        ...workspaces
+                          .filter((w) => w.id !== 'ws_shared')
+                          .map((w) => ({ value: w.id, label: w.name })),
+                      ]}
+                    />
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[var(--ink-2)]">Markdown 内容</label>

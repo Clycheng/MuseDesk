@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { APPLE_SPRING, ENG_TO_UI, ENGINES } from '@/lib/constants';
 import { EnginePill } from '@/components/Avatar';
+import { AppleSelect } from '@/components/AppleSelect';
 import type {
   ArchivedSession,
   ArchivePreviewState,
@@ -193,21 +194,20 @@ export function ArchiveModal({
                 />
               </div>
 
-              <select
+              <AppleSelect
                 value={wsFilter}
-                onChange={(e) => setWsFilter(e.target.value)}
-                aria-label="筛选项目"
-                className="h-8.5 max-w-[200px] rounded-xl bg-[var(--surface-solid)] px-3 text-xs font-medium outline-none ring-1 ring-black/6 dark:ring-white/10"
-              >
-                <option value="all">全部项目 ({stats.workspaceCount})</option>
-                {workspaces
-                  .filter((w) => w.sessionCount > 0)
-                  .map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} ({w.sessionCount})
-                    </option>
-                  ))}
-              </select>
+                onChange={setWsFilter}
+                ariaLabel="筛选项目"
+                variant="surface"
+                icon={<FolderGit2 size={13} />}
+                className="w-[188px] shrink-0"
+                options={[
+                  { value: 'all', label: '全部项目', badge: stats.workspaceCount },
+                  ...workspaces
+                    .filter((w) => w.sessionCount > 0)
+                    .map((w) => ({ value: w.id, label: w.name, badge: w.sessionCount })),
+                ]}
+              />
 
               <div className="flex rounded-xl bg-[var(--fill)] p-0.5 text-xs font-semibold">
                 {(

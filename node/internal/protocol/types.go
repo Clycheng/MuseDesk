@@ -94,6 +94,7 @@ type AgentEvent struct {
 	RiskLevel    string           `json:"riskLevel,omitempty"`
 	ChangedFiles *int             `json:"changedFiles,omitempty"`
 	Quota        *EngineQuota     `json:"quota,omitempty"`
+	Attachments  []Attachment     `json:"attachments,omitempty"`
 	Citations    []MemoryCitation `json:"citations,omitempty"`
 	InputTokens  int              `json:"inputTokens,omitempty"`
 	OutputTokens int              `json:"outputTokens,omitempty"`

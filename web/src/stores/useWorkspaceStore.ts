@@ -62,6 +62,8 @@ interface WorkspaceStore {
   adoptingSessionId: string | null;
   sharedDocs: SharedDoc[];
   docReader: DocReaderState;
+  attachmentCache: Record<string, string>;
+  attachmentLoading: Record<string, boolean>;
 
   boot: () => Promise<void>;
   syncServer: (preferredHostId?: string) => Promise<void>;
@@ -96,6 +98,7 @@ interface WorkspaceStore {
   clearDocReader: () => void;
   pinDoc: (docId: string, pinned: boolean) => void;
   saveDoc: (workspaceId: string, title: string, content: string, pinned: boolean) => boolean;
+  requestAttachmentPreview: (attachmentId: string) => void;
 
   installSkill: (source: string) => Promise<boolean>;
   toggleSkill: (name: string, enabled: boolean) => Promise<void>;
@@ -133,6 +136,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   adoptingSessionId: null,
   sharedDocs: [],
   docReader: { loading: false, docId: '', doc: null, content: '' },
+  attachmentCache: {},
+  attachmentLoading: {},
 
   flash: (text) => {
     set({ flashText: text });
@@ -554,6 +559,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     return true;
   },
 
+  requestAttachmentPreview: (attachmentId) => {
+    if (!attachmentId) return;
+    const { attachmentCache, attachmentLoading } = get();
+    if (attachmentCache[attachmentId] || attachmentLoading[attachmentId]) return;
+    const sent = hostWS.send('attachment.read', '', '', { attachmentId });
+    if (sent) {
+      set({ attachmentLoading: { ...get().attachmentLoading, [attachmentId]: true } });
+    }
+  },
+
   installSkill: async (source) => {
     const trimmed = source.trim();
     if (!trimmed) return false;
@@ -798,6 +813,22 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return;
     }
 
+    if (env.type === 'attachment.read.result') {
+      const attId = String(b.attachmentId || '');
+      if (!attId) return;
+      const nextLoading = { ...get().attachmentLoading };
+      delete nextLoading[attId];
+      if (b.ok && typeof b.dataUrl === 'string' && b.dataUrl) {
+        set({
+          attachmentLoading: nextLoading,
+          attachmentCache: { ...get().attachmentCache, [attId]: b.dataUrl },
+        });
+      } else {
+        set({ attachmentLoading: nextLoading });
+      }
+      return;
+    }
+
     if (
       env.type === 'agent.created' ||
       env.type === 'group.created' ||
@@ -896,6 +927,45 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             messages: [
               ...t.messages,
               { id: newId, from: aid || t.agentId, engine: agent?.engine || '反重力', text: delta },
+            ],
+          };
+        }),
+      });
+    } else if (b.kind === 'attachment.added' && Array.isArray(b.attachments)) {
+      const incoming = b.attachments as MessageAttachment[];
+      const nextCache = { ...get().attachmentCache };
+      for (const att of incoming) {
+        if (att.id && att.previewUrl) {
+          nextCache[att.id] = att.previewUrl;
+        }
+      }
+      const existingId = streamingMsgId[streamKey];
+      set({
+        attachmentCache: nextCache,
+        threads: get().threads.map((t) => {
+          if (t.id !== tid) return t;
+          const typing = t.typing.filter((x) => x !== aid);
+          if (existingId && t.messages.some((m) => m.id === existingId)) {
+            return {
+              ...t,
+              typing,
+              messages: t.messages.map((m) => {
+                if (m.id !== existingId) return m;
+                const prev = m.attachments ?? [];
+                const seen = new Set(prev.map((x) => x.id));
+                const merged = [...prev, ...incoming.filter((x) => !seen.has(x.id))];
+                return { ...m, attachments: merged };
+              }),
+            };
+          }
+          const newId = `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          streamingMsgId[streamKey] = newId;
+          return {
+            ...t,
+            typing,
+            messages: [
+              ...t.messages,
+              { id: newId, from: aid || t.agentId, engine: agent?.engine || '反重力', text: '', attachments: incoming },
             ],
           };
         }),

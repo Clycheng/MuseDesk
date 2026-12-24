@@ -46,6 +46,8 @@ import {
 } from '@/components/Modals';
 import { DiffDrawer, SettingsDrawer } from '@/components/Drawers';
 import { MarkdownBody } from '@/components/MarkdownBody';
+import { AppleSelect } from '@/components/AppleSelect';
+import { AttachmentGallery } from '@/components/AttachmentGallery';
 import type { Agent, ArchivedSession, PendingAttachment, Thread } from '@/types/musedesk';
 
 async function readFileAsPendingAttachment(file: File): Promise<PendingAttachment | null> {
@@ -157,6 +159,9 @@ export function WorkspacePage() {
     clearDocReader,
     pinDoc,
     saveDoc,
+    attachmentCache,
+    attachmentLoading,
+    requestAttachmentPreview,
     installSkill,
     toggleSkill,
     deleteSkill,
@@ -240,11 +245,14 @@ export function WorkspacePage() {
     return sharedDocs.filter((d) => d.workspaceId === activeDocsWorkspaceId || d.workspaceId === 'ws_shared').length;
   }, [sharedDocs, activeDocsWorkspaceId]);
 
+  const lastMsg = activeThread?.messages[activeThread.messages.length - 1];
+  const lastMsgAttCount = lastMsg?.attachments?.length ?? 0;
+
   useEffect(() => {
     if (feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
-  }, [activeThread?.messages.length, activeThread?.typing.length, activeThreadId]);
+  }, [activeThread?.messages.length, activeThread?.typing.length, activeThreadId, lastMsgAttCount, pendingAttachments.length]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -588,25 +596,26 @@ export function WorkspacePage() {
         {user && activeHost && (workspaces.length > 1 || archiveStats.sessionCount > 0) && (
           <div className="mx-4 mb-2 space-y-1.5">
             {workspaces.filter((w) => w.id !== 'ws_shared').length > 0 && (
-              <div className="relative flex items-center">
-                <FolderGit2 size={13} className="pointer-events-none absolute left-2.5 text-[var(--ink-3)]" />
-                <select
-                  value={selectedWorkspaceId}
-                  onChange={(e) => selectWorkspace(e.target.value)}
-                  aria-label="切换项目工作区"
-                  className="h-8 w-full appearance-none rounded-xl bg-[var(--fill-2)] pr-7 pl-7.5 text-xs font-medium outline-none hover:bg-[var(--fill)]"
-                >
-                  <option value="all">全部项目 ({workspaces.filter((w) => w.id !== 'ws_shared').length})</option>
-                  {workspaces
+              <AppleSelect
+                value={selectedWorkspaceId}
+                onChange={selectWorkspace}
+                ariaLabel="切换项目工作区"
+                icon={<FolderGit2 size={13} />}
+                options={[
+                  {
+                    value: 'all',
+                    label: '全部项目',
+                    badge: workspaces.filter((w) => w.id !== 'ws_shared').length,
+                  },
+                  ...workspaces
                     .filter((w) => w.id !== 'ws_shared')
-                    .map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.name} {w.sessionCount > 0 ? `(${w.sessionCount})` : ''}
-                      </option>
-                    ))}
-                </select>
-                <ChevronDown size={12} className="pointer-events-none absolute right-2.5 text-[var(--ink-3)]" />
-              </div>
+                    .map((w) => ({
+                      value: w.id,
+                      label: w.name,
+                      badge: w.sessionCount > 0 ? w.sessionCount : undefined,
+                    })),
+                ]}
+              />
             )}
 
             <button
@@ -908,7 +917,7 @@ export function WorkspacePage() {
         </header>
 
         {/* Feed / Onboarding / Empty Host / Chat Thread */}
-        <div ref={feedRef} className="flex-1 overflow-y-auto px-4 pt-6 pb-48 sm:px-6">
+        <div ref={feedRef} className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-5 sm:px-6">
           <div className="mx-auto flex max-w-[780px] flex-col gap-3.5">
             {!user ? null : !activeHost ? (
               <OnboardingGuide
@@ -1086,32 +1095,14 @@ export function WorkspacePage() {
                           }`}
                         >
                           {hasAtts && (
-                            <div className="mb-1.5 flex flex-wrap gap-1.5">
-                              {m.attachments!.map((att) =>
-                                att.previewUrl ? (
-                                  <button
-                                    key={att.id}
-                                    type="button"
-                                    onClick={() => setLightboxUrl(att.previewUrl || null)}
-                                    className="block overflow-hidden rounded-[14px] bg-black/10 transition hover:opacity-95"
-                                  >
-                                    <img
-                                      src={att.previewUrl}
-                                      alt={att.name}
-                                      className="max-h-56 max-w-[280px] object-cover"
-                                    />
-                                  </button>
-                                ) : (
-                                  <span
-                                    key={att.id}
-                                    className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-2.5 py-1.5 text-xs font-medium text-white"
-                                  >
-                                    <Paperclip size={12} />
-                                    {att.name}
-                                  </span>
-                                ),
-                              )}
-                            </div>
+                            <AttachmentGallery
+                              attachments={m.attachments!}
+                              variant="user"
+                              cache={attachmentCache}
+                              loadingIds={attachmentLoading}
+                              onRequestPreview={requestAttachmentPreview}
+                              onOpenLightbox={(url) => setLightboxUrl(url)}
+                            />
                           )}
                           {m.text && (
                             <div
@@ -1177,6 +1168,16 @@ export function WorkspacePage() {
                             {m.steps}
                           </div>
                         )}
+                        {m.attachments && m.attachments.length > 0 && (
+                          <AttachmentGallery
+                            attachments={m.attachments}
+                            variant="agent"
+                            cache={attachmentCache}
+                            loadingIds={attachmentLoading}
+                            onRequestPreview={requestAttachmentPreview}
+                            onOpenLightbox={(url) => setLightboxUrl(url)}
+                          />
+                        )}
                         {m.text && (
                           <div className="rounded-[20px] rounded-bl-md bg-[var(--bubble-in)] px-4 py-3 shadow-xs ring-1 ring-black/5 dark:ring-white/8">
                             <MarkdownBody text={m.text} agentNames={hostAgents.map((a) => a.name).filter(Boolean)} />
@@ -1235,10 +1236,10 @@ export function WorkspacePage() {
           </div>
         </div>
 
-        {/* Floating Composer (Tall Auto-Grow + Screenshot Paste + Mid-Chat Engine Switch + #Cite Session) */}
+        {/* Docked Non-Occluding Composer (Tall Auto-Grow + Screenshot Paste + Mid-Chat Engine Switch + #Cite Session) */}
         {activeHost && activeThread && (
           <div
-            className="safe-pb absolute right-0 bottom-0 left-0 z-20 mx-auto w-[min(780px,calc(100%-24px))] sm:bottom-2"
+            className="safe-pb relative z-20 mx-auto w-[min(780px,calc(100%-24px))] shrink-0 pt-2 pb-2 sm:pb-3"
             onClick={(e) => e.stopPropagation()}
             onDragOver={(e) => {
               e.preventDefault();
@@ -1269,7 +1270,7 @@ export function WorkspacePage() {
                   initial={{ opacity: 0, y: 8, scale: 0.94 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 6, scale: 0.95 }}
-                  className="mb-2 flex flex-wrap gap-1.5 rounded-2xl bg-[var(--elevated)] p-2 shadow-xl backdrop-blur-2xl"
+                  className="absolute right-0 bottom-full left-0 mb-2 flex flex-wrap gap-1.5 rounded-2xl border border-[var(--sep)] bg-[var(--elevated)] p-2 shadow-xl backdrop-blur-2xl"
                 >
                   {activeThread.members.map((id) => {
                     const a = agentById(id);
@@ -1297,7 +1298,7 @@ export function WorkspacePage() {
                   initial={{ opacity: 0, y: 8, scale: 0.95 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 6, scale: 0.96 }}
-                  className="mb-2 rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)] p-3 shadow-2xl"
+                  className="absolute right-0 bottom-full left-0 mb-2 rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)] p-3 shadow-2xl"
                 >
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[var(--ink-2)]">

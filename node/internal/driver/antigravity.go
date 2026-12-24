@@ -438,8 +438,11 @@ func (s *agySession) readLoop(r io.Reader) {
 				Update struct {
 					SessionUpdate string `json:"sessionUpdate"`
 					Content       struct {
-						Type string `json:"type"`
-						Text string `json:"text"`
+						Type     string `json:"type"`
+						Text     string `json:"text"`
+						Data     string `json:"data"`
+						MimeType string `json:"mimeType"`
+						URI      string `json:"uri"`
 					} `json:"content"`
 					ToolCallID string `json:"toolCallId"`
 					Title      string `json:"title"`
@@ -451,7 +454,20 @@ func (s *agySession) readLoop(r io.Reader) {
 			}
 			switch p.Update.SessionUpdate {
 			case "agent_message_chunk":
-				if p.Update.Content.Text != "" {
+				if p.Update.Content.Type == "image" && p.Update.Content.Data != "" {
+					mime := p.Update.Content.MimeType
+					if mime == "" {
+						mime = "image/png"
+					}
+					s.emit(protocol.AgentEvent{
+						Kind: "attachment.added",
+						Attachments: []protocol.Attachment{{
+							Name:       "generated.png",
+							MimeType:   mime,
+							PreviewURL: "data:" + mime + ";base64," + p.Update.Content.Data,
+						}},
+					})
+				} else if p.Update.Content.Text != "" {
 					s.emit(protocol.AgentEvent{Kind: "message.delta", Delta: p.Update.Content.Text})
 				}
 			case "agent_thought_chunk":

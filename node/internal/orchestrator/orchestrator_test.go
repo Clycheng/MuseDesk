@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -268,5 +269,81 @@ func TestRoundTripEngineWatermarkAttachmentsAndSmartSkills(t *testing.T) {
 	orch.HandleUserMessage(context.Background(), dmID, "没问题就准备发布")
 	if strings.Contains(dClaude.lastPrompt, "<musedesk_sync_delta>") {
 		t.Fatalf("expected zero redundant delta on consecutive same-engine turn, got: %q", dClaude.lastPrompt)
+	}
+}
+
+func TestOutgoingAIImageAttachmentAndReadRPC(t *testing.T) {
+	home := t.TempDir()
+	dataDir := filepath.Join(home, ".musedesk", "data")
+	genImg := filepath.Join(home, "mockup.png")
+	pngBytes := []byte("\x89PNG\r\n\x1a\nfake-generated-mockup")
+	if err := os.WriteFile(genImg, pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var emitted []protocol.Envelope
+	var mu sync.Mutex
+	dAgy := &fakeDriver{
+		id:    protocol.EngineAntigravity,
+		reply: "这是三版设计初稿：[mockup.png](file://" + genImg + ")",
+	}
+	orch := New("hst_img", dataDir, "", map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineAntigravity: dAgy,
+	}, nil, func(env protocol.Envelope) {
+		mu.Lock()
+		emitted = append(emitted, env)
+		mu.Unlock()
+	})
+	defer orch.Close()
+
+	a := orch.CreateAgent("设计师", "UI", protocol.EngineAntigravity, GeneralWorkspaceKey)
+	dmID := "dm-" + a.ID
+	orch.HandleUserMessage(context.Background(), dmID, "画一张对比图")
+
+	// Verify live attachment.added event carried inline previewUrl
+	var attID string
+	mu.Lock()
+	for _, env := range emitted {
+		if env.Type == "agent.event" && env.Body["kind"] == "attachment.added" {
+			raw, _ := json.Marshal(env.Body["attachments"])
+			var atts []protocol.Attachment
+			_ = json.Unmarshal(raw, &atts)
+			if len(atts) == 1 && strings.HasPrefix(atts[0].PreviewURL, "data:image/png;base64,") {
+				attID = atts[0].ID
+			}
+		}
+	}
+	mu.Unlock()
+	if attID == "" {
+		t.Fatalf("expected live attachment.added event with previewUrl")
+	}
+
+	// Verify stored message persisted metadata without bloating PreviewURL
+	th := orch.getThread(dmID)
+	lastMsg := th.Messages[len(th.Messages)-1]
+	if len(lastMsg.Attachments) != 1 || lastMsg.Attachments[0].ID != attID || lastMsg.Attachments[0].PreviewURL != "" {
+		t.Fatalf("unexpected persisted attachments: %+v", lastMsg.Attachments)
+	}
+
+	// Verify attachment.read RPC returns dataUrl for valid ID and rejects traversal
+	orch.handleAttachmentRead(attID)
+	orch.handleAttachmentRead("../etc/passwd")
+	var readOK, rejectedBad bool
+	mu.Lock()
+	for _, env := range emitted {
+		if env.Type == "attachment.read.result" {
+			if env.Body["attachmentId"] == attID && env.Body["ok"] == true {
+				if du, _ := env.Body["dataUrl"].(string); strings.HasPrefix(du, "data:image/png;base64,") {
+					readOK = true
+				}
+			}
+			if env.Body["attachmentId"] == "../etc/passwd" && env.Body["ok"] == false {
+				rejectedBad = true
+			}
+		}
+	}
+	mu.Unlock()
+	if !readOK || !rejectedBad {
+		t.Fatalf("expected attachment.read RPC to succeed for %s (got %v) and reject traversal (got %v)", attID, readOK, rejectedBad)
 	}
 }

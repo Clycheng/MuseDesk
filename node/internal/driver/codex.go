@@ -409,53 +409,79 @@ func (s *codexSession) readLoop(r io.Reader) {
 				Item struct {
 					ID      string `json:"id"`
 					Type    string `json:"type"`
+					Kind    string `json:"kind"`
 					Command string `json:"command"`
 					Tool    string `json:"tool"`
 					Server  string `json:"server"`
 				} `json:"item"`
 			}
-			if json.Unmarshal(msg.Params, &p) == nil && (p.Item.Type == "commandExecution" || p.Item.Type == "fileChange" || p.Item.Type == "mcpToolCall") {
-				name := p.Item.Type
-				summary := p.Item.Command
-				if p.Item.Type == "mcpToolCall" {
-					name = p.Item.Tool
-					if p.Item.Server != "" && p.Item.Tool != "" {
-						summary = p.Item.Server + "." + p.Item.Tool
-					} else if p.Item.Tool != "" {
-						summary = p.Item.Tool
+			if json.Unmarshal(msg.Params, &p) == nil {
+				if isCodexImageGenItem(p.Item.Type, p.Item.Kind) {
+					s.emit(protocol.AgentEvent{Kind: "tool.started", CallID: p.Item.ID, Name: "image_gen", Summary: "生成图片"})
+				} else if p.Item.Type == "commandExecution" || p.Item.Type == "fileChange" || p.Item.Type == "mcpToolCall" {
+					name := p.Item.Type
+					summary := p.Item.Command
+					if p.Item.Type == "mcpToolCall" {
+						name = p.Item.Tool
+						if p.Item.Server != "" && p.Item.Tool != "" {
+							summary = p.Item.Server + "." + p.Item.Tool
+						} else if p.Item.Tool != "" {
+							summary = p.Item.Tool
+						}
 					}
+					if summary == "" {
+						summary = name
+					}
+					s.emit(protocol.AgentEvent{Kind: "tool.started", CallID: p.Item.ID, Name: name, Summary: summary})
 				}
-				if summary == "" {
-					summary = name
-				}
-				s.emit(protocol.AgentEvent{Kind: "tool.started", CallID: p.Item.ID, Name: name, Summary: summary})
 			}
 		case "item/completed":
 			var p struct {
-				Item struct {
-					ID      string `json:"id"`
-					Type    string `json:"type"`
-					Command string `json:"command"`
-					Tool    string `json:"tool"`
-					Server  string `json:"server"`
+				ThreadID string `json:"threadId"`
+				Item     struct {
+					ID        string `json:"id"`
+					Type      string `json:"type"`
+					Kind      string `json:"kind"`
+					Command   string `json:"command"`
+					Tool      string `json:"tool"`
+					Server    string `json:"server"`
+					ImagePath string `json:"imagePath"`
+					SavedPath string `json:"savedPath"`
+					ImageURL  string `json:"imageUrl"`
+					Result    string `json:"result"`
 				} `json:"item"`
 			}
-			if json.Unmarshal(msg.Params, &p) == nil && (p.Item.Type == "commandExecution" || p.Item.Type == "fileChange" || p.Item.Type == "mcpToolCall") {
-				ok := true
-				name := p.Item.Type
-				summary := p.Item.Command
-				if p.Item.Type == "mcpToolCall" {
-					name = p.Item.Tool
-					if p.Item.Server != "" && p.Item.Tool != "" {
-						summary = p.Item.Server + "." + p.Item.Tool
-					} else if p.Item.Tool != "" {
-						summary = p.Item.Tool
+			if json.Unmarshal(msg.Params, &p) == nil {
+				if isCodexImageGenItem(p.Item.Type, p.Item.Kind) {
+					ok := true
+					s.emit(protocol.AgentEvent{Kind: "tool.completed", CallID: p.Item.ID, Name: "image_gen", OK: &ok, Summary: "生成图片"})
+					tid := p.ThreadID
+					if tid == "" {
+						tid = s.threadID
 					}
+					if att := resolveCodexGeneratedImage(tid, p.Item.ID, p.Item.ImagePath, p.Item.SavedPath, p.Item.ImageURL, p.Item.Result); att != nil {
+						s.emit(protocol.AgentEvent{
+							Kind:        "attachment.added",
+							Attachments: []protocol.Attachment{*att},
+						})
+					}
+				} else if p.Item.Type == "commandExecution" || p.Item.Type == "fileChange" || p.Item.Type == "mcpToolCall" {
+					ok := true
+					name := p.Item.Type
+					summary := p.Item.Command
+					if p.Item.Type == "mcpToolCall" {
+						name = p.Item.Tool
+						if p.Item.Server != "" && p.Item.Tool != "" {
+							summary = p.Item.Server + "." + p.Item.Tool
+						} else if p.Item.Tool != "" {
+							summary = p.Item.Tool
+						}
+					}
+					if summary == "" {
+						summary = name
+					}
+					s.emit(protocol.AgentEvent{Kind: "tool.completed", CallID: p.Item.ID, Name: name, OK: &ok, Summary: summary})
 				}
-				if summary == "" {
-					summary = name
-				}
-				s.emit(protocol.AgentEvent{Kind: "tool.completed", CallID: p.Item.ID, Name: name, OK: &ok, Summary: summary})
 			}
 		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 			reqKey := fmt.Sprintf("cdx_%d", time.Now().UnixNano())
@@ -606,5 +632,52 @@ func (s *codexSession) Close() error {
 			_ = s.cmd.Process.Kill()
 		}
 	})
+	return nil
+}
+
+func isCodexImageGenItem(itemType, itemKind string) bool {
+	t := strings.ToLower(strings.TrimSpace(itemType))
+	k := strings.ToLower(strings.TrimSpace(itemKind))
+	return t == "imagegeneration" || t == "image_generation_call" || strings.Contains(k, "image_gen")
+}
+
+func resolveCodexGeneratedImage(threadID, itemID, imagePath, savedPath, imageURL, result string) *protocol.Attachment {
+	for _, cand := range []string{imagePath, savedPath} {
+		cand = strings.TrimSpace(cand)
+		if cand != "" {
+			if st, err := os.Stat(cand); err == nil && !st.IsDir() && st.Size() > 0 {
+				return &protocol.Attachment{
+					Name: filepath.Base(cand),
+					Path: cand,
+					Size: st.Size(),
+				}
+			}
+		}
+	}
+	if threadID != "" && itemID != "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			base := filepath.Join(home, ".codex", "generated_images", threadID, itemID)
+			for _, ext := range []string{".png", ".jpg", ".jpeg", ".webp"} {
+				p := base + ext
+				if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Size() > 0 {
+					return &protocol.Attachment{
+						Name: filepath.Base(p),
+						Path: p,
+						Size: st.Size(),
+					}
+				}
+			}
+		}
+	}
+	for _, raw := range []string{imageURL, result} {
+		raw = strings.TrimSpace(raw)
+		if strings.HasPrefix(raw, "data:image/") {
+			return &protocol.Attachment{
+				Name:       "generated.png",
+				MimeType:   "image/png",
+				PreviewURL: raw,
+			}
+		}
+	}
 	return nil
 }
