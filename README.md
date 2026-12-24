@@ -11,7 +11,7 @@
 <br />
 <br />
 
-**Open-Source Global AI Session Engine & Remote Vibecoding Workbench**
+**Open-Source Global AI Session Engine & Remote Vibecoding Workbench**<br />
 Unite your local **Claude Code**, **OpenAI Codex**, and **Antigravity** terminals inside one Apple-style Web, PWA & Mobile workspace.
 
 <p>

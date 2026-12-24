@@ -11,7 +11,7 @@
 <br />
 <br />
 
-**开源全局 AI 会话引擎与远程 Vibecoding 工作台**
+**开源全局 AI 会话引擎与远程 Vibecoding 工作台**<br />
 在一个 Apple 风格的网页、PWA 或手机客户端里，统一指挥你本机的 **Claude Code**、**OpenAI Codex** 与 **Antigravity**。
 
 <p>
