@@ -20,7 +20,10 @@ import {
 import { APPLE_SPRING } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 
-const SCENE_IDS = ['s1', 's2', 's3', 's4', 's5', 's6'] as const;
+// Ordered strictly by real developer pain intensity & conversion impact:
+// 1. Shared Session Handoff -> 2. Quota Exhausted Switch -> 3. Away-From-Desk Mobile Control
+// -> 4. Cross-Terminal History Recall -> 5. Global Skill Hub -> 6. Clean Single-Repo Workspace
+const SCENE_IDS = ['s1', 's6', 's3', 's2', 's4', 's5'] as const;
 type SceneId = (typeof SCENE_IDS)[number];
 
 const SCENE_ICONS: Record<SceneId, typeof RefreshCw> = {
@@ -227,12 +230,14 @@ export function PainPointShowcase() {
                     <div className="rounded-xl border border-red-500/30 bg-[var(--surface-solid)] p-3.5 shadow-xs">
                       <div className="mb-2 flex items-center justify-between text-xs font-semibold">
                         <span>Codex Quota</span>
-                        <span className="text-red-500">100%</span>
+                        <span className="rounded-full bg-red-500/12 px-2 py-0.5 font-mono text-[11px] font-bold text-red-500">
+                          0% left
+                        </span>
                       </div>
-                      <div className="h-2 overflow-hidden rounded-full bg-[var(--fill)]">
+                      <div className="h-2 overflow-hidden rounded-full bg-red-500/15">
                         <motion.div
-                          initial={{ width: '72%' }}
-                          animate={{ width: '100%' }}
+                          initial={{ width: '28%' }}
+                          animate={{ width: '4%' }}
                           transition={{ duration: 1.4 }}
                           className="h-full rounded-full bg-red-500"
                         />

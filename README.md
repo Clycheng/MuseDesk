@@ -80,12 +80,12 @@ Unite your local **Claude Code**, **OpenAI Codex**, **Antigravity**, and future 
 
 | Developer Pain Point | ❌ Before MuseDesk | ✅ With MuseDesk |
 | --- | --- | --- |
-| **Switching AI Engines** | Re-explaining the entire repo & bug every time you switch from Claude to Codex | **Hot-swap mid-thread** — per-engine sync watermarks inject *only* missed delta turns |
-| **Finding Yesterday's Chat** | Digging through 3 separate CLI histories & scattered markdown files | **Zero-extra-LLM-cost Local MCP** — SQLite + FTS5 indexes all 3 tools locally for on-demand recall |
-| **Stepping Away From Desk** | Long tasks stall on a prompt; SSH / remote desktop is painful on a phone | **Outbound `:443` Relay + Mobile PWA/App** — live work logs, screenshot paste, approvals & stop button |
-| **Managing Agent Skills** | Installing & updating `SKILL.md` separately in 3 CLI config folders | **Global Skill Hub (`~/.agents/skills`)** — install once, mirrored & auto-invoked across all 3 engines |
-| **Worktree & Folder Chaos** | 98+ orphaned git worktrees and polluted scratch directories | **Shared Project Workspace + WriteLease** — clean project list, zero concurrent file collisions |
-| **Hit a Rate Limit Mid-Task** | Work stops cold until quota resets | **Visual Quota Monitor** — see remaining capacity at a glance and hand off to another engine |
+| **1. Switching AI Engines** | Re-explaining the entire repo & bug every time you switch AIs | **Shared Session + Delta Sync** — hot-swap mid-thread; watermarks inject *only* missed delta turns |
+| **2. Hit a Rate Limit Mid-Task** | Work stops cold when one CLI hits quota mid-implementation | **Live Quota Monitor + 1-Click Handoff** — see remaining capacity across engines and switch seamlessly |
+| **3. Stepping Away From Desk** | Long tasks stall on a prompt; SSH / remote desktop is painful on mobile | **Outbound `:443` Relay + Mobile PWA/App** — live work logs, zero-storage local image viewer, approvals & stop button |
+| **4. Finding Yesterday's Chat** | Digging through separate CLI histories & scattered markdown files | **Zero-Extra-LLM-Cost Local MCP** — SQLite + FTS5 indexes all local tools for on-demand recall |
+| **5. Managing Agent Skills** | Installing & updating `SKILL.md` separately in every CLI config folder | **Global Skill Hub (`~/.agents/skills`)** — install once, mirrored & auto-invoked across every engine |
+| **6. Worktree & Folder Chaos** | 98+ orphaned git worktrees and polluted scratch directories | **Shared Project Workspace + WriteLease** — clean project list, zero concurrent file collisions |
 
 ---
 
