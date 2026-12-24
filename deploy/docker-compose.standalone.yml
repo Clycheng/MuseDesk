@@ -1,22 +1,21 @@
-# Use this compose file on servers that already run Nginx / 1Panel / Caddy on ports 80 & 443.
+# MuseDesk Open-Source Self-Hosted Deployment
+# Zero user accounts, zero billing — just set MUSEDESK_ACCESS_TOKEN and go.
 services:
-  server:
+  relay:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.server
     restart: unless-stopped
     ports:
-      - "${MUSEDESK_BIND:-0.0.0.0}:${MUSEDESK_PORT:-18320}:8080"
+      - "${MUSEDESK_BIND:-127.0.0.1}:${MUSEDESK_PORT:-18320}:8080"
     environment:
       MUSEDESK_LISTEN: ":8080"
       MUSEDESK_DATA_DIR: "/data"
-      DATABASE_URL: ${DATABASE_URL:-}
-      MUSEDESK_JWT_SECRET: ${MUSEDESK_JWT_SECRET}
-      MUSEDESK_ALLOW_SIGNUP: ${MUSEDESK_ALLOW_SIGNUP:-false}
+      MUSEDESK_ACCESS_TOKEN: ${MUSEDESK_ACCESS_TOKEN:-}
       MUSEDESK_PUBLIC_URL: ${MUSEDESK_PUBLIC_URL:-}
       MUSEDESK_SECURE_COOKIES: ${MUSEDESK_SECURE_COOKIES:-false}
     volumes:
-      - server_data:/data
+      - relay_data:/data
 
 volumes:
-  server_data:
+  relay_data:

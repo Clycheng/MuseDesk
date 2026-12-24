@@ -73,7 +73,10 @@ export function DynamicIsland({
   };
 
   return (
-    <div ref={rootRef} className="pointer-events-none absolute inset-x-0 top-3 z-50 flex justify-center px-3">
+    <div
+      ref={rootRef}
+      className="pointer-events-none absolute inset-x-0 top-[max(0.75rem,env(safe-area-inset-top))] z-50 flex justify-center px-3"
+    >
       <motion.div
         layout
         transition={APPLE_SPRING}
@@ -87,7 +90,7 @@ export function DynamicIsland({
           <button
             type="button"
             onClick={handleCompactClick}
-            className="flex h-10 items-center gap-2.5 px-4 text-[13px] font-medium whitespace-nowrap transition hover:bg-white/5"
+            className="flex h-9.5 max-w-[calc(100vw-130px)] items-center gap-2 px-3 text-[12.5px] font-medium whitespace-nowrap transition hover:bg-white/5 sm:h-10 sm:max-w-none sm:gap-2.5 sm:px-4 sm:text-[13px]"
             aria-expanded={open}
             aria-label="查看 AI 额度和实时状态"
           >

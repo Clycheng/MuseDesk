@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ChevronRight, Copy, FolderGit2, Layers, Loader2, Server, Trash2, Users } from 'lucide-react';
+import { getMuseDeskPlugins } from '@musedesk/core';
 import { api } from '@/lib/api';
 import { APPLE_SPRING, ENGINE_FULL, ENGINES, fmtCountdown, ROLES } from '@/lib/constants';
+import { BillingSlot } from '@/plugins/edition';
 import type { WsConnectionStatus } from '@/lib/ws';
 import { AgentAvatar, EngineLogo, HostIcon } from '@/components/Avatar';
 import type { Agent, EngineKey, Host, PairCodeResponse, Skill, User, WorkspaceInfo } from '@/types/musedesk';
@@ -824,6 +826,8 @@ export function AccountModal({
   if (!user) return null;
   const initial = (user.displayName || user.email || 'U').slice(0, 1).toUpperCase();
 
+  const billing = getMuseDeskPlugins().billing;
+
   return (
     <ModalShell open={open} onClose={onClose}>
       <div className="flex flex-col items-center text-center">
@@ -835,8 +839,8 @@ export function AccountModal({
       </div>
 
       <div className="mt-5 rounded-[22px] bg-gradient-to-br from-[#0a84ff] via-[#5e5ce6] to-[#bf5af2] p-5 text-white shadow-[0_18px_36px_-18px_rgba(10,132,255,0.8)]">
-        <div className="text-lg font-bold">个人工作台</div>
-        <div className="text-xs opacity-85">最多可接入 {user.plan?.maxHosts || 5} 台主机，三个终端统一协同</div>
+        <div className="text-lg font-bold">{billing.planTitle(user)}</div>
+        <div className="text-xs opacity-85">{billing.planSubtitle(user)}</div>
         <div className="mt-4 flex gap-6">
           <div>
             <div className="text-xl font-bold tabular-nums">{hostCount}</div>
@@ -851,6 +855,7 @@ export function AccountModal({
             <div className="text-xs opacity-80">个技能</div>
           </div>
         </div>
+        <BillingSlot identity={user} />
       </div>
 
       <div className="mt-4 divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)] text-sm">

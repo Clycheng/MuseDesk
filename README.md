@@ -4,21 +4,22 @@
 
 # MuseDesk
 
-**Open-source remote vibecoding workbench** — command your local **Claude Code**, **OpenAI Codex**, and **Antigravity** agents from any browser through one unified, Apple-style interface.
+**Open-source remote vibecoding platform** — command your local **Claude Code**, **OpenAI Codex**, and **Antigravity** agents from any desktop browser, PWA, or iOS/Android phone through one unified, Apple-style workspace.
 
-- **Agent = Contact, Group = Collaboration**: Create named Agents, chat 1-on-1, or spin up a group chat where Claude, Codex, and Antigravity share one workspace (protected by a write lease) and one conversation context.
-- **Zero-Exposure Remote Access**: Your host runs `musedesk-node` and connects outbound over port `443` WSS — no open ports, no Tailscale/VPN required on client devices, and your code/credentials never leave your machine.
-- **Install Skills Once, Run Everywhere**: Manage standard `SKILL.md` skills from the web UI once; `musedesk-node` syncs them into `~/.agents/skills` and mounts them across Claude Code, Codex, and Antigravity automatically.
-- **Same Code, Two Ways to Run**: Connect to a hosted platform, or `git clone` and self-host your own `musedesk-server` in 3 minutes with Docker Compose.
+- **Agent = Contact, Group = Collaboration**: Chat 1-on-1 with named Agents or spin up a multi-engine group chat sharing one Git workspace (protected by a write lease), 4-layer shared memory, and shared Markdown documents.
+- **Zero-Disruption Migration for Existing Users**: `musedesk-node` non-destructively indexes your existing local Claude Code, Codex, and Antigravity sessions & artifacts on first boot — preview history and either resume natively (`--resume` / `thread/resume` / `session/load`) or hand off across engines in 1 tap.
+- **Desktop PWA + Open-Source Mobile App**: Install `web/` directly to your phone home screen as a standalone PWA, or run the native **Expo React Native** client in `mobile/` sharing `@musedesk/core`.
+- **Clean Open-Core Boundary**: This repository ships the complete open-source self-hosted stack (`node/`, `relay/`, `packages/core/`, `web/`, `mobile/`) with **no user accounts, no multi-tenant bloat, and no billing/payment code**. Commercial multi-tenant auth and billing plug in via `@musedesk/core` adapter interfaces from a separate private repository.
 
 ## Tech Stack
 
 | Layer | Stack |
 | --- | --- |
-| **Web Console (`web/`)** | React 19 · TypeScript (Strict) · Vite 6 · Tailwind CSS v4 · Framer Motion · React Router v7 · Zustand · Lucide |
-| **Cloud Relay & API (`cloud/`)** | Go 1.26 · Gin · GORM (pure-Go SQLite default / PostgreSQL 17 via `DATABASE_URL`) · Argon2id · HS256 JWT · Gorilla WebSocket · `slog` |
-| **Host Daemon (`node/`)** | Go 1.26 · Cobra CLI · pure-Go SQLite persistence · Official ACP / `codex app-server` / Claude `stream-json` drivers |
-| **Deployment (`deploy/`)** | 4-stage parallel Docker build (`node:22-alpine` + `golang:1.26` → `alpine:3.22`) · Docker Compose + Caddy / OpenResty |
+| **Shared Core (`packages/core/`)** | Pure TypeScript · Protocol Types · Cross-Platform WS Relay Client · Quota Math · Pluggable `AuthAdapter` & `BillingAdapter` Slots |
+| **Web Console & PWA (`web/`)** | React 19 · TypeScript (Strict) · Vite 6 · Tailwind CSS v4 · Framer Motion · React Router v7 · Zustand · PWA Manifest & Service Worker |
+| **Mobile App (`mobile/`)** | Expo SDK 52 · React Native · TypeScript · Zustand · `react-native-svg` · `expo-secure-store` · `expo-notifications` · Haptics |
+| **Self-Hosted Relay (`relay/`)** | Go 1.26 · Gin · Gorilla WebSocket · Pure-Go SQLite · Single-User `MUSEDESK_ACCESS_TOKEN` Auth |
+| **Host Daemon (`node/`)** | Go 1.26 · Cobra CLI · Pure-Go SQLite + FTS5 · 3-Engine Session/Doc Harvester · Official ACP / `codex app-server` / Claude `stream-json` Drivers |
 
 ## Repository Layout
 
@@ -26,11 +27,12 @@
 musedesk/
 ├── assets/              # Official SVG logo, wordmark, and brand kit
 ├── protocol/            # Single-source-of-truth JSON Schema
-├── web/                 # React 19 + TypeScript + Vite + Tailwind v4 + Framer Motion SPA
-├── cloud/               # Go + Gin + GORM control plane & encrypted WSS relay (config/model/repo/middleware/handler/relay)
-├── node/                # Go + Cobra + SQLite host daemon (drivers, orchestrator, write lease, unified skill hub)
-├── desktop/             # Tauri 2 menu-bar wrapper bundling signed musedesk-node sidecar (planned)
-└── deploy/              # Multi-stage Dockerfile + Docker Compose + Caddy for 3-minute self-hosting
+├── packages/core/       # Shared TypeScript protocol, WS client, quota engine & Open-Core plugin contracts
+├── web/                 # React 19 + Tailwind v4 Web Console & installable Mobile PWA
+├── mobile/              # Open-source Expo React Native iOS & Android companion app
+├── relay/               # Pure self-hosted Go + Gin single-user WSS relay (zero user/billing tables)
+├── node/                # Go + Cobra + SQLite host daemon (harvester, drivers, orchestrator, shared docs, skill hub)
+└── deploy/              # 4-stage Dockerfile + Docker Compose + Caddy for 3-minute self-hosting
 ```
 
 ## Self-Hosting Quickstart
@@ -39,7 +41,7 @@ musedesk/
 git clone https://github.com/Clycheng/musedesk.git
 cd musedesk/deploy
 cp .env.example .env
-# Set MUSEDESK_DOMAIN and MUSEDESK_JWT_SECRET in .env
+# Set MUSEDESK_DOMAIN and MUSEDESK_ACCESS_TOKEN in .env
 docker compose up -d
 ```
 

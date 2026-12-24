@@ -28,7 +28,7 @@ import { APPLE_SPRING, ENGINE_FULL, ENGINES } from '@/lib/constants';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { AgentAvatar, EnginePill, GroupAvatar, HostIcon } from '@/components/Avatar';
 import { DynamicIsland } from '@/components/DynamicIsland';
-import { AuthModal } from '@/components/AuthModal';
+import { AccessGateModal } from '@/plugins/edition';
 import { OnboardingGuide } from '@/components/OnboardingGuide';
 import { ArchiveModal } from '@/components/ArchiveModal';
 import { DocsDrawer } from '@/components/DocsDrawer';
@@ -217,7 +217,7 @@ export function WorkspacePage() {
 
   return (
     <div
-      className="relative grid h-screen grid-cols-1 overflow-hidden bg-[var(--bg)] text-[var(--ink)] md:grid-cols-[300px_minmax(0,1fr)]"
+      className="relative grid h-[100dvh] grid-cols-1 overflow-hidden bg-[var(--bg)] text-[var(--ink)] md:grid-cols-[300px_minmax(0,1fr)]"
       onClick={() => {
         setPlusOpen(false);
         setHostMenuOpen(false);
@@ -662,7 +662,7 @@ export function WorkspacePage() {
 
       {/* Main Column */}
       <main className="relative z-10 flex min-h-0 min-w-0 flex-col">
-        <header className="relative z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-[var(--sep)] bg-[var(--surface)] px-4 backdrop-blur-2xl sm:px-6">
+        <header className="safe-pt relative z-30 flex min-h-16 shrink-0 items-center justify-between gap-2 border-b border-[var(--sep)] bg-[var(--surface)] px-3.5 backdrop-blur-2xl sm:gap-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -1067,7 +1067,7 @@ export function WorkspacePage() {
         {/* Floating Composer */}
         {activeHost && activeThread && (
           <div
-            className="absolute bottom-4 left-1/2 z-20 w-[min(780px,calc(100%-32px))] -translate-x-1/2"
+            className="safe-pb absolute right-0 bottom-0 left-0 z-20 mx-auto w-[min(780px,calc(100%-24px))] sm:bottom-2"
             onClick={(e) => e.stopPropagation()}
           >
             <AnimatePresence>
@@ -1171,7 +1171,7 @@ export function WorkspacePage() {
 
       {/* Modals & Drawers */}
       {booted && !user && (
-        <AuthModal
+        <AccessGateModal
           defaultMode={initialized ? 'login' : 'register'}
           onSuccess={async (u) => {
             setUser(u);

@@ -1,7 +1,23 @@
 services:
-  caddy:
-    image: caddy:2-alpine
+  relay:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
     restart: unless-stopped
+    environment:
+      MUSEDESK_LISTEN: ":8080"
+      MUSEDESK_DATA_DIR: "/data"
+      MUSEDESK_ACCESS_TOKEN: ${MUSEDESK_ACCESS_TOKEN:-}
+      MUSEDESK_PUBLIC_URL: ${MUSEDESK_PUBLIC_URL:-}
+      MUSEDESK_SECURE_COOKIES: ${MUSEDESK_SECURE_COOKIES:-true}
+    volumes:
+      - relay_data:/data
+
+  caddy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    depends_on:
+      - relay
     ports:
       - "80:80"
       - "443:443"
@@ -11,26 +27,8 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    depends_on:
-      - server
-
-  server:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.server
-    restart: unless-stopped
-    environment:
-      MUSEDESK_LISTEN: ":8080"
-      MUSEDESK_DATA_DIR: "/data"
-      DATABASE_URL: ${DATABASE_URL:-}
-      MUSEDESK_JWT_SECRET: ${MUSEDESK_JWT_SECRET}
-      MUSEDESK_ALLOW_SIGNUP: ${MUSEDESK_ALLOW_SIGNUP:-false}
-      MUSEDESK_PUBLIC_URL: https://${MUSEDESK_DOMAIN}
-      MUSEDESK_SECURE_COOKIES: "true"
-    volumes:
-      - server_data:/data
 
 volumes:
+  relay_data:
   caddy_data:
   caddy_config:
-  server_data:

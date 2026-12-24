@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "MuseDesk",
+    "slug": "musedesk",
+    "version": "0.4.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "scheme": "musedesk",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "cc.musedesk.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "用于扫描自托管 MuseDesk 中继终端二维码快速配对连接。"
+      }
+    },
+    "android": {
+      "package": "cc.musedesk.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0d132b"
+      }
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-notifications"
+    ]
+  }
+}

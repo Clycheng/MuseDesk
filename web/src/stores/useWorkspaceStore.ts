@@ -1,6 +1,14 @@
 import { create } from 'zustand';
 import { api } from '@/lib/api';
-import { blankUsage, ENG_TO_UI, fmtReset, GRADS, mapEngineList, UI_TO_ENG } from '@/lib/constants';
+import {
+  blankUsage,
+  EMPTY_ARCHIVE_STATS,
+  ENG_TO_UI,
+  GRADS,
+  mapEngineList,
+  parseQuotaToUsage,
+  UI_TO_ENG,
+} from '@/lib/constants';
 import { hostWS, type WsConnectionStatus } from '@/lib/ws';
 import type {
   Agent,
@@ -14,6 +22,7 @@ import type {
   EngineInfo,
   EngineKey,
   Host,
+  RawQuotaPayload,
   SharedDoc,
   Skill,
   Thread,
@@ -22,13 +31,7 @@ import type {
   WsEnvelope,
 } from '@/types/musedesk';
 
-const emptyArchiveStats: ArchiveStats = {
-  workspaceCount: 0,
-  sessionCount: 0,
-  docCount: 0,
-  adoptedCount: 0,
-  byEngine: {},
-};
+const emptyArchiveStats: ArchiveStats = EMPTY_ARCHIVE_STATS;
 
 interface WorkspaceStore {
   initialized: boolean;
@@ -144,8 +147,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setUser: (user) => set({ user }),
 
   syncServer: async (preferredHostId) => {
-    const me = await api.me();
-    if (!me.ok || !me.data.user) {
+    const identity = await api.checkSession();
+    if (!identity) {
       hostWS.disconnect();
       set({
         user: null,
@@ -192,7 +195,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     if (hosts.length === 0) {
       hostWS.disconnect();
-      set({ user: me.data.user, skills, hosts: [], activeHostId: '', agents: [], threads: [], activeThreadId: null });
+      set({ user: identity, skills, hosts: [], activeHostId: '', agents: [], threads: [], activeThreadId: null });
       return;
     }
 
@@ -204,7 +207,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           ? curHost
           : hosts[0].id;
 
-    set({ user: me.data.user, skills, hosts, activeHostId: nextHostId });
+    set({ user: identity, skills, hosts, activeHostId: nextHostId });
 
     if (hostWS.currentHostId() !== nextHostId) {
       set({ probingEngines: true });
@@ -796,40 +799,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     if (env.type !== 'agent.event') return;
 
     if (b.kind === 'quota.updated' && b.quota) {
-      const q = b.quota as {
-        engine: string;
-        loggedIn?: boolean;
-        accountLabel?: string;
-        planLabel?: string;
-        todayMessages?: number;
-        buckets?: Array<{ window?: string; label?: string; usedPercent?: number; resetsAt?: string; estimated?: boolean }>;
-      };
+      const q = b.quota as RawQuotaPayload;
       const ui = ENG_TO_UI[q.engine];
       if (!ui) return;
-      const buckets = q.buckets ?? [];
-      const primary = buckets[0];
-      const usedPct = primary ? Math.max(0, Math.min(100, Math.round(primary.usedPercent || 0))) : 0;
-      const remPct = Math.max(0, 100 - usedPct);
-      const resetText = primary?.resetsAt ? fmtReset(primary.resetsAt) : primary?.estimated ? '按本机计数估算' : '';
-
-      let detail = '';
-      if (q.loggedIn) {
-        if (buckets.length > 1) {
-          const parts = buckets.slice(0, 3).map((bk) => {
-            const rem = Math.max(0, Math.min(100, 100 - Math.round(bk.usedPercent || 0)));
-            const lbl = bk.label || (bk.window === '5h' ? '5h' : '周额度');
-            return `${lbl} 剩 ${rem}%`;
-          });
-          detail = parts.join(' · ') + (resetText ? ` · ${resetText}` : '');
-        } else if (primary) {
-          if (primary.estimated) {
-            detail = `本机估算已用 ${usedPct}%`;
-          } else {
-            const lbl = primary.label || (primary.window === '5h' ? '5h 额度' : '周额度');
-            detail = `${lbl}剩 ${remPct}%（已用 ${usedPct}%）${resetText ? ` · ${resetText}` : ''}`;
-          }
-        }
-      }
+      const usage = parseQuotaToUsage(q);
 
       set({
         probingEngines: false,
@@ -843,13 +816,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             },
             usage: {
               ...h.usage,
-              [ui]: {
-                plan: q.loggedIn ? q.planLabel || (primary?.estimated ? '本地估算' : '已登录') : '未登录',
-                used: usedPct,
-                reset: resetText,
-                detail,
-                today: q.todayMessages || 0,
-              },
+              [ui]: usage,
             },
           };
         }),

@@ -1,4 +1,6 @@
-import type { EngineInfo, HealthResponse, PairCodeResponse, Skill, User } from '@/types/musedesk';
+import { getMuseDeskPlugins, type ApiHostDTO, type HealthResponse, type PairCodeResponse, type Skill } from '@musedesk/core';
+
+export type { ApiHostDTO };
 
 export interface ApiResult<T> {
   ok: boolean;
@@ -6,7 +8,7 @@ export interface ApiResult<T> {
   data: T & { error?: string; message?: string };
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<ApiResult<T>> {
+export async function request<T>(path: string, init?: RequestInit): Promise<ApiResult<T>> {
   const res = await fetch(path, {
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
@@ -16,30 +18,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<ApiResult<T
   return { ok: res.ok, status: res.status, data };
 }
 
-export interface ApiHostDTO {
-  id: string;
-  name: string;
-  kind: string;
-  os: string;
-  arch: string;
-  status: 'online' | 'offline';
-  engines?: EngineInfo[];
-}
-
 export const api = {
   health: () => request<HealthResponse>('/healthz'),
-  me: () => request<{ user: User }>('/api/auth/me'),
-  login: (email: string, password: string) =>
-    request<{ token: string; user: User }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    }),
-  register: (email: string, password: string, displayName?: string) =>
-    request<{ token: string; user: User }>('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email, password, displayName }),
-    }),
-  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST', body: '{}' }),
+  checkSession: () => getMuseDeskPlugins().auth.checkSession(),
+  logout: () => getMuseDeskPlugins().auth.signOut(),
 
   listHosts: () => request<{ hosts: ApiHostDTO[] }>('/api/hosts'),
   createPairCode: () => request<PairCodeResponse>('/api/hosts/pair-code', { method: 'POST', body: '{}' }),

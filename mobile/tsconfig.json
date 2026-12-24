@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "jsx": "react-native",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"],
+      "@musedesk/core": ["../packages/core/src/index.ts"],
+      "@musedesk/core/*": ["../packages/core/src/*"]
+    }
+  },
+  "include": ["App.tsx", "src", "../packages/core/src"]
+}
