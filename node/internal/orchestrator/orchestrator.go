@@ -97,6 +97,7 @@ type Orchestrator struct {
 	agents           map[string]*AgentRecord
 	threads          map[string]*ThreadRecord
 	sessions         map[string]*activeSession // threadID+":"+agentID -> live EngineSession
+	turnCancels      map[string]context.CancelFunc
 	permIndex        map[string]driver.EngineSession
 	lastQuotas       map[protocol.EngineID]*protocol.EngineQuota
 	lastQuotaAt      time.Time
@@ -121,6 +122,7 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		agents:           map[string]*AgentRecord{},
 		threads:          map[string]*ThreadRecord{},
 		sessions:         map[string]*activeSession{},
+		turnCancels:      map[string]context.CancelFunc{},
 		permIndex:        map[string]driver.EngineSession{},
 		lastQuotas:       map[protocol.EngineID]*protocol.EngineQuota{},
 		emit:             emit,
@@ -411,6 +413,29 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		name, _ := env.Body["name"].(string)
 		role, _ := env.Body["role"].(string)
 		_ = o.UpdateAgentProfile(aid, name, role)
+	case "agent.delete":
+		aid, _ := env.Body["agentId"].(string)
+		_ = o.DeleteAgent(ctx, aid)
+	case "group.delete":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		_ = o.DeleteGroup(ctx, tid)
+	case "thread.clear":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		_ = o.ClearThread(ctx, tid)
+	case "turn.interrupt":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		if tid != "" {
+			go o.InterruptThread(ctx, tid)
+		}
 	case "agent.create":
 		name, _ := env.Body["name"].(string)
 		role, _ := env.Body["role"].(string)
@@ -1110,6 +1135,188 @@ func (o *Orchestrator) UpdateAgentProfile(agentID, name, role string) error {
 	return nil
 }
 
+// DeleteAgent removes an agent, its DM thread, and removes it from any group memberships.
+func (o *Orchestrator) DeleteAgent(ctx context.Context, agentID string) error {
+	if strings.TrimSpace(agentID) == "" {
+		return nil
+	}
+	o.mu.Lock()
+	if _, ok := o.agents[agentID]; !ok {
+		o.mu.Unlock()
+		return fmt.Errorf("agent %s not found", agentID)
+	}
+	dmID := "dm-" + agentID
+	if cancel, ok := o.turnCancels[dmID]; ok {
+		cancel()
+		delete(o.turnCancels, dmID)
+	}
+	for k, as := range o.sessions {
+		if strings.HasSuffix(k, ":"+agentID) {
+			_ = as.sess.Close()
+			delete(o.sessions, k)
+		}
+	}
+	delete(o.agents, agentID)
+	delete(o.threads, dmID)
+	_ = o.store.DeleteThread(dmID)
+	_ = o.store.DeleteAgent(agentID)
+	for _, th := range o.threads {
+		if th.Type != "group" {
+			continue
+		}
+		changed := false
+		filtered := make([]string, 0, len(th.Members))
+		for _, m := range th.Members {
+			if m == agentID {
+				changed = true
+				continue
+			}
+			filtered = append(filtered, m)
+		}
+		if changed {
+			th.Members = filtered
+			if th.LeadAgentID == agentID {
+				if len(filtered) > 0 {
+					th.LeadAgentID = filtered[0]
+				} else {
+					th.LeadAgentID = ""
+				}
+			}
+			_ = o.store.SaveThread(storage.ThreadRow{
+				ID: th.ID, Type: th.Type, Name: th.Name, AgentID: th.AgentID,
+				Members: th.Members, LeadAgentID: th.LeadAgentID,
+				WorkspaceID: th.WorkspaceID, WorkspacePath: th.WorkspacePath,
+				NativeRefs: th.NativeRefs, SyncedCounts: th.SyncedCounts, SourceSessionID: th.SourceSessionID,
+			})
+		}
+	}
+	o.mu.Unlock()
+	o.sendEnv("agent.deleted", dmID, agentID, map[string]any{"agentId": agentID})
+	o.handleSync(ctx)
+	return nil
+}
+
+// DeleteGroup dissolves a group thread and closes any active sessions belonging to it.
+func (o *Orchestrator) DeleteGroup(ctx context.Context, threadID string) error {
+	if strings.TrimSpace(threadID) == "" {
+		return nil
+	}
+	o.mu.Lock()
+	th, ok := o.threads[threadID]
+	if !ok || th.Type != "group" {
+		o.mu.Unlock()
+		return fmt.Errorf("group %s not found", threadID)
+	}
+	if cancel, ok := o.turnCancels[threadID]; ok {
+		cancel()
+		delete(o.turnCancels, threadID)
+	}
+	for k, as := range o.sessions {
+		if strings.HasPrefix(k, threadID+":") {
+			_ = as.sess.Close()
+			delete(o.sessions, k)
+		}
+	}
+	delete(o.threads, threadID)
+	_ = o.store.DeleteThread(threadID)
+	o.mu.Unlock()
+	o.sendEnv("group.deleted", threadID, "", map[string]any{"threadId": threadID})
+	o.handleSync(ctx)
+	return nil
+}
+
+// ClearThread resets a thread's message history and native engine bindings to start a fresh topic.
+func (o *Orchestrator) ClearThread(ctx context.Context, threadID string) error {
+	if strings.TrimSpace(threadID) == "" {
+		return nil
+	}
+	o.mu.Lock()
+	th, ok := o.threads[threadID]
+	if !ok {
+		o.mu.Unlock()
+		return fmt.Errorf("thread %s not found", threadID)
+	}
+	if cancel, ok := o.turnCancels[threadID]; ok {
+		cancel()
+		delete(o.turnCancels, threadID)
+	}
+	for k, as := range o.sessions {
+		if strings.HasPrefix(k, threadID+":") {
+			_ = as.sess.Close()
+			delete(o.sessions, k)
+		}
+	}
+	sysMsg := MessageRecord{From: "system", Text: "对话记录已清空，开启全新话题。", TS: time.Now().UnixMilli()}
+	th.Messages = []MessageRecord{sysMsg}
+	th.NativeRefs = map[string]string{}
+	th.SyncedCounts = map[string]int{}
+	_ = o.store.ClearThreadMessages(threadID)
+	_ = o.store.SaveThread(storage.ThreadRow{
+		ID: th.ID, Type: th.Type, Name: th.Name, AgentID: th.AgentID,
+		Members: th.Members, LeadAgentID: th.LeadAgentID,
+		WorkspaceID: th.WorkspaceID, WorkspacePath: th.WorkspacePath,
+		NativeRefs: th.NativeRefs, SyncedCounts: th.SyncedCounts, SourceSessionID: th.SourceSessionID,
+	})
+	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: th.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
+	o.mu.Unlock()
+	o.sendEnv("thread.cleared", threadID, "", map[string]any{"threadId": threadID})
+	o.handleSync(ctx)
+	return nil
+}
+
+// InterruptThread interrupts any running engine turn(s) and cancels pending group relay hops for threadID.
+func (o *Orchestrator) InterruptThread(ctx context.Context, threadID string) {
+	if strings.TrimSpace(threadID) == "" {
+		return
+	}
+	var toInterrupt []driver.EngineSession
+	var affectedAgents []string
+	o.mu.Lock()
+	if cancel, ok := o.turnCancels[threadID]; ok {
+		cancel()
+		delete(o.turnCancels, threadID)
+	}
+	for k, as := range o.sessions {
+		if strings.HasPrefix(k, threadID+":") {
+			toInterrupt = append(toInterrupt, as.sess)
+			aid := strings.TrimPrefix(k, threadID+":")
+			affectedAgents = append(affectedAgents, aid)
+			if a, ok := o.agents[aid]; ok {
+				a.Status = "idle"
+			}
+		}
+	}
+	if len(affectedAgents) == 0 {
+		if th, ok := o.threads[threadID]; ok {
+			if th.AgentID != "" {
+				affectedAgents = append(affectedAgents, th.AgentID)
+				if a, ok := o.agents[th.AgentID]; ok {
+					a.Status = "idle"
+				}
+			}
+			for _, m := range th.Members {
+				if a, ok := o.agents[m]; ok && a.Status != "idle" {
+					a.Status = "idle"
+					affectedAgents = append(affectedAgents, m)
+				}
+			}
+		}
+	}
+	o.mu.Unlock()
+
+	ic, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for _, sess := range toInterrupt {
+		_ = sess.Interrupt(ic)
+	}
+	for _, aid := range affectedAgents {
+		o.sendEnv("agent.event", threadID, aid, map[string]any{
+			"kind":   "turn.completed",
+			"status": "interrupted",
+		})
+	}
+}
+
 func (o *Orchestrator) AnswerPermission(ctx context.Context, requestID string, allow bool) error {
 	o.mu.Lock()
 	sess, ok := o.permIndex[requestID]
@@ -1436,10 +1643,26 @@ func (o *Orchestrator) HandleUserMessageWithOptions(ctx context.Context, threadI
 		TS:          time.Now().UnixMilli(),
 	})
 	recipients := o.ResolveRecipients(threadID, displayText)
-	o.dispatchChain(ctx, threadID, displayText, recipients, 0, promptAtts, opts.CitedSessionIDs)
+	turnCtx, cancel := context.WithCancel(ctx)
+	o.mu.Lock()
+	if prev, ok := o.turnCancels[threadID]; ok {
+		prev()
+	}
+	o.turnCancels[threadID] = cancel
+	o.mu.Unlock()
+	defer func() {
+		cancel()
+		o.mu.Lock()
+		delete(o.turnCancels, threadID)
+		o.mu.Unlock()
+	}()
+	o.dispatchChain(turnCtx, threadID, displayText, recipients, 0, promptAtts, opts.CitedSessionIDs)
 }
 
 func (o *Orchestrator) dispatchChain(ctx context.Context, threadID, prompt string, agentIDs []string, hop int, attachments []driver.PromptAttachment, citedSessionIDs []string) {
+	if ctx.Err() != nil {
+		return
+	}
 	if hop >= MaxGroupRelayHops {
 		o.sendEnv("agent.event", threadID, "", map[string]any{
 			"kind":    "error",
@@ -1449,8 +1672,11 @@ func (o *Orchestrator) dispatchChain(ctx context.Context, threadID, prompt strin
 		return
 	}
 	for _, aid := range agentIDs {
+		if ctx.Err() != nil {
+			return
+		}
 		replyText := o.runAgentTurn(ctx, threadID, aid, prompt, attachments, citedSessionIDs)
-		if replyText == "" {
+		if replyText == "" || ctx.Err() != nil {
 			continue
 		}
 		t := o.getThread(threadID)

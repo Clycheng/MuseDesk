@@ -315,6 +315,37 @@ func (s *Store) AppendMessage(m MessageRow) error {
 	return err
 }
 
+func (s *Store) DeleteAgent(id string) error {
+	if s == nil || id == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`DELETE FROM agents WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) DeleteThread(threadID string) error {
+	if s == nil || threadID == "" {
+		return nil
+	}
+	_, _ = s.db.Exec(`DELETE FROM messages WHERE thread_id = ?`, threadID)
+	if s.hasFTS {
+		_, _ = s.db.Exec(`DELETE FROM memory_fts WHERE kind = 'thread' AND item_id = ?`, threadID)
+	}
+	_, err := s.db.Exec(`DELETE FROM threads WHERE id = ?`, threadID)
+	return err
+}
+
+func (s *Store) ClearThreadMessages(threadID string) error {
+	if s == nil || threadID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`DELETE FROM messages WHERE thread_id = ?`, threadID)
+	if err == nil && s.hasFTS {
+		_, _ = s.db.Exec(`DELETE FROM memory_fts WHERE kind = 'thread' AND item_id = ?`, threadID)
+	}
+	return err
+}
+
 func (s *Store) refreshThreadFTS(threadID string) {
 	if !s.hasFTS || s.db == nil || threadID == "" {
 		return

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronRight, Pencil, Plus, Shield, X, Zap } from 'lucide-react';
+import { Check, ChevronRight, Eraser, Pencil, Plus, Shield, Trash2, X, Zap } from 'lucide-react';
 import { APPLE_SPRING, ENGINES, ROLES } from '@/lib/constants';
 import { AgentAvatar, GroupAvatar } from '@/components/Avatar';
 import type { Agent, DiffState, EngineKey, Host, Thread, WorkspaceInfo } from '@/types/musedesk';
@@ -78,6 +78,9 @@ export function SettingsDrawer({
   onSetPermission,
   onSetWorkspace,
   onUpdateProfile,
+  onClearThread,
+  onDeleteAgent,
+  onDeleteGroup,
   onGotoThread,
   onUpdateGroup,
 }: {
@@ -92,6 +95,9 @@ export function SettingsDrawer({
   onSetPermission?: (agentId: string, mode: 'auto' | 'ask') => void;
   onSetWorkspace?: (agentId: string, workspacePath: string) => void;
   onUpdateProfile?: (agentId: string, name: string, role: string) => void;
+  onClearThread?: (threadId: string) => void;
+  onDeleteAgent?: (agentId: string) => void;
+  onDeleteGroup?: (threadId: string) => void;
   onGotoThread: (threadId: string) => void;
   onUpdateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead' | 'rename', agentRawId: string) => void;
 }) {
@@ -103,8 +109,14 @@ export function SettingsDrawer({
   const [editingProfile, setEditingProfile] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState(thread?.name || '');
   const [editingGroupName, setEditingGroupName] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
+    if (open) {
+      setConfirmClear(false);
+      setConfirmDelete(false);
+    }
     if (open && dmAgent) {
       setWsInput(dmAgent.workspace);
       setNameInput(dmAgent.name);
@@ -360,6 +372,58 @@ export function SettingsDrawer({
               )}
             </div>
           </div>
+
+          {(onClearThread || onDeleteAgent) && (
+            <div className="space-y-2 pt-2">
+              <div className="text-xs font-semibold text-[var(--ink-2)]">对话与管理</div>
+              {onClearThread && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!confirmClear) {
+                      setConfirmClear(true);
+                      setConfirmDelete(false);
+                      return;
+                    }
+                    onClearThread(thread.id);
+                    onClose();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-2xl bg-[var(--fill-2)] px-4 py-3 text-left transition hover:bg-[var(--fill)]"
+                >
+                  <Eraser size={15} className="shrink-0 text-amber-500" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-[var(--ink)]">
+                      {confirmClear ? '再点一次，确认清空当前对话' : '清空对话记录'}
+                    </div>
+                    <div className="text-xs text-[var(--ink-2)]">重置上下文开启新话题，保留 Agent 与工作目录</div>
+                  </div>
+                </button>
+              )}
+              {onDeleteAgent && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!confirmDelete) {
+                      setConfirmDelete(true);
+                      setConfirmClear(false);
+                      return;
+                    }
+                    onDeleteAgent(dmAgent.id);
+                    onClose();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-2xl bg-[var(--fill-2)] px-4 py-3 text-left transition hover:bg-red-500/10"
+                >
+                  <Trash2 size={15} className="shrink-0 text-red-500" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-red-500">
+                      {confirmDelete ? `再点一次，确认删除「${dmAgent.name}」` : '删除此 Agent'}
+                    </div>
+                    <div className="text-xs text-[var(--ink-2)]">仅移除该联系人及单聊，不影响本地代码与原生历史</div>
+                  </div>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-4">
@@ -497,6 +561,58 @@ export function SettingsDrawer({
             </div>
             <p className="mt-2 text-xs text-[var(--ink-2)]">全群共用一份代码，写入租约保证同一时刻只有一位成员改文件。</p>
           </div>
+
+          {(onClearThread || onDeleteGroup) && (
+            <div className="space-y-2 pt-2">
+              <div className="text-xs font-semibold text-[var(--ink-2)]">群聊管理</div>
+              {onClearThread && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!confirmClear) {
+                      setConfirmClear(true);
+                      setConfirmDelete(false);
+                      return;
+                    }
+                    onClearThread(thread.id);
+                    onClose();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-2xl bg-[var(--fill-2)] px-4 py-3 text-left transition hover:bg-[var(--fill)]"
+                >
+                  <Eraser size={15} className="shrink-0 text-amber-500" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-[var(--ink)]">
+                      {confirmClear ? '再点一次，确认清空群聊记录' : '清空群聊记录'}
+                    </div>
+                    <div className="text-xs text-[var(--ink-2)]">重置全群上下文开启新话题，成员配置保持不变</div>
+                  </div>
+                </button>
+              )}
+              {onDeleteGroup && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!confirmDelete) {
+                      setConfirmDelete(true);
+                      setConfirmClear(false);
+                      return;
+                    }
+                    onDeleteGroup(thread.id);
+                    onClose();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-2xl bg-[var(--fill-2)] px-4 py-3 text-left transition hover:bg-red-500/10"
+                >
+                  <Trash2 size={15} className="shrink-0 text-red-500" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-red-500">
+                      {confirmDelete ? `再点一次，确认解散「${thread.name}」` : '解散此群聊'}
+                    </div>
+                    <div className="text-xs text-[var(--ink-2)]">仅解散群聊会话，群内 Agent 及其单聊均保留</div>
+                  </div>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </DrawerShell>

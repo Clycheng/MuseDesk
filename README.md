@@ -9,6 +9,8 @@
   &nbsp;·&nbsp;
   <a href="https://musedesk.cc/demo"><strong>✨ Interactive Demo</strong></a>
   &nbsp;·&nbsp;
+  <a href="https://github.com/Clycheng/MuseDesk/actions/workflows/ci.yml"><img src="https://github.com/Clycheng/MuseDesk/actions/workflows/ci.yml/badge.svg" alt="CI" align="absmiddle" /></a>
+  &nbsp;·&nbsp;
   <a href="./COMMERCIAL.md"><strong>📄 Commercial License</strong></a>
 </p>
 
@@ -33,8 +35,8 @@
   ```
 - **Self-Host with Docker (3 minutes)**:
   ```bash
-  git clone https://github.com/Clycheng/musedesk.git
-  cd musedesk/deploy
+  git clone https://github.com/Clycheng/MuseDesk.git
+  cd MuseDesk/deploy
   cp .env.example .env
   # Set MUSEDESK_DOMAIN and MUSEDESK_ACCESS_TOKEN in .env
   docker compose up -d

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +49,9 @@ func New(cfg Config, st *store.Store, webFS fs.FS) *Server {
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  8192,
 			WriteBufferSize: 8192,
-			CheckOrigin:     func(_ *http.Request) bool { return true },
+			CheckOrigin: func(r *http.Request) bool {
+				return isAllowedWSOrigin(r, cfg.PublicURL)
+			},
 		},
 	}
 	s.hub = relay.NewHub(nil)
@@ -88,6 +91,40 @@ func (s *Server) Router() *gin.Engine {
 
 	r.NoRoute(s.handleSPA)
 	return r
+}
+
+func isAllowedWSOrigin(r *http.Request, publicURL string) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true // Non-browser clients (musedesk-node CLI, Expo mobile app)
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	if publicURL != "" {
+		if pu, perr := url.Parse(publicURL); perr == nil && pu.Host != "" &&
+			strings.EqualFold(u.Scheme, pu.Scheme) && strings.EqualFold(u.Host, pu.Host) {
+			return true
+		}
+	}
+	if extra := strings.TrimSpace(os.Getenv("MUSEDESK_ALLOWED_ORIGINS")); extra != "" {
+		for _, item := range strings.Split(extra, ",") {
+			if pu, perr := url.Parse(strings.TrimSpace(item)); perr == nil && pu.Host != "" &&
+				strings.EqualFold(u.Scheme, pu.Scheme) && strings.EqualFold(u.Host, pu.Host) {
+				return true
+			}
+		}
+	}
+	hostOnly := strings.ToLower(u.Hostname())
+	reqHostOnly := strings.ToLower(strings.Split(r.Host, ":")[0])
+	if (hostOnly == "localhost" || hostOnly == "127.0.0.1") && (reqHostOnly == "localhost" || reqHostOnly == "127.0.0.1") {
+		return true
+	}
+	return false
 }
 
 func (s *Server) isTokenValid(candidate string) bool {

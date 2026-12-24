@@ -102,4 +102,12 @@ func TestSelfHostedRelayAuthPairingAndWebSocket(t *testing.T) {
 	if err != nil || !strings.Contains(string(got), `"host.sync"`) {
 		t.Fatalf("host did not receive relayed frame: %q err=%v", string(got), err)
 	}
+
+	// 5. Cross-site browser Origin MUST be rejected (CSWSH protection)
+	evilHdr := http.Header{"Origin": []string{"https://evil.example"}}
+	if _, resp, err := websocket.DefaultDialer.Dial(wsURL+"/ws/client?hostId="+claimed.HostID+"&token=secret-self-hosted-token", evilHdr); err == nil {
+		t.Fatalf("expected cross-origin WS dial to be rejected, but it succeeded")
+	} else if resp != nil && resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for cross-origin WS, got %d", resp.StatusCode)
+	}
 }

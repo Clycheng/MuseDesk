@@ -347,3 +347,58 @@ func TestOutgoingAIImageAttachmentAndReadRPC(t *testing.T) {
 		t.Fatalf("expected attachment.read RPC to succeed for %s (got %v) and reject traversal (got %v)", attID, readOK, rejectedBad)
 	}
 }
+
+func TestUpdateClearInterruptAndDeleteLifecycle(t *testing.T) {
+	home := t.TempDir()
+	dataDir := filepath.Join(home, ".musedesk", "data")
+	dAgy := &fakeDriver{id: protocol.EngineAntigravity, reply: "收到并完成。"}
+	orch := New("hst_life", dataDir, "", map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineAntigravity: dAgy,
+	}, nil, nil)
+	defer orch.Close()
+
+	a1 := orch.CreateAgent("测试员A", "QA", protocol.EngineAntigravity, GeneralWorkspaceKey)
+	a2 := orch.CreateAgent("开发B", "后端", protocol.EngineAntigravity, GeneralWorkspaceKey)
+	dm1 := "dm-" + a1.ID
+
+	// 1. Update Agent profile
+	if err := orch.UpdateAgentProfile(a1.ID, "高级测试A", "测试架构师"); err != nil {
+		t.Fatal(err)
+	}
+	if orch.agents[a1.ID].Name != "高级测试A" || orch.agents[a1.ID].Role != "测试架构师" {
+		t.Fatalf("profile not updated: %+v", orch.agents[a1.ID])
+	}
+
+	// 2. Chat + ClearThread resets history
+	orch.HandleUserMessage(context.Background(), dm1, "你好")
+	if len(orch.getThread(dm1).Messages) < 2 {
+		t.Fatalf("expected messages before clear")
+	}
+	if err := orch.ClearThread(context.Background(), dm1); err != nil {
+		t.Fatal(err)
+	}
+	if len(orch.getThread(dm1).Messages) != 1 || orch.getThread(dm1).Messages[0].From != "system" {
+		t.Fatalf("expected cleared thread with 1 system message, got %+v", orch.getThread(dm1).Messages)
+	}
+
+	// 3. InterruptThread is safe and resets status
+	orch.InterruptThread(context.Background(), dm1)
+
+	// 4. Create group, delete agent a1 -> removed from group; delete group -> removed
+	g := orch.CreateGroup("冲刺群", []string{a1.ID, a2.ID}, a1.ID)
+	if err := orch.DeleteAgent(context.Background(), a1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if orch.agents[a1.ID] != nil || orch.getThread(dm1) != nil {
+		t.Fatalf("expected agent a1 and dm1 deleted")
+	}
+	if len(orch.getThread(g.ID).Members) != 1 || orch.getThread(g.ID).LeadAgentID != a2.ID {
+		t.Fatalf("expected group lead reassigned to a2, got %+v", orch.getThread(g.ID))
+	}
+	if err := orch.DeleteGroup(context.Background(), g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if orch.getThread(g.ID) != nil {
+		t.Fatalf("expected group deleted")
+	}
+}

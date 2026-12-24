@@ -85,8 +85,12 @@ interface WorkspaceStore {
   setAgentPermission: (agentId: string, mode: 'auto' | 'ask') => void;
   setAgentWorkspace: (agentId: string, workspacePath: string) => void;
   updateAgentProfile: (agentId: string, name: string, role: string) => void;
+  deleteAgent: (agentId: string) => void;
   createGroup: (name: string, memberRawIds: string[], leadRawId: string, workspacePath?: string) => boolean;
   updateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead' | 'rename', agentRawId: string) => void;
+  deleteGroup: (threadId: string) => void;
+  clearThread: (threadId: string) => void;
+  interruptThread: (threadId: string) => void;
   requestDiff: (threadId: string) => void;
   commitWorkspace: (threadId: string, message?: string) => void;
   refreshQuotas: () => void;
@@ -453,6 +457,88 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       ),
     });
     get().flash(`已更新 ${cleanName || a.name} 的信息`);
+  },
+
+  deleteAgent: (agentId) => {
+    const a = get().agents.find((x) => x.id === agentId);
+    if (!a) return;
+    hostWS.send('agent.delete', '', a.rawId, { agentId: a.rawId });
+    const remainingAgents = get().agents.filter((x) => x.id !== agentId);
+    const remainingThreads = get()
+      .threads.filter((t) => !(t.type === 'dm' && t.agentId === agentId))
+      .map((t) => (t.type === 'group' ? { ...t, members: t.members.filter((m) => m !== agentId) } : t));
+    const curActive = get().activeThreadId;
+    const stillExists = remainingThreads.some((t) => t.id === curActive);
+    set({
+      agents: remainingAgents,
+      threads: remainingThreads,
+      activeThreadId: stillExists ? curActive : remainingThreads.find((t) => t.hostId === a.hostId)?.id ?? null,
+    });
+    get().flash(`已删除 ${a.name}`);
+  },
+
+  deleteGroup: (threadId) => {
+    const t = get().threads.find((x) => x.id === threadId && x.type === 'group');
+    if (!t) return;
+    hostWS.send('group.delete', t.rawId || t.id, '', { threadId: t.rawId || t.id });
+    const remainingThreads = get().threads.filter((x) => x.id !== threadId);
+    set({
+      threads: remainingThreads,
+      activeThreadId:
+        get().activeThreadId === threadId
+          ? remainingThreads.find((x) => x.hostId === t.hostId)?.id ?? null
+          : get().activeThreadId,
+    });
+    get().flash(`已解散群聊「${t.name}」`);
+  },
+
+  clearThread: (threadId) => {
+    const t = get().threads.find((x) => x.id === threadId);
+    if (!t) return;
+    hostWS.send('thread.clear', t.rawId || t.id, '', { threadId: t.rawId || t.id });
+    set({
+      threads: get().threads.map((x) =>
+        x.id === threadId
+          ? {
+              ...x,
+              typing: [],
+              messages: [{ id: `sys_${Date.now()}`, from: 'system', text: '对话记录已清空，开启全新话题。' }],
+            }
+          : x,
+      ),
+    });
+    get().flash('已清空对话记录');
+  },
+
+  interruptThread: (threadId) => {
+    const t = get().threads.find((x) => x.id === threadId);
+    if (!t) return;
+    hostWS.send('turn.interrupt', t.rawId || t.id, '', { threadId: t.rawId || t.id });
+    const affected = new Set<string>([t.agentId, ...t.members, ...t.typing].filter(Boolean));
+    for (const k of Object.keys(streamingMsgId)) {
+      if (k.startsWith(`${threadId}:`)) delete streamingMsgId[k];
+    }
+    set({
+      agents: get().agents.map((a) => (affected.has(a.id) ? { ...a, status: 'idle' } : a)),
+      threads: get().threads.map((x) =>
+        x.id === threadId
+          ? {
+              ...x,
+              typing: [],
+              messages: x.messages.map((m) =>
+                m.streaming
+                  ? {
+                      ...m,
+                      streaming: false,
+                      workLog: m.workLog?.map((e) => (e.status === 'running' ? { ...e, status: 'done' as const } : e)),
+                    }
+                  : m,
+              ),
+            }
+          : x,
+      ),
+    });
+    get().flash('已发送中断指令');
   },
 
   createGroup: (name, memberRawIds, leadRawId, workspacePath) => {
@@ -855,7 +941,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       env.type === 'agent.created' ||
       env.type === 'group.created' ||
       env.type === 'group.updated' ||
-      env.type === 'agent.updated'
+      env.type === 'agent.updated' ||
+      env.type === 'agent.deleted' ||
+      env.type === 'group.deleted' ||
+      env.type === 'thread.cleared'
     ) {
       set({ creatingAgent: false, creatingGroup: false });
       hostWS.send('host.sync', '', '', {});

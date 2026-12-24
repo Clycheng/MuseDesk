@@ -24,6 +24,7 @@ import {
   Server,
   Shield,
   Sparkles,
+  Square,
   UserPlus,
   Users,
   X,
@@ -149,8 +150,12 @@ export function WorkspacePage() {
     setAgentPermission,
     setAgentWorkspace,
     updateAgentProfile,
+    deleteAgent,
     createGroup,
     updateGroup,
+    deleteGroup,
+    clearThread,
+    interruptThread,
     requestDiff,
     commitWorkspace,
     refreshQuotas,
@@ -1753,23 +1758,47 @@ export function WorkspacePage() {
                   )}
                 </div>
 
-                <motion.button
-                  whileHover={{ scale: input.trim() || pendingAttachments.length > 0 ? 1.04 : 1 }}
-                  whileTap={{ scale: 0.92 }}
-                  transition={APPLE_SPRING}
-                  type="button"
-                  onClick={handleSend}
-                  disabled={!input.trim() && pendingAttachments.length === 0}
-                  aria-label="发送"
-                  className={`inline-flex h-8.5 items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition ${
-                    input.trim() || pendingAttachments.length > 0
-                      ? 'bg-[var(--accent)] text-white shadow-sm hover:brightness-110'
-                      : 'bg-[var(--fill)] text-[var(--ink-3)]'
-                  }`}
-                >
-                  <span>发送</span>
-                  <ArrowUp size={14} strokeWidth={2.6} />
-                </motion.button>
+                <div className="flex items-center gap-1.5">
+                  {(() => {
+                    const isBusy =
+                      activeThread.typing.length > 0 ||
+                      activeThread.messages.some((m) => m.streaming) ||
+                      (activeThread.type === 'dm' && agentById(activeThread.agentId)?.status === 'working');
+                    if (!isBusy) return null;
+                    return (
+                      <motion.button
+                        whileHover={{ scale: 1.04 }}
+                        whileTap={{ scale: 0.92 }}
+                        transition={APPLE_SPRING}
+                        type="button"
+                        onClick={() => interruptThread(activeThread.id)}
+                        title="中断当前执行"
+                        className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-red-500/12 px-3 text-xs font-semibold text-red-500 transition hover:bg-red-500/20"
+                      >
+                        <Square size={11} className="fill-current" />
+                        <span>停止</span>
+                      </motion.button>
+                    );
+                  })()}
+
+                  <motion.button
+                    whileHover={{ scale: input.trim() || pendingAttachments.length > 0 ? 1.04 : 1 }}
+                    whileTap={{ scale: 0.92 }}
+                    transition={APPLE_SPRING}
+                    type="button"
+                    onClick={handleSend}
+                    disabled={!input.trim() && pendingAttachments.length === 0}
+                    aria-label="发送"
+                    className={`inline-flex h-8.5 items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition ${
+                      input.trim() || pendingAttachments.length > 0
+                        ? 'bg-[var(--accent)] text-white shadow-sm hover:brightness-110'
+                        : 'bg-[var(--fill)] text-[var(--ink-3)]'
+                    }`}
+                  >
+                    <span>发送</span>
+                    <ArrowUp size={14} strokeWidth={2.6} />
+                  </motion.button>
+                </div>
               </div>
             </div>
           </div>
@@ -1917,6 +1946,9 @@ export function WorkspacePage() {
         onSetPermission={setAgentPermission}
         onSetWorkspace={setAgentWorkspace}
         onUpdateProfile={updateAgentProfile}
+        onClearThread={clearThread}
+        onDeleteAgent={deleteAgent}
+        onDeleteGroup={deleteGroup}
         onGotoThread={(tid) => selectThread(tid)}
         onUpdateGroup={updateGroup}
       />
