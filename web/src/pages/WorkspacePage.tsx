@@ -1027,7 +1027,7 @@ export function WorkspacePage() {
           onScroll={handleFeedScroll}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-6 pb-5 sm:px-6"
         >
-          <div ref={feedInnerRef} className="mx-auto flex max-w-[780px] flex-col gap-3.5">
+          <div ref={feedInnerRef} className="mx-auto flex w-full max-w-[780px] flex-col gap-3.5">
             {!user ? null : !activeHost ? (
               <OnboardingGuide
                 user={user}
@@ -1235,21 +1235,19 @@ export function WorkspacePage() {
                       key={m.id}
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
-                      className={`flex items-start gap-2.5 ${cont ? '-mt-2' : ''}`}
+                      className={`flex w-full min-w-0 flex-col items-start gap-1.5 ${cont ? '-mt-2' : ''}`}
                     >
-                      <div className={`w-7.5 shrink-0 ${cont ? '' : 'pt-5'}`}>
-                        {!cont && <AgentAvatar name={sender?.name || 'A'} grad={sender?.grad || 0} size={30} />}
-                      </div>
-                      <div className="flex min-w-0 max-w-[min(620px,85%)] flex-col items-start gap-1.5">
-                        {!cont && (
-                          <div className="flex items-center gap-1.5 pl-1 text-xs font-medium text-[var(--ink-2)]">
-                            <span>{sender?.name || 'Agent'}</span>
-                            <EnginePill engine={eng} />
-                            {activeThread.type === 'group' && activeThread.lead === sender?.id && (
-                              <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold">组长</span>
-                            )}
-                          </div>
-                        )}
+                      {!cont && (
+                        <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-2)]">
+                          <AgentAvatar name={sender?.name || 'A'} grad={sender?.grad || 0} size={24} />
+                          <span className="font-semibold text-[var(--ink)]">{sender?.name || 'Agent'}</span>
+                          <EnginePill engine={eng} />
+                          {activeThread.type === 'group' && activeThread.lead === sender?.id && (
+                            <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold">组长</span>
+                          )}
+                        </div>
+                      )}
+                      <div className="flex w-full min-w-0 flex-col items-start gap-1.5">
                         {m.citations && m.citations.length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
                             {m.citations.map((c, cIdx) => (
@@ -1294,12 +1292,12 @@ export function WorkspacePage() {
                           />
                         )}
                         {m.text && (
-                          <div className="rounded-[20px] rounded-bl-md bg-[var(--bubble-in)] px-4 py-3 shadow-xs ring-1 ring-black/5 dark:ring-white/8">
+                          <div className="max-w-full overflow-hidden rounded-[20px] rounded-tl-md bg-[var(--bubble-in)] px-4 py-3 shadow-xs ring-1 ring-black/5 dark:ring-white/8">
                             <MarkdownBody text={m.text} agentNames={hostAgents.map((a) => a.name).filter(Boolean)} />
                           </div>
                         )}
                         {m.approval && !m.approval.done && (
-                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-[var(--surface-solid)] px-4 py-3 shadow-md">
+                          <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-[var(--surface-solid)] px-4 py-3 shadow-md">
                             <div>
                               <div className="text-xs font-semibold text-amber-500">需要你确认</div>
                               <code className="font-mono text-xs">{m.approval.cmd}</code>
@@ -1353,8 +1351,9 @@ export function WorkspacePage() {
 
         {/* Docked Non-Occluding Composer (Tall Auto-Grow + Screenshot Paste + Mid-Chat Engine Switch + #Cite Session) */}
         {activeHost && activeThread && (
+          <div className="safe-pb relative z-20 shrink-0 px-4 pt-2 pb-2 sm:px-6 sm:pb-3">
           <div
-            className="safe-pb relative z-20 mx-auto w-[min(780px,calc(100%-24px))] shrink-0 pt-2 pb-2 sm:pb-3"
+            className="relative mx-auto w-full max-w-[780px]"
             onClick={(e) => e.stopPropagation()}
             onDragOver={(e) => {
               e.preventDefault();
@@ -1817,6 +1816,7 @@ export function WorkspacePage() {
                 </div>
               </div>
             </div>
+          </div>
           </div>
         )}
 

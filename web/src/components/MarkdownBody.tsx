@@ -189,15 +189,17 @@ export function MarkdownBody({ text, agentNames = [] }: { text: string; agentNam
             continue;
           }
 
-          // Ordered list
-          if (/^\d+\.\s+/.test(trimmed)) {
+          // Ordered list (preserve original start index across interleaved bullets)
+          const olStartMatch = /^(\d+)\.\s+/.exec(trimmed);
+          if (olStartMatch) {
+            const startNum = Number(olStartMatch[1]) || 1;
             const items: string[] = [];
             while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
               items.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
               i++;
             }
             blocks.push(
-              <ol key={`ol-${sIdx}-${bIdx++}`} className="list-decimal space-y-1.5 pl-5">
+              <ol key={`ol-${sIdx}-${bIdx++}`} start={startNum} className="list-decimal space-y-1.5 pl-5">
                 {items.map((item, idx) => (
                   <li key={idx} className="pl-0.5">
                     {renderInline(item, agentNames, `ol-${sIdx}-${bIdx}-${idx}`)}
