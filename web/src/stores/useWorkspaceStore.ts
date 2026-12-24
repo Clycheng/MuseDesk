@@ -734,6 +734,19 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const hostId = env.hostId || hostWS.currentHostId();
     const b = (env.body ?? {}) as Record<string, unknown>;
 
+    let pluginHandled = false;
+    if (typeof window !== 'undefined') {
+      const ev = new CustomEvent('musedesk:ws-envelope', { detail: env, cancelable: true });
+      pluginHandled = !window.dispatchEvent(ev);
+    }
+
+    if (env.type === 'error') {
+      if (!pluginHandled) {
+        get().flash(String(b.message || b.code || '操作未完成'));
+      }
+      return;
+    }
+
     if (env.type === 'host.status') {
       const online = Boolean(b.online);
       set({

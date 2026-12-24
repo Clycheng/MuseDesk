@@ -218,6 +218,7 @@ const EN_COPY: LandingCopy = {
     ['why', 'Pain Points'],
     ['surface', 'Cross-Device'],
     ['features', 'Architecture'],
+    ['privacy', 'Privacy'],
     ['deploy', 'Get Started'],
   ],
 };
@@ -376,6 +377,7 @@ const ZH_COPY: LandingCopy = {
     ['why', '痛点'],
     ['surface', '跨端'],
     ['features', '特性'],
+    ['privacy', '隐私'],
     ['deploy', '接入'],
   ],
 };

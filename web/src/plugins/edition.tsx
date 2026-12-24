@@ -107,8 +107,24 @@ export function AccessGateModal({ onSuccess }: AccessGateProps) {
 }
 
 /**
- * Open-source builds render no paywall or billing cards.
+ * Open-source builds render no paywall, pricing, or commercial overlays.
+ * Commercial deployments overlay this module via web-pro/ at build time.
  */
 export function BillingSlot(_props: { identity: SessionIdentity | null }) {
+  return null;
+}
+
+export function LandingExtensionSlot() {
+  return null;
+}
+
+export function SidebarFooterSlot(_props: { identity: SessionIdentity | null }) {
+  return null;
+}
+
+export function WorkspaceOverlaySlot(_props: {
+  identity: SessionIdentity | null;
+  onRefreshIdentity?: () => Promise<void> | void;
+}) {
   return null;
 }

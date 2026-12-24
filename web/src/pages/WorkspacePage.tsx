@@ -34,7 +34,7 @@ import { APPLE_SPRING, ENGINE_FULL, ENGINES } from '@/lib/constants';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { AgentAvatar, EnginePill, GroupAvatar, HostIcon } from '@/components/Avatar';
 import { DynamicIsland } from '@/components/DynamicIsland';
-import { AccessGateModal } from '@/plugins/edition';
+import { AccessGateModal, SidebarFooterSlot, WorkspaceOverlaySlot } from '@/plugins/edition';
 import { OnboardingGuide } from '@/components/OnboardingGuide';
 import { ArchiveModal } from '@/components/ArchiveModal';
 import { DocsDrawer } from '@/components/DocsDrawer';
@@ -854,6 +854,9 @@ export function WorkspacePage() {
             </>
           )}
         </div>
+
+        {/* Optional edition sidebar footer extension (empty in OSS) */}
+        <SidebarFooterSlot identity={user} />
 
         {/* Sidebar footer */}
         <div className="flex shrink-0 items-center gap-2 border-t border-[var(--sep)] p-3.5">
@@ -1972,6 +1975,8 @@ export function WorkspacePage() {
         diff={diff}
         onCommit={() => activeThread && commitWorkspace(activeThread.id)}
       />
+
+      <WorkspaceOverlaySlot identity={user} onRefreshIdentity={async () => { await syncServer(); }} />
     </div>
   );
 }

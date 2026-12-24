@@ -6,6 +6,8 @@ import { APPLE_SPRING } from '@/lib/constants';
 import { ArchitectureFlow } from '@/components/ArchitectureFlow';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { PainPointShowcase } from '@/components/PainPointShowcase';
+import { PrivacyShowcase } from '@/components/PrivacyShowcase';
+import { LandingExtensionSlot } from '@/plugins/edition';
 import { useT } from '@/lib/i18n';
 import { getLandingCopy, type HeroEngine } from '@/lib/landingContent';
 
@@ -665,6 +667,12 @@ export function LandingPage() {
             </div>
           </div>
         </section>
+
+        {/* SECTION 3.5: ZERO-DATA-RETENTION PRIVACY & SECURITY */}
+        <PrivacyShowcase />
+
+        {/* OPTIONAL EDITION EXTENSION (empty in OSS; Cloud Pricing in hosted edition) */}
+        <LandingExtensionSlot />
 
         {/* SECTION 4: INSTALL & SELF-HOST */}
         <section id="deploy" className="py-28" data-chapter="deploy" data-mood="amber">

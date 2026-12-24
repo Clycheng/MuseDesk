@@ -126,6 +126,23 @@ flowchart LR
 
 ---
 
+## 🛡️ Zero-Data-Retention Privacy & Security
+
+**MuseDesk never stores your code, chats, attachments, or AI API keys in the cloud.**
+
+| Data Category | Stored on Cloud? | Where It Actually Lives |
+| --- | --- | --- |
+| **Source code, Git repos & diffs** | **❌ Never** | 100% on your own Mac/Linux disk |
+| **Chat history & FTS5 search index** | **❌ Never** | 100% local in `~/.musedesk/data/node.db` |
+| **Screenshots, images & shared docs** | **❌ Never** | 100% local in `~/.musedesk/data/attachments` |
+| **Claude / Codex / Antigravity keys & logins** | **❌ Never** | Stay strictly inside your local CLI terminals |
+| **Relay network frames** | **❌ Zero payload retention** | Stateless TLS 1.3 (`wss://:443`) pass-through, strict CSWSH origin checks |
+
+- **Zero Inbound Firewall Ports**: `musedesk-node` dials outbound over `:443` only — works behind office or home NAT without public IPs.
+- **100% Auditable Open Source**: Inspect every line of `node/` and `relay/`, or self-host the entire stack in 3 minutes with zero external dependencies.
+
+---
+
 ## ⚡ 30-Second Quick Start
 
 ### Option A — Official Managed Cloud (Fastest)
