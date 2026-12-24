@@ -333,7 +333,7 @@ export function WorkspacePage() {
 
   return (
     <div
-      className="relative grid h-[100dvh] grid-cols-1 overflow-hidden bg-[var(--bg)] text-[var(--ink)] md:grid-cols-[300px_minmax(0,1fr)]"
+      className="relative grid h-[100dvh] grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--bg)] text-[var(--ink)] md:grid-cols-[300px_minmax(0,1fr)]"
       onClick={() => {
         setPlusOpen(false);
         setHostMenuOpen(false);
@@ -356,11 +356,11 @@ export function WorkspacePage() {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[300px] flex-col border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex h-full min-h-0 w-[300px] flex-col border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:translate-x-0 ${
           sbOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
         }`}
       >
-        <div className="flex items-center justify-between px-4.5 pt-5 pb-3.5">
+        <div className="flex shrink-0 items-center justify-between px-4.5 pt-5 pb-3.5">
           <div>
             <Link to="/" className="inline-flex items-center gap-2.5 transition hover:opacity-85" title="返回 MuseDesk 官网">
               <img src="/logo.svg" alt="" width={34} height={34} className="rounded-[9px] shadow-sm" />
@@ -582,7 +582,7 @@ export function WorkspacePage() {
         </div>
 
         {/* Search + Project Switcher + Archive Summary */}
-        <div className="relative mx-4 mb-2">
+        <div className="relative mx-4 mb-2 shrink-0">
           <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--ink-3)]" />
           <input
             type="search"
@@ -594,7 +594,7 @@ export function WorkspacePage() {
         </div>
 
         {user && activeHost && (workspaces.length > 1 || archiveStats.sessionCount > 0) && (
-          <div className="mx-4 mb-2 space-y-1.5">
+          <div className="mx-4 mb-2 shrink-0 space-y-1.5">
             {workspaces.filter((w) => w.id !== 'ws_shared').length > 0 && (
               <AppleSelect
                 value={selectedWorkspaceId}
@@ -636,7 +636,7 @@ export function WorkspacePage() {
         )}
 
         {/* Sidebar list */}
-        <div className="flex-1 overflow-y-auto px-2 pb-3">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
           {!user ? (
             <div className="px-3 pt-4 text-[13px] text-[var(--ink-3)]">登录后这里会显示你的主机、Agent 与群聊。</div>
           ) : !activeHost ? (
@@ -755,7 +755,7 @@ export function WorkspacePage() {
         </div>
 
         {/* Sidebar footer */}
-        <div className="flex items-center gap-2 border-t border-[var(--sep)] p-3.5">
+        <div className="flex shrink-0 items-center gap-2 border-t border-[var(--sep)] p-3.5">
           <button
             type="button"
             onClick={() => user && setSkillsModal(true)}
