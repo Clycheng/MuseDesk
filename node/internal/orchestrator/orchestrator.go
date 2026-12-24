@@ -602,6 +602,15 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 	case "attachment.read":
 		attID, _ := env.Body["attachmentId"].(string)
 		go o.handleAttachmentRead(strings.TrimSpace(attID))
+	case "fs.list":
+		rawPath, _ := env.Body["path"].(string)
+		wsPath, _ := env.Body["workspacePath"].(string)
+		showHidden, _ := env.Body["showHidden"].(bool)
+		go o.handleFSList(rawPath, wsPath, showHidden)
+	case "fs.readImage":
+		rawPath, _ := env.Body["path"].(string)
+		reqID, _ := env.Body["requestId"].(string)
+		go o.handleFSReadImage(rawPath, strings.TrimSpace(reqID))
 	}
 }
 

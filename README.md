@@ -138,6 +138,7 @@ flowchart LR
 | **Claude / Codex / Antigravity keys & logins** | **❌ Never** | Stay strictly inside your local CLI terminals |
 | **Relay network frames** | **❌ Zero payload retention** | Stateless TLS 1.3 (`wss://:443`) pass-through, strict CSWSH origin checks |
 
+- **Zero-Storage On-Demand Local Image Viewer**: Click any local image path in chat or browse Desktop, Downloads, and project folders in the Finder-style drawer — `musedesk-node` streams original images straight from disk over TLS into browser memory and frees them on close (`0` cloud copies).
 - **Zero Inbound Firewall Ports**: `musedesk-node` dials outbound over `:443` only — works behind office or home NAT without public IPs.
 - **100% Auditable Open Source**: Inspect every line of `node/` and `relay/`, or self-host the entire stack in 3 minutes with zero external dependencies.
 

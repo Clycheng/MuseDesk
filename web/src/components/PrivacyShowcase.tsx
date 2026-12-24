@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { Code2, Database, EyeOff, HardDrive, KeyRound, Lock, ShieldCheck, Wifi } from 'lucide-react';
+import { Code2, Database, EyeOff, FolderOpen, HardDrive, Image as ImageIcon, KeyRound, Lock, ShieldCheck, Wifi } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 
@@ -164,6 +164,65 @@ export function PrivacyShowcase() {
             </div>
             <div className="mt-4 text-[11.5px] font-medium text-[var(--ink-2)]">
               {pick('开源自建版连账号表都没有，纯单机 Token 即可运行。', 'Self-hosted OSS stores zero user accounts — single static token only.', 'オープンソース版はアカウント表すら不要です。', '오픈소스 셀프호스팅은 계정 테이블조차 없습니다.')}
+            </div>
+          </div>
+        </motion.div>
+
+        {/* Zero-Storage On-Demand Local Image Streaming Spotlight */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={APPLE_SPRING}
+          className="mt-6 grid items-center gap-6 rounded-[28px] p-6 shadow-[0_20px_54px_-24px_rgba(0,0,0,0.16)] ring-1 ring-black/5 lg:grid-cols-[1.15fr_0.85fr] dark:ring-white/10"
+          style={{ background: 'var(--mood-surface)' }}
+        >
+          <div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/12 px-3 py-1 text-xs font-bold text-sky-600 dark:text-sky-300">
+              <ImageIcon size={13} />
+              {pick('零存储按需直读 · 远程看本机图片', 'Zero-Storage On-Demand Local Image Streaming', 'ゼロ保存・ローカル画像ライブ閲覧', '제로 저장 로컬 이미지 실시간 보기')}
+            </span>
+            <h3 className="mt-3 text-[22px] leading-snug font-bold tracking-tight">
+              {pick(
+                '电脑上的设计稿、截图和图表，网页与手机点开即看——绝不上传云盘。',
+                'View any screenshot, mockup, or chart on your computer — without uploading to the cloud.',
+                'PC内のスクショやデザインを、クラウド保存なしでブラウザ・スマホから即プレビュー。',
+                '컴퓨터의 스크린샷과 디자인 시안을 클라우드 업로드 없이 웹·모바일에서 바로 확인하세요.',
+              )}
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--ink-2)]">
+              {pick(
+                '无论是在聊天里点开 AI 提到的图片路径，还是打开顶部「本机图片」像 Finder 一样翻看桌面、下载和项目目录，musedesk-node 仅在你点开的那一刻从硬盘临时直读传输到浏览器内存，关掉即释放。',
+                'Click any image path mentioned in chat or browse Desktop, Downloads, and repos in the built-in Finder-style gallery. musedesk-node streams bytes from disk into browser memory only while viewing — zero cloud copies, freed immediately on close.',
+                'チャット内の画像パスをクリックするか、Finder風ギャラリーでローカルフォルダを開くだけ。閲覧時のみ端末から暗号化転送し、閉じると即座に解放します。',
+                '채팅의 이미지 경로를 클릭하거나 Finder 스타일 갤러리에서 폴더를 탐색하세요. 볼 때만 로컬에서 암호화 스트리밍하며 닫으면 즉시 해제됩니다.',
+              )}
+            </p>
+          </div>
+
+          <div className="rounded-[22px] p-4" style={{ background: 'var(--mood-block)' }}>
+            <div className="flex items-center justify-between text-xs font-semibold">
+              <span className="inline-flex items-center gap-1.5 text-[var(--ink)]">
+                <FolderOpen size={14} className="text-sky-500" />
+                ~/Desktop/design-preview.png
+              </span>
+              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                {pick('0 字节云端存储', '0 Bytes on Cloud')}
+              </span>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-2 text-center text-[11.5px] font-semibold">
+              <div className="rounded-xl px-2.5 py-2.5" style={{ background: 'var(--mood-surface)' }}>
+                <div className="text-sky-500">1. {pick('点开图片', 'Click Image')}</div>
+                <div className="mt-0.5 text-[10.5px] font-normal text-[var(--ink-2)]">{pick('聊天路径 / 相册抽屉', 'Chat pill / Drawer')}</div>
+              </div>
+              <div className="rounded-xl px-2.5 py-2.5" style={{ background: 'var(--mood-surface)' }}>
+                <div className="text-indigo-500">2. {pick('加密直读', 'TLS Stream')}</div>
+                <div className="mt-0.5 text-[10.5px] font-normal text-[var(--ink-2)]">{pick('仅限图片 · ≤12MB', 'Images only · ≤12MB')}</div>
+              </div>
+              <div className="rounded-xl px-2.5 py-2.5" style={{ background: 'var(--mood-surface)' }}>
+                <div className="text-emerald-600 dark:text-emerald-400">3. {pick('关闭即焚', 'Zero Trace')}</div>
+                <div className="mt-0.5 text-[10.5px] font-normal text-[var(--ink-2)]">{pick('云端/本地零复制', 'No copies left')}</div>
+              </div>
             </div>
           </div>
         </motion.div>

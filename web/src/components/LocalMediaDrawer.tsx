@@ -1,0 +1,614 @@
+import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Eye,
+  EyeOff,
+  Folder,
+  HardDrive,
+  Home,
+  Image as ImageIcon,
+  Loader2,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { APPLE_SPRING } from '@/lib/constants';
+import { useT } from '@/lib/i18n';
+import type { LocalFSEntry, LocalFSShortcut, LocalImageCacheItem } from '@/stores/useWorkspaceStore';
+
+function formatBytes(n: number): string {
+  if (!n || n <= 0) return '0 B';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatRelTime(ms: number): string {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const diff = Date.now() - ms;
+  if (diff < 60_000) return '刚刚';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h`;
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+export function LocalMediaDrawer({
+  open,
+  onClose,
+  hostName,
+  workspacePath,
+  path,
+  parentPath,
+  shortcuts,
+  entries,
+  loading,
+  error,
+  imageCache,
+  imageLoading,
+  onNavigate,
+  onPrefetchImage,
+  onOpenImage,
+}: {
+  open: boolean;
+  onClose: () => void;
+  hostName: string;
+  workspacePath?: string;
+  path: string;
+  parentPath: string;
+  shortcuts: LocalFSShortcut[];
+  entries: LocalFSEntry[];
+  loading: boolean;
+  error: string;
+  imageCache: Record<string, LocalImageCacheItem>;
+  imageLoading: Record<string, boolean>;
+  onNavigate: (dirPath?: string, showHidden?: boolean) => void;
+  onPrefetchImage: (imgPath: string) => void;
+  onOpenImage: (imgPath: string, gallery: Array<{ path: string; name: string; size?: number }>) => void;
+}) {
+  const { pick } = useT();
+  const [pathInput, setPathInput] = useState(path);
+  const [query, setQuery] = useState('');
+  const [showHidden, setShowHidden] = useState(false);
+
+  useEffect(() => {
+    setPathInput(path);
+  }, [path]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  const filteredDirs = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return entries.filter((e) => e.isDir && (!q || e.name.toLowerCase().includes(q)));
+  }, [entries, query]);
+
+  const filteredImages = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return entries.filter((e) => e.isImage && (!q || e.name.toLowerCase().includes(q)));
+  }, [entries, query]);
+
+  const galleryList = useMemo(
+    () => filteredImages.map((img) => ({ path: img.path, name: img.name, size: img.size })),
+    [filteredImages],
+  );
+
+  // Auto-stream thumbnails for the first 8 lightweight images (< 2.5 MB) in view for a Finder Gallery feel
+  useEffect(() => {
+    if (!open || loading) return;
+    let queued = 0;
+    for (const img of filteredImages) {
+      if (queued >= 8) break;
+      if (img.size > 0 && img.size <= 2.5 * 1024 * 1024) {
+        if (!imageCache[img.path] && !imageLoading[img.path]) {
+          onPrefetchImage(img.path);
+        }
+        queued++;
+      }
+    }
+  }, [open, loading, filteredImages, imageCache, imageLoading, onPrefetchImage]);
+
+  const shortcutLabel = (s: LocalFSShortcut) => {
+    switch (s.kind) {
+      case 'workspace':
+        return pick(`项目 · ${s.label}`, `Repo · ${s.label}`);
+      case 'desktop':
+        return pick('桌面', 'Desktop');
+      case 'downloads':
+        return pick('下载', 'Downloads');
+      case 'pictures':
+        return pick('图片', 'Pictures');
+      case 'documents':
+        return pick('文稿', 'Documents');
+      default:
+        return pick('主目录', 'Home');
+    }
+  };
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+          className="fixed inset-0 z-50 bg-black/28 backdrop-blur-md"
+        >
+          <motion.div
+            initial={{ x: '105%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '105%' }}
+            transition={APPLE_SPRING}
+            className="absolute top-3 right-3 bottom-3 flex w-[min(540px,calc(100%-24px))] flex-col overflow-hidden rounded-[28px] bg-[var(--surface-solid)] shadow-[0_32px_80px_-16px_rgba(0,0,0,0.34)] ring-1 ring-black/6 dark:ring-white/10"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--sep)] px-5 py-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-500 text-white shadow-xs">
+                    <ImageIcon size={16} />
+                  </span>
+                  <div>
+                    <h2 className="text-[16px] font-bold tracking-tight">
+                      {pick('本机图片直读', 'Local Image Viewer')}
+                    </h2>
+                    <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
+                      <HardDrive size={11} className="text-emerald-500" />
+                      <span>{hostName}</span>
+                      <span>·</span>
+                      <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                        {pick('云端 0 存储 · 按需直传', 'Zero Cloud Storage · Live Stream')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"
+                aria-label="Close"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {/* Shortcuts & Path Bar */}
+            <div className="space-y-2.5 border-b border-[var(--sep)] bg-[var(--fill-2)]/45 px-5 py-3">
+              {shortcuts.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {shortcuts.map((s) => {
+                    const active = path === s.path;
+                    return (
+                      <button
+                        key={s.path}
+                        type="button"
+                        onClick={() => onNavigate(s.path, showHidden)}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-semibold transition ${
+                          active
+                            ? 'bg-[var(--accent)] text-white shadow-xs'
+                            : 'bg-[var(--surface-solid)] text-[var(--ink-2)] ring-1 ring-black/5 hover:text-[var(--ink)] dark:ring-white/10'
+                        }`}
+                      >
+                        {s.kind === 'home' ? <Home size={11} /> : <Folder size={11} />}
+                        <span>{shortcutLabel(s)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onNavigate(pathInput.trim() || workspacePath, showHidden);
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <button
+                  type="button"
+                  disabled={!parentPath || loading}
+                  onClick={() => parentPath && onNavigate(parentPath, showHidden)}
+                  title={pick('返回上级目录', 'Up one level')}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-solid)] text-[var(--ink)] ring-1 ring-black/6 transition hover:bg-[var(--fill)] disabled:opacity-35 dark:ring-white/10"
+                >
+                  <ArrowLeft size={15} />
+                </button>
+                <input
+                  type="text"
+                  value={pathInput}
+                  onChange={(e) => setPathInput(e.target.value)}
+                  placeholder={pick('输入电脑任意目录路径，回车跳转…', 'Paste any Mac/Linux folder path and press Enter…')}
+                  className="h-9 min-w-0 flex-1 rounded-xl bg-[var(--surface-solid)] px-3 font-mono text-xs outline-none ring-1 ring-black/6 focus:ring-2 focus:ring-[var(--accent)] dark:ring-white/10"
+                />
+                <button
+                  type="button"
+                  onClick={() => onNavigate(path || workspacePath, showHidden)}
+                  title={pick('刷新目录', 'Refresh')}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-solid)] text-[var(--ink-2)] ring-1 ring-black/6 transition hover:text-[var(--ink)] dark:ring-white/10"
+                >
+                  <RefreshCw size={14} className={loading ? 'animate-spin text-[var(--accent)]' : ''} />
+                </button>
+              </form>
+
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search size={13} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--ink-3)]" />
+                  <input
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={pick('按文件名筛选当前目录…', 'Filter files in this folder…')}
+                    className="h-8 w-full rounded-xl bg-[var(--surface-solid)] pr-3 pl-8 text-xs outline-none ring-1 ring-black/5 focus:ring-2 focus:ring-[var(--accent)]/40 dark:ring-white/8"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !showHidden;
+                    setShowHidden(next);
+                    onNavigate(path || workspacePath, next);
+                  }}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold transition ${
+                    showHidden
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--surface-solid)] text-[var(--ink-2)] ring-1 ring-black/5 dark:ring-white/8'
+                  }`}
+                >
+                  {showHidden ? <Eye size={12} /> : <EyeOff size={12} />}
+                  {pick('隐藏目录', 'Hidden')}
+                </button>
+              </div>
+            </div>
+
+            {/* Main Finder-Style Content */}
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              {error && (
+                <div className="mb-3 rounded-2xl bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-600 dark:text-red-400">
+                  {error}
+                </div>
+              )}
+
+              {loading && entries.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 text-xs text-[var(--ink-2)]">
+                  <Loader2 size={24} className="animate-spin text-[var(--accent)]" />
+                  <span className="mt-2.5">{pick('正在读取电脑目录…', 'Reading local directory…')}</span>
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  {/* Subfolders */}
+                  {filteredDirs.length > 0 && (
+                    <div>
+                      <div className="mb-2 text-[11px] font-bold tracking-wide text-[var(--ink-3)] uppercase">
+                        {pick(`文件夹 (${filteredDirs.length})`, `Folders (${filteredDirs.length})`)}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {filteredDirs.map((dir) => (
+                          <button
+                            key={dir.path}
+                            type="button"
+                            onClick={() => {
+                              setQuery('');
+                              onNavigate(dir.path, showHidden);
+                            }}
+                            className="group flex items-center gap-2.5 rounded-2xl bg-[var(--fill-2)]/75 px-3 py-2.5 text-left transition hover:bg-[var(--fill)] active:scale-[0.98]"
+                          >
+                            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-500 transition group-hover:scale-105">
+                              <Folder size={16} className="fill-sky-500/20" />
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--ink)]">{dir.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Image Gallery */}
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-[11px] font-bold tracking-wide text-[var(--ink-3)] uppercase">
+                        {pick(`图片 (${filteredImages.length})`, `Images (${filteredImages.length})`)}
+                      </span>
+                      {filteredImages.length > 0 && (
+                        <span className="text-[11px] text-[var(--ink-3)]">
+                          {pick('点击任意图片高清大图预览', 'Click any image for HD preview')}
+                        </span>
+                      )}
+                    </div>
+
+                    {filteredImages.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-[var(--sep)] py-10 text-center">
+                        <ImageIcon size={28} className="mx-auto text-[var(--ink-3)] opacity-60" />
+                        <p className="mt-2 text-xs font-medium text-[var(--ink-2)]">
+                          {pick('当前目录没有图片文件', 'No image files in this folder')}
+                        </p>
+                        <p className="mt-1 text-[11px] text-[var(--ink-3)]">
+                          {pick('可点上方「桌面 / 下载」或进入子文件夹查看', 'Switch to Desktop, Downloads, or open a subfolder above')}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-3">
+                        {filteredImages.map((img) => {
+                          const cached = imageCache[img.path];
+                          const isBusy = Boolean(imageLoading[img.path]);
+                          return (
+                            <motion.button
+                              key={img.path}
+                              type="button"
+                              whileHover={{ y: -2 }}
+                              whileTap={{ scale: 0.98 }}
+                              onClick={() => onOpenImage(img.path, galleryList)}
+                              className="group flex flex-col overflow-hidden rounded-2xl bg-[var(--fill-2)]/70 text-left ring-1 ring-black/5 transition hover:ring-[var(--accent)]/50 dark:ring-white/8"
+                            >
+                              <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden bg-black/[0.04] dark:bg-white/[0.04]">
+                                {cached?.dataUrl ? (
+                                  <img
+                                    src={cached.dataUrl}
+                                    alt={img.name}
+                                    loading="lazy"
+                                    className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                                  />
+                                ) : isBusy ? (
+                                  <Loader2 size={18} className="animate-spin text-[var(--accent)]" />
+                                ) : (
+                                  <div className="flex flex-col items-center gap-1 text-[var(--ink-3)]">
+                                    <ImageIcon size={22} />
+                                    <span className="text-[10px] font-semibold uppercase">{img.ext || 'IMG'}</span>
+                                  </div>
+                                )}
+                                <span className="absolute top-2 right-2 rounded-full bg-black/60 px-2 py-0.5 font-mono text-[10px] font-semibold text-white uppercase backdrop-blur-md">
+                                  {img.ext || 'img'}
+                                </span>
+                              </div>
+                              <div className="px-3 py-2">
+                                <div className="truncate text-xs font-semibold text-[var(--ink)]" title={img.name}>
+                                  {img.name}
+                                </div>
+                                <div className="mt-0.5 flex items-center justify-between text-[10.5px] text-[var(--ink-3)]">
+                                  <span>{formatBytes(img.size)}</span>
+                                  <span>{formatRelTime(img.modTimeMs)}</span>
+                                </div>
+                              </div>
+                            </motion.button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Privacy Footer */}
+            <div className="flex items-center justify-between border-t border-[var(--sep)] bg-[var(--fill-2)]/40 px-5 py-2.5 text-[11px] text-[var(--ink-2)]">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck size={13} className="text-emerald-500" />
+                {pick('仅按需读取图片，绝不上传云端存储，关闭即释放内存', 'Streamed on demand — zero cloud storage, freed on close')}
+              </span>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+export function LocalImageLightbox({
+  open,
+  path,
+  list,
+  error,
+  imageCache,
+  imageLoading,
+  onSelectPath,
+  onClose,
+}: {
+  open: boolean;
+  path: string;
+  list: Array<{ path: string; name: string; size?: number }>;
+  error?: string;
+  imageCache: Record<string, LocalImageCacheItem>;
+  imageLoading: Record<string, boolean>;
+  onSelectPath: (nextPath: string) => void;
+  onClose: () => void;
+}) {
+  const { pick } = useT();
+  const [zoom, setZoom] = useState(1);
+
+  const curIdx = list.findIndex((x) => x.path === path);
+  const hasPrev = curIdx > 0;
+  const hasNext = curIdx >= 0 && curIdx < list.length - 1;
+
+  useEffect(() => {
+    setZoom(1);
+  }, [path, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      else if (e.key === 'ArrowLeft' && hasPrev) onSelectPath(list[curIdx - 1].path);
+      else if (e.key === 'ArrowRight' && hasNext) onSelectPath(list[curIdx + 1].path);
+      else if (e.key === '+' || e.key === '=') setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)));
+      else if (e.key === '-') setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)));
+      else if (e.key === '0') setZoom(1);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, hasPrev, hasNext, curIdx, list, onSelectPath, onClose]);
+
+  const item = imageCache[path];
+  const loading = Boolean(imageLoading[path]);
+  const displayName = item?.name || list[curIdx]?.name || path.split('/').pop() || 'Image';
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onClick={onClose}
+          className="fixed inset-0 z-[80] flex flex-col bg-black/84 p-3 backdrop-blur-2xl sm:p-5"
+        >
+          {/* Floating Top Glass HUD */}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="mx-auto flex w-full max-w-[1160px] flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/10 px-4 py-2.5 text-white ring-1 ring-white/15 backdrop-blur-xl"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-sm font-semibold">{displayName}</span>
+                {item?.size ? (
+                  <span className="shrink-0 rounded-full bg-white/12 px-2 py-0.5 font-mono text-[11px] text-white/80">
+                    {formatBytes(item.size)}
+                  </span>
+                ) : null}
+                <span className="hidden shrink-0 items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 sm:inline-flex">
+                  <ShieldCheck size={11} />
+                  {pick('本机直读 · 云端 0 存储', 'Live Local Stream · 0 Cloud Storage')}
+                </span>
+              </div>
+              <div className="mt-0.5 truncate font-mono text-[11px] text-white/55" title={path}>
+                {path}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+                title={pick('缩小', 'Zoom out')}
+              >
+                <ZoomOut size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom(1)}
+                className="h-8 rounded-full bg-white/10 px-2.5 font-mono text-xs font-semibold hover:bg-white/20"
+                title={pick('重置缩放', 'Reset zoom')}
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)))}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+                title={pick('放大', 'Zoom in')}
+              >
+                <ZoomIn size={15} />
+              </button>
+              {item?.dataUrl && (
+                <a
+                  href={item.dataUrl}
+                  download={displayName}
+                  className="inline-flex h-8 items-center gap-1 rounded-full bg-white/15 px-3 text-xs font-semibold hover:bg-white/25"
+                >
+                  <Download size={13} />
+                  <span className="hidden sm:inline">{pick('下载', 'Save')}</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/15 hover:bg-white/25"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+
+          {/* Center Image Stage */}
+          <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto py-4">
+            {hasPrev && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectPath(list[curIdx - 1].path);
+                }}
+                className="fixed top-1/2 left-4 z-20 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/12 text-white ring-1 ring-white/20 backdrop-blur-xl transition hover:bg-white/25 active:scale-95"
+                aria-label="Previous image"
+              >
+                <ChevronLeft size={22} />
+              </button>
+            )}
+            {hasNext && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectPath(list[curIdx + 1].path);
+                }}
+                className="fixed top-1/2 right-4 z-20 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/12 text-white ring-1 ring-white/20 backdrop-blur-xl transition hover:bg-white/25 active:scale-95"
+                aria-label="Next image"
+              >
+                <ChevronRight size={22} />
+              </button>
+            )}
+
+            <div onClick={(e) => e.stopPropagation()} className="flex max-h-full max-w-full items-center justify-center">
+              {item?.dataUrl ? (
+                <motion.img
+                  key={path}
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={APPLE_SPRING}
+                  src={item.dataUrl}
+                  alt={displayName}
+                  style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
+                  className="max-h-[78vh] max-w-[90vw] rounded-2xl object-contain shadow-2xl transition-transform duration-150"
+                />
+              ) : error ? (
+                <div className="rounded-2xl bg-red-500/20 px-5 py-4 text-center text-sm text-red-200 ring-1 ring-red-400/30">
+                  {error}
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-3 text-white/80">
+                  <Loader2 size={30} className="animate-spin text-sky-400" />
+                  <span className="text-xs font-medium">
+                    {loading
+                      ? pick('正在从你的电脑实时直读原图…', 'Streaming original image from your machine…')
+                      : pick('准备预览…', 'Preparing preview…')}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Bottom Filmstrip Counter */}
+          {list.length > 1 && curIdx >= 0 && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mx-auto inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-xs font-medium text-white/85 ring-1 ring-white/15 backdrop-blur-xl"
+            >
+              <span>
+                {curIdx + 1} / {list.length}
+              </span>
+              <span className="text-white/40">·</span>
+              <span className="text-white/65">{pick('← → 方向键切换 · +/- 缩放 · Esc 关闭', '← → Navigate · +/- Zoom · Esc Close')}</span>
+            </div>
+          )}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}

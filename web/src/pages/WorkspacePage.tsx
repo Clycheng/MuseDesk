@@ -12,6 +12,7 @@ import {
   FolderGit2,
   Hash,
   History,
+  Image as ImageIcon,
   ImagePlus,
   Info,
   Layers,
@@ -50,6 +51,7 @@ import { DiffDrawer, SettingsDrawer } from '@/components/Drawers';
 import { MarkdownBody } from '@/components/MarkdownBody';
 import { AppleSelect } from '@/components/AppleSelect';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
+import { LocalImageLightbox, LocalMediaDrawer } from '@/components/LocalMediaDrawer';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { WorkLogCard, parseLegacySteps } from '@/components/WorkLogCard';
 import { useT } from '@/lib/i18n';
@@ -173,6 +175,15 @@ export function WorkspacePage() {
     attachmentCache,
     attachmentLoading,
     requestAttachmentPreview,
+    localFS,
+    localImageCache,
+    localImageLoading,
+    localImageViewer,
+    listLocalDir,
+    prefetchLocalImage,
+    openLocalImage,
+    closeLocalImage,
+    clearLocalImageCache,
     installSkill,
     toggleSkill,
     deleteSkill,
@@ -198,6 +209,7 @@ export function WorkspacePage() {
   const [groupModal, setGroupModal] = useState(false);
   const [archiveModal, setArchiveModal] = useState(false);
   const [docsOpen, setDocsOpen] = useState(false);
+  const [mediaOpen, setMediaOpen] = useState(false);
   const [skillsModal, setSkillsModal] = useState(false);
   const [wizardModal, setWizardModal] = useState(false);
   const [hostModal, setHostModal] = useState(false);
@@ -976,6 +988,21 @@ export function WorkspacePage() {
             {activeHost && (
               <button
                 type="button"
+                onClick={() => {
+                  setMediaOpen(true);
+                  listLocalDir('', activeThread?.workspace || '', false);
+                }}
+                title={pick('浏览电脑上的图片文件（云端 0 存储按需直读）', 'Browse local images on your machine (0 cloud storage)')}
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold hover:bg-[var(--fill-strong)]"
+              >
+                <ImageIcon size={14} className="text-sky-500" />
+                <span className="hidden sm:inline">{pick('本机图片', 'Photos')}</span>
+              </button>
+            )}
+
+            {activeHost && (
+              <button
+                type="button"
                 onClick={() => setDocsOpen(true)}
                 className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold hover:bg-[var(--fill-strong)]"
               >
@@ -1293,7 +1320,11 @@ export function WorkspacePage() {
                         )}
                         {m.text && (
                           <div className="max-w-full overflow-hidden rounded-[20px] rounded-tl-md bg-[var(--bubble-in)] px-4 py-3 shadow-xs ring-1 ring-black/5 dark:ring-white/8">
-                            <MarkdownBody text={m.text} agentNames={hostAgents.map((a) => a.name).filter(Boolean)} />
+                            <MarkdownBody
+                              text={m.text}
+                              agentNames={hostAgents.map((a) => a.name).filter(Boolean)}
+                              onOpenLocalImage={(p) => openLocalImage(p)}
+                            />
                           </div>
                         )}
                         {m.approval && !m.approval.done && (
@@ -1974,6 +2005,38 @@ export function WorkspacePage() {
         onClose={() => setDiffOpen(false)}
         diff={diff}
         onCommit={() => activeThread && commitWorkspace(activeThread.id)}
+      />
+
+      <LocalMediaDrawer
+        open={mediaOpen}
+        onClose={() => {
+          setMediaOpen(false);
+          clearLocalImageCache();
+        }}
+        hostName={activeHost?.name || 'Host'}
+        workspacePath={activeThread?.workspace || ''}
+        path={localFS.path}
+        parentPath={localFS.parentPath}
+        shortcuts={localFS.shortcuts}
+        entries={localFS.entries}
+        loading={localFS.loading}
+        error={localFS.error}
+        imageCache={localImageCache}
+        imageLoading={localImageLoading}
+        onNavigate={(dir, hidden) => listLocalDir(dir || '', activeThread?.workspace || '', Boolean(hidden))}
+        onPrefetchImage={prefetchLocalImage}
+        onOpenImage={(p, list) => openLocalImage(p, list)}
+      />
+
+      <LocalImageLightbox
+        open={localImageViewer.open}
+        path={localImageViewer.path}
+        list={localImageViewer.list}
+        error={localImageViewer.error}
+        imageCache={localImageCache}
+        imageLoading={localImageLoading}
+        onSelectPath={(nextPath) => openLocalImage(nextPath, localImageViewer.list)}
+        onClose={closeLocalImage}
       />
 
       <WorkspaceOverlaySlot identity={user} onRefreshIdentity={async () => { await syncServer(); }} />

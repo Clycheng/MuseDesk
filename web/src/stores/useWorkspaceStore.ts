@@ -37,6 +37,63 @@ import type {
 
 const emptyArchiveStats: ArchiveStats = EMPTY_ARCHIVE_STATS;
 
+export interface LocalFSShortcut {
+  label: string;
+  path: string;
+  kind: string;
+}
+
+export interface LocalFSEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  isImage: boolean;
+  ext?: string;
+  mimeType?: string;
+  size: number;
+  modTimeMs: number;
+}
+
+export interface LocalImageCacheItem {
+  dataUrl: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  modTimeMs?: number;
+}
+
+export interface LocalFSState {
+  loading: boolean;
+  path: string;
+  parentPath: string;
+  shortcuts: LocalFSShortcut[];
+  entries: LocalFSEntry[];
+  error: string;
+}
+
+export interface LocalImageViewerState {
+  open: boolean;
+  path: string;
+  list: Array<{ path: string; name: string; size?: number }>;
+  error: string;
+}
+
+const emptyLocalFS: LocalFSState = {
+  loading: false,
+  path: '',
+  parentPath: '',
+  shortcuts: [],
+  entries: [],
+  error: '',
+};
+
+const emptyLocalImageViewer: LocalImageViewerState = {
+  open: false,
+  path: '',
+  list: [],
+  error: '',
+};
+
 interface WorkspaceStore {
   initialized: boolean;
   booted: boolean;
@@ -65,6 +122,10 @@ interface WorkspaceStore {
   docReader: DocReaderState;
   attachmentCache: Record<string, string>;
   attachmentLoading: Record<string, boolean>;
+  localFS: LocalFSState;
+  localImageCache: Record<string, LocalImageCacheItem>;
+  localImageLoading: Record<string, boolean>;
+  localImageViewer: LocalImageViewerState;
 
   boot: () => Promise<void>;
   syncServer: (preferredHostId?: string) => Promise<void>;
@@ -105,6 +166,11 @@ interface WorkspaceStore {
   pinDoc: (docId: string, pinned: boolean) => void;
   saveDoc: (workspaceId: string, title: string, content: string, pinned: boolean) => boolean;
   requestAttachmentPreview: (attachmentId: string) => void;
+  listLocalDir: (dirPath?: string, workspacePath?: string, showHidden?: boolean) => void;
+  prefetchLocalImage: (imgPath: string) => void;
+  openLocalImage: (imgPath: string, gallery?: Array<{ path: string; name: string; size?: number }>) => void;
+  closeLocalImage: () => void;
+  clearLocalImageCache: () => void;
 
   installSkill: (source: string) => Promise<boolean>;
   toggleSkill: (name: string, enabled: boolean) => Promise<void>;
@@ -144,6 +210,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   docReader: { loading: false, docId: '', doc: null, content: '' },
   attachmentCache: {},
   attachmentLoading: {},
+  localFS: emptyLocalFS,
+  localImageCache: {},
+  localImageLoading: {},
+  localImageViewer: emptyLocalImageViewer,
 
   flash: (text) => {
     set({ flashText: text });
@@ -677,6 +747,56 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
+  listLocalDir: (dirPath = '', workspacePath = '', showHidden = false) => {
+    const sent = hostWS.send('fs.list', '', '', { path: dirPath, workspacePath, showHidden });
+    if (!sent) {
+      set({ localFS: { ...get().localFS, loading: false, error: '主机当前未在线，无法读取本机目录' } });
+      return;
+    }
+    set({ localFS: { ...get().localFS, loading: true, error: '' } });
+  },
+
+  prefetchLocalImage: (imgPath) => {
+    if (!imgPath) return;
+    const { localImageCache, localImageLoading } = get();
+    if (localImageCache[imgPath] || localImageLoading[imgPath]) return;
+    const sent = hostWS.send('fs.readImage', '', '', { path: imgPath });
+    if (sent) {
+      set({ localImageLoading: { ...get().localImageLoading, [imgPath]: true } });
+    }
+  },
+
+  openLocalImage: (imgPath, gallery) => {
+    const clean = imgPath.trim().replace(/^file:\/\//, '').split('#')[0];
+    if (!clean) return;
+    const list =
+      gallery && gallery.length > 0
+        ? gallery
+        : [{ path: clean, name: clean.split('/').pop() || 'Image' }];
+    set({
+      localImageViewer: { open: true, path: clean, list, error: '' },
+    });
+    const { localImageCache, localImageLoading } = get();
+    if (!localImageCache[clean] && !localImageLoading[clean]) {
+      const sent = hostWS.send('fs.readImage', '', '', { path: clean });
+      if (sent) {
+        set({ localImageLoading: { ...get().localImageLoading, [clean]: true } });
+      } else {
+        set({
+          localImageViewer: { open: true, path: clean, list, error: '主机未在线，无法直读本机图片' },
+        });
+      }
+    }
+  },
+
+  closeLocalImage: () => {
+    set({ localImageViewer: emptyLocalImageViewer });
+  },
+
+  clearLocalImageCache: () => {
+    set({ localImageCache: {}, localImageLoading: {} });
+  },
+
   installSkill: async (source) => {
     const trimmed = source.trim();
     if (!trimmed) return false;
@@ -946,6 +1066,56 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         });
       } else {
         set({ attachmentLoading: nextLoading });
+      }
+      return;
+    }
+
+    if (env.type === 'fs.list.result') {
+      set({
+        localFS: {
+          loading: false,
+          path: String(b.path || get().localFS.path || ''),
+          parentPath: String(b.parentPath || ''),
+          shortcuts: Array.isArray(b.shortcuts) ? (b.shortcuts as LocalFSShortcut[]) : get().localFS.shortcuts,
+          entries: Array.isArray(b.entries) ? (b.entries as LocalFSEntry[]) : [],
+          error: b.ok ? '' : String(b.error || '无法读取本机目录'),
+        },
+      });
+      return;
+    }
+
+    if (env.type === 'fs.readImage.result') {
+      const p = String(b.path || '');
+      if (!p) return;
+      const nextLoading = { ...get().localImageLoading };
+      delete nextLoading[p];
+      if (b.ok && typeof b.dataUrl === 'string' && b.dataUrl) {
+        // Keep RAM cache bounded (max 24 ephemeral images) so closing frees memory cleanly
+        const prevEntries = Object.entries(get().localImageCache);
+        const trimmed = prevEntries.length >= 24 ? prevEntries.slice(prevEntries.length - 23) : prevEntries;
+        const nextCache: Record<string, LocalImageCacheItem> = Object.fromEntries(trimmed);
+        nextCache[p] = {
+          dataUrl: b.dataUrl,
+          name: String(b.name || p.split('/').pop() || 'Image'),
+          size: Number(b.size || 0),
+          mimeType: String(b.mimeType || 'image/png'),
+          modTimeMs: Number(b.modTimeMs || 0),
+        };
+        const viewer = get().localImageViewer;
+        set({
+          localImageLoading: nextLoading,
+          localImageCache: nextCache,
+          localImageViewer: viewer.open && viewer.path === p ? { ...viewer, error: '' } : viewer,
+        });
+      } else {
+        const viewer = get().localImageViewer;
+        set({
+          localImageLoading: nextLoading,
+          localImageViewer:
+            viewer.open && viewer.path === p
+              ? { ...viewer, error: String(b.error || '读取本机图片失败') }
+              : viewer,
+        });
       }
       return;
     }
