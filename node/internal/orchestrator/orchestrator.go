@@ -1541,6 +1541,7 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	}
 
 	var reply strings.Builder
+	completedEmitted := false
 	seenCitKey := map[string]bool{}
 	for _, c := range turnCitations {
 		seenCitKey[c.Kind+":"+c.ID] = true
@@ -1577,8 +1578,15 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		o.sendEnv("agent.event", threadID, agentID, bodyMap)
 
 		if ev.Kind == "turn.completed" {
+			completedEmitted = true
 			break
 		}
+	}
+	if !completedEmitted {
+		o.sendEnv("agent.event", threadID, agentID, map[string]any{
+			"kind":   "turn.completed",
+			"status": "completed",
+		})
 	}
 
 	finalText := strings.TrimSpace(reply.String())

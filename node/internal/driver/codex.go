@@ -216,6 +216,7 @@ func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, mcpServers
 		}
 	}
 	cmd := exec.Command(bin, args...)
+	cmd.Env = BuildEngineEnv()
 	if cwd != "" {
 		cmd.Dir = cwd
 	}

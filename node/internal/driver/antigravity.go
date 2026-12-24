@@ -76,7 +76,9 @@ func (d *AntigravityDriver) Quota(ctx context.Context) (*protocol.EngineQuota, e
 
 	qctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(qctx, bin, "usage", "--json").Output()
+	qcmd := exec.CommandContext(qctx, bin, "usage", "--json")
+	qcmd.Env = BuildEngineEnv()
+	out, err := qcmd.Output()
 	if err != nil {
 		if d.lastQuota != nil {
 			cp := *d.lastQuota
@@ -201,6 +203,7 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 		}
 	}
 	cmd := exec.Command(bin, args...)
+	cmd.Env = BuildEngineEnv()
 	if opts.WorkspacePath != "" {
 		cmd.Dir = opts.WorkspacePath
 	}

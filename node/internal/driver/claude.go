@@ -167,6 +167,7 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 		args = append(args, "--mcp-config", cfgPath)
 	}
 	cmd := exec.Command(bin, args...)
+	cmd.Env = BuildEngineEnv()
 	if opts.WorkspacePath != "" {
 		cmd.Dir = opts.WorkspacePath
 	}

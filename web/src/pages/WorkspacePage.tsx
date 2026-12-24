@@ -1071,39 +1071,56 @@ export function WorkspacePage() {
                     );
                   }
                   if (m.from === 'user') {
+                    const hasAtts = Boolean(m.attachments && m.attachments.length > 0);
                     return (
                       <motion.div
                         key={m.id}
                         initial={{ opacity: 0, y: 10 }}
                         animate={{ opacity: 1, y: 0 }}
-                        className="flex flex-col items-end gap-1.5"
+                        className="flex justify-end"
                       >
-                        {m.attachments && m.attachments.length > 0 && (
-                          <div className="flex max-w-[min(560px,82%)] flex-wrap justify-end gap-2">
-                            {m.attachments.map((att) =>
-                              att.previewUrl ? (
-                                <button
-                                  key={att.id}
-                                  type="button"
-                                  onClick={() => setLightboxUrl(att.previewUrl || null)}
-                                  className="group overflow-hidden rounded-2xl border border-black/10 shadow-sm transition hover:scale-[1.02] dark:border-white/15"
-                                >
-                                  <img src={att.previewUrl} alt={att.name} className="max-h-48 max-w-[240px] object-cover" />
-                                </button>
-                              ) : (
-                                <span
-                                  key={att.id}
-                                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--fill)] px-3 py-1.5 text-xs font-medium text-[var(--ink-2)]"
-                                >
-                                  <Paperclip size={12} />
-                                  {att.name}
-                                </span>
-                              ),
-                            )}
-                          </div>
-                        )}
-                        <div className="max-w-[min(560px,82%)] rounded-[20px] rounded-br-md bg-[var(--accent)] px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-white shadow-[0_6px_16px_-10px_var(--accent)]">
-                          {renderMessageText(m.text)}
+                        <div
+                          className={`max-w-[min(560px,82%)] overflow-hidden rounded-[20px] rounded-br-md bg-[var(--accent)] text-white shadow-[0_6px_16px_-10px_var(--accent)] ${
+                            hasAtts ? 'p-2' : 'px-3.5 py-2.5'
+                          }`}
+                        >
+                          {hasAtts && (
+                            <div className="mb-1.5 flex flex-wrap gap-1.5">
+                              {m.attachments!.map((att) =>
+                                att.previewUrl ? (
+                                  <button
+                                    key={att.id}
+                                    type="button"
+                                    onClick={() => setLightboxUrl(att.previewUrl || null)}
+                                    className="block overflow-hidden rounded-[14px] bg-black/10 transition hover:opacity-95"
+                                  >
+                                    <img
+                                      src={att.previewUrl}
+                                      alt={att.name}
+                                      className="max-h-56 max-w-[280px] object-cover"
+                                    />
+                                  </button>
+                                ) : (
+                                  <span
+                                    key={att.id}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-2.5 py-1.5 text-xs font-medium text-white"
+                                  >
+                                    <Paperclip size={12} />
+                                    {att.name}
+                                  </span>
+                                ),
+                              )}
+                            </div>
+                          )}
+                          {m.text && (
+                            <div
+                              className={`text-[15px] leading-relaxed whitespace-pre-wrap ${
+                                hasAtts ? 'px-1.5 pt-0.5 pb-1' : ''
+                              }`}
+                            >
+                              {renderMessageText(m.text)}
+                            </div>
+                          )}
                         </div>
                       </motion.div>
                     );
