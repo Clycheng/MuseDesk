@@ -147,6 +147,7 @@ func PollWeixinQRStatus(ctx context.Context, baseURL, qrcode string) (*WeixinQRS
 type WeixinAdapter struct {
 	mu           sync.RWMutex
 	cfg          WeixinConfig
+	cdnBase      string
 	state        ChannelState
 	lastError    string
 	lastMsgAt    int64
@@ -326,10 +327,24 @@ func (w *WeixinAdapter) getUpdatesOnce(ctx context.Context) ([]InboundMessage, s
 			MessageType  int    `json:"message_type"` // 1 = user, 2 = bot
 			ContextToken string `json:"context_token"`
 			ItemList     []struct {
-				Type     int `json:"type"` // 1 = text
+				Type     int `json:"type"` // 1 = text, 2 = image, 4 = file
 				TextItem *struct {
 					Text string `json:"text"`
 				} `json:"text_item"`
+				ImageItem *struct {
+					Media *struct {
+						EncryptQueryParam string `json:"encrypt_query_param"`
+						AESKey            string `json:"aes_key"`
+					} `json:"media"`
+					AESKey string `json:"aeskey"`
+				} `json:"image_item"`
+				FileItem *struct {
+					FileName string `json:"file_name"`
+					Media    *struct {
+						EncryptQueryParam string `json:"encrypt_query_param"`
+						AESKey            string `json:"aes_key"`
+					} `json:"media"`
+				} `json:"file_item"`
 			} `json:"item_list"`
 		} `json:"msgs"`
 	}
@@ -351,13 +366,55 @@ func (w *WeixinAdapter) getUpdatesOnce(ctx context.Context) ([]InboundMessage, s
 			continue
 		}
 		var parts []string
+		var atts []InboundAttachment
 		for _, item := range m.ItemList {
-			if item.Type == 1 && item.TextItem != nil && strings.TrimSpace(item.TextItem.Text) != "" {
-				parts = append(parts, strings.TrimSpace(item.TextItem.Text))
+			switch item.Type {
+			case 1:
+				if item.TextItem != nil && strings.TrimSpace(item.TextItem.Text) != "" {
+					parts = append(parts, strings.TrimSpace(item.TextItem.Text))
+				}
+			case 2:
+				if item.ImageItem != nil && item.ImageItem.Media != nil {
+					key := item.ImageItem.Media.AESKey
+					if key == "" {
+						key = item.ImageItem.AESKey
+					}
+					if imgBytes, derr := w.downloadAndDecryptMedia(ctx, item.ImageItem.Media.EncryptQueryParam, key); derr == nil && len(imgBytes) > 0 {
+						mime := http.DetectContentType(imgBytes)
+						if !strings.HasPrefix(mime, "image/") {
+							mime = "image/jpeg"
+						}
+						ext := ".jpg"
+						if mime == "image/png" {
+							ext = ".png"
+						} else if mime == "image/webp" {
+							ext = ".webp"
+						}
+						atts = append(atts, InboundAttachment{
+							Name:       "wechat-image" + ext,
+							MimeType:   mime,
+							DataBase64: base64.StdEncoding.EncodeToString(imgBytes),
+						})
+					}
+				}
+			case 4:
+				if item.FileItem != nil && item.FileItem.Media != nil {
+					if fileBytes, derr := w.downloadAndDecryptMedia(ctx, item.FileItem.Media.EncryptQueryParam, item.FileItem.Media.AESKey); derr == nil && len(fileBytes) > 0 {
+						fname := strings.TrimSpace(item.FileItem.FileName)
+						if fname == "" {
+							fname = "wechat-file.bin"
+						}
+						atts = append(atts, InboundAttachment{
+							Name:       fname,
+							MimeType:   http.DetectContentType(fileBytes),
+							DataBase64: base64.StdEncoding.EncodeToString(fileBytes),
+						})
+					}
+				}
 			}
 		}
 		text := strings.TrimSpace(strings.Join(parts, "\n"))
-		if text == "" || m.FromUserID == "" {
+		if (text == "" && len(atts) == 0) || m.FromUserID == "" {
 			continue
 		}
 		inbound = append(inbound, InboundMessage{
@@ -365,6 +422,7 @@ func (w *WeixinAdapter) getUpdatesOnce(ctx context.Context) ([]InboundMessage, s
 			ChatID:       m.FromUserID,
 			SenderID:     m.FromUserID,
 			Text:         text,
+			Attachments:  atts,
 			ContextToken: m.ContextToken,
 			MessageID:    fmt.Sprint(m.MessageID),
 		})

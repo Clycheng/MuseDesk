@@ -52,7 +52,7 @@ import { DiffDrawer, SettingsDrawer } from '@/components/Drawers';
 import { MarkdownBody } from '@/components/MarkdownBody';
 import { AppleSelect } from '@/components/AppleSelect';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
-import { LocalImageLightbox, LocalMediaDrawer } from '@/components/LocalMediaDrawer';
+import { LocalFilePreviewModal, LocalImageLightbox, LocalMediaDrawer } from '@/components/LocalMediaDrawer';
 import { ChannelsModal } from '@/components/ChannelsModal';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { WorkLogCard, parseLegacySteps } from '@/components/WorkLogCard';
@@ -175,15 +175,20 @@ export function WorkspacePage() {
     pinDoc,
     saveDoc,
     attachmentCache,
+    attachmentTextCache,
     attachmentLoading,
     requestAttachmentPreview,
     localFS,
     localImageCache,
     localImageLoading,
     localImageViewer,
+    localFileViewer,
     listLocalDir,
     openLocalImage,
     closeLocalImage,
+    openLocalFile,
+    openInlineFilePreview,
+    closeLocalFile,
     clearLocalImageCache,
     installSkill,
     toggleSkill,
@@ -1005,11 +1010,11 @@ export function WorkspacePage() {
                   setMediaOpen(true);
                   listLocalDir('', activeThread?.workspace || '', false);
                 }}
-                title={pick('浏览电脑上的图片文件（云端 0 存储按需直读）', 'Browse local images on your machine (0 cloud storage)')}
+                title={pick('浏览电脑上的图片和文件（云端 0 存储按需直读）', 'Browse local files & images (0 cloud storage)')}
                 className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold hover:bg-[var(--fill-strong)]"
               >
                 <ImageIcon size={14} className="text-sky-500" />
-                <span className="hidden sm:inline">{pick('本机图片', 'Photos')}</span>
+                <span className="hidden sm:inline">{pick('本机文件', 'Files')}</span>
               </button>
             )}
 
@@ -1248,9 +1253,11 @@ export function WorkspacePage() {
                               attachments={m.attachments!}
                               variant="user"
                               cache={attachmentCache}
+                              textCache={attachmentTextCache}
                               loadingIds={attachmentLoading}
                               onRequestPreview={requestAttachmentPreview}
                               onOpenLightbox={(url) => setLightboxUrl(url)}
+                              onOpenFile={openInlineFilePreview}
                             />
                           )}
                           {m.text && (
@@ -1326,9 +1333,11 @@ export function WorkspacePage() {
                             attachments={m.attachments}
                             variant="agent"
                             cache={attachmentCache}
+                            textCache={attachmentTextCache}
                             loadingIds={attachmentLoading}
                             onRequestPreview={requestAttachmentPreview}
                             onOpenLightbox={(url) => setLightboxUrl(url)}
+                            onOpenFile={openInlineFilePreview}
                           />
                         )}
                         {m.text && (
@@ -1337,6 +1346,7 @@ export function WorkspacePage() {
                               text={m.text}
                               agentNames={hostAgents.map((a) => a.name).filter(Boolean)}
                               onOpenLocalImage={(p) => openLocalImage(p)}
+                              onOpenLocalFile={(p) => openLocalFile(p)}
                             />
                           </div>
                         )}
@@ -1430,7 +1440,7 @@ export function WorkspacePage() {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*,.pdf,.md,.txt,.json,.csv"
+              accept="image/*,.pdf,.md,.txt,.json,.csv,.zip,.docx,.xlsx,.pptx,.go,.ts,.tsx,.js,.py,.yaml,.yml,.sql,.log"
               multiple
               className="hidden"
               onChange={(e) => {
@@ -2038,7 +2048,10 @@ export function WorkspacePage() {
         imageLoading={localImageLoading}
         onNavigate={(dir, hidden) => listLocalDir(dir || '', activeThread?.workspace || '', Boolean(hidden))}
         onOpenImage={(p, list) => openLocalImage(p, list)}
+        onOpenFile={(p) => openLocalFile(p)}
       />
+
+      <LocalFilePreviewModal viewer={localFileViewer} onClose={closeLocalFile} />
 
       <LocalImageLightbox
         open={localImageViewer.open}

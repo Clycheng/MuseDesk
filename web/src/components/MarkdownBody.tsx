@@ -58,6 +58,7 @@ function renderInline(
   agentNames: string[],
   keyPrefix: string,
   onOpenLocalImage?: (localPath: string) => void,
+  onOpenLocalFile?: (localPath: string) => void,
 ): ReactNode[] {
   const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]]+\]\([^)]+\))/g;
   const nodes: ReactNode[] = [];
@@ -82,7 +83,7 @@ function renderInline(
     } else if (tok.startsWith('**') && tok.endsWith('**')) {
       nodes.push(
         <strong key={`${keyPrefix}-b-${idx++}`} className="font-semibold text-[var(--ink)]">
-          {renderInline(tok.slice(2, -2), agentNames, `${keyPrefix}-bi-${idx}`, onOpenLocalImage)}
+          {renderInline(tok.slice(2, -2), agentNames, `${keyPrefix}-bi-${idx}`, onOpenLocalImage, onOpenLocalFile)}
         </strong>,
       );
     } else if (tok.startsWith('[')) {
@@ -117,6 +118,19 @@ function renderInline(
               <span>{label}</span>
             </button>,
           );
+        } else if (onOpenLocalFile) {
+          nodes.push(
+            <button
+              key={`${keyPrefix}-f-${idx++}`}
+              type="button"
+              onClick={() => onOpenLocalFile(cleanPath)}
+              title={`点击从本机实时预览或下载：${cleanPath}`}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--accent-soft)] px-2 py-0.5 align-baseline font-mono text-[12.5px] font-medium text-[var(--accent)] ring-1 ring-[var(--accent)]/20 transition hover:brightness-95 active:scale-95"
+            >
+              <FileCode2 size={12} className="shrink-0" />
+              <span>{label}</span>
+            </button>,
+          );
         } else {
           nodes.push(
             <span
@@ -146,10 +160,12 @@ export function MarkdownBody({
   text,
   agentNames = [],
   onOpenLocalImage,
+  onOpenLocalFile,
 }: {
   text: string;
   agentNames?: string[];
   onOpenLocalImage?: (localPath: string) => void;
+  onOpenLocalFile?: (localPath: string) => void;
 }) {
   // Split fenced code blocks first so internal markdown chars are never parsed
   const segments = text.split(/(```[a-zA-Z0-9_-]*\n[\s\S]*?```)/g);
@@ -195,7 +211,7 @@ export function MarkdownBody({
                 : 'pt-1 text-[15px] font-bold tracking-tight text-[var(--ink)]';
             blocks.push(
               <div key={`h-${sIdx}-${bIdx++}`} className={cls}>
-                {renderInline(hMatch[2], agentNames, `h-${sIdx}-${bIdx}`, onOpenLocalImage)}
+                {renderInline(hMatch[2], agentNames, `h-${sIdx}-${bIdx}`, onOpenLocalImage, onOpenLocalFile)}
               </div>,
             );
             i++;
@@ -214,7 +230,7 @@ export function MarkdownBody({
                 key={`q-${sIdx}-${bIdx++}`}
                 className="border-l-2 border-[var(--accent)]/50 pl-3 text-[13.5px] text-[var(--ink-2)]"
               >
-                {renderInline(qLines.join(' '), agentNames, `q-${sIdx}-${bIdx}`, onOpenLocalImage)}
+                {renderInline(qLines.join(' '), agentNames, `q-${sIdx}-${bIdx}`, onOpenLocalImage, onOpenLocalFile)}
               </blockquote>,
             );
             continue;
@@ -233,7 +249,7 @@ export function MarkdownBody({
               <ol key={`ol-${sIdx}-${bIdx++}`} start={startNum} className="list-decimal space-y-1.5 pl-5">
                 {items.map((item, idx) => (
                   <li key={idx} className="pl-0.5">
-                    {renderInline(item, agentNames, `ol-${sIdx}-${bIdx}-${idx}`, onOpenLocalImage)}
+                    {renderInline(item, agentNames, `ol-${sIdx}-${bIdx}-${idx}`, onOpenLocalImage, onOpenLocalFile)}
                   </li>
                 ))}
               </ol>,
@@ -252,7 +268,7 @@ export function MarkdownBody({
               <ul key={`ul-${sIdx}-${bIdx++}`} className="list-disc space-y-1.5 pl-5">
                 {items.map((item, idx) => (
                   <li key={idx} className="pl-0.5">
-                    {renderInline(item, agentNames, `ul-${sIdx}-${bIdx}-${idx}`, onOpenLocalImage)}
+                    {renderInline(item, agentNames, `ul-${sIdx}-${bIdx}-${idx}`, onOpenLocalImage, onOpenLocalFile)}
                   </li>
                 ))}
               </ul>,
@@ -286,7 +302,7 @@ export function MarkdownBody({
           }
           blocks.push(
             <p key={`p-${sIdx}-${bIdx++}`} className="whitespace-pre-wrap">
-              {renderInline(pLines.join('\n'), agentNames, `p-${sIdx}-${bIdx}`, onOpenLocalImage)}
+              {renderInline(pLines.join('\n'), agentNames, `p-${sIdx}-${bIdx}`, onOpenLocalImage, onOpenLocalFile)}
             </p>,
           );
         }

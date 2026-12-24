@@ -7,9 +7,11 @@ interface AttachmentGalleryProps {
   attachments: MessageAttachment[];
   variant: 'user' | 'agent';
   cache: Record<string, string>;
+  textCache?: Record<string, string>;
   loadingIds: Record<string, boolean>;
   onRequestPreview: (attachmentId: string) => void;
   onOpenLightbox: (url: string) => void;
+  onOpenFile?: (file: { name: string; mimeType?: string; size?: number; textContent?: string; dataUrl: string }) => void;
 }
 
 function isImageAttachment(att: MessageAttachment): boolean {
@@ -35,25 +37,42 @@ export function AttachmentGallery({
   attachments,
   variant,
   cache,
+  textCache = {},
   loadingIds,
   onRequestPreview,
   onOpenLightbox,
+  onOpenFile,
 }: AttachmentGalleryProps) {
   const { pick } = useT();
-  const [pendingOpenId, setPendingOpenId] = useState<string | null>(null);
+  const [pendingOpen, setPendingOpen] = useState<{ id: string; att: MessageAttachment; isImg: boolean } | null>(null);
 
   useEffect(() => {
-    if (!pendingOpenId) return;
-    const ready = cache[pendingOpenId];
+    if (!pendingOpen) return;
+    const ready = cache[pendingOpen.id];
     if (ready) {
-      setPendingOpenId(null);
-      onOpenLightbox(ready);
-    } else if (!loadingIds[pendingOpenId]) {
-      // Stop waiting if request failed
-      const t = window.setTimeout(() => setPendingOpenId((cur) => (cur === pendingOpenId ? null : cur)), 400);
+      const target = pendingOpen;
+      setPendingOpen(null);
+      if (target.isImg) {
+        onOpenLightbox(ready);
+      } else if (onOpenFile) {
+        onOpenFile({
+          name: target.att.name || 'file',
+          mimeType: target.att.mimeType,
+          size: target.att.size,
+          textContent: textCache[target.id],
+          dataUrl: ready,
+        });
+      } else {
+        const a = document.createElement('a');
+        a.href = ready;
+        a.download = target.att.name || 'file';
+        a.click();
+      }
+    } else if (!loadingIds[pendingOpen.id]) {
+      const t = window.setTimeout(() => setPendingOpen((cur) => (cur?.id === pendingOpen.id ? null : cur)), 400);
       return () => window.clearTimeout(t);
     }
-  }, [pendingOpenId, cache, loadingIds, onOpenLightbox]);
+  }, [pendingOpen, cache, textCache, loadingIds, onOpenLightbox, onOpenFile]);
 
   if (!attachments.length) return null;
 
@@ -64,95 +83,94 @@ export function AttachmentGallery({
       {attachments.map((att) => {
         const isImg = isImageAttachment(att);
         const readySrc = att.previewUrl || cache[att.id];
+        const isLoading = Boolean(loadingIds[att.id]) || pendingOpen?.id === att.id;
+        const sizeStr = formatSize(att.size);
 
-        if (isImg) {
-          const isLoading = Boolean(loadingIds[att.id]) || pendingOpenId === att.id;
-          const sizeStr = formatSize(att.size);
-
-          return (
-            <button
-              key={att.id}
-              type="button"
-              onClick={() => {
-                if (readySrc) {
+        return (
+          <button
+            key={att.id}
+            type="button"
+            onClick={() => {
+              if (readySrc) {
+                if (isImg) {
                   onOpenLightbox(readySrc);
-                  return;
+                } else if (onOpenFile) {
+                  onOpenFile({
+                    name: att.name || 'file',
+                    mimeType: att.mimeType,
+                    size: att.size,
+                    textContent: textCache[att.id],
+                    dataUrl: readySrc,
+                  });
                 }
-                if (att.id?.startsWith('att_')) {
-                  setPendingOpenId(att.id);
-                  onRequestPreview(att.id);
-                }
-              }}
-              className={`group flex min-w-[220px] max-w-[300px] items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition active:scale-[0.98] ${
+                return;
+              }
+              if (att.id?.startsWith('att_')) {
+                setPendingOpen({ id: att.id, att, isImg });
+                onRequestPreview(att.id);
+              }
+            }}
+            className={`group flex min-w-[210px] max-w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition active:scale-[0.98] sm:max-w-[310px] ${
+              isUser
+                ? 'bg-white/14 text-white ring-1 ring-white/22 hover:bg-white/20'
+                : 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs ring-1 ring-black/8 hover:ring-[var(--accent)]/45 dark:ring-white/10'
+            }`}
+          >
+            <span
+              className={`relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
                 isUser
-                  ? 'bg-white/14 text-white ring-1 ring-white/22 hover:bg-white/20'
-                  : 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs ring-1 ring-black/8 hover:ring-[var(--accent)]/45 dark:ring-white/10'
+                  ? 'bg-white/18 text-white'
+                  : isImg
+                    ? 'bg-sky-500/12 text-sky-600 group-hover:bg-sky-500/18 dark:text-sky-300'
+                    : 'bg-[var(--accent-soft)] text-[var(--accent)]'
               }`}
             >
-              <span
-                className={`relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
-                  isUser
-                    ? 'bg-white/18 text-white'
-                    : 'bg-sky-500/12 text-sky-600 group-hover:bg-sky-500/18 dark:text-sky-300'
+              {isLoading ? (
+                <Loader2 size={18} className="animate-spin" />
+              ) : isImg ? (
+                <ImageIcon size={18} />
+              ) : (
+                <Paperclip size={17} />
+              )}
+            </span>
+
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs font-semibold">{att.name || (isImg ? 'image.png' : 'file')}</div>
+              <div
+                className={`mt-0.5 flex items-center gap-1.5 text-[11px] ${
+                  isUser ? 'text-white/80' : 'text-[var(--ink-2)]'
                 }`}
               >
                 {isLoading ? (
-                  <Loader2 size={18} className="animate-spin" />
+                  <span className="font-medium">
+                    {pick('正在从本机实时加载…', 'Streaming from host…')}
+                  </span>
                 ) : (
-                  <ImageIcon size={18} />
-                )}
-              </span>
-
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-semibold">{att.name || 'image.png'}</div>
-                <div
-                  className={`mt-0.5 flex items-center gap-1.5 text-[11px] ${
-                    isUser ? 'text-white/80' : 'text-[var(--ink-2)]'
-                  }`}
-                >
-                  {isLoading ? (
-                    <span className="font-medium">
-                      {pick('正在从本机实时加载…', 'Streaming from host…')}
-                    </span>
-                  ) : (
-                    <>
-                      <ShieldCheck size={11} className={isUser ? 'text-emerald-200' : 'text-emerald-500'} />
-                      <span>
-                        {readySrc
+                  <>
+                    <ShieldCheck size={11} className={isUser ? 'text-emerald-200' : 'text-emerald-500'} />
+                    <span>
+                      {readySrc
+                        ? isImg
                           ? pick('点击查看原图', 'Click to view')
-                          : pick('点击从本机实时加载', 'Click to stream live')}
-                      </span>
-                      {sizeStr && <span className="opacity-70">· {sizeStr}</span>}
-                    </>
-                  )}
-                </div>
+                          : pick('点击预览 / 下载', 'Preview / Download')
+                        : pick('点击从本机实时加载', 'Click to stream live')}
+                    </span>
+                    {sizeStr && <span className="opacity-70">· {sizeStr}</span>}
+                  </>
+                )}
               </div>
+            </div>
 
-              <span
-                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition ${
-                  isUser
-                    ? 'bg-white/15 text-white group-hover:bg-white/25'
-                    : 'bg-[var(--fill-2)] text-[var(--ink-2)] group-hover:bg-[var(--accent-soft)] group-hover:text-[var(--accent)]'
-                }`}
-              >
-                {isLoading ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />}
-              </span>
-            </button>
-          );
-        }
-
-        return (
-          <span
-            key={att.id}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium ${
-              isUser
-                ? 'bg-white/15 text-white'
-                : 'border border-[var(--sep)] bg-[var(--fill-2)] text-[var(--ink)]'
-            }`}
-          >
-            <Paperclip size={12} />
-            {att.name}
-          </span>
+            <span
+              className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition ${
+                isUser
+                  ? 'bg-white/15 text-white group-hover:bg-white/25'
+                  : 'bg-[var(--fill-2)] text-[var(--ink-2)] group-hover:bg-[var(--accent-soft)] group-hover:text-[var(--accent)]'
+              }`}
+            >
+              {isLoading ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />}
+            </span>
+          </button>
         );
       })}
     </div>

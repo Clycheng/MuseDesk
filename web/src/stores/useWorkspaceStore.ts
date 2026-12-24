@@ -87,6 +87,34 @@ const emptyLocalFS: LocalFSState = {
   error: '',
 };
 
+export interface LocalFileViewerState {
+  open: boolean;
+  loading: boolean;
+  path: string;
+  name: string;
+  ext: string;
+  mimeType: string;
+  size: number;
+  isText: boolean;
+  textContent: string;
+  dataUrl: string;
+  error: string;
+}
+
+const emptyLocalFileViewer: LocalFileViewerState = {
+  open: false,
+  loading: false,
+  path: '',
+  name: '',
+  ext: '',
+  mimeType: '',
+  size: 0,
+  isText: false,
+  textContent: '',
+  dataUrl: '',
+  error: '',
+};
+
 const emptyLocalImageViewer: LocalImageViewerState = {
   open: false,
   path: '',
@@ -121,11 +149,13 @@ interface WorkspaceStore {
   sharedDocs: SharedDoc[];
   docReader: DocReaderState;
   attachmentCache: Record<string, string>;
+  attachmentTextCache: Record<string, string>;
   attachmentLoading: Record<string, boolean>;
   localFS: LocalFSState;
   localImageCache: Record<string, LocalImageCacheItem>;
   localImageLoading: Record<string, boolean>;
   localImageViewer: LocalImageViewerState;
+  localFileViewer: LocalFileViewerState;
 
   boot: () => Promise<void>;
   syncServer: (preferredHostId?: string) => Promise<void>;
@@ -170,6 +200,9 @@ interface WorkspaceStore {
   prefetchLocalImage: (imgPath: string) => void;
   openLocalImage: (imgPath: string, gallery?: Array<{ path: string; name: string; size?: number }>) => void;
   closeLocalImage: () => void;
+  openLocalFile: (filePath: string) => void;
+  openInlineFilePreview: (file: { name: string; mimeType?: string; size?: number; textContent?: string; dataUrl: string }) => void;
+  closeLocalFile: () => void;
   clearLocalImageCache: () => void;
 
   installSkill: (source: string) => Promise<boolean>;
@@ -209,11 +242,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   sharedDocs: [],
   docReader: { loading: false, docId: '', doc: null, content: '' },
   attachmentCache: {},
+  attachmentTextCache: {},
   attachmentLoading: {},
   localFS: emptyLocalFS,
   localImageCache: {},
   localImageLoading: {},
   localImageViewer: emptyLocalImageViewer,
+  localFileViewer: emptyLocalFileViewer,
 
   flash: (text) => {
     set({ flashText: text });
@@ -793,6 +828,60 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set({ localImageViewer: emptyLocalImageViewer });
   },
 
+  openLocalFile: (filePath) => {
+    const clean = filePath.trim().replace(/^file:\/\//, '').split('#')[0];
+    if (!clean) return;
+    const name = clean.split('/').pop() || 'File';
+    const ext = name.includes('.') ? name.split('.').pop()?.toLowerCase() || '' : '';
+    set({
+      localFileViewer: {
+        ...emptyLocalFileViewer,
+        open: true,
+        loading: true,
+        path: clean,
+        name,
+        ext,
+      },
+    });
+    const sent = hostWS.send('fs.readFile', '', '', { path: clean });
+    if (!sent) {
+      set({
+        localFileViewer: {
+          ...emptyLocalFileViewer,
+          open: true,
+          loading: false,
+          path: clean,
+          name,
+          ext,
+          error: '主机未在线，无法直读本机文件',
+        },
+      });
+    }
+  },
+
+  openInlineFilePreview: (file) => {
+    const ext = file.name.includes('.') ? file.name.split('.').pop()?.toLowerCase() || '' : '';
+    set({
+      localFileViewer: {
+        open: true,
+        loading: false,
+        path: file.name,
+        name: file.name,
+        ext,
+        mimeType: file.mimeType || 'application/octet-stream',
+        size: file.size || 0,
+        isText: Boolean(file.textContent),
+        textContent: file.textContent || '',
+        dataUrl: file.dataUrl,
+        error: '',
+      },
+    });
+  },
+
+  closeLocalFile: () => {
+    set({ localFileViewer: emptyLocalFileViewer });
+  },
+
   clearLocalImageCache: () => {
     set({ localImageCache: {}, localImageLoading: {} });
   },
@@ -1060,13 +1149,46 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       const nextLoading = { ...get().attachmentLoading };
       delete nextLoading[attId];
       if (b.ok && typeof b.dataUrl === 'string' && b.dataUrl) {
+        const nextText =
+          b.isText && typeof b.textContent === 'string'
+            ? { ...get().attachmentTextCache, [attId]: b.textContent }
+            : get().attachmentTextCache;
         set({
           attachmentLoading: nextLoading,
           attachmentCache: { ...get().attachmentCache, [attId]: b.dataUrl },
+          attachmentTextCache: nextText,
         });
       } else {
         set({ attachmentLoading: nextLoading });
       }
+      return;
+    }
+
+    if (env.type === 'fs.readFile.result') {
+      const viewer = get().localFileViewer;
+      const p = String(b.path || '');
+      if (!viewer.open || (p && viewer.path !== p)) return;
+      if (!b.ok) {
+        set({
+          localFileViewer: { ...viewer, loading: false, error: String(b.error || '读取本机文件失败') },
+        });
+        return;
+      }
+      set({
+        localFileViewer: {
+          open: true,
+          loading: false,
+          path: p || viewer.path,
+          name: String(b.name || viewer.name),
+          ext: String(b.ext || viewer.ext),
+          mimeType: String(b.mimeType || 'application/octet-stream'),
+          size: Number(b.size || 0),
+          isText: Boolean(b.isText),
+          textContent: typeof b.textContent === 'string' ? b.textContent : '',
+          dataUrl: typeof b.dataUrl === 'string' ? b.dataUrl : '',
+          error: '',
+        },
+      });
       return;
     }
 

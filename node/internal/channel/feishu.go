@@ -1,11 +1,17 @@
 package channel
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -129,23 +135,76 @@ func (f *FeishuAdapter) Start(ctx context.Context, onInbound func(InboundMessage
 				return nil
 			}
 			msgType := derefStr(msg.MessageType)
-			if msgType != "text" {
-				return nil
-			}
-			var body struct {
-				Text string `json:"text"`
-			}
-			if err := json.Unmarshal([]byte(derefStr(msg.Content)), &body); err != nil {
-				return nil
-			}
-			cleanText := strings.TrimSpace(feishuMentionPlaceholderRe.ReplaceAllString(body.Text, ""))
 			chatID := derefStr(msg.ChatId)
-			if cleanText == "" || chatID == "" {
+			if chatID == "" {
 				return nil
 			}
 			senderID := ""
 			if event.Event.Sender != nil && event.Event.Sender.SenderId != nil {
 				senderID = derefStr(event.Event.Sender.SenderId.OpenId)
+			}
+
+			var cleanText string
+			var atts []InboundAttachment
+
+			switch msgType {
+			case "text":
+				var body struct {
+					Text string `json:"text"`
+				}
+				if err := json.Unmarshal([]byte(derefStr(msg.Content)), &body); err != nil {
+					return nil
+				}
+				cleanText = strings.TrimSpace(feishuMentionPlaceholderRe.ReplaceAllString(body.Text, ""))
+			case "image":
+				var body struct {
+					ImageKey string `json:"image_key"`
+				}
+				if err := json.Unmarshal([]byte(derefStr(msg.Content)), &body); err != nil || body.ImageKey == "" {
+					return nil
+				}
+				if raw, derr := f.downloadResource(context.Background(), msgID, body.ImageKey, "image"); derr == nil && len(raw) > 0 {
+					mime := http.DetectContentType(raw)
+					if !strings.HasPrefix(mime, "image/") {
+						mime = "image/png"
+					}
+					ext := ".png"
+					if mime == "image/jpeg" {
+						ext = ".jpg"
+					} else if mime == "image/webp" {
+						ext = ".webp"
+					}
+					atts = append(atts, InboundAttachment{
+						Name:       "feishu-image" + ext,
+						MimeType:   mime,
+						DataBase64: base64.StdEncoding.EncodeToString(raw),
+					})
+				}
+			case "file":
+				var body struct {
+					FileKey  string `json:"file_key"`
+					FileName string `json:"file_name"`
+				}
+				if err := json.Unmarshal([]byte(derefStr(msg.Content)), &body); err != nil || body.FileKey == "" {
+					return nil
+				}
+				if raw, derr := f.downloadResource(context.Background(), msgID, body.FileKey, "file"); derr == nil && len(raw) > 0 {
+					fname := strings.TrimSpace(body.FileName)
+					if fname == "" {
+						fname = "feishu-file.bin"
+					}
+					atts = append(atts, InboundAttachment{
+						Name:       fname,
+						MimeType:   http.DetectContentType(raw),
+						DataBase64: base64.StdEncoding.EncodeToString(raw),
+					})
+				}
+			default:
+				return nil
+			}
+
+			if cleanText == "" && len(atts) == 0 {
+				return nil
 			}
 			f.mu.Lock()
 			f.state = StateConnected
@@ -155,12 +214,13 @@ func (f *FeishuAdapter) Start(ctx context.Context, onInbound func(InboundMessage
 
 			if onInbound != nil {
 				go onInbound(InboundMessage{
-					Channel:   KindFeishu,
-					ChatID:    chatID,
-					SenderID:  senderID,
-					Text:      cleanText,
-					MessageID: msgID,
-					IsGroup:   derefStr(msg.ChatType) == "group",
+					Channel:     KindFeishu,
+					ChatID:      chatID,
+					SenderID:    senderID,
+					Text:        cleanText,
+					Attachments: atts,
+					MessageID:   msgID,
+					IsGroup:     derefStr(msg.ChatType) == "group",
 				})
 			}
 			return nil
@@ -248,6 +308,133 @@ func (f *FeishuAdapter) SendText(ctx context.Context, target OutboundTarget, tit
 	}
 	if !resp.Success() {
 		return fmt.Errorf("feishu send error (%d): %s", resp.Code, resp.Msg)
+	}
+	return nil
+}
+
+func (f *FeishuAdapter) downloadResource(ctx context.Context, msgID, fileKey, resType string) ([]byte, error) {
+	f.mu.RLock()
+	client := f.client
+	f.mu.RUnlock()
+	if client == nil {
+		return nil, errors.New("feishu client not initialized")
+	}
+	req := larkim.NewGetMessageResourceReqBuilder().
+		MessageId(msgID).
+		FileKey(fileKey).
+		Type(resType).
+		Build()
+	resp, err := client.Im.V1.MessageResource.Get(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if !resp.Success() || resp.File == nil {
+		return nil, fmt.Errorf("feishu resource download failed (%d): %s", resp.Code, resp.Msg)
+	}
+	return io.ReadAll(io.LimitReader(resp.File, maxChannelMediaBytes))
+}
+
+func feishuFileTypeForExt(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".pdf":
+		return "pdf"
+	case ".doc", ".docx":
+		return "doc"
+	case ".xls", ".xlsx":
+		return "xls"
+	case ".ppt", ".pptx":
+		return "ppt"
+	case ".mp4":
+		return "mp4"
+	case ".opus":
+		return "opus"
+	default:
+		return "stream"
+	}
+}
+
+// SendMedia uploads a local image or file to Feishu and echoes it natively in the chat.
+func (f *FeishuAdapter) SendMedia(ctx context.Context, target OutboundTarget, filePath, name, mimeType string) error {
+	f.mu.RLock()
+	client := f.client
+	f.mu.RUnlock()
+	if client == nil || target.ChatID == "" {
+		return errors.New("feishu client not ready")
+	}
+	info, err := os.Stat(filePath)
+	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxChannelMediaBytes {
+		return errors.New("media file missing or exceeds 12 MB limit")
+	}
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		return err
+	}
+	if name == "" {
+		name = filepath.Base(filePath)
+	}
+
+	if isChannelImageExt(name, mimeType) {
+		upReq := larkim.NewCreateImageReqBuilder().
+			Body(larkim.NewCreateImageReqBodyBuilder().
+				ImageType("message").
+				Image(bytes.NewReader(raw)).
+				Build()).
+			Build()
+		upResp, err := client.Im.V1.Image.Create(ctx, upReq)
+		if err != nil {
+			return err
+		}
+		if !upResp.Success() || upResp.Data == nil || upResp.Data.ImageKey == nil {
+			return fmt.Errorf("feishu image upload failed (%d): %s", upResp.Code, upResp.Msg)
+		}
+		content, _ := json.Marshal(map[string]string{"image_key": *upResp.Data.ImageKey})
+		msgReq := larkim.NewCreateMessageReqBuilder().
+			ReceiveIdType(larkim.ReceiveIdTypeChatId).
+			Body(larkim.NewCreateMessageReqBodyBuilder().
+				ReceiveId(target.ChatID).
+				MsgType("image").
+				Content(string(content)).
+				Build()).
+			Build()
+		msgResp, err := client.Im.V1.Message.Create(ctx, msgReq)
+		if err != nil {
+			return err
+		}
+		if !msgResp.Success() {
+			return fmt.Errorf("feishu image send failed (%d): %s", msgResp.Code, msgResp.Msg)
+		}
+		return nil
+	}
+
+	upReq := larkim.NewCreateFileReqBuilder().
+		Body(larkim.NewCreateFileReqBodyBuilder().
+			FileType(feishuFileTypeForExt(name)).
+			FileName(name).
+			File(bytes.NewReader(raw)).
+			Build()).
+		Build()
+	upResp, err := client.Im.V1.File.Create(ctx, upReq)
+	if err != nil {
+		return err
+	}
+	if !upResp.Success() || upResp.Data == nil || upResp.Data.FileKey == nil {
+		return fmt.Errorf("feishu file upload failed (%d): %s", upResp.Code, upResp.Msg)
+	}
+	content, _ := json.Marshal(map[string]string{"file_key": *upResp.Data.FileKey})
+	msgReq := larkim.NewCreateMessageReqBuilder().
+		ReceiveIdType(larkim.ReceiveIdTypeChatId).
+		Body(larkim.NewCreateMessageReqBodyBuilder().
+			ReceiveId(target.ChatID).
+			MsgType("file").
+			Content(string(content)).
+			Build()).
+		Build()
+	msgResp, err := client.Im.V1.Message.Create(ctx, msgReq)
+	if err != nil {
+		return err
+	}
+	if !msgResp.Success() {
+		return fmt.Errorf("feishu file send failed (%d): %s", msgResp.Code, msgResp.Msg)
 	}
 	return nil
 }

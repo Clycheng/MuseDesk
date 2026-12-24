@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -12,6 +15,14 @@ import (
 
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
+
+var fileLinkRe = regexp.MustCompile(`file://([^\s)"'<>]+)`)
+
+type outboundMediaItem struct {
+	Path     string
+	Name     string
+	MimeType string
+}
 
 // ThreadInfo is a lightweight view of an orchestrator thread exposed to IM channels.
 type ThreadInfo struct {
@@ -35,6 +46,7 @@ type pendingReply struct {
 	agentName string
 	engine    string
 	buf       strings.Builder
+	media     []outboundMediaItem
 	startedAt time.Time
 }
 
@@ -272,6 +284,82 @@ func (b *Bridge) sendReply(target OutboundTarget, title, text string) {
 	}
 }
 
+func (b *Bridge) sendMediaItems(target OutboundTarget, items []outboundMediaItem) {
+	b.mu.Lock()
+	adapter := b.adapters[target.Channel]
+	b.mu.Unlock()
+	if adapter == nil || len(items) == 0 {
+		return
+	}
+	seen := map[string]bool{}
+	sent := 0
+	for _, it := range items {
+		p := strings.TrimSpace(it.Path)
+		if p == "" || seen[p] || sent >= 4 {
+			continue
+		}
+		seen[p] = true
+		if isBlockedChannelFilePath(p) {
+			continue
+		}
+		st, err := os.Stat(p)
+		if err != nil || st.IsDir() || st.Size() <= 0 || st.Size() > maxChannelMediaBytes {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err = adapter.SendMedia(ctx, target, p, it.Name, it.MimeType)
+		cancel()
+		if err != nil {
+			slog.Warn("channel send media failed", "channel", target.Channel, "path", p, "err", err)
+		} else {
+			sent++
+		}
+	}
+}
+
+func isBlockedChannelFilePath(cleanPath string) bool {
+	low := strings.ToLower(filepath.ToSlash(cleanPath))
+	base := strings.ToLower(filepath.Base(cleanPath))
+	if base == ".env" || strings.HasPrefix(base, ".env.") || base == "node.json" || base == "channels.json" ||
+		base == "id_rsa" || base == "id_ed25519" {
+		return true
+	}
+	ext := strings.ToLower(filepath.Ext(base))
+	if ext == ".pem" || ext == ".key" || ext == ".p12" || ext == ".pfx" {
+		return true
+	}
+	for _, seg := range []string{"/.ssh/", "/.aws/", "/.gnupg/", "/.kube/"} {
+		if strings.Contains(low, seg) {
+			return true
+		}
+	}
+	return false
+}
+
+func extractFileLinksFromText(text string) []outboundMediaItem {
+	matches := fileLinkRe.FindAllStringSubmatch(text, 8)
+	if len(matches) == 0 {
+		return nil
+	}
+	out := make([]outboundMediaItem, 0, len(matches))
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		p := strings.SplitN(strings.TrimSpace(m[1]), "#", 2)[0]
+		if !filepath.IsAbs(p) {
+			continue
+		}
+		// Only auto-echo images and common deliverable documents (avoid echoing every .go/.ts source link in prose!)
+		ext := strings.ToLower(filepath.Ext(p))
+		switch ext {
+		case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".zip", ".csv", ".xlsx", ".docx", ".pptx":
+			out = append(out, outboundMediaItem{Path: p, Name: filepath.Base(p)})
+		}
+	}
+	return out
+}
+
 func (b *Bridge) dispatchToOrchestrator(envType, threadID, agentID string, body map[string]any) {
 	raw, _ := json.Marshal(map[string]any{
 		"v":        1,
@@ -296,7 +384,7 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 		ReplyToID:    msg.MessageID,
 	}
 	text := strings.TrimSpace(msg.Text)
-	if text == "" {
+	if text == "" && len(msg.Attachments) == 0 {
 		return
 	}
 	key := chatKey(msg.Channel, msg.ChatID)
@@ -306,7 +394,7 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 	b.mu.Lock()
 	pa := b.approvals[key]
 	b.mu.Unlock()
-	if pa != nil {
+	if pa != nil && text != "" {
 		isAllow := lower == "y" || lower == "yes" || lower == "1" || text == "允许" || text == "同意"
 		isDeny := lower == "n" || lower == "no" || lower == "2" || text == "拒绝" || text == "取消"
 		if isAllow || isDeny {
@@ -327,16 +415,19 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 	}
 
 	// 2. Built-in slash commands
-	if strings.HasPrefix(text, "/") {
+	if strings.HasPrefix(text, "/") && len(msg.Attachments) == 0 {
 		b.handleSlashCommand(target, key, text)
 		return
 	}
 
-	// 3. Normal prompt -> dispatch to bound MuseDesk thread
+	// 3. Normal prompt (with optional inbound images/files) -> dispatch to bound MuseDesk thread
 	cur, _ := b.resolveThreadForChat(msg.Channel, msg.ChatID)
 	if cur == nil {
 		b.sendReply(target, "MuseDesk", "当前主机还没有 Agent，请先在工作台创建一个 Agent 后再发消息。")
 		return
+	}
+	if text == "" && len(msg.Attachments) > 0 {
+		text = "请查看并分析我发来的图片/文件。"
 	}
 
 	b.mu.Lock()
@@ -349,9 +440,11 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 	}
 	b.mu.Unlock()
 
-	b.dispatchToOrchestrator("thread.send", cur.ID, "", map[string]any{
-		"text": text,
-	})
+	sendBody := map[string]any{"text": text}
+	if len(msg.Attachments) > 0 {
+		sendBody["attachments"] = msg.Attachments
+	}
+	b.dispatchToOrchestrator("thread.send", cur.ID, "", sendBody)
 }
 
 func (b *Bridge) handleSlashCommand(target OutboundTarget, key, text string) {
@@ -477,6 +570,29 @@ func (b *Bridge) ObserveEnvelope(env protocol.Envelope) {
 		}
 		b.mu.Unlock()
 
+	case "attachments.added":
+		if rawList, ok := env.Body["attachments"]; ok {
+			if rawBytes, err := json.Marshal(rawList); err == nil {
+				var atts []struct {
+					LocalPath string `json:"localPath"`
+					Name      string `json:"name"`
+					MimeType  string `json:"mimeType"`
+				}
+				if json.Unmarshal(rawBytes, &atts) == nil {
+					for _, a := range atts {
+						if a.LocalPath != "" {
+							p.media = append(p.media, outboundMediaItem{
+								Path:     a.LocalPath,
+								Name:     a.Name,
+								MimeType: a.MimeType,
+							})
+						}
+					}
+				}
+			}
+		}
+		b.mu.Unlock()
+
 	case "permission.requested":
 		reqID, _ := env.Body["requestId"].(string)
 		cmd, _ := env.Body["command"].(string)
@@ -510,11 +626,18 @@ func (b *Bridge) ObserveEnvelope(env protocol.Envelope) {
 		if p.engine != "" {
 			title = fmt.Sprintf("%s · %s", p.agentName, p.engine)
 		}
+		mediaItems := append([]outboundMediaItem(nil), p.media...)
+		mediaItems = append(mediaItems, extractFileLinksFromText(replyText)...)
 		delete(b.pending, env.ThreadID)
 		b.mu.Unlock()
-		if replyText != "" {
-			go b.sendReply(target, title, replyText)
-		}
+		go func() {
+			if replyText != "" {
+				b.sendReply(target, title, replyText)
+			}
+			if len(mediaItems) > 0 {
+				b.sendMediaItems(target, mediaItems)
+			}
+		}()
 
 	default:
 		b.mu.Unlock()

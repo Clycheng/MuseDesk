@@ -19,11 +19,18 @@ const (
 	StateError        ChannelState = "error"
 )
 
+type InboundAttachment struct {
+	Name       string `json:"name"`
+	MimeType   string `json:"mimeType"`
+	DataBase64 string `json:"dataBase64"`
+}
+
 type InboundMessage struct {
 	Channel      ChannelKind
 	ChatID       string // WeChat from_user_id or Feishu chat_id
 	SenderID     string
 	Text         string
+	Attachments  []InboundAttachment
 	ContextToken string // WeChat iLink context_token (must be echoed on reply)
 	MessageID    string
 	IsGroup      bool
@@ -53,5 +60,6 @@ type Adapter interface {
 	Status() ChannelStatus
 	Start(ctx context.Context, onInbound func(InboundMessage)) error
 	SendText(ctx context.Context, target OutboundTarget, title, text string) error
+	SendMedia(ctx context.Context, target OutboundTarget, filePath, name, mimeType string) error
 	Stop()
 }

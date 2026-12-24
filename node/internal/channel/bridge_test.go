@@ -1,10 +1,14 @@
 package channel
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -211,5 +215,86 @@ func TestWeixinILinkQRLoginAndBridgeRoundTrip(t *testing.T) {
 	backend.mu.Unlock()
 	if !foundAllow {
 		t.Fatalf("expected permission.answer dispatched on '允许' reply")
+	}
+}
+
+func TestWeixinAESMediaUploadAndDecryptRoundTrip(t *testing.T) {
+	// 1. AES-128-ECB + PKCS#7 round-trip parity
+	key := []byte("0123456789abcdef")
+	sample := []byte("\x89PNG\r\n\x1a\nMuseDesk-Mobile-Image-Payload-1234567890")
+	enc, err := aesECBEncryptPKCS7(sample, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := aesECBDecryptPKCS7(enc, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(dec, sample) {
+		t.Fatalf("aes round-trip mismatch: got %q", string(dec))
+	}
+
+	// 2. Full WeChat SendMedia pipeline (getuploadurl -> CDN AES upload -> sendmessage image_item & file_item)
+	var mu sync.Mutex
+	var uploadedCipher []byte
+	var sentPayloads []string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/ilink/bot/getuploadurl":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ret":          0,
+				"upload_param": "up_param_001",
+			})
+		case r.URL.Path == "/c2c/upload":
+			raw, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			uploadedCipher = raw
+			mu.Unlock()
+			w.Header().Set("x-encrypted-param", "enc_param_final")
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == "/ilink/bot/sendmessage":
+			raw, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			sentPayloads = append(sentPayloads, string(raw))
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "chart.png")
+	pdfPath := filepath.Join(dir, "report.pdf")
+	_ = os.WriteFile(imgPath, sample, 0o644)
+	_ = os.WriteFile(pdfPath, []byte("%PDF-1.4 MuseDesk report"), 0o644)
+
+	wx := NewWeixinAdapter(WeixinConfig{
+		Enabled:  true,
+		BaseURL:  srv.URL,
+		BotToken: "tok_media_test",
+	}, nil)
+	wx.cdnBase = srv.URL
+
+	target := OutboundTarget{Channel: KindWeixin, ChatID: "wx_user@im.wechat", ContextToken: "ctx_media_1"}
+	if err := wx.SendMedia(context.Background(), target, imgPath, "chart.png", "image/png"); err != nil {
+		t.Fatalf("SendMedia image failed: %v", err)
+	}
+	if err := wx.SendMedia(context.Background(), target, pdfPath, "report.pdf", "application/pdf"); err != nil {
+		t.Fatalf("SendMedia pdf failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(uploadedCipher) == 0 || len(sentPayloads) != 2 {
+		t.Fatalf("expected 2 media payloads and encrypted upload, got payloads=%d cipherLen=%d", len(sentPayloads), len(uploadedCipher))
+	}
+	if !strings.Contains(sentPayloads[0], `"image_item"`) || !strings.Contains(sentPayloads[0], `"enc_param_final"`) {
+		t.Fatalf("expected image_item payload, got %s", sentPayloads[0])
+	}
+	if !strings.Contains(sentPayloads[1], `"file_item"`) || !strings.Contains(sentPayloads[1], `"report.pdf"`) {
+		t.Fatalf("expected file_item payload, got %s", sentPayloads[1])
 	}
 }

@@ -10,6 +10,8 @@ import (
 
 const (
 	maxLocalImageBytes = 12 << 20 // 12 MiB max single streamed image
+	maxLocalFileBytes  = 12 << 20 // 12 MiB max single streamed file download
+	maxInlineTextBytes = 2 << 20  // 2 MiB max inline text preview
 	maxFSListEntries   = 300
 )
 
@@ -227,6 +229,135 @@ func (o *Orchestrator) handleFSList(rawPath, workspacePath string, showHidden bo
 		"imageCount": len(images),
 		"truncated":  truncated,
 	})
+}
+
+func isSensitiveLocalPath(cleanPath string) bool {
+	low := strings.ToLower(filepath.ToSlash(cleanPath))
+	base := strings.ToLower(filepath.Base(cleanPath))
+	if base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasSuffix(base, ".env") {
+		return true
+	}
+	if base == "node.json" || base == "channels.json" || base == "credentials.json" ||
+		base == ".netrc" || base == ".npmrc" || base == ".pypirc" ||
+		base == "id_rsa" || base == "id_ed25519" || base == "id_ecdsa" || base == "id_dsa" {
+		return true
+	}
+	ext := strings.ToLower(filepath.Ext(base))
+	if ext == ".pem" || ext == ".key" || ext == ".p12" || ext == ".pfx" || ext == ".kdbx" || ext == ".jks" {
+		return true
+	}
+	for _, seg := range []string{"/.ssh/", "/.aws/", "/.gnupg/", "/.kube/", "/keychains/"} {
+		if strings.Contains(low, seg) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPreviewableTextExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".md", ".markdown", ".txt", ".log", ".csv", ".tsv", ".json", ".jsonl",
+		".yaml", ".yml", ".toml", ".ini", ".xml", ".html", ".htm", ".css", ".scss",
+		".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".go", ".py", ".rs", ".java",
+		".kt", ".swift", ".c", ".cc", ".cpp", ".h", ".hpp", ".rb", ".php", ".sql",
+		".sh", ".zsh", ".bash", ".dockerfile", ".makefile", ".gitignore", ".svg":
+		return true
+	default:
+		return false
+	}
+}
+
+func fileMimeFromExt(p string) string {
+	if m := localImageMime(p); m != "" {
+		return m
+	}
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".pdf":
+		return "application/pdf"
+	case ".zip":
+		return "application/zip"
+	case ".gz", ".tgz":
+		return "application/gzip"
+	case ".json", ".jsonl":
+		return "application/json"
+	case ".csv":
+		return "text/csv; charset=utf-8"
+	case ".md", ".markdown":
+		return "text/markdown; charset=utf-8"
+	case ".txt", ".log", ".go", ".ts", ".tsx", ".js", ".py", ".yaml", ".yml", ".toml", ".sql", ".sh", ".css", ".html":
+		return "text/plain; charset=utf-8"
+	case ".docx":
+		return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	case ".xlsx":
+		return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	case ".pptx":
+		return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+// handleFSReadFile streams a non-sensitive local file on demand (zero cloud storage, zero copying).
+// Text/code/markdown files up to 2 MiB return UTF-8 textContent for instant rich preview;
+// binary documents (PDF, ZIP, Office) up to 12 MiB return a dataUrl for 1-click download/preview.
+func (o *Orchestrator) handleFSReadFile(rawPath, requestID string) {
+	clean := resolveLocalPath(rawPath)
+	fail := func(msg string) {
+		o.sendEnv("fs.readFile.result", "", "", map[string]any{
+			"ok":        false,
+			"requestId": requestID,
+			"path":      clean,
+			"error":     msg,
+		})
+	}
+	if clean == "" || !filepath.IsAbs(clean) {
+		fail("需要有效的本机文件绝对路径")
+		return
+	}
+	if isSensitiveLocalPath(clean) {
+		fail("出于安全策略，已拦截敏感凭证/密钥文件的远程读取")
+		return
+	}
+	info, err := os.Stat(clean)
+	if err != nil {
+		fail("本机找不到该文件")
+		return
+	}
+	if info.IsDir() {
+		fail("目标路径是目录，不是文件")
+		return
+	}
+	if info.Size() <= 0 || info.Size() > maxLocalFileBytes {
+		fail("文件为空或超过 12 MB 直读上限")
+		return
+	}
+	raw, err := os.ReadFile(clean)
+	if err != nil {
+		fail("读取本机文件失败，请检查文件权限")
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(clean))
+	mime := fileMimeFromExt(clean)
+	isImg := localImageMime(clean) != ""
+	isText := !isImg && isPreviewableTextExt(ext) && len(raw) <= maxInlineTextBytes
+
+	body := map[string]any{
+		"ok":        true,
+		"requestId": requestID,
+		"path":      clean,
+		"name":      filepath.Base(clean),
+		"ext":       strings.TrimPrefix(ext, "."),
+		"mimeType":  mime,
+		"size":      int64(len(raw)),
+		"modTimeMs": info.ModTime().UnixMilli(),
+		"isImage":   isImg,
+		"isText":    isText,
+	}
+	if isText {
+		body["textContent"] = string(raw)
+	}
+	body["dataUrl"] = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw)
+	o.sendEnv("fs.readFile.result", "", "", body)
 }
 
 // handleFSReadImage streams a single local image directly from disk over WSS with

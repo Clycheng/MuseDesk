@@ -616,6 +616,10 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		rawPath, _ := env.Body["path"].(string)
 		reqID, _ := env.Body["requestId"].(string)
 		go o.handleFSReadImage(rawPath, strings.TrimSpace(reqID))
+	case "fs.readFile":
+		rawPath, _ := env.Body["path"].(string)
+		reqID, _ := env.Body["requestId"].(string)
+		go o.handleFSReadFile(rawPath, strings.TrimSpace(reqID))
 	case "channels.status":
 		go o.handleChannelsStatus()
 	case "channels.feishu.save":
@@ -2306,19 +2310,21 @@ func (o *Orchestrator) handleAttachmentRead(attachmentID string) {
 		})
 		return
 	}
-	mime := imageMimeFromExt(matchedName)
-	if mime == "" {
-		mime = "application/octet-stream"
-	}
+	mime := fileMimeFromExt(matchedName)
 	dataURL := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw)
-	o.sendEnv("attachment.read.result", "", "", map[string]any{
+	body := map[string]any{
 		"ok":           true,
 		"attachmentId": attachmentID,
 		"name":         matchedName,
 		"mimeType":     mime,
 		"size":         int64(len(raw)),
 		"dataUrl":      dataURL,
-	})
+	}
+	if localImageMime(matchedName) == "" && isPreviewableTextExt(filepath.Ext(matchedName)) && len(raw) <= maxInlineTextBytes {
+		body["isText"] = true
+		body["textContent"] = string(raw)
+	}
+	o.sendEnv("attachment.read.result", "", "", body)
 }
 
 func isSafeAttachmentID(id string) bool {

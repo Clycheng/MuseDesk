@@ -94,9 +94,33 @@ func TestLocalFSListAndReadImageZeroStorage(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// Sanity: no temp files created in dir
+	// 4. fs.readFile streams text/markdown/pdf on demand while strictly blocking .env / private keys
+	sent = nil
+	pdfPath := filepath.Join(dir, "spec.pdf")
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4 mock"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o.handleFSReadFile(notePath, "f_1")
+	o.handleFSReadFile(pdfPath, "f_2")
+	o.handleFSReadFile(secretPath, "f_3")
+	mu.Lock()
+	if len(sent) != 3 {
+		t.Fatalf("expected 3 fs.readFile results, got %d", len(sent))
+	}
+	if ok, _ := sent[0].Body["ok"].(bool); !ok || sent[0].Body["textContent"] != "hello" {
+		t.Fatalf("expected text file preview, got %+v", sent[0].Body)
+	}
+	if ok, _ := sent[1].Body["ok"].(bool); !ok || !strings.HasPrefix(sent[1].Body["dataUrl"].(string), "data:application/pdf;base64,") {
+		t.Fatalf("expected pdf dataUrl, got %+v", sent[1].Body)
+	}
+	if ok, _ := sent[2].Body["ok"].(bool); ok {
+		t.Fatalf(".env must be blocked by secret guard: %+v", sent[2].Body)
+	}
+	mu.Unlock()
+
+	// Sanity: no extra temp files created in dir
 	_ = time.Now()
-	if des, _ := os.ReadDir(dir); len(des) != 4 {
+	if des, _ := os.ReadDir(dir); len(des) != 5 {
 		t.Fatalf("zero-storage violated: unexpected extra files in dir (%d)", len(des))
 	}
 }

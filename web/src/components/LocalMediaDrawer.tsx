@@ -2,11 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Download,
   Eye,
   EyeOff,
+  FileCode2,
+  FileText,
   Folder,
   HardDrive,
   Home,
@@ -21,7 +25,7 @@ import {
 } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
-import type { LocalFSEntry, LocalFSShortcut, LocalImageCacheItem } from '@/stores/useWorkspaceStore';
+import type { LocalFSEntry, LocalFSShortcut, LocalFileViewerState, LocalImageCacheItem } from '@/stores/useWorkspaceStore';
 
 function formatBytes(n: number): string {
   if (!n || n <= 0) return '0 B';
@@ -55,6 +59,7 @@ export function LocalMediaDrawer({
   imageLoading,
   onNavigate,
   onOpenImage,
+  onOpenFile,
 }: {
   open: boolean;
   onClose: () => void;
@@ -70,11 +75,13 @@ export function LocalMediaDrawer({
   imageLoading: Record<string, boolean>;
   onNavigate: (dirPath?: string, showHidden?: boolean) => void;
   onOpenImage: (imgPath: string, gallery: Array<{ path: string; name: string; size?: number }>) => void;
+  onOpenFile: (filePath: string) => void;
 }) {
   const { pick } = useT();
   const [pathInput, setPathInput] = useState(path);
   const [query, setQuery] = useState('');
   const [showHidden, setShowHidden] = useState(false);
+  const [filterMode, setFilterMode] = useState<'all' | 'images'>('all');
 
   useEffect(() => {
     setPathInput(path);
@@ -98,6 +105,12 @@ export function LocalMediaDrawer({
     const q = query.trim().toLowerCase();
     return entries.filter((e) => e.isImage && (!q || e.name.toLowerCase().includes(q)));
   }, [entries, query]);
+
+  const filteredOtherFiles = useMemo(() => {
+    if (filterMode === 'images') return [];
+    const q = query.trim().toLowerCase();
+    return entries.filter((e) => !e.isDir && !e.isImage && (!q || e.name.toLowerCase().includes(q)));
+  }, [entries, query, filterMode]);
 
   const galleryList = useMemo(
     () => filteredImages.map((img) => ({ path: img.path, name: img.name, size: img.size })),
@@ -152,7 +165,7 @@ export function LocalMediaDrawer({
                   </span>
                   <div>
                     <h2 className="text-[16px] font-bold tracking-tight">
-                      {pick('本机图片直读', 'Local Image Viewer')}
+                      {pick('本机文件与图片', 'Local Files & Images')}
                     </h2>
                     <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
                       <HardDrive size={11} className="text-emerald-500" />
@@ -244,6 +257,18 @@ export function LocalMediaDrawer({
                     className="h-8 w-full rounded-xl bg-[var(--surface-solid)] pr-3 pl-8 text-xs outline-none ring-1 ring-black/5 focus:ring-2 focus:ring-[var(--accent)]/40 dark:ring-white/8"
                   />
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setFilterMode((m) => (m === 'all' ? 'images' : 'all'))}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold transition ${
+                    filterMode === 'images'
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--surface-solid)] text-[var(--ink-2)] ring-1 ring-black/5 dark:ring-white/8'
+                  }`}
+                >
+                  <ImageIcon size={12} />
+                  {filterMode === 'images' ? pick('仅图片', 'Images') : pick('全部', 'All')}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -385,6 +410,37 @@ export function LocalMediaDrawer({
                       </div>
                     )}
                   </div>
+                  {/* Other Local Files (click-to-stream preview / download) */}
+                  {filteredOtherFiles.length > 0 && (
+                    <div>
+                      <div className="mb-2 text-[11px] font-bold tracking-wide text-[var(--ink-3)] uppercase">
+                        {pick(`文件 (${filteredOtherFiles.length})`, `Files (${filteredOtherFiles.length})`)}
+                      </div>
+                      <div className="space-y-1.5">
+                        {filteredOtherFiles.map((f) => (
+                          <button
+                            key={f.path}
+                            type="button"
+                            onClick={() => onOpenFile(f.path)}
+                            className="group flex w-full items-center gap-2.5 rounded-2xl bg-[var(--fill-2)]/70 px-3 py-2 text-left transition hover:bg-[var(--fill)] active:scale-[0.99]"
+                          >
+                            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-solid)] text-[var(--accent)] ring-1 ring-black/5 dark:ring-white/10">
+                              <FileText size={15} />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-semibold text-[var(--ink)]">{f.name}</div>
+                              <div className="text-[10.5px] text-[var(--ink-3)]">
+                                {formatBytes(f.size)} · {formatRelTime(f.modTimeMs)}
+                              </div>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-[var(--surface-solid)] px-2.5 py-1 text-[10.5px] font-semibold text-[var(--ink-2)] group-hover:text-[var(--accent)]">
+                              {pick('实时查看', 'View')}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -610,6 +666,161 @@ export function LocalImageLightbox({
               <span className="text-white/65">{pick('← → 方向键切换 · +/- 缩放 · Esc 关闭', '← → Navigate · +/- Zoom · Esc Close')}</span>
             </div>
           )}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+export function LocalFilePreviewModal({
+  viewer,
+  onClose,
+}: {
+  viewer: LocalFileViewerState;
+  onClose: () => void;
+}) {
+  const { pick } = useT();
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!viewer.open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [viewer.open, onClose]);
+
+  const isPDF = viewer.mimeType === 'application/pdf' || viewer.ext === 'pdf';
+
+  return (
+    <AnimatePresence>
+      {viewer.open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+          className="fixed inset-0 z-[78] flex items-center justify-center bg-black/45 p-2.5 backdrop-blur-md sm:p-5"
+        >
+          <motion.div
+            initial={{ opacity: 0, y: 18, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.96 }}
+            transition={APPLE_SPRING}
+            className="flex max-h-[88vh] w-full max-w-[820px] flex-col overflow-hidden rounded-[26px] bg-[var(--surface-solid)] shadow-[0_32px_80px_-16px_rgba(0,0,0,0.4)] ring-1 ring-black/8 dark:ring-white/10"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--sep)] px-4 py-3.5 sm:px-5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                  <FileCode2 size={17} />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-bold">{viewer.name}</span>
+                    {viewer.size > 0 && (
+                      <span className="shrink-0 rounded-full bg-[var(--fill)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ink-2)]">
+                        {formatBytes(viewer.size)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate font-mono text-[11px] text-[var(--ink-3)]" title={viewer.path}>
+                    {viewer.path}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {viewer.isText && viewer.textContent && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(viewer.textContent).catch(() => {});
+                      setCopied(true);
+                      window.setTimeout(() => setCopied(false), 1500);
+                    }}
+                    className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold hover:bg-[var(--fill-strong)]"
+                  >
+                    {copied ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                    <span className="hidden sm:inline">{copied ? pick('已复制', 'Copied') : pick('复制', 'Copy')}</span>
+                  </button>
+                )}
+                {viewer.dataUrl && (
+                  <a
+                    href={viewer.dataUrl}
+                    download={viewer.name}
+                    className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white hover:brightness-110"
+                  >
+                    <Download size={12} />
+                    <span>{pick('下载', 'Download')}</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+
+            {/* Body */}
+            <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-5">
+              {viewer.loading ? (
+                <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+                  <Loader2 size={26} className="animate-spin text-[var(--accent)]" />
+                  <div className="text-sm font-semibold">{pick('正在从本机实时加密直读文件…', 'Streaming file live from your machine…')}</div>
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 px-3 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                    <ShieldCheck size={12} />
+                    {pick('云端 0 存储 · 关闭即释放内存', 'Zero cloud storage · freed on close')}
+                  </div>
+                </div>
+              ) : viewer.error ? (
+                <div className="rounded-2xl bg-red-500/10 px-4 py-4 text-center text-xs font-medium text-red-600 dark:text-red-400">
+                  {viewer.error}
+                </div>
+              ) : viewer.isText ? (
+                <pre className="overflow-x-auto rounded-2xl bg-[#12141c] p-4 font-mono text-[12.5px] leading-relaxed text-zinc-100">
+                  <code>{viewer.textContent}</code>
+                </pre>
+              ) : isPDF && viewer.dataUrl ? (
+                <iframe
+                  src={viewer.dataUrl}
+                  title={viewer.name}
+                  className="h-[68vh] w-full rounded-2xl border border-[var(--sep)] bg-white"
+                />
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+                  <span className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                    <FileText size={26} />
+                  </span>
+                  <div className="text-sm font-bold">{viewer.name}</div>
+                  <p className="text-xs text-[var(--ink-2)]">
+                    {pick('该文件已从你的电脑实时读取完毕，点击下方按钮保存到当前设备。', 'Streamed live from your machine — tap below to save to this device.')}
+                  </p>
+                  {viewer.dataUrl && (
+                    <a
+                      href={viewer.dataUrl}
+                      download={viewer.name}
+                      className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--accent)] px-6 text-xs font-semibold text-white shadow-sm"
+                    >
+                      <Download size={14} /> {pick('保存到本地', 'Save File')}
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="flex items-center justify-center gap-1.5 border-t border-[var(--sep)] bg-[var(--fill-2)]/40 px-4 py-2 text-[11px] text-[var(--ink-3)]">
+              <ShieldCheck size={12} className="text-emerald-500" />
+              {pick('仅按需读取非敏感文件，已自动拦截 .env / .ssh / 私钥等凭证路径', 'On-demand read only — .env, .ssh, and private keys are blocked automatically')}
+            </div>
+          </motion.div>
         </motion.div>
       )}
     </AnimatePresence>
