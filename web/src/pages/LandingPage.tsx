@@ -1,8 +1,52 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
-import { Check, Copy, Github, X } from 'lucide-react';
+import { AnimatePresence, motion, useScroll, useSpring, useTransform } from 'framer-motion';
+import { Check, Copy, Github, Sparkles, X } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
+import { ArchitectureFlow } from '@/components/ArchitectureFlow';
+
+function SpotlightCard({
+  children,
+  className = '',
+  style,
+}: {
+  children: ReactNode;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ x: 50, y: 50, hover: false });
+
+  const handleMove = (e: MouseEvent<HTMLDivElement>) => {
+    const rect = ref.current?.getBoundingClientRect();
+    if (!rect) return;
+    setPos({
+      x: ((e.clientX - rect.left) / rect.width) * 100,
+      y: ((e.clientY - rect.top) / rect.height) * 100,
+      hover: true,
+    });
+  };
+
+  return (
+    <motion.div
+      ref={ref}
+      onMouseMove={handleMove}
+      onMouseLeave={() => setPos((p) => ({ ...p, hover: false }))}
+      whileHover={{ y: -5, transition: APPLE_SPRING }}
+      className={`tactile-card relative overflow-hidden ${className}`}
+      style={style}
+    >
+      <div
+        className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+        style={{
+          opacity: pos.hover ? 1 : 0,
+          background: `radial-gradient(360px circle at ${pos.x}% ${pos.y}%, color-mix(in srgb, var(--mood-accent) 16%, transparent), transparent 70%)`,
+        }}
+      />
+      <div className="relative z-10">{children}</div>
+    </motion.div>
+  );
+}
 
 type Mood = 'blue' | 'violet' | 'teal' | 'amber';
 type HeroEngine = 'antigravity' | 'codex' | 'claude';
@@ -192,8 +236,22 @@ export function LandingPage() {
   const [installTab, setInstallTab] = useState<'host' | 'selfhost'>('host');
   const [copied, setCopied] = useState(false);
 
+  const { scrollYProgress, scrollY } = useScroll();
+  const smoothProgress = useSpring(scrollYProgress, { stiffness: 180, damping: 28, restDelta: 0.001 });
+  const heroStageY = useTransform(scrollY, [0, 700], [0, -42]);
+  const heroWatermarkX = useTransform(scrollY, [0, 900], [0, -70]);
+  const heroWatermarkOpacity = useTransform(scrollY, [0, 550], [1, 0.35]);
+
   useEffect(() => {
-    document.title = 'MuseDesk — 一个面板，指挥你的 AI 开发团队';
+    document.title = 'MuseDesk — 一个面板，打通你的三端 AI 大脑';
+  }, []);
+
+  // Auto-cycle Dynamic Island pill smoothly on landing hero
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setIslandIdx((i) => (i + 1) % ISLAND_STATES.length);
+    }, 4200);
+    return () => window.clearInterval(id);
   }, []);
 
   useEffect(() => {
@@ -235,14 +293,20 @@ export function LandingPage() {
 
   return (
     <div className="landing-shell relative overflow-x-hidden" data-mood={mood}>
-      {/* Ambient Mood Blobs */}
+      {/* Top Hairline Scroll Progress Bar */}
+      <motion.div
+        style={{ scaleX: smoothProgress, background: 'var(--mood-accent)' }}
+        className="fixed top-0 right-0 left-0 z-[60] h-[2.5px] origin-left"
+      />
+
+      {/* Ambient Living Mood Blobs */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
         <div
-          className="absolute -top-[12vw] -left-[12vw] h-[52vw] max-h-[720px] w-[52vw] max-w-[720px] rounded-full opacity-75 blur-[90px] transition-colors duration-1000"
+          className="animate-orb-a absolute -top-[12vw] -left-[12vw] h-[52vw] max-h-[720px] w-[52vw] max-w-[720px] rounded-full opacity-75 blur-[90px] transition-colors duration-1000"
           style={{ background: 'var(--mood-blob-a)' }}
         />
         <div
-          className="absolute -right-[10vw] -bottom-[10vw] h-[46vw] max-h-[640px] w-[46vw] max-w-[640px] rounded-full opacity-75 blur-[90px] transition-colors duration-1000"
+          className="animate-orb-b absolute -right-[10vw] -bottom-[10vw] h-[46vw] max-h-[640px] w-[46vw] max-w-[640px] rounded-full opacity-75 blur-[90px] transition-colors duration-1000"
           style={{ background: 'var(--mood-blob-b)' }}
         />
       </div>
@@ -291,25 +355,43 @@ export function LandingPage() {
         <section className="flex min-h-screen flex-col justify-between pt-28 pb-9" data-chapter="top" data-mood="blue">
           <div className="mx-auto w-full max-w-[1180px] px-5 sm:px-6">
             <div className="my-auto grid items-center gap-12 lg:grid-cols-[1.06fr_0.94fr]">
-              <div>
-                <span
-                  className="mb-4.5 inline-flex items-center rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
+              <motion.div
+                initial="hidden"
+                animate="show"
+                variants={{
+                  hidden: {},
+                  show: { transition: { staggerChildren: 0.08 } },
+                }}
+              >
+                <motion.span
+                  variants={{ hidden: { opacity: 0, y: 14 }, show: { opacity: 1, y: 0, transition: APPLE_SPRING } }}
+                  className="pill-sheen mb-4.5 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
                   style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
                 >
+                  <Sparkles size={13} />
                   开源全局 AI 会话引擎 · v0.5
-                </span>
-                <h1 className="text-[clamp(40px,5.6vw,68px)] leading-[1.06] font-extrabold tracking-[-0.04em]">
+                </motion.span>
+                <motion.h1
+                  variants={{ hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0, transition: APPLE_SPRING } }}
+                  className="text-[clamp(40px,5.6vw,68px)] leading-[1.06] font-extrabold tracking-[-0.04em]"
+                >
                   一个面板，
                   <br />
                   打通你的{' '}
-                  <span className="bg-gradient-to-br from-[#0071e3] via-[#7d5bf2] to-[#0ea5e9] bg-clip-text text-transparent">
+                  <span className="animate-gradient-text bg-gradient-to-br from-[#0071e3] via-[#7d5bf2] to-[#0ea5e9] bg-clip-text text-transparent">
                     三端 AI 大脑
                   </span>
-                </h1>
-                <p className="mt-5.5 max-w-[48ch] text-[clamp(17px,1.8vw,20px)] leading-relaxed text-[var(--ink-2)]">
+                </motion.h1>
+                <motion.p
+                  variants={{ hidden: { opacity: 0, y: 18 }, show: { opacity: 1, y: 0, transition: APPLE_SPRING } }}
+                  className="mt-5.5 max-w-[48ch] text-[clamp(17px,1.8vw,20px)] leading-relaxed text-[var(--ink-2)]"
+                >
                   不再只是给三个终端套壳——MuseDesk 在本机建立独立全局会话引擎：单聊随时切 Claude / Codex / 反重力无损接力，本地 MCP 按需查阅全部三端历史，全局 Skill 装一次自动智能调用，彻底终结失控的 Worktree。
-                </p>
-                <div className="mt-8 flex flex-wrap items-center gap-3">
+                </motion.p>
+                <motion.div
+                  variants={{ hidden: { opacity: 0, y: 16 }, show: { opacity: 1, y: 0, transition: APPLE_SPRING } }}
+                  className="mt-8 flex flex-wrap items-center gap-3"
+                >
                   <Link
                     to="/app"
                     className="tactile-pill inline-flex h-12 items-center px-6 text-[15px] font-semibold text-white shadow-[0_14px_28px_-12px_var(--mood-accent)]"
@@ -330,32 +412,57 @@ export function LandingPage() {
                   >
                     一行命令接入主机
                   </a>
-                </div>
-                <div className="mt-5 flex flex-wrap gap-3 text-[13px] text-[var(--ink-2)]">
+                </motion.div>
+                <motion.div
+                  variants={{ hidden: { opacity: 0 }, show: { opacity: 1, transition: { duration: 0.6 } } }}
+                  className="mt-5 flex flex-wrap gap-3 text-[13px] text-[var(--ink-2)]"
+                >
                   <span>React 19 + Go Gin + GORM</span>
                   <span>·</span>
                   <span>6MB 静态节点 · 443 端口出站</span>
                   <span>·</span>
                   <span>PolyForm Noncommercial 1.0.0 / 商业授权</span>
-                </div>
-              </div>
+                </motion.div>
+              </motion.div>
 
-              {/* Interactive Hero Workbench Stage */}
-              <div className="tactile-card rounded-[34px] bg-[var(--mood-surface)]/90 p-5.5 shadow-[0_34px_80px_-28px_rgba(0,0,0,0.22)] backdrop-blur-2xl">
-                <button
+              {/* Interactive Hero Workbench Stage with Parallax & Liquid Dynamic Island */}
+              <motion.div
+                initial={{ opacity: 0, y: 28, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ ...APPLE_SPRING, delay: 0.14 }}
+                style={{ y: heroStageY }}
+                className="tactile-card rounded-[34px] bg-[var(--mood-surface)]/90 p-5.5 shadow-[0_34px_80px_-28px_rgba(0,0,0,0.22)] backdrop-blur-2xl"
+              >
+                <motion.button
+                  layout
+                  transition={APPLE_SPRING}
                   type="button"
                   onClick={() => setIslandIdx((i) => (i + 1) % ISLAND_STATES.length)}
                   title="点击切换实时状态预览"
                   className="mx-auto mb-4.5 flex items-center gap-3 rounded-full bg-[#0c0d12] px-4 py-2 text-[13px] font-medium text-white shadow-[0_14px_30px_-12px_rgba(0,0,0,0.45)] transition hover:scale-[1.03] active:scale-[0.97]"
                 >
-                  <span className="h-2 w-2 rounded-full bg-[#28c840] shadow-[0_0_0_4px_rgba(40,200,64,0.22)]" />
-                  <span>{ISLAND_STATES[islandIdx]}</span>
-                  <span className="inline-flex gap-1.5 border-l border-white/15 pl-2.5" aria-hidden="true">
-                    <i className="block h-3 w-3 rounded-full border-2 border-[#ff9f0a]" />
-                    <i className="block h-3 w-3 rounded-full border-2 border-[#40c8e0]" />
-                    <i className="block h-3 w-3 rounded-full border-2 border-[#7d7aff]" />
+                  <span className="relative flex h-2.5 w-2.5 items-center justify-center">
+                    <span className="radar-ring absolute inset-0 rounded-full bg-[#28c840]" />
+                    <span className="relative h-2 w-2 rounded-full bg-[#28c840]" />
                   </span>
-                </button>
+                  <AnimatePresence mode="wait">
+                    <motion.span
+                      key={islandIdx}
+                      initial={{ opacity: 0, y: 6, filter: 'blur(3px)' }}
+                      animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+                      exit={{ opacity: 0, y: -6, filter: 'blur(3px)' }}
+                      transition={{ duration: 0.22 }}
+                      className="whitespace-nowrap"
+                    >
+                      {ISLAND_STATES[islandIdx]}
+                    </motion.span>
+                  </AnimatePresence>
+                  <span className="inline-flex h-3 items-end gap-0.5 border-l border-white/15 pl-2.5" aria-hidden="true">
+                    <i className="eq-bar block h-3 w-0.5 rounded-full bg-[#ff9f0a]" />
+                    <i className="eq-bar block h-3 w-0.5 rounded-full bg-[#40c8e0]" />
+                    <i className="eq-bar block h-3 w-0.5 rounded-full bg-[#7d7aff]" />
+                  </span>
+                </motion.button>
 
                 <div className="mb-4 grid grid-cols-3 gap-1 rounded-2xl p-1" style={{ background: 'var(--mood-block)' }}>
                   {(
@@ -386,28 +493,40 @@ export function LandingPage() {
                   ))}
                 </div>
 
-                <div className="flex min-h-[220px] flex-col gap-2.5">
+                <div className="flex min-h-[235px] flex-col gap-2.5">
                   <AnimatePresence mode="wait">
                     <motion.div
                       key={heroEng}
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      transition={{ duration: 0.24 }}
+                      initial="hidden"
+                      animate="show"
+                      exit="exit"
+                      variants={{
+                        hidden: {},
+                        show: { transition: { staggerChildren: 0.1 } },
+                        exit: { opacity: 0, y: -6, transition: { duration: 0.16 } },
+                      }}
                       className="flex flex-col gap-2.5"
                     >
                       {HERO_DEMOS[heroEng].map((m, i) =>
                         m.role === 'user' ? (
-                          <div
+                          <motion.div
                             key={i}
-                            className="max-w-[84%] self-end rounded-[20px] rounded-br-md px-4 py-3 text-[14px] leading-relaxed text-white"
+                            variants={{
+                              hidden: { opacity: 0, y: 10, scale: 0.96 },
+                              show: { opacity: 1, y: 0, scale: 1, transition: APPLE_SPRING },
+                            }}
+                            className="max-w-[84%] self-end rounded-[20px] rounded-br-md px-4 py-3 text-[14px] leading-relaxed text-white shadow-sm"
                             style={{ background: 'var(--mood-accent)' }}
                           >
                             {m.text}
-                          </div>
+                          </motion.div>
                         ) : (
-                          <div
+                          <motion.div
                             key={i}
+                            variants={{
+                              hidden: { opacity: 0, y: 12, scale: 0.96 },
+                              show: { opacity: 1, y: 0, scale: 1, transition: APPLE_SPRING },
+                            }}
                             className="max-w-[92%] self-start rounded-[20px] rounded-bl-md px-4 py-3 text-[14px] leading-relaxed"
                             style={{ background: 'var(--mood-block)' }}
                           >
@@ -421,27 +540,36 @@ export function LandingPage() {
                               </span>
                             </div>
                             {m.cite && (
-                              <div className="mb-1.5 inline-flex rounded-full bg-sky-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-sky-600 dark:text-sky-300">
+                              <motion.div
+                                initial={{ opacity: 0, scale: 0.92 }}
+                                animate={{ opacity: 1, scale: 1 }}
+                                transition={{ ...APPLE_SPRING, delay: 0.18 }}
+                                className="pill-sheen mb-1.5 inline-flex rounded-full bg-sky-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-sky-600 dark:text-sky-300"
+                              >
                                 {m.cite}
-                              </div>
+                              </motion.div>
                             )}
                             <div>{m.text}</div>
-                          </div>
+                          </motion.div>
                         ),
                       )}
                     </motion.div>
                   </AnimatePresence>
                 </div>
-              </div>
+              </motion.div>
             </div>
 
-            <div
+            <motion.div
+              style={{
+                x: heroWatermarkX,
+                opacity: heroWatermarkOpacity,
+                color: 'color-mix(in srgb, var(--ink) 7%, transparent)',
+              }}
               className="mt-10 text-center text-[clamp(56px,12.5vw,168px)] leading-[0.88] font-extrabold tracking-[-0.055em] select-none"
-              style={{ color: 'color-mix(in srgb, var(--ink) 7%, transparent)' }}
               aria-hidden="true"
             >
               MuseDesk
-            </div>
+            </motion.div>
           </div>
         </section>
 
@@ -491,27 +619,49 @@ export function LandingPage() {
               ))}
             </div>
 
-            <div className="mt-8 grid gap-4.5 md:grid-cols-3">
+            <motion.div
+              key={cmpMode}
+              initial="hidden"
+              whileInView="show"
+              viewport={{ once: true, amount: 0.15 }}
+              variants={{ hidden: {}, show: { transition: { staggerChildren: 0.06 } } }}
+              className="mt-8 grid gap-4.5 md:grid-cols-3"
+            >
               {CMP_DATA[cmpMode].map((item) => (
                 <motion.div
                   key={`${cmpMode}-${item.title}`}
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={APPLE_SPRING}
-                  className="tactile-card p-7"
-                  style={{ background: 'var(--mood-surface)' }}
+                  variants={{
+                    hidden: { opacity: 0, y: 20, scale: 0.96 },
+                    show: { opacity: 1, y: 0, scale: 1, transition: APPLE_SPRING },
+                  }}
                 >
-                  <span
-                    className="mb-4.5 inline-flex h-11.5 w-11.5 items-center justify-center rounded-2xl"
-                    style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
-                  >
-                    {cmpMode === 'after' ? <Check size={22} strokeWidth={2.5} /> : <X size={22} strokeWidth={2.5} />}
-                  </span>
-                  <h3 className="mb-2 text-xl font-bold tracking-tight">{item.title}</h3>
-                  <p className="text-[15px] leading-relaxed text-[var(--ink-2)]">{item.desc}</p>
+                  <SpotlightCard className="h-full p-7 shadow-xs" style={{ background: 'var(--mood-surface)' }}>
+                    <span
+                      className="mb-4.5 inline-flex h-11.5 w-11.5 items-center justify-center rounded-2xl"
+                      style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
+                    >
+                      {cmpMode === 'after' ? <Check size={22} strokeWidth={2.5} /> : <X size={22} strokeWidth={2.5} />}
+                    </span>
+                    <h3 className="mb-2 text-xl font-bold tracking-tight">{item.title}</h3>
+                    <p className="text-[15px] leading-relaxed text-[var(--ink-2)]">{item.desc}</p>
+                  </SpotlightCard>
                 </motion.div>
               ))}
-            </div>
+            </motion.div>
+
+            {/* Live Interactive Architecture Engine Flow */}
+            <motion.div
+              initial={{ opacity: 0, y: 26 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.2 }}
+              transition={APPLE_SPRING}
+              className="mt-16"
+            >
+              <div className="mb-2 text-sm font-bold" style={{ color: 'var(--mood-accent)' }}>
+                实时架构演出 · 看懂底层如何零断层运转
+              </div>
+              <ArchitectureFlow />
+            </motion.div>
           </div>
         </section>
 
@@ -644,16 +794,31 @@ export function LandingPage() {
                         >
                           拒绝
                         </button>
-                        <button
+                        <motion.button
+                          whileTap={{ scale: 0.93 }}
                           type="button"
                           onClick={() => setMockApproved(true)}
                           className="tactile-pill h-8.5 px-4 text-xs font-semibold text-white"
                           style={{ background: mockApproved ? '#28c840' : 'var(--mood-accent)' }}
                         >
                           {mockApproved ? '已放行 ✓' : '允许执行'}
-                        </button>
+                        </motion.button>
                       </div>
                     </div>
+
+                    <AnimatePresence>
+                      {mockApproved && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0, y: -6 }}
+                          animate={{ opacity: 1, height: 'auto', y: 0 }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={APPLE_SPRING}
+                          className="overflow-hidden rounded-2xl bg-[#12141c] px-4 py-3 font-mono text-xs text-emerald-400"
+                        >
+                          ✓ 迁移完成 · 24 个校验单测全绿 (0.82s) · 改动已同步到共享目录
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 </div>
               </motion.div>
@@ -730,9 +895,15 @@ export function LandingPage() {
                       </div>
                       <div className="overflow-x-auto rounded-[18px] bg-[#12141c] p-4 font-mono text-[12.5px] leading-relaxed">
                         {card.lines.map((l, idx) => (
-                          <div key={idx} className={l.cls}>
+                          <motion.div
+                            key={`${activeCard}-${idx}`}
+                            initial={{ opacity: 0, x: -8 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            transition={{ duration: 0.25, delay: pos === 0 ? idx * 0.08 : 0 }}
+                            className={l.cls}
+                          >
                             {l.text}
-                          </div>
+                          </motion.div>
                         ))}
                       </div>
                     </motion.div>

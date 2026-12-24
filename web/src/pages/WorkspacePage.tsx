@@ -1135,10 +1135,13 @@ export function WorkspacePage() {
                         {m.citations && m.citations.length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
                             {m.citations.map((c, cIdx) => (
-                              <span
+                              <motion.span
                                 key={`${c.kind}-${c.id}-${cIdx}`}
+                                initial={{ opacity: 0, scale: 0.88, y: 4 }}
+                                animate={{ opacity: 1, scale: 1, y: 0 }}
+                                transition={{ ...APPLE_SPRING, delay: cIdx * 0.05 }}
                                 title={c.summary || c.title}
-                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${
+                                className={`pill-sheen inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${
                                   c.kind === 'skill'
                                     ? 'bg-violet-500/12 text-violet-600 dark:text-violet-300'
                                     : 'bg-sky-500/12 text-sky-600 dark:text-sky-300'
@@ -1146,7 +1149,7 @@ export function WorkspacePage() {
                               >
                                 {c.kind === 'skill' ? <Sparkles size={11} /> : <History size={11} />}
                                 {c.title}
-                              </span>
+                              </motion.span>
                             ))}
                           </div>
                         )}
@@ -1333,57 +1336,77 @@ export function WorkspacePage() {
               }`}
             >
               {/* Pending screenshots / files + manually cited sessions */}
-              {(pendingAttachments.length > 0 || citedSessions.length > 0) && (
-                <div className="mb-2 flex flex-wrap items-center gap-2 px-1">
-                  {pendingAttachments.map((att) => (
-                    <div
-                      key={att.id}
-                      className="relative flex items-center gap-2 rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] p-1.5 pr-7 shadow-xs"
-                    >
-                      {att.previewUrl ? (
-                        <img
-                          src={att.previewUrl}
-                          alt={att.name}
-                          onClick={() => setLightboxUrl(att.previewUrl)}
-                          className="h-11 w-11 cursor-pointer rounded-lg object-cover"
-                        />
-                      ) : (
-                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--fill)]">
-                          <Paperclip size={14} />
-                        </span>
-                      )}
-                      <div className="max-w-[140px]">
-                        <div className="truncate text-xs font-medium">{att.name}</div>
-                        <div className="text-[11px] text-[var(--ink-3)]">{Math.max(1, Math.round(att.size / 1024))} KB</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setPendingAttachments((prev) => prev.filter((x) => x.id !== att.id))}
-                        className="absolute top-1 right-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/75"
-                        aria-label="移除附件"
-                      >
-                        <X size={11} />
-                      </button>
-                    </div>
-                  ))}
-                  {citedSessions.map((s) => (
-                    <span
-                      key={s.id}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/12 px-2.5 py-1 text-xs font-medium text-sky-600 dark:text-sky-300"
-                    >
-                      <History size={12} />
-                      <span className="max-w-[160px] truncate">{s.title}</span>
-                      <button
-                        type="button"
-                        onClick={() => setCitedSessions((prev) => prev.filter((x) => x.id !== s.id))}
-                        className="ml-0.5 hover:opacity-70"
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
+              <AnimatePresence>
+                {(pendingAttachments.length > 0 || citedSessions.length > 0) && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={APPLE_SPRING}
+                    className="mb-2 flex flex-wrap items-center gap-2 overflow-hidden px-1"
+                  >
+                    <AnimatePresence mode="popLayout">
+                      {pendingAttachments.map((att) => (
+                        <motion.div
+                          layout
+                          key={att.id}
+                          initial={{ opacity: 0, scale: 0.85, y: 6 }}
+                          animate={{ opacity: 1, scale: 1, y: 0 }}
+                          exit={{ opacity: 0, scale: 0.8 }}
+                          transition={APPLE_SPRING}
+                          className="relative flex items-center gap-2 rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] p-1.5 pr-7 shadow-xs"
+                        >
+                          {att.previewUrl ? (
+                            <img
+                              src={att.previewUrl}
+                              alt={att.name}
+                              onClick={() => setLightboxUrl(att.previewUrl)}
+                              className="h-11 w-11 cursor-pointer rounded-lg object-cover transition hover:scale-105"
+                            />
+                          ) : (
+                            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--fill)]">
+                              <Paperclip size={14} />
+                            </span>
+                          )}
+                          <div className="max-w-[140px]">
+                            <div className="truncate text-xs font-medium">{att.name}</div>
+                            <div className="text-[11px] text-[var(--ink-3)]">{Math.max(1, Math.round(att.size / 1024))} KB</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPendingAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                            className="absolute top-1 right-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/75"
+                            aria-label="移除附件"
+                          >
+                            <X size={11} />
+                          </button>
+                        </motion.div>
+                      ))}
+                      {citedSessions.map((s) => (
+                        <motion.span
+                          layout
+                          key={s.id}
+                          initial={{ opacity: 0, scale: 0.85 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 0.8 }}
+                          transition={APPLE_SPRING}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/12 px-2.5 py-1 text-xs font-medium text-sky-600 dark:text-sky-300"
+                        >
+                          <History size={12} />
+                          <span className="max-w-[160px] truncate">{s.title}</span>
+                          <button
+                            type="button"
+                            onClick={() => setCitedSessions((prev) => prev.filter((x) => x.id !== s.id))}
+                            className="ml-0.5 hover:opacity-70"
+                          >
+                            <X size={11} />
+                          </button>
+                        </motion.span>
+                      ))}
+                    </AnimatePresence>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               <textarea
                 ref={textareaRef}
@@ -1484,7 +1507,7 @@ export function WorkspacePage() {
                             <span>{isAuto ? '自动' : '审批'}</span>
                           </button>
 
-                          {/* Mid-chat 1-click engine switcher with automatic watermark sync */}
+                          {/* Mid-chat 1-click engine switcher with silky Apple spring pill */}
                           <div className="inline-flex items-center rounded-full bg-[var(--fill)] p-0.5">
                             {ENGINES.map((eng) => {
                               const active = a.engine === eng;
@@ -1496,15 +1519,22 @@ export function WorkspacePage() {
                                   disabled={!logged && !active}
                                   onClick={() => switchAgentEngine(activeThread.id, a.id, eng)}
                                   title={logged ? `切换到 ${ENGINE_FULL[eng]} 接力续聊` : `${ENGINE_FULL[eng]} 尚未登录`}
-                                  className={`rounded-full px-2.5 py-1 text-xs font-semibold transition ${
+                                  className={`relative rounded-full px-2.5 py-1 text-xs font-semibold transition ${
                                     active
-                                      ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
+                                      ? 'text-[var(--ink)]'
                                       : logged
                                         ? 'text-[var(--ink-2)] hover:text-[var(--ink)]'
                                         : 'cursor-not-allowed text-[var(--ink-3)] opacity-50'
                                   }`}
                                 >
-                                  {eng}
+                                  {active && (
+                                    <motion.span
+                                      layoutId="composer-engine-pill"
+                                      transition={APPLE_SPRING}
+                                      className="absolute inset-0 rounded-full bg-[var(--surface-solid)] shadow-xs"
+                                    />
+                                  )}
+                                  <span className="relative z-10">{eng}</span>
                                 </button>
                               );
                             })}
@@ -1515,7 +1545,10 @@ export function WorkspacePage() {
                   )}
                 </div>
 
-                <button
+                <motion.button
+                  whileHover={{ scale: input.trim() || pendingAttachments.length > 0 ? 1.04 : 1 }}
+                  whileTap={{ scale: 0.92 }}
+                  transition={APPLE_SPRING}
                   type="button"
                   onClick={handleSend}
                   disabled={!input.trim() && pendingAttachments.length === 0}
@@ -1528,7 +1561,7 @@ export function WorkspacePage() {
                 >
                   <span>发送</span>
                   <ArrowUp size={14} strokeWidth={2.6} />
-                </button>
+                </motion.button>
               </div>
             </div>
           </div>
@@ -1544,7 +1577,15 @@ export function WorkspacePage() {
               onClick={() => setLightboxUrl(null)}
               className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6 backdrop-blur-md"
             >
-              <img src={lightboxUrl} alt="预览" className="max-h-[88vh] max-w-[92vw] rounded-2xl shadow-2xl" />
+              <motion.img
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.92 }}
+                transition={APPLE_SPRING}
+                src={lightboxUrl}
+                alt="预览"
+                className="max-h-[88vh] max-w-[92vw] rounded-2xl shadow-2xl"
+              />
             </motion.div>
           )}
         </AnimatePresence>
