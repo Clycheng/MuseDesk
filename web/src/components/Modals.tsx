@@ -204,7 +204,7 @@ export function CreateAgentModal({
 
         <div>
           <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
-            <span>驱动它的 AI</span>
+            <span>AI 引擎</span>
             {(isConnecting || probingEngines) && (
               <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
                 <Loader2 size={12} className="animate-spin" />

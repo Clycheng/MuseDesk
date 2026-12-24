@@ -543,7 +543,7 @@ export function DemoPage() {
               changes: 0,
               writer: null,
               typing: [],
-              messages: [{ id: `w_${Date.now()}`, from: id, text: `你好，我是${name}（${role}），由 ${engine} 驱动。` }],
+              messages: [{ id: `w_${Date.now()}`, from: id, text: `你好，我是${name}（${role} · ${engine}）。` }],
             },
           ]);
           setActiveId(`dm-${id}`);

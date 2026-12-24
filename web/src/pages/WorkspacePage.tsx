@@ -953,7 +953,7 @@ export function WorkspacePage() {
                     <div className="min-w-0">
                       <div className="truncate text-[15.5px] font-semibold">{a?.name || 'Agent'}</div>
                       <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
-                        {a ? `${a.role} · 由 ${a.engine} 驱动` : ''}
+                        {a ? `${a.role} · ${a.engine}` : ''}
                       </div>
                     </div>
                   </div>

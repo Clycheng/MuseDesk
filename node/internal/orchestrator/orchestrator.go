@@ -896,7 +896,7 @@ func (o *Orchestrator) CreateAgent(name, role string, engine protocol.EngineID, 
 	if storage.IsPseudoWorkspace("", ws) {
 		wsLabel = "通用工作区（免项目绑定，全局记忆与技能已联通）"
 	}
-	welcome := MessageRecord{From: id, Engine: engine, Text: fmt.Sprintf("你好，我是%s，当前由 %s 驱动。随时可在底部切换其他引擎接力，并按需检索全部跨端历史会话。工作目录：%s", name, engineDisplayCN(string(engine)), wsLabel), TS: time.Now().UnixMilli()}
+	welcome := MessageRecord{From: id, Engine: engine, Text: fmt.Sprintf("你好，我是%s（AI 引擎：%s）。随时可在底部切换其他引擎接力，并按需检索全部跨端历史会话。工作目录：%s", name, engineDisplayCN(string(engine)), wsLabel), TS: time.Now().UnixMilli()}
 	t := &ThreadRecord{
 		ID: "dm-" + id, Type: "dm", Name: name, AgentID: id,
 		WorkspaceID: wsID, WorkspacePath: ws, NativeRefs: map[string]string{}, SyncedCounts: map[string]int{},

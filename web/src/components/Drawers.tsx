@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ChevronRight, Eraser, Pencil, Plus, Shield, Trash2, X, Zap } from 'lucide-react';
 import { APPLE_SPRING, ENGINES, ROLES } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
-import { AgentAvatar, GroupAvatar } from '@/components/Avatar';
+import { AgentAvatar, EnginePill, GroupAvatar } from '@/components/Avatar';
 import type { Agent, DiffState, EngineKey, Host, Thread, WorkspaceInfo } from '@/types/musedesk';
 
 function DrawerShell({
@@ -108,6 +108,7 @@ export function SettingsDrawer({
   const [wsInput, setWsInput] = useState(dmAgent?.workspace || '');
   const [nameInput, setNameInput] = useState(dmAgent?.name || '');
   const [roleInput, setRoleInput] = useState(dmAgent?.role || '');
+  const [engineInput, setEngineInput] = useState<EngineKey>(dmAgent?.engine || 'Antigravity');
   const [editingProfile, setEditingProfile] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState(thread?.name || '');
   const [editingGroupName, setEditingGroupName] = useState(false);
@@ -123,6 +124,7 @@ export function SettingsDrawer({
       setWsInput(dmAgent.workspace);
       setNameInput(dmAgent.name);
       setRoleInput(dmAgent.role);
+      setEngineInput(dmAgent.engine);
       setEditingProfile(false);
     }
     if (open && thread && !isDm) {
@@ -152,19 +154,23 @@ export function SettingsDrawer({
                     <button
                       type="button"
                       onClick={() => setEditingProfile(true)}
-                      title="修改名称和角色"
+                      title={pick('编辑名称、角色与 AI 引擎', 'Edit name, role & AI engine')}
                       className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
                     >
                       <Pencil size={13} />
                     </button>
                   )}
                 </div>
-                <div className="text-xs text-[var(--ink-2)]">{dmAgent.role}</div>
+                <div className="mt-1 flex items-center gap-2 text-xs text-[var(--ink-2)]">
+                  <span>{dmAgent.role}</span>
+                  <span>·</span>
+                  <EnginePill engine={dmAgent.engine} />
+                </div>
               </>
             ) : (
               <div className="mt-3 w-full space-y-2.5 rounded-2xl bg-[var(--fill-2)] p-3.5 text-left">
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">名称</label>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('名称', 'Name')}</label>
                   <input
                     value={nameInput}
                     onChange={(e) => setNameInput(e.target.value)}
@@ -173,7 +179,7 @@ export function SettingsDrawer({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">角色 / 职责</label>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('角色 / 职责', 'Role')}</label>
                   <input
                     value={roleInput}
                     onChange={(e) => setRoleInput(e.target.value)}
@@ -197,29 +203,55 @@ export function SettingsDrawer({
                     ))}
                   </div>
                 </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('AI 引擎', 'AI Engine')}</label>
+                  <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-solid)] p-1">
+                    {ENGINES.map((e) => (
+                      <button
+                        key={e}
+                        type="button"
+                        onClick={() => setEngineInput(e)}
+                        className={`h-8 rounded-lg text-xs font-semibold transition ${
+                          engineInput === e ? 'bg-[var(--accent)] text-white shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {e}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => {
                       setNameInput(dmAgent.name);
                       setRoleInput(dmAgent.role);
+                      setEngineInput(dmAgent.engine);
                       setEditingProfile(false);
                     }}
                     className="h-8 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold text-[var(--ink-2)]"
                   >
-                    取消
+                    {pick('取消', 'Cancel')}
                   </button>
                   <button
                     type="button"
-                    disabled={!nameInput.trim() || (nameInput.trim() === dmAgent.name && roleInput.trim() === dmAgent.role)}
+                    disabled={
+                      !nameInput.trim() ||
+                      (nameInput.trim() === dmAgent.name && roleInput.trim() === dmAgent.role && engineInput === dmAgent.engine)
+                    }
                     onClick={() => {
-                      onUpdateProfile?.(dmAgent.id, nameInput.trim(), roleInput.trim() || dmAgent.role);
+                      if (nameInput.trim() !== dmAgent.name || roleInput.trim() !== dmAgent.role) {
+                        onUpdateProfile?.(dmAgent.id, nameInput.trim(), roleInput.trim() || dmAgent.role);
+                      }
+                      if (engineInput !== dmAgent.engine) {
+                        onSwitchEngine(thread.id, dmAgent.id, engineInput);
+                      }
                       setEditingProfile(false);
                     }}
                     className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white disabled:opacity-40"
                   >
                     <Check size={12} strokeWidth={2.8} />
-                    保存修改
+                    {pick('保存修改', 'Save')}
                   </button>
                 </div>
               </div>
@@ -227,7 +259,7 @@ export function SettingsDrawer({
           </div>
 
           <div>
-            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{pick('驱动它的 AI', 'AI Engine')}</div>
+            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{pick('AI 引擎', 'AI Engine')}</div>
             <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--fill)] p-1">
               {ENGINES.map((e) => (
                 <button
