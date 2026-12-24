@@ -165,7 +165,7 @@ export function MuseDeskMobileApp({ plugins, AuthGateComponent }: MuseDeskMobile
                 onOpenArchive={() => setView('archive')}
                 onOpenDocs={() => setView('docs')}
                 onQuickCreateAgent={() => {
-                  const eng = (activeHost && ENGINES.find((e) => activeHost.engines[e]?.logged)) || '反重力';
+                  const eng = (activeHost && ENGINES.find((e) => activeHost.engines[e]?.logged)) || 'Antigravity';
                   const ws = workspaces.find((w) => w.id === selectedWorkspaceId)?.rootPath;
                   createAgent(`移动助手 ${agents.length + 1}`, '全栈开发', eng, ws);
                 }}

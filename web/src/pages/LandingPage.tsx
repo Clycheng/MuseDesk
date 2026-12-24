@@ -86,7 +86,7 @@ const HERO_DEMOS: Record<HeroEngine, Array<{ role: 'user' | 'ai'; who?: string; 
 
 const ISLAND_STATES = [
   'Mac mini 在线 · 177 条跨端会话已索引',
-  '反重力余量 97% · Codex 余量 5% · Claude 就绪',
+  'Antigravity余量 97% · Codex 余量 5% · Claude 就绪',
   '全局 Skill 智能自动调用已开启 · 0 残留 Worktree',
 ];
 
@@ -94,11 +94,11 @@ const CMP_DATA = {
   after: [
     {
       title: '独立全局会话引擎，随时切引擎接力',
-      desc: '单聊上一句用 Claude、下一句切 Codex、再切回反重力，MuseDesk 游标增量同步自动接住上下文，群聊 @ 协作共享同一黑板。',
+      desc: '单聊上一句用 Claude、下一句切 Codex、再切回Antigravity，MuseDesk 游标增量同步自动接住上下文，群聊 @ 协作共享同一黑板。',
     },
     {
       title: '零额外成本，按需检索全部三端历史',
-      desc: '本机 SQLite 索引 CC / Codex / 反重力所有历史会话，通过本地 MCP 让引擎用自身 AI 大脑只挑最相关的 1～3 条精读，不失忆也不爆 Token。',
+      desc: '本机 SQLite 索引 CC / Codex / Antigravity所有历史会话，通过本地 MCP 让引擎用自身 AI 大脑只挑最相关的 1～3 条精读，不失忆也不爆 Token。',
     },
     {
       title: '终结 98 个失控 Worktree 与伪工作区',
@@ -120,7 +120,7 @@ const CMP_DATA = {
   before: [
     {
       title: '三端会话彻底割裂，天天当传话筒',
-      desc: 'CC 读不到 Codex 昨天定好的方案，反重力不知道 CC 刚修的坑，切一次引擎就要手动复制粘贴半天背景。',
+      desc: 'CC 读不到 Codex 昨天定好的方案，Antigravity不知道 CC 刚修的坑，切一次引擎就要手动复制粘贴半天背景。',
     },
     {
       title: '历史记忆翻不到，全量塞入又爆 Token',
@@ -163,7 +163,7 @@ const FEATURE_CARDS = [
     navTitle: '跨端历史记忆，按需挑 1～3 条精读',
     navSub: '纯 Go + SQLite FTS5 本地建索引，借用当前引擎 AI 自主检索',
     title: '不花一分额外 API 费，让三个终端共享大脑',
-    desc: '自动只读索引本机 CC / Codex / 反重力及 MuseDesk 的全部历史会话，暴露本地 MCP 工具给正在干活的引擎：简单问题 0 检索，复杂任务自主挑最相关的 1～3 条精读。',
+    desc: '自动只读索引本机 CC / Codex / Antigravity及 MuseDesk 的全部历史会话，暴露本地 MCP 工具给正在干活的引擎：简单问题 0 检索，复杂任务自主挑最相关的 1～3 条精读。',
     lines: [
       { cls: 'text-sky-300', text: 'MCP -> musedesk_search_sessions("增长定价方案")' },
       { cls: 'text-amber-300', text: 'Hit: [codex #104] Q1 定价讨论 · [claude #19] SSO 改造' },
@@ -177,7 +177,7 @@ const FEATURE_CARDS = [
     title: '用户只管安装，何时调用交给 Agent 自己判断',
     desc: '一次安装自动同步 ~/.agents/skills 到三家引擎，并将精简全局技能目录注入会话；当任务匹配某个 Skill 时，Agent 自主调用 musedesk_read_skill 加载执行，无需手敲命令。',
     lines: [
-      { cls: 'text-sky-300', text: 'Install Once -> ~/.agents/skills (同步 Claude / Codex / 反重力)' },
+      { cls: 'text-sky-300', text: 'Install Once -> ~/.agents/skills (同步 Claude / Codex / Antigravity)' },
       { cls: 'text-amber-300', text: 'Auto-Match   -> Agent 识别任务匹配 "apple-ui-polish"' },
       { cls: 'text-emerald-400', text: 'Auto-Invoke  -> musedesk_read_skill("apple-ui-polish") ✓' },
     ],
@@ -386,7 +386,7 @@ export function LandingPage() {
                   variants={{ hidden: { opacity: 0, y: 18 }, show: { opacity: 1, y: 0, transition: APPLE_SPRING } }}
                   className="mt-5.5 max-w-[48ch] text-[clamp(17px,1.8vw,20px)] leading-relaxed text-[var(--ink-2)]"
                 >
-                  不再只是给三个终端套壳——MuseDesk 在本机建立独立全局会话引擎：单聊随时切 Claude / Codex / 反重力无损接力，本地 MCP 按需查阅全部三端历史，全局 Skill 装一次自动智能调用，彻底终结失控的 Worktree。
+                  不再只是给三个终端套壳——MuseDesk 在本机建立独立全局会话引擎：单聊随时切 Claude / Codex / Antigravity无损接力，本地 MCP 按需查阅全部三端历史，全局 Skill 装一次自动智能调用，彻底终结失控的 Worktree。
                 </motion.p>
                 <motion.div
                   variants={{ hidden: { opacity: 0, y: 16 }, show: { opacity: 1, y: 0, transition: APPLE_SPRING } }}
@@ -467,7 +467,7 @@ export function LandingPage() {
                 <div className="mb-4 grid grid-cols-3 gap-1 rounded-2xl p-1" style={{ background: 'var(--mood-block)' }}>
                   {(
                     [
-                      ['antigravity', '反重力'],
+                      ['antigravity', 'Antigravity'],
                       ['codex', 'Codex'],
                       ['claude', 'Claude Code'],
                     ] as const
@@ -588,7 +588,7 @@ export function LandingPage() {
               三端失忆、Worktree 爆炸？
             </h2>
             <p className="mt-4 max-w-[60ch] text-[clamp(16px,1.8vw,19px)] text-[var(--ink-2)]">
-              同时用 Claude Code、Codex 和反重力最痛的不是装三个软件，而是上下文互不相通、历史记忆散落三处、硬盘长满残留 Worktree、Skill 要装三遍还老忘调用——MuseDesk 从底层会话架构一次性解决。
+              同时用 Claude Code、Codex 和Antigravity最痛的不是装三个软件，而是上下文互不相通、历史记忆散落三处、硬盘长满残留 Worktree、Skill 要装三遍还老忘调用——MuseDesk 从底层会话架构一次性解决。
             </p>
 
             <div className="mt-7 inline-flex gap-1 rounded-full p-1.5" style={{ background: 'var(--mood-block)' }}>
@@ -736,7 +736,7 @@ export function LandingPage() {
                       <div className="mt-2 px-2 text-xs text-[var(--ink-2)]">Agent</div>
                       <div className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13px] font-semibold">
                         <span>前端小助手</span>
-                        <span className="text-[var(--ink-2)]">反重力</span>
+                        <span className="text-[var(--ink-2)]">Antigravity</span>
                       </div>
                       <div className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13px] font-semibold">
                         <span>后端老张</span>
@@ -752,7 +752,7 @@ export function LandingPage() {
                   <div className="flex flex-col gap-3 rounded-[22px] p-4.5" style={{ background: 'var(--mood-block)' }}>
                     <div className="inline-flex items-center gap-2.5 self-center rounded-full bg-[#0c0d12] px-4 py-2 text-xs font-semibold text-white">
                       <span className="h-2 w-2 rounded-full bg-amber-400" />
-                      后端老张 等你确认 · 反重力余量 97% · Codex 余量 5%
+                      后端老张 等你确认 · Antigravity余量 97% · Codex 余量 5%
                     </div>
 
                     <div
@@ -769,7 +769,7 @@ export function LandingPage() {
                       <div className="mb-1 flex items-center gap-2 text-xs font-bold">
                         <span>前端小助手</span>
                         <span className="rounded-full px-2 py-0.5 text-[11px] text-[var(--ink-2)]" style={{ background: 'var(--mood-block)' }}>
-                          反重力 · 组长
+                          Antigravity · 组长
                         </span>
                       </div>
                       页面输入框和校验提示改好了，已把接口约定写入共享上下文，@后端老张 接着完成服务端校验。

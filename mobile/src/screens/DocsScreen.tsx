@@ -55,7 +55,7 @@ export function DocsScreen({
           <TextInput
             value={content}
             onChangeText={setContent}
-            placeholder="# Markdown 内容&#10;保存后自动共享给 Claude、Codex 与反重力。"
+            placeholder="# Markdown 内容&#10;保存后自动共享给 Claude、Codex 与Antigravity。"
             placeholderTextColor="#6b7280"
             multiline
             style={[styles.input, { minHeight: 220, textAlignVertical: 'top' }]}

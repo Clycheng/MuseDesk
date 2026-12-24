@@ -19,19 +19,19 @@ const DEMO_HOST: Host = {
   engines: {
     Claude: { logged: true, account: 'demo@musedesk.cc' },
     Codex: { logged: true, account: 'demo@musedesk.cc' },
-    反重力: { logged: true, account: 'demo@gmail.com' },
+    Antigravity: { logged: true, account: 'demo@gmail.com' },
   },
   usage: {
     Claude: { plan: 'Max 套餐', used: 62, reset: '2 小时 14 分后重置', today: 128 },
     Codex: { plan: 'Plus 套餐', used: 81, reset: '47 分钟后重置', today: 236 },
-    反重力: { plan: 'AI Pro', used: 24, reset: '明天 08:00 重置', today: 41 },
+    Antigravity: { plan: 'AI Pro', used: 24, reset: '明天 08:00 重置', today: 41 },
   },
 };
 
 const INITIAL_AGENTS: Agent[] = [
   { id: 'a1', rawId: 'a1', hostId: 'demo-h1', name: '前端小助手', role: '前端工程师', engine: 'Claude', grad: 0, workspace: '~/projects/musedesk', status: 'idle' },
   { id: 'a2', rawId: 'a2', hostId: 'demo-h1', name: '后端老张', role: '后端工程师', engine: 'Codex', grad: 1, workspace: '~/projects/musedesk', status: 'waiting' },
-  { id: 'a3', rawId: 'a3', hostId: 'demo-h1', name: '测试小王', role: '测试验收', engine: '反重力', grad: 2, workspace: '~/projects/musedesk', status: 'idle' },
+  { id: 'a3', rawId: 'a3', hostId: 'demo-h1', name: '测试小王', role: '测试验收', engine: 'Antigravity', grad: 2, workspace: '~/projects/musedesk', status: 'idle' },
 ];
 
 const INITIAL_THREADS: Thread[] = [

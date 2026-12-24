@@ -2179,7 +2179,7 @@ func engineDisplayCN(eng string) string {
 	case "codex":
 		return "Codex"
 	case "antigravity":
-		return "反重力"
+		return "Antigravity"
 	default:
 		return eng
 	}

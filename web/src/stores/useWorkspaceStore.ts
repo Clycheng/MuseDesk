@@ -665,7 +665,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         hostId,
         name: String(a.name || 'Agent'),
         role: String(a.role || '开发助手'),
-        engine: ENG_TO_UI[String(a.engine)] || '反重力',
+        engine: ENG_TO_UI[String(a.engine)] || 'Antigravity',
         grad: idx % GRADS.length,
         workspace: String(a.workspacePath || wsDefault),
         permissionMode: a.permissionMode === 'ask' ? 'ask' : 'auto',
@@ -926,7 +926,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             typing,
             messages: [
               ...t.messages,
-              { id: newId, from: aid || t.agentId, engine: agent?.engine || '反重力', text: delta },
+              { id: newId, from: aid || t.agentId, engine: agent?.engine || 'Antigravity', text: delta },
             ],
           };
         }),
@@ -965,7 +965,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             typing,
             messages: [
               ...t.messages,
-              { id: newId, from: aid || t.agentId, engine: agent?.engine || '反重力', text: '', attachments: incoming },
+              { id: newId, from: aid || t.agentId, engine: agent?.engine || 'Antigravity', text: '', attachments: incoming },
             ],
           };
         }),
@@ -988,7 +988,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             ...t,
             messages: [
               ...t.messages,
-              { id: newId, from: aid || t.agentId, engine: agent?.engine || '反重力', text: '', citations },
+              { id: newId, from: aid || t.agentId, engine: agent?.engine || 'Antigravity', text: '', citations },
             ],
           };
         }),
@@ -1011,7 +1011,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             ...t,
             messages: [
               ...t.messages,
-              { id: newId, from: aid || t.agentId, engine: agent?.engine || '反重力', text: '', steps: stepText },
+              { id: newId, from: aid || t.agentId, engine: agent?.engine || 'Antigravity', text: '', steps: stepText },
             ],
           };
         }),
@@ -1029,7 +1029,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
                   {
                     id: `perm_${Date.now()}`,
                     from: aid || t.agentId,
-                    engine: agent?.engine || '反重力',
+                    engine: agent?.engine || 'Antigravity',
                     text: String(b.action || '需要你确认执行操作'),
                     approval: {
                       reqId: String(b.requestId || ''),

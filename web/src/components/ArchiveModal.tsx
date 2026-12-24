@@ -124,7 +124,7 @@ export function ArchiveModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, selected?.id]);
 
-  const selectedSourceUI: EngineKey = selected ? ENG_TO_UI[selected.sourceEngine] || '反重力' : '反重力';
+  const selectedSourceUI: EngineKey = selected ? ENG_TO_UI[selected.sourceEngine] || 'Antigravity' : 'Antigravity';
   const sourceLogged = Boolean(host?.engines[selectedSourceUI]?.logged);
   const otherLoggedEngines = ENGINES.filter((e) => e !== selectedSourceUI && host?.engines[e]?.logged);
   const isAdopting = Boolean(selected && adoptingSessionId === selected.id);
@@ -157,7 +157,7 @@ export function ArchiveModal({
                 <div>
                   <h2 className="text-[18px] font-bold tracking-tight">本机历史会话汇总与接管</h2>
                   <p className="text-xs text-[var(--ink-2)]">
-                    已只读汇总 {stats.workspaceCount} 个项目 · {stats.sessionCount} 条会话（Claude {stats.byEngine?.claude || 0} / Codex {stats.byEngine?.codex || 0} / 反重力 {stats.byEngine?.antigravity || 0}）· {stats.docCount} 份文档
+                    已只读汇总 {stats.workspaceCount} 个项目 · {stats.sessionCount} 条会话（Claude {stats.byEngine?.claude || 0} / Codex {stats.byEngine?.codex || 0} / Antigravity {stats.byEngine?.antigravity || 0}）· {stats.docCount} 份文档
                   </p>
                 </div>
               </div>
@@ -215,7 +215,7 @@ export function ArchiveModal({
                     ['all', '全部'],
                     ['claude', 'Claude'],
                     ['codex', 'Codex'],
-                    ['antigravity', '反重力'],
+                    ['antigravity', 'Antigravity'],
                   ] as const
                 ).map(([key, label]) => (
                   <button
@@ -249,7 +249,7 @@ export function ArchiveModal({
                   <div className="space-y-1.5">
                     {sessions.map((s) => {
                       const active = selected?.id === s.id;
-                      const uiEng = ENG_TO_UI[s.sourceEngine] || '反重力';
+                      const uiEng = ENG_TO_UI[s.sourceEngine] || 'Antigravity';
                       return (
                         <button
                           key={s.id}

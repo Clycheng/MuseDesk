@@ -8,7 +8,7 @@ import type { DocReaderState, SharedDoc, WorkspaceInfo } from '@/types/musedesk'
 function sourceLabel(src: string): string {
   switch (src) {
     case 'antigravity':
-      return '反重力';
+      return 'Antigravity';
     case 'claude':
       return 'Claude';
     case 'codex':
@@ -145,7 +145,7 @@ export function DocsDrawer({
               {creating ? (
                 <div className="space-y-3.5">
                   <p className="text-xs leading-relaxed text-[var(--ink-2)]">
-                    文档会保存在本机 <code className="font-mono">~/.musedesk/data/workspaces/</code>（不污染你的 Git 仓库），Claude、Codex 与反重力三个引擎都能直接读取。
+                    文档会保存在本机 <code className="font-mono">~/.musedesk/data/workspaces/</code>（不污染你的 Git 仓库），Claude、Codex 与Antigravity三个引擎都能直接读取。
                   </p>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[var(--ink-2)]">标题</label>
@@ -266,7 +266,7 @@ export function DocsDrawer({
               ) : (
                 <div className="space-y-3">
                   <p className="text-xs leading-relaxed text-[var(--ink-2)]">
-                    已汇总本机三端与仓库中的方案、架构及计划文档。点击图钉「钉选」后，Claude、Codex 与反重力在切换引擎或协作时会自动共享这些文档。
+                    已汇总本机三端与仓库中的方案、架构及计划文档。点击图钉「钉选」后，Claude、Codex 与Antigravity在切换引擎或协作时会自动共享这些文档。
                   </p>
 
                   {visibleDocs.length === 0 ? (

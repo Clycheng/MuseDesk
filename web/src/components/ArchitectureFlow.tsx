@@ -36,7 +36,7 @@ const WATERMARK_STEPS = [
 ];
 
 const SESSION_DOTS = Array.from({ length: 24 }, (_, idx) => {
-  const engines = ['Claude', 'Codex', '反重力'] as const;
+  const engines = ['Claude', 'Codex', 'Antigravity'] as const;
   const hit = idx === 5 || idx === 16;
   return {
     id: idx,

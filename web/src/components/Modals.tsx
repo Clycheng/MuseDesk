@@ -72,7 +72,7 @@ export function CreateAgentModal({
   creating?: boolean;
   onCreate: (name: string, role: string, engine: EngineKey, workspacePath?: string) => boolean | void;
 }) {
-  const preferred = (host && ENGINES.find((e) => host.engines[e]?.logged)) || '反重力';
+  const preferred = (host && ENGINES.find((e) => host.engines[e]?.logged)) || 'Antigravity';
   const [name, setName] = useState('');
   const [role, setRole] = useState('前端工程师');
   const [engine, setEngine] = useState<EngineKey>(preferred);
@@ -87,7 +87,7 @@ export function CreateAgentModal({
     if (open) {
       setName('');
       setRole('前端工程师');
-      setEngine((host && ENGINES.find((e) => host.engines[e]?.logged)) || '反重力');
+      setEngine((host && ENGINES.find((e) => host.engines[e]?.logged)) || 'Antigravity');
       setWorkspacePath(defaultWorkspacePath || '__general__');
       setSubmitted(false);
     }
@@ -456,7 +456,7 @@ export function SkillsModal({
         </span>
         <h2 className="mt-3 text-[21px] font-bold tracking-tight">全局技能中心</h2>
         <p className="mt-1 text-sm text-[var(--ink-2)]">
-          你只管安装一次，自动同步到 Claude Code、Codex 与反重力，并通过本地 MCP 自动按需触发——无需手动输入斜杠命令。
+          你只管安装一次，自动同步到 Claude Code、Codex 与Antigravity，并通过本地 MCP 自动按需触发——无需手动输入斜杠命令。
         </p>
         <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
           <Check size={13} strokeWidth={2.6} />

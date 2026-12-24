@@ -99,7 +99,7 @@ export function ChatScreen({
             <View style={[styles.msgRow, isUser ? { alignItems: 'flex-end' } : { alignItems: 'flex-start' }]}>
               {!isUser && (
                 <Text style={styles.senderMeta}>
-                  {sender?.name || 'Agent'} · {item.engine || sender?.engine || '反重力'}
+                  {sender?.name || 'Agent'} · {item.engine || sender?.engine || 'Antigravity'}
                 </Text>
               )}
               {item.text ? (

@@ -706,7 +706,7 @@ func (h *Harvester) harvestAntigravity(ctx context.Context) {
 						SourceEngine:    "antigravity",
 						NativeSessionID: convID,
 						SourceFile:      trPath,
-						Title:           fallbackTitle(meta.title, "反重力对话 "+shortID(convID)),
+						Title:           fallbackTitle(meta.title, "Antigravity 对话 "+shortID(convID)),
 						Preview:         meta.preview,
 						MessageCount:    meta.messageCount,
 						LastActiveAt:    meta.lastTS,

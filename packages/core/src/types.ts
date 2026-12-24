@@ -1,4 +1,4 @@
-export type EngineKey = 'Claude' | 'Codex' | '反重力';
+export type EngineKey = 'Claude' | 'Codex' | 'Antigravity';
 export type BackendEngineID = 'claude' | 'codex' | 'antigravity';
 export type AuthMode = 'self-hosted' | 'cloud';
 

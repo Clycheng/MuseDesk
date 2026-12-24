@@ -47,7 +47,7 @@ export function ArchiveScreen({
   };
 
   if (picked) {
-    const sourceUI: EngineKey = ENG_TO_UI[picked.sourceEngine] || '反重力';
+    const sourceUI: EngineKey = ENG_TO_UI[picked.sourceEngine] || 'Antigravity';
     const sourceLogged = Boolean(host?.engines[sourceUI]?.logged);
     const others = ENGINES.filter((e) => e !== sourceUI && host?.engines[e]?.logged);
     const busy = adoptingSessionId === picked.id;
@@ -129,7 +129,7 @@ export function ArchiveScreen({
         {(['all', 'claude', 'codex', 'antigravity'] as const).map((k) => (
           <Pressable key={k} onPress={() => setEng(k)} style={[styles.chip, eng === k && styles.chipActive]}>
             <Text style={[styles.chipText, eng === k && { color: '#fff' }]}>
-              {k === 'all' ? '全部' : k === 'antigravity' ? '反重力' : k}
+              {k === 'all' ? '全部' : k === 'antigravity' ? 'Antigravity' : k}
             </Text>
           </Pressable>
         ))}

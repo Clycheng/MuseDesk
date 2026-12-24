@@ -102,7 +102,7 @@ export function ThreadsScreen({
         renderItem={({ item }) => {
           const agent = item.type === 'dm' ? agentById(item.agentId) : undefined;
           const title = item.type === 'group' ? item.name : agent?.name || item.name || 'Agent';
-          const badge = item.type === 'group' ? `${item.members.length} 人群聊` : agent?.engine || '反重力';
+          const badge = item.type === 'group' ? `${item.members.length} 人群聊` : agent?.engine || 'Antigravity';
           const last = [...item.messages].reverse().find((m) => m.from !== 'system');
           return (
             <Pressable onPress={() => onSelectThread(item.id)} style={styles.threadCard}>

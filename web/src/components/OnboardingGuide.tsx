@@ -80,7 +80,7 @@ export function OnboardingGuide({ user, onHostDetected }: OnboardingGuideProps) 
           欢迎，{user.displayName || user.email}
         </h1>
         <p className="max-w-[48ch] text-[15px] text-[var(--ink-2)]">
-          你的工作台已干净就绪。只需 3 步把你的电脑接进来，就能在任意浏览器统一指挥 Claude Code、Codex 与反重力。
+          你的工作台已干净就绪。只需 3 步把你的电脑接进来，就能在任意浏览器统一指挥 Claude Code、Codex 与Antigravity。
         </p>
       </div>
 
@@ -173,7 +173,7 @@ export function OnboardingGuide({ user, onHostDetected }: OnboardingGuideProps) 
               主机上线后自动探测本机已登录状态，顶部灵动岛实时展示真实余量，无需填任何 API Key。
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              {['Claude Code', 'OpenAI Codex', '反重力 Antigravity'].map((name) => (
+              {['Claude Code', 'OpenAI Codex', 'Antigravity'].map((name) => (
                 <span
                   key={name}
                   className="inline-flex items-center gap-2 rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs font-semibold"

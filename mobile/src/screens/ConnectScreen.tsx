@@ -35,7 +35,7 @@ export function ConnectScreen({
         </View>
         <Text style={styles.title}>连接自托管 MuseDesk</Text>
         <Text style={styles.sub}>
-          开源版手机客户端无需注册账号，直接连接你自建的 MuseDesk Relay，统一指挥本机 Claude Code、Codex 与反重力。
+          开源版手机客户端无需注册账号，直接连接你自建的 MuseDesk Relay，统一指挥本机 Claude Code、Codex 与Antigravity。
         </Text>
 
         <Text style={styles.label}>自托管中继地址</Text>

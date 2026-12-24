@@ -439,7 +439,7 @@ export const useMobileStore = create<MobileStore>((set, get) => ({
         hostId,
         name: String(a.name || 'Agent'),
         role: String(a.role || '开发助手'),
-        engine: ENG_TO_UI[String(a.engine)] || '反重力',
+        engine: ENG_TO_UI[String(a.engine)] || 'Antigravity',
         grad: idx % GRADS.length,
         workspace: String(a.workspacePath || wsDefault),
         permissionMode: a.permissionMode === 'ask' ? 'ask' : 'auto',
@@ -604,7 +604,7 @@ export const useMobileStore = create<MobileStore>((set, get) => ({
           return {
             ...t,
             typing,
-            messages: [...t.messages, { id: newId, from: aid || t.agentId, engine: agent?.engine || '反重力', text: delta }],
+            messages: [...t.messages, { id: newId, from: aid || t.agentId, engine: agent?.engine || 'Antigravity', text: delta }],
           };
         }),
       });
@@ -623,7 +623,7 @@ export const useMobileStore = create<MobileStore>((set, get) => ({
                   {
                     id: `perm_${Date.now()}`,
                     from: aid || t.agentId,
-                    engine: agent?.engine || '反重力',
+                    engine: agent?.engine || 'Antigravity',
                     text: String(b.action || '请求确认执行命令'),
                     approval: { reqId: String(b.requestId || ''), cmd, done: false },
                   },

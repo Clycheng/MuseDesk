@@ -553,7 +553,7 @@ export function WorkspacePage() {
                     </span>
                     <div>
                       <div className="text-sm font-semibold">接管历史会话</div>
-                      <div className="text-xs text-[var(--ink-2)]">导入本机 CC / Codex / 反重力记录</div>
+                      <div className="text-xs text-[var(--ink-2)]">导入本机 CC / Codex / Antigravity记录</div>
                     </div>
                   </button>
 
@@ -1029,7 +1029,7 @@ export function WorkspacePage() {
                       </div>
                       <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-2)]">
                         已按项目只读索引 {archiveStats.workspaceCount} 个工作区（Claude {archiveStats.byEngine?.claude || 0} / Codex{' '}
-                        {archiveStats.byEngine?.codex || 0} / 反重力 {archiveStats.byEngine?.antigravity || 0}）。点开即可预览并一键原引擎续聊或跨引擎接手。
+                        {archiveStats.byEngine?.codex || 0} / Antigravity {archiveStats.byEngine?.antigravity || 0}）。点开即可预览并一键原引擎续聊或跨引擎接手。
                       </p>
                       <div className="mt-3 flex flex-wrap gap-2">
                         <button
@@ -1120,7 +1120,7 @@ export function WorkspacePage() {
                   const sender = agentById(m.from);
                   const prev = activeThread.messages[i - 1];
                   const cont = prev && prev.from === m.from;
-                  const eng = m.engine || sender?.engine || '反重力';
+                  const eng = m.engine || sender?.engine || 'Antigravity';
                   return (
                     <motion.div
                       key={m.id}
@@ -1315,7 +1315,7 @@ export function WorkspacePage() {
                   <input
                     value={citeQuery}
                     onChange={(e) => setCiteQuery(e.target.value)}
-                    placeholder="按关键词筛选 CC / Codex / 反重力 历史会话…"
+                    placeholder="按关键词筛选 CC / Codex / Antigravity 历史会话…"
                     className="mb-2 h-8.5 w-full rounded-xl bg-[var(--fill-2)] px-3 text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
                   />
                   <div className="max-h-44 space-y-1 overflow-y-auto">
@@ -1336,7 +1336,7 @@ export function WorkspacePage() {
                         >
                           <span className="min-w-0 flex-1 truncate font-medium">{s.title}</span>
                           <span className="shrink-0 rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] text-[var(--ink-2)]">
-                            {s.sourceEngine === 'claude' ? 'Claude' : s.sourceEngine === 'codex' ? 'Codex' : '反重力'}
+                            {s.sourceEngine === 'claude' ? 'Claude' : s.sourceEngine === 'codex' ? 'Codex' : 'Antigravity'}
                           </span>
                         </button>
                       );

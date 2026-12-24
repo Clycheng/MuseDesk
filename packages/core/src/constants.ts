@@ -8,30 +8,30 @@ import type {
   UIEngineUsage,
 } from './types';
 
-export const ENGINES: EngineKey[] = ['Claude', 'Codex', '反重力'];
+export const ENGINES: EngineKey[] = ['Claude', 'Codex', 'Antigravity'];
 
 export const ENGINE_FULL: Record<EngineKey, string> = {
   Claude: 'Claude Code',
   Codex: 'OpenAI Codex',
-  反重力: '反重力 Antigravity',
+  Antigravity: 'Antigravity',
 };
 
 export const ENGINE_HEX: Record<EngineKey, string> = {
   Claude: '#ff9f0a',
   Codex: '#40c8e0',
-  反重力: '#7d7aff',
+  Antigravity: '#7d7aff',
 };
 
 export const ENG_TO_UI: Record<string, EngineKey> = {
   claude: 'Claude',
   codex: 'Codex',
-  antigravity: '反重力',
+  antigravity: 'Antigravity',
 };
 
 export const UI_TO_ENG: Record<EngineKey, BackendEngineID> = {
   Claude: 'claude',
   Codex: 'codex',
-  反重力: 'antigravity',
+  Antigravity: 'antigravity',
 };
 
 export const GRADS: [string, string][] = [
@@ -64,7 +64,7 @@ export function blankEngines(): Record<EngineKey, UIEngineState> {
   return {
     Claude: { logged: false, account: '' },
     Codex: { logged: false, account: '' },
-    反重力: { logged: false, account: '' },
+    Antigravity: { logged: false, account: '' },
   };
 }
 
@@ -72,7 +72,7 @@ export function blankUsage(): Record<EngineKey, UIEngineUsage> {
   return {
     Claude: { plan: '未登录', used: 0, reset: '', today: 0 },
     Codex: { plan: '未登录', used: 0, reset: '', today: 0 },
-    反重力: { plan: '未登录', used: 0, reset: '', today: 0 },
+    Antigravity: { plan: '未登录', used: 0, reset: '', today: 0 },
   };
 }
 
