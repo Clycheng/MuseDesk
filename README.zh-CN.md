@@ -11,8 +11,8 @@
 <br />
 <br />
 
-**开源全局 AI 会话引擎与远程 Vibecoding 工作台**<br />
-在一个 Apple 风格的网页、PWA 或手机客户端里，统一指挥你本机的 **Claude Code**、**OpenAI Codex** 与 **Antigravity**。
+**多端合一，思考不断线**<br />
+打通你本机的 **Claude Code**、**OpenAI Codex**、**Antigravity** 及更多 AI 终端——共享会话与记忆，代码与密钥永不出机，随时随地远程协同。
 
 <p>
   <a href="https://musedesk.cc"><strong>🌐 官方网站</strong></a>

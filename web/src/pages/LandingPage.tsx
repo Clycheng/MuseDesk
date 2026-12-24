@@ -37,7 +37,7 @@ export function LandingPage() {
   const heroWatermarkOpacity = useTransform(scrollY, [0, 550], [1, 0.35]);
 
   useEffect(() => {
-    document.title = locale === 'zh-CN' ? 'MuseDesk — 一个面板，指挥你的 AI 开发团队' : 'MuseDesk — Command Your AI Dev Team From One Workspace';
+    document.title = locale === 'zh-CN' ? 'MuseDesk — 多端合一，思考不断线' : 'MuseDesk — Every AI Terminal, One Unbroken Flow';
   }, [locale]);
 
   // Auto-cycle Dynamic Island pill smoothly on landing hero

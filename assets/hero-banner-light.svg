@@ -66,7 +66,7 @@
 
     <!-- Headline -->
     <text x="0" y="160" fill="#1e293b" font-size="24" font-weight="700" letter-spacing="-0.4" class="sans">
-      One Workspace. Three AI Terminals.
+      One Workspace. Every AI Terminal.
       <tspan fill="url(#brandGradL)"> Zero Context Silos.</tspan>
     </text>
 

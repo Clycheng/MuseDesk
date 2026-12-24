@@ -11,8 +11,8 @@
 <br />
 <br />
 
-**Open-Source Global AI Session Engine & Remote Vibecoding Workbench**<br />
-Unite your local **Claude Code**, **OpenAI Codex**, and **Antigravity** terminals inside one Apple-style Web, PWA & Mobile workspace.
+**Every AI Terminal, One Unbroken Flow**<br />
+Unite your local **Claude Code**, **OpenAI Codex**, **Antigravity**, and future AI agents — with shared sessions, zero-cloud-storage privacy, and seamless remote control.
 
 <p>
   <a href="https://musedesk.cc"><strong>🌐 Website</strong></a>
