@@ -41,6 +41,7 @@ type SessionOptions struct {
 // EngineSession represents one live engine conversation (backed by ACP, JSON-RPC, or stream-json).
 type EngineSession interface {
 	NativeID() string
+	Alive() bool
 	SendPrompt(ctx context.Context, text string, attachments ...PromptAttachment) error
 	AnswerPermission(ctx context.Context, requestID string, allow bool) error
 	Interrupt(ctx context.Context) error

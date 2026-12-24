@@ -1853,14 +1853,31 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 
 	turnStartedAt := time.Now()
 	if err := sess.SendPrompt(ctx, finalPrompt, attachments...); err != nil {
-		o.sendEnv("agent.event", threadID, agentID, map[string]any{
-			"kind": "error", "code": "send_failed", "message": err.Error(),
-		})
-		o.sendEnv("agent.event", threadID, agentID, map[string]any{
-			"kind":   "turn.completed",
-			"status": "failed",
-		})
-		return ""
+		// If a cached subprocess exited right before sending, evict and retry once on a fresh resumed session.
+		o.evictSession(threadID, agentID)
+		retrySess, _, rerr := o.getOrOpenSession(ctx, threadID, agentID, drv, wsPath, syncKey)
+		if rerr != nil {
+			o.sendEnv("agent.event", threadID, agentID, map[string]any{
+				"kind": "error", "code": "send_failed", "message": err.Error(),
+			})
+			o.sendEnv("agent.event", threadID, agentID, map[string]any{
+				"kind":   "turn.completed",
+				"status": "failed",
+			})
+			return ""
+		}
+		sess = retrySess
+		if err2 := sess.SendPrompt(ctx, finalPrompt, attachments...); err2 != nil {
+			o.evictSession(threadID, agentID)
+			o.sendEnv("agent.event", threadID, agentID, map[string]any{
+				"kind": "error", "code": "send_failed", "message": err2.Error(),
+			})
+			o.sendEnv("agent.event", threadID, agentID, map[string]any{
+				"kind":   "turn.completed",
+				"status": "failed",
+			})
+			return ""
+		}
 	}
 
 	var reply strings.Builder
@@ -2083,10 +2100,20 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	return finalText
 }
 
+func (o *Orchestrator) evictSession(threadID, agentID string) {
+	key := threadID + ":" + agentID
+	o.mu.Lock()
+	if cur, ok := o.sessions[key]; ok {
+		_ = cur.sess.Close()
+		delete(o.sessions, key)
+	}
+	o.mu.Unlock()
+}
+
 func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID string, drv driver.EngineDriver, wsPath, syncKey string) (driver.EngineSession, bool, error) {
 	key := threadID + ":" + agentID
 	o.mu.Lock()
-	if cur, ok := o.sessions[key]; ok && cur.engine == drv.ID() {
+	if cur, ok := o.sessions[key]; ok && cur.engine == drv.ID() && cur.sess.Alive() {
 		o.mu.Unlock()
 		return cur.sess, false, nil
 	}

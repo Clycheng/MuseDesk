@@ -179,6 +179,8 @@ type agySession struct {
 	stdin        io.WriteCloser
 	stdinMu      sync.Mutex
 	events       chan protocol.AgentEvent
+	eventsMu     sync.RWMutex
+	eventsClosed bool
 	nextID       atomic.Int64
 	sessionID    string
 	bootstrap    string
@@ -314,7 +316,10 @@ func (s *agySession) call(ctx context.Context, method string, params any) (json.
 		return nil, err
 	}
 	select {
-	case raw := <-ch:
+	case raw, ok := <-ch:
+		if !ok || len(raw) == 0 {
+			return nil, fmt.Errorf("acp process closed before response")
+		}
 		var env struct {
 			Result json.RawMessage `json:"result"`
 			Error  *struct {
@@ -334,8 +339,32 @@ func (s *agySession) call(ctx context.Context, method string, params any) (json.
 	}
 }
 
+func (s *agySession) closeEvents() {
+	s.eventsMu.Lock()
+	if !s.eventsClosed {
+		s.eventsClosed = true
+		close(s.events)
+	}
+	s.eventsMu.Unlock()
+	// Unblock any in-flight RPC call waiters immediately when subprocess exits.
+	s.pendingResp.Range(func(k, v any) bool {
+		s.pendingResp.Delete(k)
+		if ch, ok := v.(chan json.RawMessage); ok {
+			close(ch)
+		}
+		return true
+	})
+}
+
+func (s *agySession) Alive() bool {
+	s.eventsMu.RLock()
+	alive := !s.eventsClosed
+	s.eventsMu.RUnlock()
+	return alive
+}
+
 func (s *agySession) readLoop(r io.Reader) {
-	defer close(s.events)
+	defer s.closeEvents()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for sc.Scan() {
@@ -487,6 +516,11 @@ func (s *agySession) readLoop(r io.Reader) {
 }
 
 func (s *agySession) emit(ev protocol.AgentEvent) {
+	s.eventsMu.RLock()
+	defer s.eventsMu.RUnlock()
+	if s.eventsClosed {
+		return
+	}
 	select {
 	case s.events <- ev:
 	default:

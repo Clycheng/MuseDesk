@@ -27,6 +27,7 @@ type fakeSession struct {
 }
 
 func (f *fakeSession) NativeID() string { return f.id }
+func (f *fakeSession) Alive() bool      { return true }
 func (f *fakeSession) SendPrompt(_ context.Context, text string, attachments ...driver.PromptAttachment) error {
 	if f.onSend != nil {
 		f.onSend(text, attachments)

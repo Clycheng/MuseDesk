@@ -30,7 +30,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const version = "0.5.1"
+const version = "0.5.2"
 
 func buildDrivers() map[protocol.EngineID]driver.EngineDriver {
 	return map[protocol.EngineID]driver.EngineDriver{

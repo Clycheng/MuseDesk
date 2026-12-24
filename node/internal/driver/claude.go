@@ -125,15 +125,17 @@ func (d *ClaudeDriver) Quota(ctx context.Context) (*protocol.EngineQuota, error)
 }
 
 type claudeSession struct {
-	driver    *ClaudeDriver
-	cmd       *exec.Cmd
-	stdin     io.WriteCloser
-	stdinMu   sync.Mutex
-	events    chan protocol.AgentEvent
-	sessionID string
-	bootstrap string
-	usedBoot  bool
-	closed    sync.Once
+	driver       *ClaudeDriver
+	cmd          *exec.Cmd
+	stdin        io.WriteCloser
+	stdinMu      sync.Mutex
+	events       chan protocol.AgentEvent
+	eventsMu     sync.RWMutex
+	eventsClosed bool
+	sessionID    string
+	bootstrap    string
+	usedBoot     bool
+	closed       sync.Once
 }
 
 func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (EngineSession, error) {
@@ -208,8 +210,24 @@ func (s *claudeSession) writeJSON(v any) error {
 	return err
 }
 
+func (s *claudeSession) closeEvents() {
+	s.eventsMu.Lock()
+	if !s.eventsClosed {
+		s.eventsClosed = true
+		close(s.events)
+	}
+	s.eventsMu.Unlock()
+}
+
+func (s *claudeSession) Alive() bool {
+	s.eventsMu.RLock()
+	alive := !s.eventsClosed
+	s.eventsMu.RUnlock()
+	return alive
+}
+
 func (s *claudeSession) readLoop(r io.Reader) {
-	defer close(s.events)
+	defer s.closeEvents()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for sc.Scan() {
@@ -305,6 +323,11 @@ func (s *claudeSession) readLoop(r io.Reader) {
 }
 
 func (s *claudeSession) emit(ev protocol.AgentEvent) {
+	s.eventsMu.RLock()
+	defer s.eventsMu.RUnlock()
+	if s.eventsClosed {
+		return
+	}
 	select {
 	case s.events <- ev:
 	default:
