@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { Check, Copy, FileCode2 } from 'lucide-react';
+import { useT } from '@/lib/i18n';
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const { pick } = useT();
   const [copied, setCopied] = useState(false);
   return (
     <div className="my-2 overflow-hidden rounded-2xl bg-[#12141c] text-zinc-100 ring-1 ring-white/8">
@@ -17,7 +19,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
           className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-200 transition hover:bg-white/20"
         >
           {copied ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
-          {copied ? '已复制' : '复制'}
+          {copied ? pick('已复制', 'Copied') : pick('复制', 'Copy')}
         </button>
       </div>
       <pre className="overflow-x-auto px-3.5 py-2.5 font-mono text-[12.5px] leading-relaxed">

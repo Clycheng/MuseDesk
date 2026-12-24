@@ -2,83 +2,104 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Cpu, Database, Layers, Play, Sparkles, Zap } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
+import { useT } from '@/lib/i18n';
 
 type FlowTab = 'watermark' | 'mcp' | 'skills';
-
-const FLOW_TABS: Array<{ id: FlowTab; label: string; sub: string; icon: typeof Zap }> = [
-  { id: 'watermark', label: '游标增量接力', sub: 'Claude ⇄ Codex 无损续聊', icon: Zap },
-  { id: 'mcp', label: '本地 MCP 按需检索', sub: '177 条历史只读最相关 2 条', icon: Database },
-  { id: 'skills', label: '全局 Skill 智能调用', sub: '装一次，Agent 自行触发', icon: Sparkles },
-];
-
-const WATERMARK_STEPS = [
-  {
-    active: 'claude',
-    badge: '第 1～2 轮 · Claude 首发',
-    ledger: ['你：定 REST 认证规范', 'Claude：已完成 JWT + PKCE 规范'],
-    deltaLabel: 'Claude 游标 = #2',
-    packet: '写入 MuseDesk 主账本 (#1..#2)',
-  },
-  {
-    active: 'codex',
-    badge: '第 3～4 轮 · 一键切 Codex 接手',
-    ledger: ['你：定 REST 认证规范', 'Claude：已完成 JWT + PKCE 规范', '你：按截图加限流中间件', 'Codex：已写入 middleware/ratelimit.go'],
-    deltaLabel: 'Codex 继承 #1..#2 · 游标 = #4',
-    packet: '同目录直改，0 额外 Worktree',
-  },
-  {
-    active: 'claude-back',
-    badge: '第 5 轮 · 切回 Claude 审查',
-    ledger: ['你：定 REST 认证规范', 'Claude：已完成 JWT + PKCE 规范', '你：按截图加限流中间件', 'Codex：已写入 middleware/ratelimit.go'],
-    deltaLabel: '发现 #4 > Claude(#2) → 仅补增量 #3..#4',
-    packet: '原会话续接 · 零重复 Token 浪费',
-  },
-];
 
 const SESSION_DOTS = Array.from({ length: 24 }, (_, idx) => {
   const engines = ['Claude', 'Codex', 'Antigravity'] as const;
   const hit = idx === 5 || idx === 16;
-  return {
-    id: idx,
-    engine: engines[idx % 3],
-    hit,
-    title: idx === 5 ? 'Codex #104 · Q1 定价方案' : idx === 16 ? 'Claude #19 · Google SSO 改造' : `历史会话 #${100 + idx}`,
-  };
+  return { id: idx, engine: engines[idx % 3], hit };
 });
 
-const SKILLS_POOL = [
-  { name: 'ui-ux-pro-max', desc: '苹果风交互与动效规范', match: true },
-  { name: 'cangjie', desc: '书籍/访谈认知蒸馏', match: false },
-  { name: 'copywriting', desc: '官网卖点与转化文案', match: true },
-  { name: 'fastgrowth-e2e', desc: '端到端回归测试', match: false },
-  { name: 'create-prd', desc: '精简需求文档模板', match: false },
-  { name: 'pre-mortem', desc: '上线前风险预演', match: false },
-];
-
 export function ArchitectureFlow() {
+  const { locale } = useT();
+  const isZh = locale === 'zh-CN';
+
   const [tab, setTab] = useState<FlowTab>('watermark');
   const [step, setStep] = useState(0);
   const [mcpPhase, setMcpPhase] = useState<0 | 1 | 2>(0);
   const [skillPhase, setSkillPhase] = useState<0 | 1 | 2>(0);
 
-  // Auto-animate live pipeline smoothly
+  const flowTabs: Array<{ id: FlowTab; label: string; icon: typeof Zap }> = [
+    { id: 'watermark', label: isZh ? '游标增量接力' : 'Watermark Relay', icon: Zap },
+    { id: 'mcp', label: isZh ? '本地 MCP 按需检索' : 'Local Memory MCP', icon: Database },
+    { id: 'skills', label: isZh ? '全局 Skill 智能调用' : 'Smart Global Skills', icon: Sparkles },
+  ];
+
+  const watermarkSteps = isZh
+    ? [
+        {
+          active: 'claude',
+          badge: '第 1～2 轮 · Claude 首发',
+          ledger: ['你：定 REST 认证规范', 'Claude：已完成 JWT + PKCE 规范'],
+          deltaLabel: 'Claude 游标 = #2',
+          packet: '写入 MuseDesk 主账本 (#1..#2)',
+        },
+        {
+          active: 'codex',
+          badge: '第 3～4 轮 · 一键切 Codex 接手',
+          ledger: ['你：定 REST 认证规范', 'Claude：已完成 JWT + PKCE 规范', '你：按截图加限流中间件', 'Codex：已写入 middleware/ratelimit.go'],
+          deltaLabel: 'Codex 继承 #1..#2 · 游标 = #4',
+          packet: '同目录直改，0 额外 Worktree',
+        },
+        {
+          active: 'claude-back',
+          badge: '第 5 轮 · 切回 Claude 审查',
+          ledger: ['你：定 REST 认证规范', 'Claude：已完成 JWT + PKCE 规范', '你：按截图加限流中间件', 'Codex：已写入 middleware/ratelimit.go'],
+          deltaLabel: '发现 #4 > Claude(#2) → 仅补增量 #3..#4',
+          packet: '原会话续接 · 零重复 Token 浪费',
+        },
+      ]
+    : [
+        {
+          active: 'claude',
+          badge: 'Turns 1–2 · Start with Claude',
+          ledger: ['You: Define REST auth spec', 'Claude: Drafted JWT + PKCE spec'],
+          deltaLabel: 'Claude watermark = #2',
+          packet: 'Saved to MuseDesk ledger (#1..#2)',
+        },
+        {
+          active: 'codex',
+          badge: 'Turns 3–4 · Hot-swap to Codex',
+          ledger: ['You: Define REST auth spec', 'Claude: Drafted JWT + PKCE spec', 'You: Add rate-limit middleware', 'Codex: Wrote middleware/ratelimit.go'],
+          deltaLabel: 'Codex inherits #1..#2 · watermark = #4',
+          packet: 'Same workspace dir · 0 extra worktrees',
+        },
+        {
+          active: 'claude-back',
+          badge: 'Turn 5 · Switch back to Claude',
+          ledger: ['You: Define REST auth spec', 'Claude: Drafted JWT + PKCE spec', 'You: Add rate-limit middleware', 'Codex: Wrote middleware/ratelimit.go'],
+          deltaLabel: 'Delta #4 > Claude(#2) → Inject only #3..#4',
+          packet: 'Native session resumed · zero token bloat',
+        },
+      ];
+
+  const skillsPool = [
+    { name: 'ui-ux-pro-max', desc: isZh ? '苹果风交互与动效规范' : 'Apple-grade UI & motion specs', match: true },
+    { name: 'cangjie', desc: isZh ? '知识与访谈蒸馏' : 'Knowledge distillation', match: false },
+    { name: 'copywriting', desc: isZh ? '官网卖点与转化文案' : 'Landing & conversion copy', match: true },
+    { name: 'e2e-runner', desc: isZh ? '端到端回归测试' : 'Automated E2E verification', match: false },
+    { name: 'create-prd', desc: isZh ? '精简需求文档模板' : 'Concise PRD generator', match: false },
+    { name: 'pre-mortem', desc: isZh ? '上线前风险预演' : 'Pre-launch risk checklist', match: false },
+  ];
+
   useEffect(() => {
     const id = window.setInterval(() => {
-      if (tab === 'watermark') setStep((s) => (s + 1) % WATERMARK_STEPS.length);
+      if (tab === 'watermark') setStep((s) => (s + 1) % watermarkSteps.length);
       if (tab === 'mcp') setMcpPhase((p) => ((p + 1) % 3) as 0 | 1 | 2);
       if (tab === 'skills') setSkillPhase((p) => ((p + 1) % 3) as 0 | 1 | 2);
     }, 3200);
     return () => window.clearInterval(id);
-  }, [tab]);
+  }, [tab, watermarkSteps.length]);
 
-  const wm = WATERMARK_STEPS[step];
+  const wm = watermarkSteps[step];
 
   return (
     <div className="mt-10">
-      {/* Mode Switcher */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex flex-wrap gap-1.5 rounded-2xl p-1.5" style={{ background: 'var(--mood-block)' }}>
-          {FLOW_TABS.map((t) => {
+          {flowTabs.map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;
             return (
@@ -113,18 +134,17 @@ export function ArchitectureFlow() {
         <button
           type="button"
           onClick={() => {
-            if (tab === 'watermark') setStep((s) => (s + 1) % WATERMARK_STEPS.length);
+            if (tab === 'watermark') setStep((s) => (s + 1) % watermarkSteps.length);
             if (tab === 'mcp') setMcpPhase((p) => ((p + 1) % 3) as 0 | 1 | 2);
             if (tab === 'skills') setSkillPhase((p) => ((p + 1) % 3) as 0 | 1 | 2);
           }}
           className="tactile-pill inline-flex h-9 items-center gap-1.5 px-3.5 text-xs font-semibold"
           style={{ background: 'var(--mood-surface)' }}
         >
-          <Play size={12} /> 下一步演示
+          <Play size={12} /> {isZh ? '下一步演示' : 'Next Step'}
         </button>
       </div>
 
-      {/* Live Animated Stage */}
       <div
         className="relative overflow-hidden rounded-[32px] p-5 shadow-[0_32px_80px_-28px_rgba(0,0,0,0.22)] sm:p-8"
         style={{ background: 'var(--mood-surface)' }}
@@ -139,7 +159,6 @@ export function ArchitectureFlow() {
               transition={{ duration: 0.28 }}
               className="grid items-center gap-6 lg:grid-cols-[1.05fr_0.95fr]"
             >
-              {/* Left: Engine Relay Nodes */}
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span
@@ -149,12 +168,12 @@ export function ArchitectureFlow() {
                     <Zap size={12} /> {wm.badge}
                   </span>
                   <div className="flex gap-1.5">
-                    {WATERMARK_STEPS.map((_, i) => (
+                    {watermarkSteps.map((_, i) => (
                       <button
                         key={i}
                         type="button"
                         onClick={() => setStep(i)}
-                        aria-label={`步骤 ${i + 1}`}
+                        aria-label={`Step ${i + 1}`}
                         className={`h-2 rounded-full transition-all ${i === step ? 'w-6' : 'w-2 opacity-35'}`}
                         style={{ background: 'var(--mood-accent)' }}
                       />
@@ -162,19 +181,31 @@ export function ArchitectureFlow() {
                   </div>
                 </div>
 
-                {/* Animated 3-Node Flow */}
                 <div className="grid grid-cols-3 items-center gap-2.5 pt-2">
                   {[
-                    { id: 'claude', label: 'Claude Code', sub: step === 2 ? '原会话续接 + Delta' : '游标 #2', lit: wm.active === 'claude' || wm.active === 'claude-back' },
-                    { id: 'ledger', label: 'MuseDesk 账本', sub: `SQLite · ${wm.ledger.length} 轮`, lit: true, center: true },
-                    { id: 'codex', label: 'Codex', sub: step >= 1 ? '游标 #4' : '待机 0 Token', lit: wm.active === 'codex' },
+                    {
+                      id: 'claude',
+                      label: 'Claude Code',
+                      sub: step === 2 ? (isZh ? '原会话续接 + Delta' : 'Resumed + Delta') : isZh ? '游标 #2' : 'Mark #2',
+                      lit: wm.active === 'claude' || wm.active === 'claude-back',
+                    },
+                    {
+                      id: 'ledger',
+                      label: isZh ? 'MuseDesk 账本' : 'MuseDesk Ledger',
+                      sub: `SQLite · ${wm.ledger.length} ${isZh ? '轮' : 'turns'}`,
+                      lit: true,
+                      center: true,
+                    },
+                    {
+                      id: 'codex',
+                      label: 'Codex',
+                      sub: step >= 1 ? (isZh ? '游标 #4' : 'Mark #4') : isZh ? '待机 0 Token' : 'Idle · 0 tok',
+                      lit: wm.active === 'codex',
+                    },
                   ].map((node) => (
                     <motion.div
                       key={node.id}
-                      animate={{
-                        scale: node.lit ? 1.03 : 0.96,
-                        opacity: node.lit ? 1 : 0.55,
-                      }}
+                      animate={{ scale: node.lit ? 1.03 : 0.96, opacity: node.lit ? 1 : 0.55 }}
                       transition={APPLE_SPRING}
                       className="relative rounded-2xl p-3.5 text-center ring-1"
                       style={{
@@ -183,22 +214,22 @@ export function ArchitectureFlow() {
                         borderColor: node.lit ? 'var(--mood-accent)' : 'transparent',
                       }}
                     >
-                      {node.lit && (
+                      {node.lit ? (
                         <motion.span
                           layoutId="wm-active-dot"
                           transition={APPLE_SPRING}
                           className="mx-auto mb-2 block h-2 w-2 rounded-full"
                           style={{ background: 'var(--mood-accent)' }}
                         />
+                      ) : (
+                        <span className="mx-auto mb-2 block h-2 w-2 rounded-full bg-zinc-400/40" />
                       )}
-                      {!node.lit && <span className="mx-auto mb-2 block h-2 w-2 rounded-full bg-zinc-400/40" />}
                       <div className="text-xs font-bold sm:text-sm">{node.label}</div>
                       <div className="mt-0.5 text-[11px] text-[var(--ink-2)]">{node.sub}</div>
                     </motion.div>
                   ))}
                 </div>
 
-                {/* Animated Energy Beam Bar */}
                 <div className="relative overflow-hidden rounded-2xl bg-[#12141c] p-3.5 font-mono text-xs text-zinc-200">
                   <motion.div
                     key={step}
@@ -209,17 +240,18 @@ export function ArchitectureFlow() {
                   />
                   <div className="flex items-center justify-between gap-2 text-sky-300">
                     <span>{wm.deltaLabel}</span>
-                    <span className="text-emerald-400">✓ 同步完成</span>
+                    <span className="text-emerald-400">{isZh ? '✓ 同步完成' : '✓ Synced'}</span>
                   </div>
                   <div className="mt-1 text-zinc-400">{wm.packet}</div>
                 </div>
               </div>
 
-              {/* Right: Shared Ledger with Delta Highlight */}
               <div className="rounded-2xl p-4" style={{ background: 'var(--mood-block)' }}>
                 <div className="mb-2.5 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
-                  <span>统一会话主账本（单条对话）</span>
-                  <span className="font-mono text-[11px]">{step === 2 ? '仅发送绿色增量' : '实时落盘'}</span>
+                  <span>{isZh ? '统一会话主账本（单条对话）' : 'Unified Thread Ledger'}</span>
+                  <span className="font-mono text-[11px]">
+                    {step === 2 ? (isZh ? '仅发送绿色增量' : 'Delta only') : isZh ? '实时落盘' : 'Persisted'}
+                  </span>
                 </div>
                 <div className="space-y-2">
                   {wm.ledger.map((line, idx) => {
@@ -246,7 +278,7 @@ export function ArchitectureFlow() {
                         </span>
                         {isDelta && (
                           <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                            Delta 补发
+                            {isZh ? 'Delta 补发' : 'Delta'}
                           </span>
                         )}
                       </motion.div>
@@ -266,16 +298,24 @@ export function ArchitectureFlow() {
               transition={{ duration: 0.28 }}
               className="grid items-center gap-6 lg:grid-cols-[1.1fr_0.9fr]"
             >
-              {/* Left: 24-node History Matrix with Radar Sweep */}
               <div className="relative overflow-hidden rounded-2xl p-4" style={{ background: 'var(--mood-block)' }}>
                 <div className="mb-3 flex items-center justify-between text-xs font-semibold">
-                  <span>本机全局会话索引（177 条三端历史）</span>
+                  <span>{isZh ? '本机全局会话索引（178 条三端历史）' : 'Local Session Index (178 sessions)'}</span>
                   <span style={{ color: 'var(--mood-accent)' }}>
-                    {mcpPhase === 0 ? '收到跨记忆任务…' : mcpPhase === 1 ? 'SQLite FTS5 毫秒检索中…' : '仅精准读取 2 条 · 省 98% Token'}
+                    {mcpPhase === 0
+                      ? isZh
+                        ? '收到跨记忆任务…'
+                        : 'Cross-session query…'
+                      : mcpPhase === 1
+                        ? isZh
+                          ? 'SQLite FTS5 毫秒检索中…'
+                          : 'Searching SQLite FTS5…'
+                        : isZh
+                          ? '仅精准读取 2 条 · 省 98% Token'
+                          : 'Read 2 hits · 98% fewer tokens'}
                   </span>
                 </div>
 
-                {/* Animated Horizontal Scan Sweep */}
                 {mcpPhase === 1 && (
                   <motion.div
                     initial={{ x: '-20%' }}
@@ -292,12 +332,8 @@ export function ArchitectureFlow() {
                     return (
                       <motion.div
                         key={dot.id}
-                        animate={{
-                          scale: lit ? 1.12 : dimmed ? 0.92 : 1,
-                          opacity: dimmed ? 0.25 : 1,
-                        }}
+                        animate={{ scale: lit ? 1.12 : dimmed ? 0.92 : 1, opacity: dimmed ? 0.25 : 1 }}
                         transition={APPLE_SPRING}
-                        title={dot.title}
                         className="flex h-10 flex-col items-center justify-center rounded-xl text-[10px] font-bold"
                         style={{
                           background: lit ? 'var(--mood-accent)' : 'var(--mood-surface)',
@@ -313,32 +349,38 @@ export function ArchitectureFlow() {
                 </div>
               </div>
 
-              {/* Right: Zero-Cost MCP Output */}
               <div className="space-y-3">
                 <div className="rounded-2xl bg-[#12141c] p-4 font-mono text-xs leading-relaxed text-zinc-200">
-                  <div className="text-zinc-400">// 当前引擎用自身 AI 大脑自主调本地 MCP</div>
+                  <div className="text-zinc-400">
+                    {isZh ? '// 当前引擎用自身 AI 大脑自主调本地 MCP' : '// Active engine calls local MCP on demand'}
+                  </div>
                   <motion.div animate={{ opacity: mcpPhase >= 0 ? 1 : 0.3 }} className="mt-1 text-sky-300">
-                    1. musedesk_search_sessions(&quot;定价方案 SSO&quot;)
+                    1. musedesk_search_sessions(&quot;pricing SSO&quot;)
                   </motion.div>
                   <motion.div animate={{ opacity: mcpPhase >= 1 ? 1 : 0.25 }} className="text-amber-300">
-                    2. 命中 2/177 条候选卡片 (~150 tokens)
+                    {isZh ? '2. 命中 2/178 条候选卡片 (~150 tokens)' : '2. Matched 2/178 compact cards (~150 tokens)'}
                   </motion.div>
                   <motion.div animate={{ opacity: mcpPhase >= 2 ? 1 : 0.25 }} className="text-emerald-400">
-                    3. musedesk_read_session(仅关键片段) ✓
+                    3. musedesk_read_session(relevant_turns) ✓
                   </motion.div>
                 </div>
 
                 <div className="space-y-2">
                   {[
-                    { tag: 'Codex #104', title: 'Q1 增长定价方案讨论', detail: '已按需提取 3 档定价结论' },
-                    { tag: 'Claude #19', title: 'Google SSO 改造', detail: '已按需提取 PKCE 回调接口' },
+                    {
+                      tag: 'Codex #104',
+                      title: isZh ? 'Q1 增长定价方案讨论' : 'Q1 Pricing Strategy',
+                      detail: isZh ? '已按需提取 3 档定价结论' : 'Extracted 3-tier pricing decision',
+                    },
+                    {
+                      tag: 'Claude #19',
+                      title: isZh ? 'Google SSO 改造' : 'Google SSO Refactor',
+                      detail: isZh ? '已按需提取 PKCE 回调接口' : 'Extracted PKCE callback contract',
+                    },
                   ].map((hit, i) => (
                     <motion.div
                       key={hit.tag}
-                      animate={{
-                        opacity: mcpPhase === 2 ? 1 : 0.35,
-                        x: mcpPhase === 2 ? 0 : 12,
-                      }}
+                      animate={{ opacity: mcpPhase === 2 ? 1 : 0.35, x: mcpPhase === 2 ? 0 : 12 }}
                       transition={{ ...APPLE_SPRING, delay: i * 0.08 }}
                       className="flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs"
                       style={{ background: 'var(--mood-block)' }}
@@ -369,15 +411,16 @@ export function ArchitectureFlow() {
               transition={{ duration: 0.28 }}
               className="grid items-center gap-6 lg:grid-cols-[0.95fr_1.05fr]"
             >
-              {/* Left: Install Once Hub */}
               <div className="space-y-3">
                 <div className="rounded-2xl p-4" style={{ background: 'var(--mood-block)' }}>
                   <div className="mb-2 flex items-center gap-2 text-xs font-bold">
                     <Layers size={14} style={{ color: 'var(--mood-accent)' }} />
-                    用户提问（无需手动输入 /skill 命令）
+                    {isZh ? '用户提问（无需手动输入 /skill 命令）' : 'User prompt (no manual /skill commands)'}
                   </div>
                   <div className="rounded-xl px-3.5 py-2.5 text-sm font-medium" style={{ background: 'var(--mood-surface)' }}>
-                    “帮我重做官网首屏文案和苹果风格动画，让痛点更抓人。”
+                    {isZh
+                      ? '“帮我重做官网首屏文案和苹果风格动画，让痛点更抓人。”'
+                      : '“Redesign our hero copy and Apple-style motion so the pain points hit instantly.”'}
                   </div>
                 </div>
 
@@ -385,10 +428,7 @@ export function ArchitectureFlow() {
                   {['Claude Code', 'Codex', 'Antigravity'].map((eng, i) => (
                     <motion.div
                       key={eng}
-                      animate={{
-                        y: skillPhase >= 1 ? [0, -4, 0] : 0,
-                        scale: skillPhase === 2 ? 1.03 : 1,
-                      }}
+                      animate={{ y: skillPhase >= 1 ? [0, -4, 0] : 0, scale: skillPhase === 2 ? 1.03 : 1 }}
                       transition={{ ...APPLE_SPRING, delay: i * 0.08 }}
                       className="rounded-2xl p-3 text-center"
                       style={{ background: 'var(--mood-block)' }}
@@ -396,32 +436,38 @@ export function ArchitectureFlow() {
                       <Cpu size={16} className="mx-auto mb-1" style={{ color: 'var(--mood-accent)' }} />
                       <div className="text-xs font-bold">{eng}</div>
                       <div className="mt-0.5 text-[11px] text-emerald-600 dark:text-emerald-400">
-                        {skillPhase === 2 ? '已自动加载 ✓' : '目录已同步'}
+                        {skillPhase === 2 ? (isZh ? '已自动加载 ✓' : 'Auto-loaded ✓') : isZh ? '目录已同步' : 'Synced'}
                       </div>
                     </motion.div>
                   ))}
                 </div>
               </div>
 
-              {/* Right: Smart Auto-Matched Skill Grid */}
               <div className="rounded-2xl p-4" style={{ background: 'var(--mood-block)' }}>
                 <div className="mb-2.5 flex items-center justify-between text-xs font-semibold">
-                  <span>全局已安装 Skill（~/.agents/skills）</span>
+                  <span>{isZh ? '全局已安装 Skill（~/.agents/skills）' : 'Installed Skills (~/.agents/skills)'}</span>
                   <span style={{ color: 'var(--mood-accent)' }}>
-                    {skillPhase === 0 ? '分析任务意图…' : skillPhase === 1 ? '自动命中 2 个技能' : '已按需读 SKILL.md 执行'}
+                    {skillPhase === 0
+                      ? isZh
+                        ? '分析任务意图…'
+                        : 'Matching intent…'
+                      : skillPhase === 1
+                        ? isZh
+                          ? '自动命中 2 个技能'
+                          : 'Matched 2 skills'
+                        : isZh
+                          ? '已按需读 SKILL.md 执行'
+                          : 'Loaded SKILL.md ✓'}
                   </span>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {SKILLS_POOL.map((sk) => {
+                  {skillsPool.map((sk) => {
                     const active = skillPhase >= 1 && sk.match;
                     const dimmed = skillPhase >= 1 && !sk.match;
                     return (
                       <motion.div
                         key={sk.name}
-                        animate={{
-                          scale: active ? 1.03 : 0.98,
-                          opacity: dimmed ? 0.42 : 1,
-                        }}
+                        animate={{ scale: active ? 1.03 : 0.98, opacity: dimmed ? 0.42 : 1 }}
                         transition={APPLE_SPRING}
                         className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5"
                         style={{

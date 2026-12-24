@@ -22,6 +22,16 @@
 
 **开源全局 AI 会话引擎与远程 Vibecoding 工作台** —— 在同一个网页、PWA 或手机客户端里，统一指挥你本机的 **Claude Code**、**OpenAI Codex** 与 **Antigravity**。
 
+<p align="center">
+  <img src="assets/preview-hero.png" alt="MuseDesk 统一工作台首页" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/preview-painpoints.png" alt="MuseDesk 使用前后痛点对比动画" width="49%" />
+  &nbsp;
+  <img src="assets/preview-demo.png" alt="MuseDesk 多 Agent 群聊与远程审批" width="49%" />
+</p>
+
 ## 解决哪些真实痛点？
 
 - **换个 AI，不用从头讲背景**：单聊随时在 Claude / Codex / Antigravity 之间热切换，MuseDesk 维护独立主账本与分引擎增量游标，切走再切回只补发漏掉的增量轮次。

@@ -22,6 +22,16 @@
 
 **Open-source Global AI Session Engine & Remote Vibecoding Workbench** — unite your local **Claude Code**, **OpenAI Codex**, and **Antigravity** agents inside one Apple-style web, PWA, and mobile workspace at **[musedesk.cc](https://musedesk.cc)**.
 
+<p align="center">
+  <img src="assets/preview-hero.png" alt="MuseDesk Unified Workbench Hero" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/preview-painpoints.png" alt="Before vs After MuseDesk Interactive Showcase" width="49%" />
+  &nbsp;
+  <img src="assets/preview-demo.png" alt="MuseDesk Live Multi-Agent Group Chat & Remote Approval" width="49%" />
+</p>
+
 ## Why MuseDesk?
 
 - **Independent Global Session Engine (Zero Context Silos)**: Switch between Claude Code, Codex, and Antigravity mid-conversation in the same DM or group chat. MuseDesk maintains a unified local ledger with **per-engine sync watermarks** — switching away and back injects *only* the missed delta turns.

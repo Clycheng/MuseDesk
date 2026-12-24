@@ -7,121 +7,11 @@ import { ArchitectureFlow } from '@/components/ArchitectureFlow';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { PainPointShowcase } from '@/components/PainPointShowcase';
 import { useT } from '@/lib/i18n';
+import { getLandingCopy, type HeroEngine } from '@/lib/landingContent';
 
 type Mood = 'blue' | 'violet' | 'teal' | 'amber';
-type HeroEngine = 'antigravity' | 'codex' | 'claude';
-
-const HERO_DEMOS: Record<HeroEngine, Array<{ role: 'user' | 'ai'; who?: string; chip?: string; cite?: string; text: string }>> = {
-  antigravity: [
-    { role: 'user', text: '参考上周 Codex 聊的增长方案，帮我把官网首页痛点讲透，顺便套用我装的 Apple UI Skill。' },
-    {
-      role: 'ai',
-      who: '产品设计搭档',
-      chip: 'Antigravity · ACP',
-      cite: '🔍 已按需查阅 1 条 Codex 历史会话 · 🧩 已自动调用 apple-ui Skill',
-      text: '已通过本地 MCP 精准定位到上周的增长方案记录，并自动加载你的全局 UI 技能，首页 4 大痛点模块已重写完成。',
-    },
-  ],
-  codex: [
-    { role: 'user', text: '就在这条对话切给你接手：把全局会话游标同步和本地 MCP 单测补齐。' },
-    {
-      role: 'ai',
-      who: '产品设计搭档（已切 Codex）',
-      chip: 'Codex · app-server',
-      cite: '🔄 游标增量同步已接力 · 0 额外 Worktree',
-      text: '已无缝接手刚才的上下文与同一代码目录，完成跨引擎增量游标同步与 MCP 单元测试，全部 Go 单测通过。',
-    },
-  ],
-  claude: [
-    { role: 'user', text: '再切回 Claude 审查刚才 Codex 写的内容，没问题就发版。' },
-    {
-      role: 'ai',
-      who: '产品设计搭档（切回 Claude）',
-      chip: 'Claude Code · stream-json',
-      cite: '🔄 仅补发中间 2 轮增量 · 零 Token 浪费',
-      text: '已原会话续接并补齐 Codex 中间改动记录：Ed25519 设备鉴权、跨租户隔离与 16MB 截图帧校验全部安全，可发版。',
-    },
-  ],
-};
 
 const ISLAND_KEYS = ['hero.island0', 'hero.island1', 'hero.island2'] as const;
-
-const FEATURE_CARDS = [
-  {
-    eyebrow: '全局会话引擎 · 核心壁垒',
-    navTitle: '单聊随切引擎 + 群聊公共黑板',
-    navSub: '分引擎增量同步游标，切去再切回永远零断层、不重复塞历史',
-    title: '会话属于 MuseDesk，引擎只是可热插拔的大脑',
-    desc: 'MuseDesk 维护独立主账本并为每个引擎记录同步游标：切给 Codex 时自动补上下文，切回 Claude 时仅补发中间漏掉的几轮增量，支持单聊接力与群聊 @ 协同。',
-    lines: [
-      { cls: 'text-zinc-400', text: '// 同一条会话：Claude(#2) -> Codex(#4) -> 切回 Claude' },
-      { cls: 'text-sky-300', text: 'Watermark: claude_synced=2 < thread_len=4' },
-      { cls: 'text-emerald-400', text: 'Inject Delta(#3..#4) -> Claude 原会话无损续接 ✓' },
-    ],
-  },
-  {
-    eyebrow: '本地 Memory MCP · 零额外模型费',
-    navTitle: '跨端历史记忆，按需挑 1～3 条精读',
-    navSub: '纯 Go + SQLite FTS5 本地建索引，借用当前引擎 AI 自主检索',
-    title: '不花一分额外 API 费，让三个终端共享大脑',
-    desc: '自动只读索引本机 CC / Codex / Antigravity及 MuseDesk 的全部历史会话，暴露本地 MCP 工具给正在干活的引擎：简单问题 0 检索，复杂任务自主挑最相关的 1～3 条精读。',
-    lines: [
-      { cls: 'text-sky-300', text: 'MCP -> musedesk_search_sessions("增长定价方案")' },
-      { cls: 'text-amber-300', text: 'Hit: [codex #104] Q1 定价讨论 · [claude #19] SSO 改造' },
-      { cls: 'text-emerald-400', text: 'MCP -> musedesk_read_session(only_relevant_turns) · 0 额外模型费' },
-    ],
-  },
-  {
-    eyebrow: 'Smart Global Skill Hub',
-    navTitle: '全局 Skill 装一次，Agent 自行智能调用',
-    navSub: '三端自动同步 + 轻量目录注入 + MCP 按需加载，用户只管安装',
-    title: '用户只管安装，何时调用交给 Agent 自己判断',
-    desc: '一次安装自动同步 ~/.agents/skills 到三家引擎，并将精简全局技能目录注入会话；当任务匹配某个 Skill 时，Agent 自主调用 musedesk_read_skill 加载执行，无需手敲命令。',
-    lines: [
-      { cls: 'text-sky-300', text: 'Install Once -> ~/.agents/skills (同步 Claude / Codex / Antigravity)' },
-      { cls: 'text-amber-300', text: 'Auto-Match   -> Agent 识别任务匹配 "apple-ui-polish"' },
-      { cls: 'text-emerald-400', text: 'Auto-Invoke  -> musedesk_read_skill("apple-ui-polish") ✓' },
-    ],
-  },
-  {
-    eyebrow: '统一目录调度 · 终结 Worktree 爆炸',
-    navTitle: '纯聊免选目录，同会话零多余 Worktree',
-    navSub: '过滤伪工作区，三端直改同一项目目录，写入租约防并发冲突',
-    title: '不再被 98 个残留 Worktree 和临时目录折磨',
-    desc: '自动屏蔽 Claude 临时工作区、Codex 日期任务区等噪音目录；非代码任务免选目录即聊，写代码时同会话三端共享一处目录与写入租约，彻底消灭目录污染。',
-    lines: [
-      { cls: 'text-sky-300', text: 'Workspace: 可选挂载（纯聊走 ~/.musedesk/general）' },
-      { cls: 'text-emerald-400', text: 'WriteLease.Acquire("/repo/app") -> 同会话三端直改同一目录' },
-      { cls: 'text-zinc-400', text: '0 伪工作区污染 · 0 失控 Worktree 副本' },
-    ],
-  },
-  {
-    eyebrow: '全端远程 · 安全零暴露',
-    navTitle: '桌面 / 手机贴截图派活，代码永不出本机',
-    navSub: '6MB 静态节点 443 出站 + 开源 React 19 / Expo App + Open-Core',
-    title: '开源可自建，你的代码与凭证永远留在自己电脑里',
-    desc: '支持 Cmd+V 粘贴截图与大输入框，网页 PWA 与开源 React Native 手机端随时审批看 Diff；节点只出站不开端口，源码与各家登录态 100% 留在本机。',
-    lines: [
-      { cls: 'text-emerald-400', text: 'Host:   6MB 静态节点 + Ed25519 + 仅出站 WSS (443)' },
-      { cls: 'text-sky-300', text: 'Client: React 19 PWA + 开源 Expo App + Cmd+V 截图直传' },
-    ],
-  },
-];
-
-const MARQUEE_TAGS = [
-  '统一全局会话引擎',
-  '本地 MCP 按需跨端记忆',
-  '全局 Skill 智能自动调用',
-  '游标增量切引擎接力',
-  '告别 98 个残留 Worktree',
-  'Cmd+V 截图直传三引擎',
-  '灵动岛实时剩余额度',
-  'Claude Code stream-json',
-  'Codex app-server',
-  'Antigravity ACP',
-  'React 19 PWA + 开源手机端',
-  'Docker 3 分钟自建',
-];
 
 export function LandingPage() {
   const [mood, setMood] = useState<Mood>('blue');
@@ -129,6 +19,7 @@ export function LandingPage() {
   const [pastHero, setPastHero] = useState(false);
 
   const { t, locale } = useT();
+  const copy = getLandingCopy(locale);
   const [heroEng, setHeroEng] = useState<HeroEngine>('antigravity');
   const [islandIdx, setIslandIdx] = useState(0);
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
@@ -318,11 +209,11 @@ export function LandingPage() {
                   variants={{ hidden: { opacity: 0 }, show: { opacity: 1, transition: { duration: 0.6 } } }}
                   className="mt-5 flex flex-wrap gap-3 text-[13px] text-[var(--ink-2)]"
                 >
-                  <span>React 19 + Go Gin + GORM</span>
+                  <span>React 19 + Go Gin</span>
                   <span>·</span>
-                  <span>6MB 静态节点 · 443 端口出站</span>
+                  <span>{locale === 'zh-CN' ? '6MB 静态节点 · 443 端口出站' : '6MB Static Daemon · Outbound :443'}</span>
                   <span>·</span>
-                  <span>PolyForm Noncommercial 1.0.0 / 商业授权</span>
+                  <span>PolyForm Noncommercial 1.0.0</span>
                 </motion.div>
               </motion.div>
 
@@ -339,7 +230,7 @@ export function LandingPage() {
                   transition={APPLE_SPRING}
                   type="button"
                   onClick={() => setIslandIdx((i) => (i + 1) % ISLAND_KEYS.length)}
-                  title="点击切换实时状态预览"
+                  title={locale === 'zh-CN' ? '点击切换实时状态预览' : 'Click to cycle live status preview'}
                   className="mx-auto mb-4.5 flex items-center gap-3 rounded-full bg-[#0c0d12] px-4 py-2 text-[13px] font-medium text-white shadow-[0_14px_30px_-12px_rgba(0,0,0,0.45)] transition hover:scale-[1.03] active:scale-[0.97]"
                 >
                   <span className="relative flex h-2.5 w-2.5 items-center justify-center">
@@ -408,7 +299,7 @@ export function LandingPage() {
                       }}
                       className="flex flex-col gap-2.5"
                     >
-                      {HERO_DEMOS[heroEng].map((m, i) =>
+                      {copy.heroDemos[heroEng].map((m, i) =>
                         m.role === 'user' ? (
                           <motion.div
                             key={i}
@@ -503,7 +394,7 @@ export function LandingPage() {
               className="mt-16"
             >
               <div className="mb-2 text-sm font-bold" style={{ color: 'var(--mood-accent)' }}>
-                实时架构演出 · 看懂底层如何零断层运转
+                {copy.archSub}
               </div>
               <ArchitectureFlow />
             </motion.div>
@@ -519,18 +410,18 @@ export function LandingPage() {
                   className="mb-4 inline-flex rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
                   style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
                 >
-                  任何电脑与手机，打开网址即用
+                  {copy.surfaceEyebrow}
                 </span>
                 <h2 className="text-[clamp(32px,4.6vw,54px)] leading-[1.1] font-bold tracking-[-0.035em]">
-                  远程操作本机，像发微信一样轻
+                  {copy.surfaceTitle}
                 </h2>
               </div>
 
               <div className="inline-flex gap-1 rounded-full p-1.5" style={{ background: 'var(--mood-block)' }}>
                 {(
                   [
-                    ['desktop', '桌面工作台'],
-                    ['mobile', '手机远程审批'],
+                    ['desktop', copy.surfaceDesktop],
+                    ['mobile', copy.surfaceMobile],
                   ] as const
                 ).map(([dev, label]) => (
                   <button
@@ -570,41 +461,35 @@ export function LandingPage() {
                 <div className={`grid gap-4 ${device === 'desktop' ? 'md:grid-cols-[230px_minmax(0,1fr)]' : 'grid-cols-1'}`}>
                   {device === 'desktop' && (
                     <div className="hidden flex-col gap-2 rounded-[22px] p-3.5 md:flex" style={{ background: 'var(--mood-block)' }}>
-                      <div className="px-2 text-xs text-[var(--ink-2)]">群聊</div>
+                      <div className="px-2 text-xs text-[var(--ink-2)]">{copy.surfaceGroupLabel}</div>
                       <div
                         className="flex items-center justify-between rounded-2xl px-3 py-2.5 text-[13px] font-semibold text-white"
                         style={{ background: 'var(--mood-accent)' }}
                       >
-                        <span>开发协同群</span>
-                        <span>3 人</span>
+                        <span>{copy.surfaceGroupName}</span>
+                        <span>{copy.surfaceMembersCount}</span>
                       </div>
                       <div className="mt-2 px-2 text-xs text-[var(--ink-2)]">Agent</div>
-                      <div className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13px] font-semibold">
-                        <span>前端小助手</span>
-                        <span className="text-[var(--ink-2)]">Antigravity</span>
-                      </div>
-                      <div className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13px] font-semibold">
-                        <span>后端老张</span>
-                        <span className="text-amber-500">待确认</span>
-                      </div>
-                      <div className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13px] font-semibold">
-                        <span>审查小王</span>
-                        <span className="text-[var(--ink-2)]">Claude</span>
-                      </div>
+                      {copy.surfaceAgents.map((ag) => (
+                        <div key={ag.name} className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13px] font-semibold">
+                          <span>{ag.name}</span>
+                          <span className={ag.warn ? 'text-amber-500' : 'text-[var(--ink-2)]'}>{ag.status}</span>
+                        </div>
+                      ))}
                     </div>
                   )}
 
                   <div className="flex flex-col gap-3 rounded-[22px] p-4.5" style={{ background: 'var(--mood-block)' }}>
                     <div className="inline-flex items-center gap-2.5 self-center rounded-full bg-[#0c0d12] px-4 py-2 text-xs font-semibold text-white">
                       <span className="h-2 w-2 rounded-full bg-amber-400" />
-                      后端老张 等你确认 · Antigravity余量 97% · Codex 余量 5%
+                      {copy.surfaceIsland}
                     </div>
 
                     <div
                       className="max-w-[84%] self-end rounded-[20px] rounded-br-md px-4 py-3 text-[14px] text-white"
                       style={{ background: 'var(--mood-accent)' }}
                     >
-                      登录页加 6 位动态验证码，前后端一起做完并跑测试。
+                      {copy.surfaceUserMsg}
                     </div>
 
                     <div
@@ -612,12 +497,12 @@ export function LandingPage() {
                       style={{ background: 'var(--mood-surface)' }}
                     >
                       <div className="mb-1 flex items-center gap-2 text-xs font-bold">
-                        <span>前端小助手</span>
+                        <span>{copy.surfaceLeadName}</span>
                         <span className="rounded-full px-2 py-0.5 text-[11px] text-[var(--ink-2)]" style={{ background: 'var(--mood-block)' }}>
-                          Antigravity · 组长
+                          {copy.surfaceLeadBadge}
                         </span>
                       </div>
-                      页面输入框和校验提示改好了，已把接口约定写入共享上下文，@后端老张 接着完成服务端校验。
+                      {copy.surfaceLeadMsg}
                     </div>
 
                     <div
@@ -625,7 +510,7 @@ export function LandingPage() {
                       style={{ background: 'var(--mood-surface)' }}
                     >
                       <div>
-                        <strong className="text-amber-500">后端老张 (Codex) 请求确认：</strong>{' '}
+                        <strong className="text-amber-500">{copy.surfaceApproveWho}</strong>{' '}
                         <code className="rounded-lg px-2 py-0.5 font-mono text-xs" style={{ background: 'var(--mood-block)' }}>
                           pnpm db:migrate:test
                         </code>
@@ -637,7 +522,7 @@ export function LandingPage() {
                           className="tactile-pill h-8.5 px-3.5 text-xs font-semibold"
                           style={{ background: 'var(--mood-block)' }}
                         >
-                          拒绝
+                          {copy.surfaceReject}
                         </button>
                         <motion.button
                           whileTap={{ scale: 0.93 }}
@@ -646,7 +531,7 @@ export function LandingPage() {
                           className="tactile-pill h-8.5 px-4 text-xs font-semibold text-white"
                           style={{ background: mockApproved ? '#28c840' : 'var(--mood-accent)' }}
                         >
-                          {mockApproved ? '已放行 ✓' : '允许执行'}
+                          {mockApproved ? copy.surfaceApproved : copy.surfaceApprove}
                         </motion.button>
                       </div>
                     </div>
@@ -660,7 +545,7 @@ export function LandingPage() {
                           transition={APPLE_SPRING}
                           className="overflow-hidden rounded-2xl bg-[#12141c] px-4 py-3 font-mono text-xs text-emerald-400"
                         >
-                          ✓ 迁移完成 · 24 个校验单测全绿 (0.82s) · 改动已同步到共享目录
+                          {copy.surfaceApprovedLog}
                         </motion.div>
                       )}
                     </AnimatePresence>
@@ -678,20 +563,20 @@ export function LandingPage() {
               className="mb-4 inline-flex rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
               style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
             >
-              核心架构与特性
+              {copy.featuresEyebrow}
             </span>
             <h2 className="text-[clamp(32px,4.6vw,54px)] leading-[1.1] font-bold tracking-[-0.035em]">
-              看不见的工程硬核，
+              {copy.featuresTitle1}
               <br />
-              看得见的丝滑好用
+              {copy.featuresTitle2}
             </h2>
             <p className="mt-4 max-w-[58ch] text-[clamp(16px,1.8vw,19px)] text-[var(--ink-2)]">
-              点击左侧任意特性，切换右侧架构卡片。从前端 React 19 到后端 Go Gin + GORM，每一层都按开源旗舰标准构建。
+              {copy.featuresSub}
             </p>
 
             <div className="mt-10 grid items-center gap-10 lg:grid-cols-[0.92fr_1.08fr]">
               <div className="flex flex-col gap-2">
-                {FEATURE_CARDS.map((card, i) => (
+                {copy.featureCards.map((card, i) => (
                   <button
                     key={card.eyebrow}
                     type="button"
@@ -708,8 +593,8 @@ export function LandingPage() {
               </div>
 
               <div className="relative h-[390px]">
-                {FEATURE_CARDS.map((card, i) => {
-                  const pos = (i - activeCard + FEATURE_CARDS.length) % FEATURE_CARDS.length;
+                {copy.featureCards.map((card, i) => {
+                  const pos = (i - activeCard + copy.featureCards.length) % copy.featureCards.length;
                   const transforms = [
                     { x: 0, y: 0, rotate: 0, scale: 1, opacity: 1, zIndex: 5 },
                     { x: 18, y: 16, rotate: 2.4, scale: 0.95, opacity: 0.72, zIndex: 4 },
@@ -767,7 +652,7 @@ export function LandingPage() {
               aria-hidden="true"
             >
               <div className="animate-marquee gap-3">
-                {[...MARQUEE_TAGS, ...MARQUEE_TAGS].map((tag, idx) => (
+                {[...copy.marqueeTags, ...copy.marqueeTags].map((tag, idx) => (
                   <span
                     key={idx}
                     className="rounded-full px-4.5 py-2.5 text-sm font-semibold whitespace-nowrap"
@@ -789,18 +674,16 @@ export function LandingPage() {
               style={{ background: 'var(--mood-accent)' }}
             >
               <div>
-                <div className="mb-2.5 text-sm font-bold opacity-85">个人非商用免费 · 2 分钟上手</div>
+                <div className="mb-2.5 text-sm font-bold opacity-85">{copy.deployBadge}</div>
                 <div className="text-[clamp(44px,6.5vw,80px)] leading-[0.96] font-extrabold tracking-[-0.045em]">
-                  立刻接入
+                  {copy.deployTitle1}
                   <br />
-                  你的主机
+                  {copy.deployTitle2}
                 </div>
-                <p className="mt-4.5 max-w-[38ch] text-base opacity-90">
-                  直接注册登录本平台，或将开源代码 clone 到你自己的服务器一行命令部署。
-                </p>
+                <p className="mt-4.5 max-w-[38ch] text-base opacity-90">{copy.deploySub}</p>
                 <div className="mt-6.5 flex flex-wrap gap-2.5">
                   <Link to="/app" className="tactile-pill inline-flex h-11.5 items-center bg-white px-5.5 text-sm font-semibold text-[#14161f]">
-                    注册 / 登录工作台
+                    {copy.deployCta}
                   </Link>
                   <a
                     href="https://github.com/Clycheng/MuseDesk"
@@ -817,8 +700,8 @@ export function LandingPage() {
                 <div className="mb-4 inline-flex gap-1 rounded-2xl p-1" style={{ background: 'var(--mood-block)' }}>
                   {(
                     [
-                      ['host', '接入本机 (Mac / Linux)'],
-                      ['selfhost', '开源自建服务端 (Docker)'],
+                      ['host', copy.deployTabHost],
+                      ['selfhost', copy.deployTabSelfHost],
                     ] as const
                   ).map(([tab, label]) => (
                     <button
@@ -836,9 +719,7 @@ export function LandingPage() {
                 </div>
 
                 <p className="mb-3.5 text-sm text-[var(--ink-2)]">
-                  {installTab === 'host'
-                    ? '先进入工作台获取 8 位配对码，在你的开发机终端运行：'
-                    : '在任意 1 核 1G 云服务器上 3 分钟自建属于你自己的 MuseDesk：'}
+                  {installTab === 'host' ? copy.deployHintHost : copy.deployHintSelfHost}
                 </p>
 
                 <div className="flex items-start gap-3 rounded-2xl bg-[#14161f] p-4 font-mono text-[13px] leading-relaxed text-zinc-100">
@@ -856,8 +737,8 @@ export function LandingPage() {
                 </div>
 
                 <div className="mt-4 flex flex-wrap justify-between gap-2 text-xs text-[var(--ink-2)]">
-                  <span>支持 macOS (Apple Silicon / Intel) · Linux (x64 / arm64)</span>
-                  <span className="font-mono">v0.5.0</span>
+                  <span>{copy.deployPlatforms}</span>
+                  <span className="font-mono">v0.5.2</span>
                 </div>
               </div>
             </div>
@@ -869,22 +750,22 @@ export function LandingPage() {
         <div className="mx-auto max-w-[1180px] px-5">
           <div className="mb-4 flex flex-wrap justify-center gap-6 font-semibold text-[var(--ink)]">
             <Link to="/app" className="hover:text-[var(--mood-accent)]">
-              工作台
+              {copy.footerApp}
             </Link>
             <Link to="/demo" className="hover:text-[var(--mood-accent)]">
-              交互演示
+              {copy.footerDemo}
             </Link>
             <a href="https://github.com/Clycheng/MuseDesk" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--mood-accent)]">
               GitHub
             </a>
             <a href="/install.sh" className="hover:text-[var(--mood-accent)]">
-              安装脚本
+              {copy.footerInstall}
             </a>
             <a href="/healthz" className="hover:text-[var(--mood-accent)]">
-              服务状态
+              {copy.footerHealth}
             </a>
           </div>
-          <p>MuseDesk · 个人非商用免费（PolyForm Noncommercial 1.0.0）· 企业与商业用途请获取商业授权</p>
+          <p>{copy.footerLegal}</p>
           <div
             className="mt-6 text-[clamp(48px,11vw,148px)] leading-[0.9] font-extrabold tracking-[-0.055em] select-none"
             style={{ color: 'color-mix(in srgb, var(--ink) 7%, transparent)' }}
@@ -902,17 +783,10 @@ export function LandingPage() {
         }`}
       >
         <nav
-          aria-label="章节导航"
+          aria-label="Chapter Navigation"
           className="inline-flex max-w-[calc(100vw-24px)] items-center gap-1 overflow-x-auto rounded-full bg-[var(--mood-surface)]/85 p-1.5 shadow-[0_18px_46px_-16px_rgba(0,0,0,0.28)] backdrop-blur-2xl"
         >
-          {(
-            [
-              ['why', '痛点'],
-              ['surface', '跨端'],
-              ['features', '特性'],
-              ['deploy', '接入'],
-            ] as const
-          ).map(([id, label]) => (
+          {copy.rail.map(([id, label]) => (
             <a
               key={id}
               href={`#${id}`}

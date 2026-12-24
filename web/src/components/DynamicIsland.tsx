@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Loader2, RefreshCw } from 'lucide-react';
 import { APPLE_SPRING, ENGINE_HEX, ENGINES } from '@/lib/constants';
+import { useT } from '@/lib/i18n';
 import type { WsConnectionStatus } from '@/lib/ws';
 import { QuotaRing } from '@/components/QuotaRing';
 import type { Agent, EngineKey, Host } from '@/types/musedesk';
@@ -33,6 +34,7 @@ export function DynamicIsland({
   onRefreshQuota,
   onSwapEngine,
 }: DynamicIslandProps) {
+  const { pick } = useT();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -92,7 +94,7 @@ export function DynamicIsland({
             onClick={handleCompactClick}
             className="flex h-9.5 max-w-[calc(100vw-130px)] items-center gap-2 px-3 text-[12.5px] font-medium whitespace-nowrap transition hover:bg-white/5 sm:h-10 sm:max-w-none sm:gap-2.5 sm:px-4 sm:text-[13px]"
             aria-expanded={open}
-            aria-label="查看 AI 额度和实时状态"
+            aria-label={pick('查看 AI 额度和实时状态', 'Inspect AI quotas and live status')}
           >
             {flashText ? (
               <>
@@ -104,32 +106,36 @@ export function DynamicIsland({
             ) : !authenticated ? (
               <>
                 <span className="h-2 w-2 rounded-full bg-[#0a84ff] animate-pulse" />
-                <span className="text-white/75">请登录 MuseDesk</span>
+                <span className="text-white/75">{pick('请登录 MuseDesk', 'Sign in to MuseDesk')}</span>
               </>
             ) : !host ? (
               <>
                 <span className="h-2 w-2 rounded-full bg-[#0a84ff] animate-pulse" />
-                <span>尚未接入主机 · 等待配对</span>
+                <span>{pick('尚未接入主机 · 等待配对', 'No host paired yet')}</span>
               </>
             ) : wsStatus === 'connecting' || wsStatus === 'reconnecting' ? (
               <>
                 <Loader2 size={14} className="animate-spin text-sky-400" />
-                <span>{wsStatus === 'reconnecting' ? `正在重连 ${host.name}…` : `正在连接 ${host.name}…`}</span>
+                <span>
+                  {wsStatus === 'reconnecting'
+                    ? pick(`正在重连 ${host.name}…`, `Reconnecting ${host.name}…`)
+                    : pick(`正在连接 ${host.name}…`, `Connecting ${host.name}…`)}
+                </span>
               </>
             ) : host.status !== 'online' ? (
               <>
                 <span className="h-2 w-2 rounded-full bg-[#ff9f0a]" />
-                <span className="text-white/70">{host.name} 离线</span>
+                <span className="text-white/70">{pick(`${host.name} 离线`, `${host.name} offline`)}</span>
               </>
             ) : probingEngines ? (
               <>
                 <Loader2 size={14} className="animate-spin text-sky-400" />
-                <span>正在检测三个终端…</span>
+                <span>{pick('正在检测三个终端…', 'Probing local engines…')}</span>
               </>
             ) : waiting ? (
               <>
                 <span className="h-2 w-2 rounded-full bg-[#ff9f0a] animate-ping" />
-                <span>{waiting.name} 等你确认</span>
+                <span>{pick(`${waiting.name} 等你确认`, `${waiting.name} needs approval`)}</span>
               </>
             ) : working.length > 0 ? (
               <>
@@ -138,11 +144,17 @@ export function DynamicIsland({
                   <i className="eq-bar block h-full w-0.5 rounded bg-[#7d7aff]" />
                   <i className="eq-bar block h-full w-0.5 rounded bg-[#64d2ff]" />
                 </span>
-                <span>{working.length === 1 ? `${working[0].name} 正在工作` : `${working.length} 位 Agent 工作中`}</span>
+                <span>
+                  {working.length === 1
+                    ? pick(`${working[0].name} 正在工作`, `${working[0].name} working`)
+                    : pick(`${working.length} 位 Agent 工作中`, `${working.length} agents working`)}
+                </span>
               </>
             ) : (
               <span className="text-white/75">
-                {lowEngine ? `${lowEngine} 剩余 ${100 - host.usage[lowEngine].used}%` : `${host.name} 在线`}
+                {lowEngine
+                  ? pick(`${lowEngine} 剩余 ${100 - host.usage[lowEngine].used}%`, `${lowEngine} ${100 - host.usage[lowEngine].used}% left`)
+                  : pick(`${host.name} 在线`, `${host.name} online`)}
               </span>
             )}
 
@@ -184,11 +196,16 @@ export function DynamicIsland({
               {!host ? (
                 <div>
                   <div className="mb-2 flex items-baseline justify-between">
-                    <span className="text-[16px] font-semibold">接入主机</span>
-                    <span className="text-xs text-white/50">尚未配对</span>
+                    <span className="text-[16px] font-semibold">{pick('接入主机', 'Connect Host')}</span>
+                    <span className="text-xs text-white/50">{pick('尚未配对', 'Not paired')}</span>
                   </div>
                   <div className="flex items-center justify-between gap-3 rounded-2xl bg-white/10 p-3.5 text-[13px] text-white/85">
-                    <span>配对你的电脑后，这里会实时读取本机三家 AI 客户端的真实额度。</span>
+                    <span>
+                      {pick(
+                        '配对你的电脑后，这里会实时读取本机三家 AI 客户端的真实额度。',
+                        'Pair your machine to see real-time quotas from all three local AI clients.',
+                      )}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -197,7 +214,7 @@ export function DynamicIsland({
                       }}
                       className="shrink-0 rounded-full bg-[#0a84ff] px-3.5 py-1.5 text-xs font-semibold text-white"
                     >
-                      立即接入
+                      {pick('立即接入', 'Connect')}
                     </button>
                   </div>
                 </div>
@@ -205,20 +222,20 @@ export function DynamicIsland({
                 <div>
                   <div className="mb-2 flex items-baseline justify-between">
                     <span className="flex items-center gap-2 text-[16px] font-semibold tracking-tight">
-                      <span>AI 实时额度</span>
+                      <span>{pick('AI 实时额度', 'Live AI Quotas')}</span>
                       {probingEngines && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-300">
-                          <Loader2 size={11} className="animate-spin" /> 检测中
+                          <Loader2 size={11} className="animate-spin" /> {pick('检测中', 'Probing')}
                         </span>
                       )}
                     </span>
                     <span className="text-xs text-white/50">
                       {host.name} ·{' '}
                       {wsStatus === 'connecting' || wsStatus === 'reconnecting'
-                        ? '连接中…'
+                        ? pick('连接中…', 'Connecting…')
                         : host.status === 'online'
-                          ? '在线'
-                          : '离线'}
+                          ? pick('在线', 'Online')
+                          : pick('离线', 'Offline')}
                     </span>
                   </div>
                   <div className="divide-y divide-white/10">
@@ -239,23 +256,25 @@ export function DynamicIsland({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 text-[14.5px] font-semibold">
                               <span>{e}</span>
-                              <span className="text-xs font-medium text-white/55">{logged ? u.plan : '未登录'}</span>
+                              <span className="text-xs font-medium text-white/55">
+                                {logged ? u.plan : pick('未登录', 'Signed out')}
+                              </span>
                               {logged && rem <= 20 && (
                                 <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-400">
-                                  余量低
+                                  {pick('余量低', 'Low')}
                                 </span>
                               )}
                             </div>
                             <div className="mt-0.5 text-xs leading-snug text-white/60">
                               {logged
-                                ? u.detail || `剩余 ${rem}%${u.reset ? ` · ${u.reset}` : ''}`
-                                : '未在这台主机检测到登录态'}
+                                ? u.detail || `${pick('剩余', 'Left')} ${rem}%${u.reset ? ` · ${u.reset}` : ''}`
+                                : pick('未在这台主机检测到登录态', 'Not signed in on this host')}
                             </div>
                           </div>
                           {logged ? (
                             <div className="shrink-0 text-right">
                               <div className="text-[16px] font-semibold tabular-nums">{u.today}</div>
-                              <div className="text-[11px] text-white/45">今日回复</div>
+                              <div className="text-[11px] text-white/45">{pick('今日回复', 'Today')}</div>
                             </div>
                           ) : (
                             <button
@@ -266,7 +285,7 @@ export function DynamicIsland({
                               }}
                               className="shrink-0 rounded-full bg-[#0a84ff] px-3 py-1 text-xs font-semibold text-white"
                             >
-                              详情
+                              {pick('详情', 'Details')}
                             </button>
                           )}
                         </div>
@@ -277,7 +296,10 @@ export function DynamicIsland({
                   {onSwapEngine && lowEngine && swapTarget && lowUsers.length > 0 && (
                     <div className="mt-2 flex items-center justify-between gap-2 rounded-2xl bg-white/10 px-3.5 py-2.5 text-xs text-white/90">
                       <span>
-                        {lowEngine} 快用完了，{lowUsers.map((a) => a.name).join('、')} 正在用它。
+                        {pick(
+                          `${lowEngine} 快用完了，${lowUsers.map((a) => a.name).join('、')} 正在用它。`,
+                          `${lowEngine} is running low (${lowUsers.map((a) => a.name).join(', ')}).`,
+                        )}
                       </span>
                       <button
                         type="button"
@@ -287,13 +309,13 @@ export function DynamicIsland({
                         }}
                         className="shrink-0 rounded-full bg-[#0a84ff] px-3 py-1 font-semibold text-white"
                       >
-                        换成 {swapTarget}
+                        {pick(`换成 ${swapTarget}`, `Switch to ${swapTarget}`)}
                       </button>
                     </div>
                   )}
 
                   <div className="mt-3 flex items-center justify-between text-[11px] text-white/45">
-                    <span>圆环表示剩余可用额度，读取自本机客户端</span>
+                    <span>{pick('圆环表示剩余可用额度，读取自本机客户端', 'Rings show remaining local client quota')}</span>
                     {onRefreshQuota && (
                       <button
                         type="button"
@@ -302,7 +324,7 @@ export function DynamicIsland({
                         className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <RefreshCw size={11} className={probingEngines ? 'animate-spin' : ''} />
-                        {probingEngines ? '检测中…' : '刷新额度'}
+                        {probingEngines ? pick('检测中…', 'Refreshing…') : pick('刷新额度', 'Refresh')}
                       </button>
                     )}
                   </div>

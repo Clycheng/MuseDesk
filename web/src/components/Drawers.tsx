@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ChevronRight, Eraser, Pencil, Plus, Shield, Trash2, X, Zap } from 'lucide-react';
 import { APPLE_SPRING, ENGINES, ROLES } from '@/lib/constants';
+import { useT } from '@/lib/i18n';
 import { AgentAvatar, GroupAvatar } from '@/components/Avatar';
 import type { Agent, DiffState, EngineKey, Host, Thread, WorkspaceInfo } from '@/types/musedesk';
 
@@ -102,6 +103,7 @@ export function SettingsDrawer({
   onUpdateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead' | 'rename', agentRawId: string) => void;
 }) {
   const isDm = thread?.type === 'dm';
+  const { pick } = useT();
   const dmAgent = isDm && thread ? agents.find((a) => a.id === thread.agentId) : undefined;
   const [wsInput, setWsInput] = useState(dmAgent?.workspace || '');
   const [nameInput, setNameInput] = useState(dmAgent?.name || '');
@@ -137,7 +139,7 @@ export function SettingsDrawer({
   );
 
   return (
-    <DrawerShell open={open} onClose={onClose} title={isDm ? 'Agent 详情' : '群聊详情'}>
+    <DrawerShell open={open} onClose={onClose} title={isDm ? pick('Agent 详情', 'Agent Details') : pick('群聊详情', 'Group Details')}>
       {isDm && dmAgent ? (
         <div className="space-y-4">
           <div className="flex flex-col items-center py-2 text-center">
@@ -225,7 +227,7 @@ export function SettingsDrawer({
           </div>
 
           <div>
-            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">驱动它的 AI</div>
+            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{pick('驱动它的 AI', 'AI Engine')}</div>
             <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--fill)] p-1">
               {ENGINES.map((e) => (
                 <button
@@ -245,7 +247,7 @@ export function SettingsDrawer({
 
           {onSetPermission && (
             <div>
-              <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">执行权限</div>
+              <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{pick('执行权限', 'Execution Mode')}</div>
               <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--fill)] p-1">
                 <button
                   type="button"
@@ -257,7 +259,7 @@ export function SettingsDrawer({
                   }`}
                 >
                   <Zap size={13} className="text-amber-500" />
-                  自动执行
+                  {pick('自动执行', 'Auto Execute')}
                 </button>
                 <button
                   type="button"
@@ -269,7 +271,7 @@ export function SettingsDrawer({
                   }`}
                 >
                   <Shield size={13} className="text-[var(--accent)]" />
-                  手动审批
+                  {pick('手动审批', 'Ask Approval')}
                 </button>
               </div>
               <p className="mt-1.5 text-xs text-[var(--ink-2)]">
@@ -279,7 +281,7 @@ export function SettingsDrawer({
           )}
 
           <div>
-            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">工作目录</div>
+            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{pick('工作目录', 'Workspace Directory')}</div>
             <div className="space-y-2 rounded-2xl bg-[var(--fill-2)] p-3.5">
               {onSetWorkspace && (
                 <div className="flex flex-wrap gap-1.5">
@@ -375,7 +377,7 @@ export function SettingsDrawer({
 
           {(onClearThread || onDeleteAgent) && (
             <div className="space-y-2 pt-2">
-              <div className="text-xs font-semibold text-[var(--ink-2)]">对话与管理</div>
+              <div className="text-xs font-semibold text-[var(--ink-2)]">{pick('对话与管理', 'Thread & Management')}</div>
               {onClearThread && (
                 <button
                   type="button"
@@ -393,9 +395,11 @@ export function SettingsDrawer({
                   <Eraser size={15} className="shrink-0 text-amber-500" />
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold text-[var(--ink)]">
-                      {confirmClear ? '再点一次，确认清空当前对话' : '清空对话记录'}
+                      {confirmClear ? pick('再点一次，确认清空当前对话', 'Click again to confirm clear') : pick('清空对话记录', 'Clear Conversation')}
                     </div>
-                    <div className="text-xs text-[var(--ink-2)]">重置上下文开启新话题，保留 Agent 与工作目录</div>
+                    <div className="text-xs text-[var(--ink-2)]">
+                      {pick('重置上下文开启新话题，保留 Agent 与工作目录', 'Start a fresh topic while keeping this Agent and workspace')}
+                    </div>
                   </div>
                 </button>
               )}
@@ -416,9 +420,13 @@ export function SettingsDrawer({
                   <Trash2 size={15} className="shrink-0 text-red-500" />
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold text-red-500">
-                      {confirmDelete ? `再点一次，确认删除「${dmAgent.name}」` : '删除此 Agent'}
+                      {confirmDelete
+                        ? pick(`再点一次，确认删除「${dmAgent.name}」`, `Click again to delete "${dmAgent.name}"`)
+                        : pick('删除此 Agent', 'Delete Agent')}
                     </div>
-                    <div className="text-xs text-[var(--ink-2)]">仅移除该联系人及单聊，不影响本地代码与原生历史</div>
+                    <div className="text-xs text-[var(--ink-2)]">
+                      {pick('仅移除该联系人及单聊，不影响本地代码与原生历史', 'Removes only this contact; local code & native history stay intact')}
+                    </div>
                   </div>
                 </button>
               )}

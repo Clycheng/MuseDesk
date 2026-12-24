@@ -382,5 +382,11 @@ export function useT() {
     }
     return out;
   };
-  return { t, locale, setLocale };
+  const pick = (zh: string, en: string, ja?: string, ko?: string) => {
+    if (locale === 'zh-CN') return zh;
+    if (locale === 'ja') return ja ?? en;
+    if (locale === 'ko') return ko ?? en;
+    return en;
+  };
+  return { t, pick, locale, setLocale };
 }

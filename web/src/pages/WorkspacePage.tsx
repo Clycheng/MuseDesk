@@ -112,7 +112,7 @@ async function readFileAsPendingAttachment(file: File): Promise<PendingAttachmen
 }
 
 export function WorkspacePage() {
-  const { t } = useT();
+  const { t, pick } = useT();
   const {
     initialized,
     booted,
@@ -724,9 +724,14 @@ export function WorkspacePage() {
             >
               <History size={14} className="shrink-0" />
               <span className="min-w-0 flex-1 truncate">
-                历史汇总 · {archiveStats.sessionCount} 会话 / {archiveStats.docCount} 文档
+                {pick(
+                  `历史汇总 · ${archiveStats.sessionCount} 会话 / ${archiveStats.docCount} 文档`,
+                  `History · ${archiveStats.sessionCount} sessions / ${archiveStats.docCount} docs`,
+                )}
               </span>
-              <span className="shrink-0 rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] text-white">接管</span>
+              <span className="shrink-0 rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] text-white">
+                {t('wb.adopt')}
+              </span>
             </button>
           </div>
         )}
@@ -1399,9 +1404,13 @@ export function WorkspacePage() {
                 >
                   <div className="flex items-center justify-between border-b border-[var(--sep)]/70 px-3 py-2">
                     <span className="text-[11.5px] font-semibold text-[var(--ink-2)]">
-                      {mentionQuery ? `匹配 “@${mentionQuery}”` : '选择要 @ 的成员'}
+                      {mentionQuery
+                        ? pick(`匹配 “@${mentionQuery}”`, `Matching "@${mentionQuery}"`)
+                        : pick('选择要 @ 的成员', 'Mention a member')}
                     </span>
-                    <span className="text-[10.5px] text-[var(--ink-3)]">↑↓ 选择 · Enter 确认</span>
+                    <span className="text-[10.5px] text-[var(--ink-3)]">
+                      {pick('↑↓ 选择 · Enter 确认', '↑↓ navigate · Enter select')}
+                    </span>
                   </div>
                   <div className="max-h-60 divide-y divide-[var(--sep)]/40 overflow-y-auto p-1.5">
                     {mentionCandidates.length === 0 ? (
@@ -1701,7 +1710,7 @@ export function WorkspacePage() {
                           : 'bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]'
                       }`}
                     >
-                      @ 成员
+                      @ {pick('成员', 'Member')}
                     </button>
                   ) : (
                     (() => {
@@ -1721,7 +1730,7 @@ export function WorkspacePage() {
                             }`}
                           >
                             {isAuto ? <Zap size={13} /> : <Shield size={13} />}
-                            <span>{isAuto ? '自动' : '审批'}</span>
+                            <span>{isAuto ? t('wb.auto') : t('wb.ask')}</span>
                           </button>
 
                           {/* Mid-chat 1-click engine switcher with silky Apple spring pill */}

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Download, Image as ImageIcon, Loader2, Paperclip } from 'lucide-react';
 import type { MessageAttachment } from '@musedesk/core';
+import { useT } from '@/lib/i18n';
 
 interface AttachmentGalleryProps {
   attachments: MessageAttachment[];
@@ -25,6 +26,7 @@ export function AttachmentGallery({
   onRequestPreview,
   onOpenLightbox,
 }: AttachmentGalleryProps) {
+  const { pick } = useT();
   useEffect(() => {
     for (const att of attachments) {
       if (!isImageAttachment(att)) continue;
@@ -75,7 +77,7 @@ export function AttachmentGallery({
                 <a
                   href={src}
                   download={att.name || 'image.png'}
-                  title="下载原图"
+                  title={pick('下载原图', 'Download')}
                   onClick={(e) => e.stopPropagation()}
                   className="absolute right-2 bottom-2 inline-flex h-7.5 w-7.5 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-md transition group-hover:opacity-100 hover:bg-black/75"
                 >
@@ -105,7 +107,9 @@ export function AttachmentGallery({
                 <ImageIcon size={16} className="opacity-75" />
               )}
               <span className="max-w-[140px] truncate px-2 font-medium">{att.name}</span>
-              <span className="text-[10px] opacity-70">{isLoading ? '正在加载原图…' : '点击加载图片'}</span>
+              <span className="text-[10px] opacity-70">
+                {isLoading ? pick('正在加载原图…', 'Loading image…') : pick('点击加载图片', 'Tap to load')}
+              </span>
             </button>
           );
         }

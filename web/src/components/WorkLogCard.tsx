@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, Brain, Check, ChevronDown, Loader2, Terminal } from 'lucide-react';
 import type { WorkLogEntry } from '@musedesk/core';
+import { useT } from '@/lib/i18n';
 
 interface WorkLogCardProps {
   entries: WorkLogEntry[];
@@ -47,6 +48,7 @@ export function parseLegacySteps(steps?: string): WorkLogEntry[] {
 }
 
 export function WorkLogCard({ entries, thought, streaming = false, hasFinalText = false }: WorkLogCardProps) {
+  const { pick } = useT();
   const hasRunning = streaming || entries.some((e) => e.status === 'running');
   const failedCount = entries.filter((e) => e.status === 'failed').length;
   const [expanded, setExpanded] = useState(hasRunning);
@@ -67,17 +69,17 @@ export function WorkLogCard({ entries, thought, streaming = false, hasFinalText 
   if (entries.length === 0 && !cleanThought) return null;
 
   const activeStep = [...entries].reverse().find((e) => e.status === 'running') ?? entries[entries.length - 1];
-  const activeTitle = activeStep ? summarizeStep(activeStep).label : '思考中…';
+  const activeTitle = activeStep ? summarizeStep(activeStep).label : pick('思考中…', 'Thinking…');
 
   const headerText = hasRunning
     ? entries.length > 0
-      ? `正在执行 · 第 ${entries.length} 步`
-      : '正在思考…'
+      ? pick(`正在执行 · 第 ${entries.length} 步`, `Running · Step ${entries.length}`)
+      : pick('正在思考…', 'Thinking…')
     : entries.length > 0
       ? failedCount > 0
-        ? `已执行 ${entries.length} 步（${failedCount} 步异常）`
-        : `已完成 ${entries.length} 个步骤`
-      : '思考过程';
+        ? pick(`已执行 ${entries.length} 步（${failedCount} 步异常）`, `Ran ${entries.length} steps (${failedCount} failed)`)
+        : pick(`已完成 ${entries.length} 个步骤`, `Completed ${entries.length} steps`)
+      : pick('思考过程', 'Thinking');
 
   return (
     <div className="w-full max-w-[min(620px,85vw)] overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)]/85 shadow-2xs backdrop-blur-xl">
@@ -128,7 +130,7 @@ export function WorkLogCard({ entries, thought, streaming = false, hasFinalText 
                 <div className="rounded-xl bg-[var(--surface-solid)]/80 px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--ink-2)] ring-1 ring-black/4 dark:ring-white/6">
                   <div className="mb-1 flex items-center gap-1 text-[10.5px] font-semibold text-[var(--ink-3)]">
                     <Brain size={11} />
-                    实时思考
+                    {pick('实时思考', 'Live Thinking')}
                   </div>
                   <div className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words">{cleanThought}</div>
                 </div>
@@ -169,7 +171,7 @@ export function WorkLogCard({ entries, thought, streaming = false, hasFinalText 
                             }
                             className="shrink-0 rounded-md bg-[var(--fill)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)]"
                           >
-                            {isStepOpen ? '收起' : '详情'}
+                            {isStepOpen ? pick('收起', 'Hide') : pick('详情', 'Details')}
                           </button>
                         )}
                       </div>
