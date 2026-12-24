@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronRight, Plus, Shield, X, Zap } from 'lucide-react';
-import { APPLE_SPRING, ENGINES } from '@/lib/constants';
+import { Check, ChevronRight, Pencil, Plus, Shield, X, Zap } from 'lucide-react';
+import { APPLE_SPRING, ENGINES, ROLES } from '@/lib/constants';
 import { AgentAvatar, GroupAvatar } from '@/components/Avatar';
 import type { Agent, DiffState, EngineKey, Host, Thread, WorkspaceInfo } from '@/types/musedesk';
 
@@ -77,6 +77,7 @@ export function SettingsDrawer({
   onSwitchEngine,
   onSetPermission,
   onSetWorkspace,
+  onUpdateProfile,
   onGotoThread,
   onUpdateGroup,
 }: {
@@ -90,16 +91,31 @@ export function SettingsDrawer({
   onSwitchEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
   onSetPermission?: (agentId: string, mode: 'auto' | 'ask') => void;
   onSetWorkspace?: (agentId: string, workspacePath: string) => void;
+  onUpdateProfile?: (agentId: string, name: string, role: string) => void;
   onGotoThread: (threadId: string) => void;
-  onUpdateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead', agentRawId: string) => void;
+  onUpdateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead' | 'rename', agentRawId: string) => void;
 }) {
   const isDm = thread?.type === 'dm';
   const dmAgent = isDm && thread ? agents.find((a) => a.id === thread.agentId) : undefined;
   const [wsInput, setWsInput] = useState(dmAgent?.workspace || '');
+  const [nameInput, setNameInput] = useState(dmAgent?.name || '');
+  const [roleInput, setRoleInput] = useState(dmAgent?.role || '');
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [groupNameInput, setGroupNameInput] = useState(thread?.name || '');
+  const [editingGroupName, setEditingGroupName] = useState(false);
 
   useEffect(() => {
-    if (open && dmAgent) setWsInput(dmAgent.workspace);
-  }, [open, dmAgent]);
+    if (open && dmAgent) {
+      setWsInput(dmAgent.workspace);
+      setNameInput(dmAgent.name);
+      setRoleInput(dmAgent.role);
+      setEditingProfile(false);
+    }
+    if (open && thread && !isDm) {
+      setGroupNameInput(thread.name);
+      setEditingGroupName(false);
+    }
+  }, [open, dmAgent, thread, isDm]);
 
   if (!thread || !host) return null;
 
@@ -113,9 +129,87 @@ export function SettingsDrawer({
       {isDm && dmAgent ? (
         <div className="space-y-4">
           <div className="flex flex-col items-center py-2 text-center">
-            <AgentAvatar name={dmAgent.name} grad={dmAgent.grad} size={74} />
-            <div className="mt-2.5 text-xl font-bold">{dmAgent.name}</div>
-            <div className="text-xs text-[var(--ink-2)]">{dmAgent.role}</div>
+            <AgentAvatar name={nameInput.trim() || dmAgent.name} grad={dmAgent.grad} size={74} />
+            {!editingProfile ? (
+              <>
+                <div className="mt-2.5 flex items-center gap-1.5">
+                  <span className="text-xl font-bold">{dmAgent.name}</span>
+                  {onUpdateProfile && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingProfile(true)}
+                      title="修改名称和角色"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
+                    >
+                      <Pencil size={13} />
+                    </button>
+                  )}
+                </div>
+                <div className="text-xs text-[var(--ink-2)]">{dmAgent.role}</div>
+              </>
+            ) : (
+              <div className="mt-3 w-full space-y-2.5 rounded-2xl bg-[var(--fill-2)] p-3.5 text-left">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">名称</label>
+                  <input
+                    value={nameInput}
+                    onChange={(e) => setNameInput(e.target.value)}
+                    placeholder="例如：MuseDesk 负责人"
+                    className="h-9 w-full rounded-xl bg-[var(--surface-solid)] px-3 text-sm font-medium outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">角色 / 职责</label>
+                  <input
+                    value={roleInput}
+                    onChange={(e) => setRoleInput(e.target.value)}
+                    placeholder="例如：全栈开发 / 产品经理"
+                    className="h-9 w-full rounded-xl bg-[var(--surface-solid)] px-3 text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  />
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {ROLES.filter((r) => r.name !== '自定义').map((r) => (
+                      <button
+                        key={r.name}
+                        type="button"
+                        onClick={() => setRoleInput(r.name)}
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
+                          roleInput === r.name
+                            ? 'bg-[var(--accent)] text-white'
+                            : 'bg-[var(--surface-solid)] text-[var(--ink-2)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {r.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNameInput(dmAgent.name);
+                      setRoleInput(dmAgent.role);
+                      setEditingProfile(false);
+                    }}
+                    className="h-8 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold text-[var(--ink-2)]"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!nameInput.trim() || (nameInput.trim() === dmAgent.name && roleInput.trim() === dmAgent.role)}
+                    onClick={() => {
+                      onUpdateProfile?.(dmAgent.id, nameInput.trim(), roleInput.trim() || dmAgent.role);
+                      setEditingProfile(false);
+                    }}
+                    className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white disabled:opacity-40"
+                  >
+                    <Check size={12} strokeWidth={2.8} />
+                    保存修改
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div>
@@ -275,8 +369,49 @@ export function SettingsDrawer({
               fallbackName={thread.name}
               size={74}
             />
-            <div className="mt-2.5 text-xl font-bold">{thread.name}</div>
-            <div className="text-xs text-[var(--ink-2)]">{thread.members.length} 位成员 · 共用工作目录</div>
+            {!editingGroupName ? (
+              <div className="mt-2.5 flex items-center gap-1.5">
+                <span className="text-xl font-bold">{thread.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setEditingGroupName(true)}
+                  title="修改群聊名称"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
+                >
+                  <Pencil size={13} />
+                </button>
+              </div>
+            ) : (
+              <div className="mt-3 flex w-full items-center gap-1.5">
+                <input
+                  value={groupNameInput}
+                  onChange={(e) => setGroupNameInput(e.target.value)}
+                  className="h-9 min-w-0 flex-1 rounded-xl bg-[var(--fill-2)] px-3 text-sm font-medium outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                />
+                <button
+                  type="button"
+                  disabled={!groupNameInput.trim() || groupNameInput.trim() === thread.name}
+                  onClick={() => {
+                    onUpdateGroup(thread.id, 'rename', groupNameInput.trim());
+                    setEditingGroupName(false);
+                  }}
+                  className="h-9 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-white disabled:opacity-40"
+                >
+                  保存
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGroupNameInput(thread.name);
+                    setEditingGroupName(false);
+                  }}
+                  className="h-9 rounded-xl bg-[var(--fill)] px-2.5 text-xs font-semibold text-[var(--ink-2)]"
+                >
+                  取消
+                </button>
+              </div>
+            )}
+            <div className="mt-0.5 text-xs text-[var(--ink-2)]">{thread.members.length} 位成员 · 共用工作目录</div>
           </div>
 
           <div>

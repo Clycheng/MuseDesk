@@ -84,8 +84,9 @@ interface WorkspaceStore {
   switchAgentEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
   setAgentPermission: (agentId: string, mode: 'auto' | 'ask') => void;
   setAgentWorkspace: (agentId: string, workspacePath: string) => void;
+  updateAgentProfile: (agentId: string, name: string, role: string) => void;
   createGroup: (name: string, memberRawIds: string[], leadRawId: string, workspacePath?: string) => boolean;
-  updateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead', agentRawId: string) => void;
+  updateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead' | 'rename', agentRawId: string) => void;
   requestDiff: (threadId: string) => void;
   commitWorkspace: (threadId: string, message?: string) => void;
   refreshQuotas: () => void;
@@ -432,6 +433,26 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       threads: get().threads.map((t) => (t.agentId === agentId ? { ...t, workspace: trimmed } : t)),
     });
     get().flash(`已将 ${a.name} 的工作目录切换到 ${trimmed}`);
+  },
+
+  updateAgentProfile: (agentId, name, role) => {
+    const a = get().agents.find((x) => x.id === agentId);
+    const cleanName = name.trim();
+    const cleanRole = role.trim();
+    if (!a || (!cleanName && !cleanRole)) return;
+    hostWS.send('agent.update', '', a.rawId, {
+      agentId: a.rawId,
+      name: cleanName || a.name,
+      role: cleanRole || a.role,
+    });
+    set({
+      agents: get().agents.map((x) =>
+        x.id === agentId
+          ? { ...x, name: cleanName || x.name, role: cleanRole || x.role }
+          : x,
+      ),
+    });
+    get().flash(`已更新 ${cleanName || a.name} 的信息`);
   },
 
   createGroup: (name, memberRawIds, leadRawId, workspacePath) => {

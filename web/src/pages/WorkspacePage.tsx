@@ -148,6 +148,7 @@ export function WorkspacePage() {
     switchAgentEngine,
     setAgentPermission,
     setAgentWorkspace,
+    updateAgentProfile,
     createGroup,
     updateGroup,
     requestDiff,
@@ -182,6 +183,8 @@ export function WorkspacePage() {
   const [plusOpen, setPlusOpen] = useState(false);
   const [hostMenuOpen, setHostMenuOpen] = useState(false);
   const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState('');
+  const [mentionIndex, setMentionIndex] = useState(0);
 
   const [agentModal, setAgentModal] = useState(false);
   const [groupModal, setGroupModal] = useState(false);
@@ -342,6 +345,35 @@ export function WorkspacePage() {
 
   const agentById = (id: string): Agent | undefined => agents.find((a) => a.id === id);
   const dmOf = (agentId: string): Thread | undefined => threads.find((t) => t.type === 'dm' && t.agentId === agentId);
+
+  const mentionCandidates = useMemo(() => {
+    if (!activeThread || activeThread.type !== 'group') return [];
+    const q = mentionQuery.trim().toLowerCase();
+    return activeThread.members
+      .map((id) => agents.find((a) => a.id === id))
+      .filter((a): a is Agent => Boolean(a))
+      .filter(
+        (a) =>
+          !q ||
+          a.name.toLowerCase().includes(q) ||
+          a.role.toLowerCase().includes(q) ||
+          a.engine.toLowerCase().includes(q),
+      );
+  }, [activeThread, agents, mentionQuery]);
+
+  const insertMention = (agentName: string) => {
+    setInput((prev) => {
+      const m = prev.match(/(^|[\s\n])@([^\s@]*)$/);
+      if (m) {
+        return `${prev.slice(0, prev.length - m[2].length - 1)}@${agentName} `;
+      }
+      return `${prev}${prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : ''}@${agentName} `;
+    });
+    setMentionOpen(false);
+    setMentionQuery('');
+    setMentionIndex(0);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  };
 
   const lastText = (t?: Thread) => {
     if (!t) return '';
@@ -1350,29 +1382,59 @@ export function WorkspacePage() {
             <AnimatePresence>
               {mentionOpen && activeThread.type === 'group' && (
                 <motion.div
-                  initial={{ opacity: 0, y: 8, scale: 0.94 }}
+                  initial={{ opacity: 0, y: 8, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 6, scale: 0.95 }}
-                  className="absolute right-0 bottom-full left-0 mb-2 flex flex-wrap gap-1.5 rounded-2xl border border-[var(--sep)] bg-[var(--elevated)] p-2 shadow-xl backdrop-blur-2xl"
+                  exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                  transition={APPLE_SPRING}
+                  className="absolute bottom-full left-0 z-30 mb-2 w-[min(320px,100%)] overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--elevated)] shadow-[0_20px_50px_-14px_rgba(0,0,0,0.28)] backdrop-blur-2xl"
                 >
-                  {activeThread.members.map((id) => {
-                    const a = agentById(id);
-                    if (!a) return null;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => {
-                          setInput((prev) => `${prev.endsWith('@') ? prev.slice(0, -1) : prev}@${a.name} `);
-                          setMentionOpen(false);
-                        }}
-                        className="inline-flex h-9 items-center gap-2 rounded-full bg-[var(--fill-2)] pr-3 pl-1 text-sm font-medium hover:bg-[var(--fill)]"
-                      >
-                        <AgentAvatar name={a.name} grad={a.grad} size={28} />
-                        {a.name}
-                      </button>
-                    );
-                  })}
+                  <div className="flex items-center justify-between border-b border-[var(--sep)]/70 px-3 py-2">
+                    <span className="text-[11.5px] font-semibold text-[var(--ink-2)]">
+                      {mentionQuery ? `匹配 “@${mentionQuery}”` : '选择要 @ 的成员'}
+                    </span>
+                    <span className="text-[10.5px] text-[var(--ink-3)]">↑↓ 选择 · Enter 确认</span>
+                  </div>
+                  <div className="max-h-60 divide-y divide-[var(--sep)]/40 overflow-y-auto p-1.5">
+                    {mentionCandidates.length === 0 ? (
+                      <div className="py-4 text-center text-xs text-[var(--ink-3)]">没有匹配的群成员</div>
+                    ) : (
+                      mentionCandidates.map((a, idx) => {
+                        const highlighted = idx === Math.min(mentionIndex, mentionCandidates.length - 1);
+                        const isLead = activeThread.lead === a.id;
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onMouseEnter={() => setMentionIndex(idx)}
+                            onClick={() => insertMention(a.name)}
+                            className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
+                              highlighted ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--fill-2)]'
+                            }`}
+                          >
+                            <AgentAvatar name={a.name} grad={a.grad} size={32} status={a.status} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`truncate text-[13.5px] font-semibold ${
+                                    highlighted ? 'text-[var(--accent)]' : 'text-[var(--ink)]'
+                                  }`}
+                                >
+                                  {a.name}
+                                </span>
+                                {isLead && (
+                                  <span className="shrink-0 rounded-full bg-[var(--fill)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink-2)]">
+                                    组长
+                                  </span>
+                                )}
+                              </div>
+                              <div className="truncate text-[11.5px] text-[var(--ink-2)]">{a.role}</div>
+                            </div>
+                            <EnginePill engine={a.engine} />
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
                 </motion.div>
               )}
 
@@ -1517,7 +1579,17 @@ export function WorkspacePage() {
                 onChange={(e) => {
                   const val = e.target.value;
                   setInput(val);
-                  if (activeThread.type === 'group' && val.endsWith('@')) setMentionOpen(true);
+                  if (activeThread.type === 'group') {
+                    const m = val.match(/(^|[\s\n])@([^\s@]*)$/);
+                    if (m) {
+                      setMentionOpen(true);
+                      setMentionQuery(m[2] || '');
+                      setMentionIndex(0);
+                    } else if (mentionOpen) {
+                      setMentionOpen(false);
+                      setMentionQuery('');
+                    }
+                  }
                 }}
                 onPaste={(e) => {
                   const items = Array.from(e.clipboardData?.items || []);
@@ -1534,6 +1606,30 @@ export function WorkspacePage() {
                   }
                 }}
                 onKeyDown={(e) => {
+                  if (mentionOpen && activeThread.type === 'group' && mentionCandidates.length > 0) {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setMentionIndex((i) => (i + 1) % mentionCandidates.length);
+                      return;
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setMentionIndex((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length);
+                      return;
+                    }
+                    if ((e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      const picked = mentionCandidates[Math.min(mentionIndex, mentionCandidates.length - 1)];
+                      if (picked) insertMention(picked.name);
+                      return;
+                    }
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setMentionOpen(false);
+                      setMentionQuery('');
+                      return;
+                    }
+                  }
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     handleSend();
@@ -1581,10 +1677,20 @@ export function WorkspacePage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setMentionOpen((v) => !v);
+                        setMentionOpen((v) => {
+                          if (!v) {
+                            setMentionQuery('');
+                            setMentionIndex(0);
+                          }
+                          return !v;
+                        });
                         setCiteOpen(false);
                       }}
-                      className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 text-xs font-semibold text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"
+                      className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-semibold transition ${
+                        mentionOpen
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]'
+                      }`}
                     >
                       @ 成员
                     </button>
@@ -1810,6 +1916,7 @@ export function WorkspacePage() {
         onSwitchEngine={switchAgentEngine}
         onSetPermission={setAgentPermission}
         onSetWorkspace={setAgentWorkspace}
+        onUpdateProfile={updateAgentProfile}
         onGotoThread={(tid) => selectThread(tid)}
         onUpdateGroup={updateGroup}
       />

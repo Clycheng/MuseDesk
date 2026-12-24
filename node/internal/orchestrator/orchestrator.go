@@ -406,6 +406,11 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		aid, _ := env.Body["agentId"].(string)
 		wsPath, _ := env.Body["workspacePath"].(string)
 		_ = o.SetAgentWorkspace(aid, wsPath)
+	case "agent.update":
+		aid, _ := env.Body["agentId"].(string)
+		name, _ := env.Body["name"].(string)
+		role, _ := env.Body["role"].(string)
+		_ = o.UpdateAgentProfile(aid, name, role)
 	case "agent.create":
 		name, _ := env.Body["name"].(string)
 		role, _ := env.Body["role"].(string)
@@ -972,6 +977,11 @@ func (o *Orchestrator) UpdateGroup(threadID, action, agentID string) {
 				break
 			}
 		}
+	case "rename":
+		newName := strings.TrimSpace(agentID)
+		if newName != "" {
+			t.Name = newName
+		}
 	}
 	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, Name: t.Name, Members: t.Members, LeadAgentID: t.LeadAgentID, WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath, NativeRefs: t.NativeRefs, SyncedCounts: t.SyncedCounts, SourceSessionID: t.SourceSessionID})
 	o.mu.Unlock()
@@ -1057,6 +1067,43 @@ func (o *Orchestrator) SetAgentWorkspace(agentID, wsPath string) error {
 			_ = as.sess.Close()
 			delete(o.sessions, k)
 		}
+	}
+	o.mu.Unlock()
+	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": a})
+	return nil
+}
+
+// UpdateAgentProfile updates an agent's display name and role/responsibility without resetting its history.
+func (o *Orchestrator) UpdateAgentProfile(agentID, name, role string) error {
+	name = strings.TrimSpace(name)
+	role = strings.TrimSpace(role)
+	if name == "" && role == "" {
+		return nil
+	}
+	o.mu.Lock()
+	a, ok := o.agents[agentID]
+	if !ok {
+		o.mu.Unlock()
+		return fmt.Errorf("agent %s not found", agentID)
+	}
+	if name != "" {
+		a.Name = name
+	}
+	if role != "" {
+		a.Role = role
+	}
+	_ = o.store.SaveAgent(storage.AgentRow{
+		ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine),
+		WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status,
+	})
+	if th, ok := o.threads["dm-"+agentID]; ok && name != "" {
+		th.Name = name
+		_ = o.store.SaveThread(storage.ThreadRow{
+			ID: th.ID, Type: th.Type, Name: th.Name, AgentID: th.AgentID,
+			Members: th.Members, LeadAgentID: th.LeadAgentID,
+			WorkspaceID: th.WorkspaceID, WorkspacePath: th.WorkspacePath,
+			NativeRefs: th.NativeRefs, SyncedCounts: th.SyncedCounts, SourceSessionID: th.SourceSessionID,
+		})
 	}
 	o.mu.Unlock()
 	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": a})
