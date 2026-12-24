@@ -50,7 +50,9 @@ import { DiffDrawer, SettingsDrawer } from '@/components/Drawers';
 import { MarkdownBody } from '@/components/MarkdownBody';
 import { AppleSelect } from '@/components/AppleSelect';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { WorkLogCard, parseLegacySteps } from '@/components/WorkLogCard';
+import { useT } from '@/lib/i18n';
 import type { Agent, ArchivedSession, PendingAttachment, Thread } from '@/types/musedesk';
 
 async function readFileAsPendingAttachment(file: File): Promise<PendingAttachment | null> {
@@ -110,6 +112,7 @@ async function readFileAsPendingAttachment(file: File): Promise<PendingAttachmen
 }
 
 export function WorkspacePage() {
+  const { t } = useT();
   const {
     initialized,
     booted,
@@ -681,7 +684,7 @@ export function WorkspacePage() {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索 Agent 或群聊"
+            placeholder={t('wb.search')}
             className="h-8.5 w-full rounded-xl bg-[var(--fill)] pr-3 pl-8.5 text-sm outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
           />
         </div>
@@ -697,7 +700,7 @@ export function WorkspacePage() {
                 options={[
                   {
                     value: 'all',
-                    label: '全部项目',
+                    label: t('wb.allProjects'),
                     badge: workspaces.filter((w) => w.id !== 'ws_shared').length,
                   },
                   ...workspaces
@@ -748,9 +751,9 @@ export function WorkspacePage() {
             </div>
           ) : (
             <>
-              <div className="px-3 pt-3 pb-1.5 text-xs font-semibold text-[var(--ink-2)]">群聊</div>
+              <div className="px-3 pt-3 pb-1.5 text-xs font-semibold text-[var(--ink-2)]">{t('wb.groups')}</div>
               {hostGroups.length === 0 ? (
-                <div className="px-3 py-1 text-xs text-[var(--ink-3)]">还没有群聊，点右上角 + 发起</div>
+                <div className="px-3 py-1 text-xs text-[var(--ink-3)]">{t('wb.noGroups')}</div>
               ) : (
                 hostGroups.map((t) => {
                   const active = t.id === activeThreadId;
@@ -796,10 +799,10 @@ export function WorkspacePage() {
                 })
               )}
 
-              <div className="px-3 pt-4 pb-1.5 text-xs font-semibold text-[var(--ink-2)]">Agent</div>
+              <div className="px-3 pt-4 pb-1.5 text-xs font-semibold text-[var(--ink-2)]">{t('wb.agents')}</div>
               {filteredAgents.length === 0 ? (
                 <div className="px-3 py-1 text-xs text-[var(--ink-3)]">
-                  {search.trim() ? '没有匹配结果' : '还没有 Agent，点右上角 + 创建一个'}
+                  {search.trim() ? '—' : t('wb.noAgents')}
                 </div>
               ) : (
                 filteredAgents.map((a) => {
@@ -855,7 +858,7 @@ export function WorkspacePage() {
             className="flex h-10.5 flex-1 items-center gap-2 rounded-2xl bg-[var(--fill-2)] px-3 text-sm font-medium hover:bg-[var(--fill)]"
           >
             <Layers size={16} className="text-[var(--accent)]" />
-            <span>全局技能</span>
+            <span>{t('wb.skills')}</span>
             <span className="ml-auto rounded-full bg-[var(--fill)] px-2 py-0.5 text-xs text-[var(--ink-2)]">
               {enabledSkillsCount}
             </span>
@@ -952,6 +955,7 @@ export function WorkspacePage() {
           />
 
           <div className="flex items-center gap-2">
+            <LanguageSwitcher compact />
             {(!user || !activeHost) && (
               <Link
                 to="/demo"
@@ -968,7 +972,7 @@ export function WorkspacePage() {
                 className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold hover:bg-[var(--fill-strong)]"
               >
                 <BookOpen size={14} className="text-[var(--accent)]" />
-                <span className="hidden sm:inline">共享文档</span>
+                <span className="hidden sm:inline">{t('wb.docs')}</span>
                 {visibleDocsCount > 0 && (
                   <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--accent-soft)] px-1.5 text-[11px] text-[var(--accent)]">
                     {visibleDocsCount}
@@ -1368,7 +1372,7 @@ export function WorkspacePage() {
                   className="absolute -top-11 left-1/2 z-30 inline-flex h-8.5 -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--sep)] bg-[var(--elevated)] px-3.5 text-xs font-semibold text-[var(--ink)] shadow-lg backdrop-blur-2xl transition hover:bg-[var(--surface-solid)]"
                 >
                   <ArrowDown size={13} strokeWidth={2.4} />
-                  <span>回到底部</span>
+                  <span>{t('wb.scrollBottom')}</span>
                 </motion.button>
               )}
             </AnimatePresence>
@@ -1642,8 +1646,8 @@ export function WorkspacePage() {
                 }}
                 placeholder={
                   activeThread.type === 'group'
-                    ? '发消息，@ 某位成员直接派活 · 支持 Cmd+V 粘贴截图 · Shift+Enter 换行'
-                    : `给 ${agentById(activeThread.agentId)?.name || 'Agent'} 发消息 · 支持 Cmd+V 粘贴截图 · Shift+Enter 换行`
+                    ? t('wb.placeholderGroup')
+                    : t('wb.placeholderDm', { name: agentById(activeThread.agentId)?.name || 'Agent' })
                 }
                 className="max-h-[220px] min-h-[54px] w-full resize-none bg-transparent px-2 py-1 text-[15px] leading-relaxed outline-none placeholder:text-[var(--ink-3)]"
               />
@@ -1658,7 +1662,7 @@ export function WorkspacePage() {
                     className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 text-xs font-medium text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"
                   >
                     <ImagePlus size={14} />
-                    <span className="hidden sm:inline">截图/文件</span>
+                    <span className="hidden sm:inline">{t('wb.attach')}</span>
                   </button>
 
                   <button
@@ -1675,7 +1679,7 @@ export function WorkspacePage() {
                     }`}
                   >
                     <Hash size={13} />
-                    <span className="hidden sm:inline">引用历史</span>
+                    <span className="hidden sm:inline">{t('wb.cite')}</span>
                   </button>
 
                   {activeThread.type === 'group' ? (
@@ -1776,7 +1780,7 @@ export function WorkspacePage() {
                         className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-red-500/12 px-3 text-xs font-semibold text-red-500 transition hover:bg-red-500/20"
                       >
                         <Square size={11} className="fill-current" />
-                        <span>停止</span>
+                        <span>{t('wb.stop')}</span>
                       </motion.button>
                     );
                   })()}
@@ -1795,7 +1799,7 @@ export function WorkspacePage() {
                         : 'bg-[var(--fill)] text-[var(--ink-3)]'
                     }`}
                   >
-                    <span>发送</span>
+                    <span>{t('wb.send')}</span>
                     <ArrowUp size={14} strokeWidth={2.6} />
                   </motion.button>
                 </div>

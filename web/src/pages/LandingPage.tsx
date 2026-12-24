@@ -1,52 +1,12 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion, useScroll, useSpring, useTransform } from 'framer-motion';
-import { Check, Copy, Github, Sparkles, X } from 'lucide-react';
+import { Check, Copy, Github, Sparkles } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
 import { ArchitectureFlow } from '@/components/ArchitectureFlow';
-
-function SpotlightCard({
-  children,
-  className = '',
-  style,
-}: {
-  children: ReactNode;
-  className?: string;
-  style?: React.CSSProperties;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ x: 50, y: 50, hover: false });
-
-  const handleMove = (e: MouseEvent<HTMLDivElement>) => {
-    const rect = ref.current?.getBoundingClientRect();
-    if (!rect) return;
-    setPos({
-      x: ((e.clientX - rect.left) / rect.width) * 100,
-      y: ((e.clientY - rect.top) / rect.height) * 100,
-      hover: true,
-    });
-  };
-
-  return (
-    <motion.div
-      ref={ref}
-      onMouseMove={handleMove}
-      onMouseLeave={() => setPos((p) => ({ ...p, hover: false }))}
-      whileHover={{ y: -5, transition: APPLE_SPRING }}
-      className={`tactile-card relative overflow-hidden ${className}`}
-      style={style}
-    >
-      <div
-        className="pointer-events-none absolute inset-0 transition-opacity duration-300"
-        style={{
-          opacity: pos.hover ? 1 : 0,
-          background: `radial-gradient(360px circle at ${pos.x}% ${pos.y}%, color-mix(in srgb, var(--mood-accent) 16%, transparent), transparent 70%)`,
-        }}
-      />
-      <div className="relative z-10">{children}</div>
-    </motion.div>
-  );
-}
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { PainPointShowcase } from '@/components/PainPointShowcase';
+import { useT } from '@/lib/i18n';
 
 type Mood = 'blue' | 'violet' | 'teal' | 'amber';
 type HeroEngine = 'antigravity' | 'codex' | 'claude';
@@ -84,66 +44,7 @@ const HERO_DEMOS: Record<HeroEngine, Array<{ role: 'user' | 'ai'; who?: string; 
   ],
 };
 
-const ISLAND_STATES = [
-  'Mac mini 在线 · 177 条跨端会话已索引',
-  'Antigravity余量 97% · Codex 余量 5% · Claude 就绪',
-  '全局 Skill 智能自动调用已开启 · 0 残留 Worktree',
-];
-
-const CMP_DATA = {
-  after: [
-    {
-      title: '独立全局会话引擎，随时切引擎接力',
-      desc: '单聊上一句用 Claude、下一句切 Codex、再切回Antigravity，MuseDesk 游标增量同步自动接住上下文，群聊 @ 协作共享同一黑板。',
-    },
-    {
-      title: '零额外成本，按需检索全部三端历史',
-      desc: '本机 SQLite 索引 CC / Codex / Antigravity所有历史会话，通过本地 MCP 让引擎用自身 AI 大脑只挑最相关的 1～3 条精读，不失忆也不爆 Token。',
-    },
-    {
-      title: '终结 98 个失控 Worktree 与伪工作区',
-      desc: '彻底过滤临时任务区，纯聊写方案免选目录；同会话三端直改同一项目目录 + 写入租约防撞，磁盘不再长满副本。',
-    },
-    {
-      title: '全局 Skill 装一次，Agent 自行智能调用',
-      desc: '网页装一次同步三端，全局 Skill 目录自动注入 + MCP 按需读取；你只管安装，Agent 自己判断何时触发，不用背斜杠命令。',
-    },
-    {
-      title: '告别卡顿远程桌面，手机电脑随处派活',
-      desc: '6MB 静态节点走 443 出站，代码和凭证 100% 留在本机；网页端与手机 PWA/开源 App 直接贴截图、审批命令、看 Git Diff。',
-    },
-    {
-      title: '灵动岛透明余量，三家额度一眼看清',
-      desc: '实时读取本机三家真实剩余额度与重置倒计时，哪家余量充足就一键切给哪家接力干活。',
-    },
-  ],
-  before: [
-    {
-      title: '三端会话彻底割裂，天天当传话筒',
-      desc: 'CC 读不到 Codex 昨天定好的方案，Antigravity不知道 CC 刚修的坑，切一次引擎就要手动复制粘贴半天背景。',
-    },
-    {
-      title: '历史记忆翻不到，全量塞入又爆 Token',
-      desc: '电脑里攒了一两百条历史记录分散在三个客户端里，需要参考旧决策时根本无从下手。',
-    },
-    {
-      title: 'Worktree 堆满硬盘、伪工作区满天飞',
-      desc: 'Codex 任务区、Claude 临时工作区乱成一团，一个仓库不知不觉长出几十上百个残留 Worktree 副本。',
-    },
-    {
-      title: '同一套 Skill 装三遍，每次还要手动敲命令',
-      desc: '~/.claude/skills、~/.codex/skills、~/.gemini/config 互不互通，装完还经常忘了手动触发。',
-    },
-    {
-      title: '远程桌面高延迟卡顿，出门彻底没法干活',
-      desc: '想远程操作家里 Mac mini 只能开远程桌面，手机根本没法点，窗口切来切去极度影响心流。',
-    },
-    {
-      title: '各家额度盲盒消耗，写到一半撞限流',
-      desc: '不知道哪家额度快见底，撞限流后换另一家重头再来，进度和思路直接被打断。',
-    },
-  ],
-};
+const ISLAND_KEYS = ['hero.island0', 'hero.island1', 'hero.island2'] as const;
 
 const FEATURE_CARDS = [
   {
@@ -227,9 +128,9 @@ export function LandingPage() {
   const [chapter, setChapter] = useState('top');
   const [pastHero, setPastHero] = useState(false);
 
+  const { t, locale } = useT();
   const [heroEng, setHeroEng] = useState<HeroEngine>('antigravity');
   const [islandIdx, setIslandIdx] = useState(0);
-  const [cmpMode, setCmpMode] = useState<'after' | 'before'>('after');
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [mockApproved, setMockApproved] = useState(false);
   const [activeCard, setActiveCard] = useState(0);
@@ -243,13 +144,13 @@ export function LandingPage() {
   const heroWatermarkOpacity = useTransform(scrollY, [0, 550], [1, 0.35]);
 
   useEffect(() => {
-    document.title = 'MuseDesk — 一个面板，打通你的三端 AI 大脑';
-  }, []);
+    document.title = locale === 'zh-CN' ? 'MuseDesk — 一个面板，指挥你的 AI 开发团队' : 'MuseDesk — Command Your AI Dev Team From One Workspace';
+  }, [locale]);
 
   // Auto-cycle Dynamic Island pill smoothly on landing hero
   useEffect(() => {
     const id = window.setInterval(() => {
-      setIslandIdx((i) => (i + 1) % ISLAND_STATES.length);
+      setIslandIdx((i) => (i + 1) % ISLAND_KEYS.length);
     }, 4200);
     return () => window.clearInterval(id);
   }, []);
@@ -282,8 +183,8 @@ export function LandingPage() {
   const origin = typeof window !== 'undefined' && window.location.origin.startsWith('http') ? window.location.origin : 'https://musedesk.cc';
   const installCmd =
     installTab === 'host'
-      ? `curl -fsSL ${origin}/install.sh | sh -s -- --pair 你的配对码`
-      : 'git clone https://github.com/Clycheng/musedesk.git && cd musedesk/deploy && cp .env.example .env && docker compose up -d';
+      ? `curl -fsSL ${origin}/install.sh | sh -s -- --pair YOUR_PAIR_CODE`
+      : 'git clone https://github.com/Clycheng/MuseDesk.git && cd MuseDesk/deploy && cp .env.example .env && docker compose up -d';
 
   const handleCopy = () => {
     navigator.clipboard?.writeText(installCmd).catch(() => {});
@@ -326,26 +227,27 @@ export function LandingPage() {
         </a>
 
         <div className="flex items-center gap-2.5">
+          <LanguageSwitcher />
           <a
-            href="https://github.com/Clycheng/musedesk"
+            href="https://github.com/Clycheng/MuseDesk"
             target="_blank"
             rel="noopener noreferrer"
             className="tactile-pill hidden h-11.5 items-center gap-2 bg-[var(--mood-surface)]/80 px-4 text-sm font-semibold shadow-[0_8px_30px_-14px_rgba(0,0,0,0.16)] backdrop-blur-xl sm:inline-flex"
           >
-            <Github size={16} /> GitHub 开源
+            <Github size={16} /> {t('hero.ctaGithub')}
           </a>
           <Link
             to="/demo"
             className="tactile-pill hidden h-11.5 items-center bg-[var(--mood-surface)]/80 px-4 text-sm font-semibold shadow-[0_8px_30px_-14px_rgba(0,0,0,0.16)] backdrop-blur-xl sm:inline-flex"
           >
-            交互演示
+            {t('nav.demo')}
           </Link>
           <Link
             to="/app"
             className="tactile-pill inline-flex h-11.5 items-center px-5.5 text-[15px] font-semibold text-white shadow-[0_14px_28px_-12px_var(--mood-accent)]"
             style={{ background: 'var(--mood-accent)' }}
           >
-            进入工作台
+            {t('nav.openApp')}
           </Link>
         </div>
       </header>
@@ -369,24 +271,23 @@ export function LandingPage() {
                   style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
                 >
                   <Sparkles size={13} />
-                  开源全局 AI 会话引擎 · v0.5
+                  {t('hero.badge')}
                 </motion.span>
                 <motion.h1
                   variants={{ hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0, transition: APPLE_SPRING } }}
                   className="text-[clamp(40px,5.6vw,68px)] leading-[1.06] font-extrabold tracking-[-0.04em]"
                 >
-                  一个面板，
+                  {t('hero.title1')}
                   <br />
-                  打通你的{' '}
                   <span className="animate-gradient-text bg-gradient-to-br from-[#0071e3] via-[#7d5bf2] to-[#0ea5e9] bg-clip-text text-transparent">
-                    三端 AI 大脑
+                    {t('hero.title2')}
                   </span>
                 </motion.h1>
                 <motion.p
                   variants={{ hidden: { opacity: 0, y: 18 }, show: { opacity: 1, y: 0, transition: APPLE_SPRING } }}
                   className="mt-5.5 max-w-[48ch] text-[clamp(17px,1.8vw,20px)] leading-relaxed text-[var(--ink-2)]"
                 >
-                  不再只是给三个终端套壳——MuseDesk 在本机建立独立全局会话引擎：单聊随时切 Claude / Codex / Antigravity无损接力，本地 MCP 按需查阅全部三端历史，全局 Skill 装一次自动智能调用，彻底终结失控的 Worktree。
+                  {t('hero.subtitle')}
                 </motion.p>
                 <motion.div
                   variants={{ hidden: { opacity: 0, y: 16 }, show: { opacity: 1, y: 0, transition: APPLE_SPRING } }}
@@ -397,20 +298,20 @@ export function LandingPage() {
                     className="tactile-pill inline-flex h-12 items-center px-6 text-[15px] font-semibold text-white shadow-[0_14px_28px_-12px_var(--mood-accent)]"
                     style={{ background: 'var(--mood-accent)' }}
                   >
-                    立即进入工作台
+                    {t('hero.ctaPrimary')}
                   </Link>
                   <Link
                     to="/demo"
                     className="tactile-pill inline-flex h-12 items-center px-6 text-[15px] font-semibold"
                     style={{ background: 'var(--mood-block)' }}
                   >
-                    免注册体验演示
+                    {t('hero.ctaDemo')}
                   </Link>
                   <a
                     href="#deploy"
                     className="tactile-pill inline-flex h-12 items-center bg-[var(--ink)] px-6 text-[15px] font-semibold text-[var(--mood-surface)]"
                   >
-                    一行命令接入主机
+                    {t('nav.deploy')}
                   </a>
                 </motion.div>
                 <motion.div
@@ -437,7 +338,7 @@ export function LandingPage() {
                   layout
                   transition={APPLE_SPRING}
                   type="button"
-                  onClick={() => setIslandIdx((i) => (i + 1) % ISLAND_STATES.length)}
+                  onClick={() => setIslandIdx((i) => (i + 1) % ISLAND_KEYS.length)}
                   title="点击切换实时状态预览"
                   className="mx-auto mb-4.5 flex items-center gap-3 rounded-full bg-[#0c0d12] px-4 py-2 text-[13px] font-medium text-white shadow-[0_14px_30px_-12px_rgba(0,0,0,0.45)] transition hover:scale-[1.03] active:scale-[0.97]"
                 >
@@ -454,7 +355,7 @@ export function LandingPage() {
                       transition={{ duration: 0.22 }}
                       className="whitespace-nowrap"
                     >
-                      {ISLAND_STATES[islandIdx]}
+                      {t(ISLAND_KEYS[islandIdx])}
                     </motion.span>
                   </AnimatePresence>
                   <span className="inline-flex h-3 items-end gap-0.5 border-l border-white/15 pl-2.5" aria-hidden="true">
@@ -573,81 +474,25 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* SECTION 1: PAIN vs SOLUTION */}
-        <section id="why" className="py-28" data-chapter="why" data-mood="violet">
+        {/* SECTION 1: BEFORE vs AFTER VISUAL ANIMATION SHOWCASE (A + C) */}
+        <section id="why" className="py-24 sm:py-28" data-chapter="why" data-mood="violet">
           <div className="mx-auto max-w-[1180px] px-5 sm:px-6">
             <span
               className="mb-4 inline-flex rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
               style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
             >
-              解决了什么问题
+              {t('pain.eyebrow')}
             </span>
             <h2 className="text-[clamp(32px,4.6vw,54px)] leading-[1.1] font-bold tracking-[-0.035em]">
-              为什么不再忍受
+              {t('pain.heading1')}
               <br />
-              三端失忆、Worktree 爆炸？
+              {t('pain.heading2')}
             </h2>
-            <p className="mt-4 max-w-[60ch] text-[clamp(16px,1.8vw,19px)] text-[var(--ink-2)]">
-              同时用 Claude Code、Codex 和Antigravity最痛的不是装三个软件，而是上下文互不相通、历史记忆散落三处、硬盘长满残留 Worktree、Skill 要装三遍还老忘调用——MuseDesk 从底层会话架构一次性解决。
+            <p className="mt-3 max-w-[54ch] text-[clamp(16px,1.8vw,19px)] text-[var(--ink-2)]">
+              {t('pain.sub')}
             </p>
 
-            <div className="mt-7 inline-flex gap-1 rounded-full p-1.5" style={{ background: 'var(--mood-block)' }}>
-              {(
-                [
-                  ['after', '用 MuseDesk 之后'],
-                  ['before', '以前的折腾日常'],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setCmpMode(mode)}
-                  className={`relative rounded-full px-5.5 py-2.5 text-sm font-semibold transition ${
-                    cmpMode === mode ? 'text-[var(--ink)]' : 'text-[var(--ink-2)]'
-                  }`}
-                >
-                  {cmpMode === mode && (
-                    <motion.span
-                      layoutId="cmp-pill"
-                      transition={APPLE_SPRING}
-                      className="absolute inset-0 rounded-full shadow-md"
-                      style={{ background: 'var(--mood-surface)' }}
-                    />
-                  )}
-                  <span className="relative z-10">{label}</span>
-                </button>
-              ))}
-            </div>
-
-            <motion.div
-              key={cmpMode}
-              initial="hidden"
-              whileInView="show"
-              viewport={{ once: true, amount: 0.15 }}
-              variants={{ hidden: {}, show: { transition: { staggerChildren: 0.06 } } }}
-              className="mt-8 grid gap-4.5 md:grid-cols-3"
-            >
-              {CMP_DATA[cmpMode].map((item) => (
-                <motion.div
-                  key={`${cmpMode}-${item.title}`}
-                  variants={{
-                    hidden: { opacity: 0, y: 20, scale: 0.96 },
-                    show: { opacity: 1, y: 0, scale: 1, transition: APPLE_SPRING },
-                  }}
-                >
-                  <SpotlightCard className="h-full p-7 shadow-xs" style={{ background: 'var(--mood-surface)' }}>
-                    <span
-                      className="mb-4.5 inline-flex h-11.5 w-11.5 items-center justify-center rounded-2xl"
-                      style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
-                    >
-                      {cmpMode === 'after' ? <Check size={22} strokeWidth={2.5} /> : <X size={22} strokeWidth={2.5} />}
-                    </span>
-                    <h3 className="mb-2 text-xl font-bold tracking-tight">{item.title}</h3>
-                    <p className="text-[15px] leading-relaxed text-[var(--ink-2)]">{item.desc}</p>
-                  </SpotlightCard>
-                </motion.div>
-              ))}
-            </motion.div>
+            <PainPointShowcase />
 
             {/* Live Interactive Architecture Engine Flow */}
             <motion.div
@@ -958,12 +803,12 @@ export function LandingPage() {
                     注册 / 登录工作台
                   </Link>
                   <a
-                    href="https://github.com/Clycheng/musedesk"
+                    href="https://github.com/Clycheng/MuseDesk"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="tactile-pill inline-flex h-11.5 items-center bg-white/20 px-5.5 text-sm font-semibold text-white hover:bg-white/30"
                   >
-                    查看源码
+                    {t('hero.ctaGithub')}
                   </a>
                 </div>
               </div>
@@ -1006,7 +851,7 @@ export function LandingPage() {
                     }`}
                   >
                     {copied ? <Check size={13} /> : <Copy size={13} />}
-                    {copied ? '已复制' : '复制'}
+                    {copied ? t('sec.deploy.copied') : t('sec.deploy.copy')}
                   </button>
                 </div>
 
@@ -1029,7 +874,7 @@ export function LandingPage() {
             <Link to="/demo" className="hover:text-[var(--mood-accent)]">
               交互演示
             </Link>
-            <a href="https://github.com/Clycheng/musedesk" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--mood-accent)]">
+            <a href="https://github.com/Clycheng/MuseDesk" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--mood-accent)]">
               GitHub
             </a>
             <a href="/install.sh" className="hover:text-[var(--mood-accent)]">
@@ -1083,7 +928,7 @@ export function LandingPage() {
             to="/app"
             className="ml-1 rounded-full bg-[var(--ink)] px-4 py-1.5 text-[13px] font-semibold whitespace-nowrap text-[var(--mood-surface)] transition hover:opacity-90"
           >
-            进入工作台
+            {t('nav.openApp')}
           </Link>
         </nav>
       </div>

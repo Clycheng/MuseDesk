@@ -14,6 +14,10 @@
   <a href="./COMMERCIAL.md"><strong>📄 Commercial License</strong></a>
 </p>
 
+<p align="left">
+  <strong>English</strong> &nbsp;|&nbsp; <a href="./README.zh-CN.md">简体中文</a>
+</p>
+
 # MuseDesk
 
 **Open-source Global AI Session Engine & Remote Vibecoding Workbench** — unite your local **Claude Code**, **OpenAI Codex**, and **Antigravity** agents inside one Apple-style web, PWA, and mobile workspace at **[musedesk.cc](https://musedesk.cc)**.
