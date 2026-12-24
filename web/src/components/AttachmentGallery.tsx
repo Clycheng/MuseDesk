@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { Download, Image as ImageIcon, Loader2, Paperclip } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Eye, Image as ImageIcon, Loader2, Paperclip, ShieldCheck } from 'lucide-react';
 import type { MessageAttachment } from '@musedesk/core';
 import { useT } from '@/lib/i18n';
 
@@ -15,9 +15,22 @@ interface AttachmentGalleryProps {
 function isImageAttachment(att: MessageAttachment): boolean {
   const mime = (att.mimeType || '').toLowerCase();
   if (mime.startsWith('image/')) return true;
-  return /\.(png|jpe?g|webp|gif|svg)$/i.test(att.name || '');
+  return /\.(png|jpe?g|webp|gif|svg|avif)$/i.test(att.name || '');
 }
 
+function formatSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Zero-auto-preview Attachment Gallery:
+ * Never auto-downloads historical images over WS. Every image stays as a crisp
+ * click-to-stream card so users immediately feel & trust that MuseDesk does not
+ * store images in the cloud — every view streams live from their own machine.
+ */
 export function AttachmentGallery({
   attachments,
   variant,
@@ -27,88 +40,102 @@ export function AttachmentGallery({
   onOpenLightbox,
 }: AttachmentGalleryProps) {
   const { pick } = useT();
+  const [pendingOpenId, setPendingOpenId] = useState<string | null>(null);
+
   useEffect(() => {
-    for (const att of attachments) {
-      if (!isImageAttachment(att)) continue;
-      if (att.previewUrl || cache[att.id]) continue;
-      if (att.id && att.id.startsWith('att_')) {
-        onRequestPreview(att.id);
-      }
+    if (!pendingOpenId) return;
+    const ready = cache[pendingOpenId];
+    if (ready) {
+      setPendingOpenId(null);
+      onOpenLightbox(ready);
+    } else if (!loadingIds[pendingOpenId]) {
+      // Stop waiting if request failed
+      const t = window.setTimeout(() => setPendingOpenId((cur) => (cur === pendingOpenId ? null : cur)), 400);
+      return () => window.clearTimeout(t);
     }
-  }, [attachments, cache, onRequestPreview]);
+  }, [pendingOpenId, cache, loadingIds, onOpenLightbox]);
 
   if (!attachments.length) return null;
 
   const isUser = variant === 'user';
 
   return (
-    <div className={isUser ? 'mb-1.5 flex flex-wrap gap-1.5' : 'flex flex-wrap gap-2'}>
+    <div className={isUser ? 'mb-1.5 flex flex-wrap gap-2' : 'flex flex-wrap gap-2'}>
       {attachments.map((att) => {
         const isImg = isImageAttachment(att);
-        const src = att.previewUrl || cache[att.id];
-
-        if (isImg && src) {
-          return (
-            <div
-              key={att.id}
-              className={`group relative overflow-hidden rounded-2xl transition ${
-                isUser
-                  ? 'bg-black/10'
-                  : 'border border-[var(--sep)] bg-[var(--surface-solid)] shadow-sm ring-1 ring-black/5 dark:ring-white/8'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => onOpenLightbox(src)}
-                className="block cursor-zoom-in overflow-hidden transition hover:opacity-95"
-              >
-                <img
-                  src={src}
-                  alt={att.name}
-                  loading="lazy"
-                  className={
-                    isUser
-                      ? 'max-h-56 max-w-[280px] object-cover'
-                      : 'max-h-[420px] max-w-[min(520px,78vw)] object-contain bg-[var(--fill-2)]'
-                  }
-                />
-              </button>
-              {!isUser && (
-                <a
-                  href={src}
-                  download={att.name || 'image.png'}
-                  title={pick('下载原图', 'Download')}
-                  onClick={(e) => e.stopPropagation()}
-                  className="absolute right-2 bottom-2 inline-flex h-7.5 w-7.5 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-md transition group-hover:opacity-100 hover:bg-black/75"
-                >
-                  <Download size={13} />
-                </a>
-              )}
-            </div>
-          );
-        }
+        const readySrc = att.previewUrl || cache[att.id];
 
         if (isImg) {
-          const isLoading = Boolean(loadingIds[att.id]);
+          const isLoading = Boolean(loadingIds[att.id]) || pendingOpenId === att.id;
+          const sizeStr = formatSize(att.size);
+
           return (
             <button
               key={att.id}
               type="button"
-              onClick={() => att.id?.startsWith('att_') && onRequestPreview(att.id)}
-              className={`flex h-28 w-44 flex-col items-center justify-center gap-1.5 rounded-2xl border text-xs transition ${
+              onClick={() => {
+                if (readySrc) {
+                  onOpenLightbox(readySrc);
+                  return;
+                }
+                if (att.id?.startsWith('att_')) {
+                  setPendingOpenId(att.id);
+                  onRequestPreview(att.id);
+                }
+              }}
+              className={`group flex min-w-[220px] max-w-[300px] items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition active:scale-[0.98] ${
                 isUser
-                  ? 'border-white/20 bg-white/10 text-white/90 hover:bg-white/15'
-                  : 'border-[var(--sep)] bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
+                  ? 'bg-white/14 text-white ring-1 ring-white/22 hover:bg-white/20'
+                  : 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs ring-1 ring-black/8 hover:ring-[var(--accent)]/45 dark:ring-white/10'
               }`}
             >
-              {isLoading ? (
-                <Loader2 size={16} className="animate-spin text-[var(--accent)]" />
-              ) : (
-                <ImageIcon size={16} className="opacity-75" />
-              )}
-              <span className="max-w-[140px] truncate px-2 font-medium">{att.name}</span>
-              <span className="text-[10px] opacity-70">
-                {isLoading ? pick('正在加载原图…', 'Loading image…') : pick('点击加载图片', 'Tap to load')}
+              <span
+                className={`relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
+                  isUser
+                    ? 'bg-white/18 text-white'
+                    : 'bg-sky-500/12 text-sky-600 group-hover:bg-sky-500/18 dark:text-sky-300'
+                }`}
+              >
+                {isLoading ? (
+                  <Loader2 size={18} className="animate-spin" />
+                ) : (
+                  <ImageIcon size={18} />
+                )}
+              </span>
+
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs font-semibold">{att.name || 'image.png'}</div>
+                <div
+                  className={`mt-0.5 flex items-center gap-1.5 text-[11px] ${
+                    isUser ? 'text-white/80' : 'text-[var(--ink-2)]'
+                  }`}
+                >
+                  {isLoading ? (
+                    <span className="font-medium">
+                      {pick('正在从本机实时加载…', 'Streaming from host…')}
+                    </span>
+                  ) : (
+                    <>
+                      <ShieldCheck size={11} className={isUser ? 'text-emerald-200' : 'text-emerald-500'} />
+                      <span>
+                        {readySrc
+                          ? pick('点击查看原图', 'Click to view')
+                          : pick('点击从本机实时加载', 'Click to stream live')}
+                      </span>
+                      {sizeStr && <span className="opacity-70">· {sizeStr}</span>}
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <span
+                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition ${
+                  isUser
+                    ? 'bg-white/15 text-white group-hover:bg-white/25'
+                    : 'bg-[var(--fill-2)] text-[var(--ink-2)] group-hover:bg-[var(--accent-soft)] group-hover:text-[var(--accent)]'
+                }`}
+              >
+                {isLoading ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />}
               </span>
             </button>
           );

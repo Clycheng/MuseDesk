@@ -180,7 +180,6 @@ export function WorkspacePage() {
     localImageLoading,
     localImageViewer,
     listLocalDir,
-    prefetchLocalImage,
     openLocalImage,
     closeLocalImage,
     clearLocalImageCache,
@@ -2024,7 +2023,6 @@ export function WorkspacePage() {
         imageCache={localImageCache}
         imageLoading={localImageLoading}
         onNavigate={(dir, hidden) => listLocalDir(dir || '', activeThread?.workspace || '', Boolean(hidden))}
-        onPrefetchImage={prefetchLocalImage}
         onOpenImage={(p, list) => openLocalImage(p, list)}
       />
 

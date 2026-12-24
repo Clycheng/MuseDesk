@@ -8,8 +8,6 @@ import {
   Gauge,
   Layers,
   Lock,
-  Pause,
-  Play,
   RefreshCw,
   Search,
   Smartphone,
@@ -38,13 +36,11 @@ const SCENE_ICONS: Record<SceneId, typeof RefreshCw> = {
 export function PainPointShowcase() {
   const { t } = useT();
   const [idx, setIdx] = useState(0);
-  const [playing, setPlaying] = useState(true);
   const [step, setStep] = useState(0);
 
   const scene = SCENE_IDS[idx];
 
   useEffect(() => {
-    if (!playing) return;
     const stepTimer = window.setInterval(() => setStep((s) => (s + 1) % 3), 2200);
     const sceneTimer = window.setInterval(() => {
       setIdx((i) => (i + 1) % SCENE_IDS.length);
@@ -54,53 +50,42 @@ export function PainPointShowcase() {
       window.clearInterval(stepTimer);
       window.clearInterval(sceneTimer);
     };
-  }, [playing, idx]);
+  }, [idx]);
 
   return (
     <div className="mt-8">
-      {/* Scene Selector Pills + Play/Pause */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5">
-          {SCENE_IDS.map((id, i) => {
-            const Icon = SCENE_ICONS[id];
-            const active = i === idx;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setIdx(i);
-                  setStep(0);
-                }}
-                className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition ${
-                  active
-                    ? 'text-white shadow-sm'
-                    : 'bg-[var(--mood-block)] text-[var(--ink-2)] hover:text-[var(--ink)]'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="pain-tab"
-                    transition={APPLE_SPRING}
-                    className="absolute inset-0 rounded-full"
-                    style={{ background: 'var(--mood-accent)' }}
-                  />
-                )}
-                <Icon size={13} className="relative z-10" />
-                <span className="relative z-10">{t(`pain.${id}.title`)}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setPlaying((p) => !p)}
-          className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--mood-block)] px-3 text-xs font-semibold text-[var(--ink-2)] transition hover:text-[var(--ink)]"
-        >
-          {playing ? <Pause size={12} /> : <Play size={12} />}
-          <span>{playing ? t('pain.pause') : t('pain.play')}</span>
-        </button>
+      {/* Scene Selector Pills */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {SCENE_IDS.map((id, i) => {
+          const Icon = SCENE_ICONS[id];
+          const active = i === idx;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setIdx(i);
+                setStep(0);
+              }}
+              className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition ${
+                active
+                  ? 'text-white shadow-sm'
+                  : 'bg-[var(--mood-block)] text-[var(--ink-2)] hover:text-[var(--ink)]'
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="pain-tab"
+                  transition={APPLE_SPRING}
+                  className="absolute inset-0 rounded-full"
+                  style={{ background: 'var(--mood-accent)' }}
+                />
+              )}
+              <Icon size={13} className="relative z-10" />
+              <span className="relative z-10">{t(`pain.${id}.title`)}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Main A+C Side-by-Side Animated Stage */}

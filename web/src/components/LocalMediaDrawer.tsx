@@ -54,7 +54,6 @@ export function LocalMediaDrawer({
   imageCache,
   imageLoading,
   onNavigate,
-  onPrefetchImage,
   onOpenImage,
 }: {
   open: boolean;
@@ -70,7 +69,6 @@ export function LocalMediaDrawer({
   imageCache: Record<string, LocalImageCacheItem>;
   imageLoading: Record<string, boolean>;
   onNavigate: (dirPath?: string, showHidden?: boolean) => void;
-  onPrefetchImage: (imgPath: string) => void;
   onOpenImage: (imgPath: string, gallery: Array<{ path: string; name: string; size?: number }>) => void;
 }) {
   const { pick } = useT();
@@ -106,20 +104,8 @@ export function LocalMediaDrawer({
     [filteredImages],
   );
 
-  // Auto-stream thumbnails for the first 8 lightweight images (< 2.5 MB) in view for a Finder Gallery feel
-  useEffect(() => {
-    if (!open || loading) return;
-    let queued = 0;
-    for (const img of filteredImages) {
-      if (queued >= 8) break;
-      if (img.size > 0 && img.size <= 2.5 * 1024 * 1024) {
-        if (!imageCache[img.path] && !imageLoading[img.path]) {
-          onPrefetchImage(img.path);
-        }
-        queued++;
-      }
-    }
-  }, [open, loading, filteredImages, imageCache, imageLoading, onPrefetchImage]);
+  // Zero auto-prefetch: never pull images in the background so browsing stays instant
+  // and makes our "zero cloud storage, live on-demand load only" guarantee tangible.
 
   const shortcutLabel = (s: LocalFSShortcut) => {
     switch (s.kind) {
@@ -345,7 +331,7 @@ export function LocalMediaDrawer({
                     ) : (
                       <div className="grid grid-cols-2 gap-3">
                         {filteredImages.map((img) => {
-                          const cached = imageCache[img.path];
+                          const loaded = Boolean(imageCache[img.path]?.dataUrl);
                           const isBusy = Boolean(imageLoading[img.path]);
                           return (
                             <motion.button
@@ -356,27 +342,35 @@ export function LocalMediaDrawer({
                               onClick={() => onOpenImage(img.path, galleryList)}
                               className="group flex flex-col overflow-hidden rounded-2xl bg-[var(--fill-2)]/70 text-left ring-1 ring-black/5 transition hover:ring-[var(--accent)]/50 dark:ring-white/8"
                             >
-                              <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden bg-black/[0.04] dark:bg-white/[0.04]">
-                                {cached?.dataUrl ? (
-                                  <img
-                                    src={cached.dataUrl}
-                                    alt={img.name}
-                                    loading="lazy"
-                                    className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                                  />
-                                ) : isBusy ? (
-                                  <Loader2 size={18} className="animate-spin text-[var(--accent)]" />
+                              <div className="relative flex aspect-[16/10] w-full flex-col items-center justify-center gap-1.5 overflow-hidden bg-gradient-to-br from-sky-500/[0.06] via-transparent to-indigo-500/[0.06] px-3 text-center">
+                                {isBusy ? (
+                                  <>
+                                    <Loader2 size={20} className="animate-spin text-[var(--accent)]" />
+                                    <span className="text-[11px] font-semibold text-[var(--accent)]">
+                                      {pick('本机实时直读中…', 'Streaming live…')}
+                                    </span>
+                                  </>
                                 ) : (
-                                  <div className="flex flex-col items-center gap-1 text-[var(--ink-3)]">
-                                    <ImageIcon size={22} />
-                                    <span className="text-[10px] font-semibold uppercase">{img.ext || 'IMG'}</span>
-                                  </div>
+                                  <>
+                                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-solid)] text-sky-500 shadow-xs ring-1 ring-black/5 transition group-hover:scale-105 group-hover:text-[var(--accent)] dark:ring-white/10">
+                                      {loaded ? <Eye size={18} /> : <ImageIcon size={18} />}
+                                    </span>
+                                    <span className="text-[11px] font-semibold text-[var(--ink-2)] transition group-hover:text-[var(--accent)]">
+                                      {loaded
+                                        ? pick('点击查看原图', 'Click to view')
+                                        : pick('点击实时加载预览', 'Click to stream live')}
+                                    </span>
+                                  </>
                                 )}
-                                <span className="absolute top-2 right-2 rounded-full bg-black/60 px-2 py-0.5 font-mono text-[10px] font-semibold text-white uppercase backdrop-blur-md">
+                                <span className="absolute top-2 right-2 rounded-full bg-black/55 px-2 py-0.5 font-mono text-[10px] font-semibold text-white uppercase backdrop-blur-md">
                                   {img.ext || 'img'}
                                 </span>
+                                <span className="absolute bottom-1.5 left-2 inline-flex items-center gap-1 text-[9.5px] font-medium text-emerald-600/90 dark:text-emerald-400/90">
+                                  <ShieldCheck size={10} />
+                                  {pick('云端 0 存储', '0 Cloud Store')}
+                                </span>
                               </div>
-                              <div className="px-3 py-2">
+                              <div className="border-t border-[var(--sep)]/60 bg-[var(--surface-solid)]/70 px-3 py-2">
                                 <div className="truncate text-xs font-semibold text-[var(--ink)]" title={img.name}>
                                   {img.name}
                                 </div>
@@ -582,13 +576,22 @@ export function LocalImageLightbox({
                   {error}
                 </div>
               ) : (
-                <div className="flex flex-col items-center gap-3 text-white/80">
-                  <Loader2 size={30} className="animate-spin text-sky-400" />
-                  <span className="text-xs font-medium">
+                <div className="flex flex-col items-center gap-3.5 rounded-3xl bg-white/8 px-8 py-7 text-center text-white ring-1 ring-white/15 backdrop-blur-xl">
+                  <div className="relative flex h-14 w-14 items-center justify-center">
+                    <span className="radar-ring absolute inset-0 rounded-full bg-sky-400/40" />
+                    <span className="relative inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/30">
+                      <Loader2 size={24} className="animate-spin" />
+                    </span>
+                  </div>
+                  <div className="text-sm font-semibold">
                     {loading
-                      ? pick('正在从你的电脑实时直读原图…', 'Streaming original image from your machine…')
-                      : pick('准备预览…', 'Preparing preview…')}
-                  </span>
+                      ? pick('正在从你的电脑实时加密直读原图…', 'Streaming original image live from your machine…')
+                      : pick('准备从本机实时读取…', 'Preparing live local stream…')}
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-300">
+                    <ShieldCheck size={12} />
+                    {pick('云端不保存任何图片 · 关闭后立即释放内存', 'Zero cloud image storage · freed immediately on close')}
+                  </div>
                 </div>
               )}
             </div>
