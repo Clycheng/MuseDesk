@@ -30,7 +30,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const version = "0.5.2"
+const version = "0.5.3"
 
 func buildDrivers() map[protocol.EngineID]driver.EngineDriver {
 	return map[protocol.EngineID]driver.EngineDriver{
@@ -390,6 +390,9 @@ func startDaemon(cfg *config.NodeConfig) error {
 	orch.AttachChannelBridge(bridge)
 	bridge.Start(ctx)
 	defer bridge.Stop()
+
+	// Start local persistent scheduled tasks (Cron & one-shot jobs)
+	orch.StartScheduler(ctx)
 
 	// Kick off non-blocking initial harvest of local sessions & shared docs on startup
 	go func() {

@@ -103,6 +103,7 @@ type Orchestrator struct {
 	lastQuotas       map[protocol.EngineID]*protocol.EngineQuota
 	lastQuotaAt      time.Time
 	lastEngines      []protocol.EngineStatus
+	runningSchedules map[string]bool
 	channelBridge    *channel.Bridge
 	seq              atomic.Uint64
 	emit             func(protocol.Envelope)
@@ -642,6 +643,21 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 	case "channels.setDefaultThread":
 		tid, _ := env.Body["threadId"].(string)
 		go o.handleChannelsSetDefaultThread(tid)
+	case "schedules.list":
+		go o.handleSchedulesList()
+	case "schedules.upsert":
+		body := env.Body
+		go o.handleScheduleUpsert(body)
+	case "schedules.toggle":
+		id, _ := env.Body["id"].(string)
+		enabled, _ := env.Body["enabled"].(bool)
+		go o.handleScheduleToggle(id, enabled)
+	case "schedules.delete":
+		id, _ := env.Body["id"].(string)
+		go o.handleScheduleDelete(id)
+	case "schedules.runNow":
+		id, _ := env.Body["id"].(string)
+		go o.handleScheduleRunNow(ctx, id)
 	}
 }
 

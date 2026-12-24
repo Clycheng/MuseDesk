@@ -400,6 +400,19 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 		ContextToken: msg.ContextToken,
 		ReplyToID:    msg.MessageID,
 	}
+	if msg.ChatID != "" {
+		b.mu.Lock()
+		if b.cfg.LastTargets == nil {
+			b.cfg.LastTargets = map[string]OutboundTarget{}
+		}
+		b.cfg.LastTargets[string(msg.Channel)] = OutboundTarget{
+			Channel:      msg.Channel,
+			ChatID:       msg.ChatID,
+			ContextToken: msg.ContextToken,
+		}
+		_ = b.store.Save(b.cfg)
+		b.mu.Unlock()
+	}
 	text := strings.TrimSpace(msg.Text)
 	if text == "" && len(msg.Attachments) == 0 {
 		return
@@ -658,5 +671,42 @@ func (b *Bridge) ObserveEnvelope(env protocol.Envelope) {
 
 	default:
 		b.mu.Unlock()
+	}
+}
+
+// NotifyScheduledResult pushes a completed scheduled task report (and any linked
+// images or auto-rendered HTML previews) to active mobile IM chats (WeChat / Feishu).
+func (b *Bridge) NotifyScheduledResult(title, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	b.mu.Lock()
+	var targets []OutboundTarget
+	for _, k := range []ChannelKind{KindWeixin, KindFeishu} {
+		a := b.adapters[k]
+		if a == nil {
+			continue
+		}
+		st := a.Status()
+		if !st.Enabled || !st.Configured {
+			continue
+		}
+		if t, ok := b.cfg.LastTargets[string(k)]; ok && t.ChatID != "" {
+			targets = append(targets, t)
+		}
+	}
+	b.mu.Unlock()
+
+	if len(targets) == 0 {
+		return
+	}
+	mediaItems := extractFileLinksFromText(text)
+	for _, target := range targets {
+		go func(tg OutboundTarget) {
+			b.sendReply(tg, title, text)
+			if len(mediaItems) > 0 {
+				b.sendMediaItems(tg, mediaItems)
+			}
+		}(target)
 	}
 }

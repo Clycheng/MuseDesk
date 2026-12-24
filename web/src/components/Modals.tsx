@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronRight, Copy, FolderGit2, Layers, Loader2, Server, Trash2, Users } from 'lucide-react';
+import { Check, ChevronRight, Copy, FolderGit2, Layers, Loader2, RefreshCw, Server, Terminal, Trash2, Users } from 'lucide-react';
 import { getMuseDeskPlugins } from '@musedesk/core';
 import { api } from '@/lib/api';
 import { APPLE_SPRING, ENGINE_FULL, ENGINES, fmtCountdown, ROLES } from '@/lib/constants';
+import { useT } from '@/lib/i18n';
 import { BillingSlot } from '@/plugins/edition';
 import type { WsConnectionStatus } from '@/lib/ws';
 import { AgentAvatar, EngineLogo, HostIcon } from '@/components/Avatar';
@@ -59,6 +60,7 @@ export function CreateAgentModal({
   wsStatus = 'connected',
   probingEngines = false,
   creating = false,
+  onRefreshEngines,
   onCreate,
 }: {
   open: boolean;
@@ -70,14 +72,17 @@ export function CreateAgentModal({
   wsStatus?: WsConnectionStatus;
   probingEngines?: boolean;
   creating?: boolean;
+  onRefreshEngines?: () => void;
   onCreate: (name: string, role: string, engine: EngineKey, workspacePath?: string) => boolean | void;
 }) {
+  const { pick } = useT();
   const preferred = (host && ENGINES.find((e) => host.engines[e]?.logged)) || 'Antigravity';
   const [name, setName] = useState('');
   const [role, setRole] = useState('前端工程师');
   const [engine, setEngine] = useState<EngineKey>(preferred);
   const [workspacePath, setWorkspacePath] = useState(defaultWorkspacePath);
   const [submitted, setSubmitted] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState('');
 
   const realWorkspaces = workspaces.filter(
     (w) => w.id !== 'ws_shared' && w.rootPath && w.name !== 'Codex 任务区' && w.name !== 'Claude 临时工作区',
@@ -230,21 +235,107 @@ export function CreateAgentModal({
               );
             })}
           </div>
-          <p className={`mt-2 text-xs leading-relaxed ${isConnecting || probingEngines || logged ? 'text-[var(--ink-2)]' : 'text-red-500'}`}>
-            {!host
-              ? '请先接入主机。'
-              : isConnecting
-                ? `正在建立与 ${host.name} 的加密通道，请稍候…`
-                : probingEngines
-                  ? `正在实时检测 ${host.name} 上三个终端的登录状态…`
-                  : !hostOnline
-                    ? `${host.name} 当前离线，请先在本机启动 musedesk-node start。`
-                    : logged
-                      ? `运行在 ${host.name}，使用本机已登录的 ${ENGINE_FULL[engine]}。`
-                      : `${ENGINE_FULL[engine]} 在 ${host.name} 上尚未登录。请切换绿点已登录引擎，或在本机终端执行 ${
-                          engine === 'Claude' ? 'claude auth login' : engine === 'Codex' ? 'codex login' : 'agy auth login'
-                        }。`}
-          </p>
+          {!host ? (
+            <p className="mt-2 text-xs text-red-500">{pick('请先接入主机。', 'Please connect a host first.')}</p>
+          ) : isConnecting ? (
+            <p className="mt-2 text-xs text-[var(--ink-2)]">
+              {pick(`正在建立与 ${host.name} 的加密通道，请稍候…`, `Connecting securely to ${host.name}…`)}
+            </p>
+          ) : probingEngines ? (
+            <p className="mt-2 text-xs text-[var(--ink-2)]">
+              {pick(`正在实时检测 ${host.name} 上三个终端的登录状态…`, `Detecting local CLI logins on ${host.name}…`)}
+            </p>
+          ) : !hostOnline ? (
+            <p className="mt-2 text-xs text-red-500">
+              {pick(`${host.name} 当前离线，请先在本机启动 musedesk-node start。`, `${host.name} is offline. Run musedesk-node start on that machine.`)}
+            </p>
+          ) : logged ? (
+            <p className="mt-2 text-xs text-[var(--ink-2)]">
+              {pick(`运行在 ${host.name}，使用本机已登录的 ${ENGINE_FULL[engine]}。`, `Runs on ${host.name} using your local ${ENGINE_FULL[engine]} login.`)}
+            </p>
+          ) : (
+            (() => {
+              const noneLogged = ENGINES.every((e) => !host.engines[e]?.logged);
+              const installCmd =
+                engine === 'Claude'
+                  ? 'npm install -g @anthropic-ai/claude-code'
+                  : engine === 'Codex'
+                    ? 'npm install -g @openai/codex'
+                    : 'brew install --cask antigravity';
+              const loginCmd =
+                engine === 'Claude' ? 'claude login' : engine === 'Codex' ? 'codex login' : 'agy auth login';
+              const copyCmd = (cmd: string) => {
+                navigator.clipboard?.writeText(cmd).catch(() => {});
+                setCopiedCmd(cmd);
+                window.setTimeout(() => setCopiedCmd(''), 1600);
+              };
+              return (
+                <div className="mt-2.5 space-y-2.5 rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] p-3.5 text-left">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                      <Terminal size={13} className="shrink-0" />
+                      <span>
+                        {noneLogged
+                          ? pick(`${host.name} 尚未登录任何 AI 终端`, `No AI CLI logged in on ${host.name} yet`)
+                          : pick(`${ENGINE_FULL[engine]} 尚未在 ${host.name} 登录`, `${ENGINE_FULL[engine]} is not logged in on ${host.name}`)}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-[11.5px] leading-relaxed text-[var(--ink-2)]">
+                    {noneLogged
+                      ? pick(
+                          'MuseDesk 直接复用你本机的 AI 终端登录态（绝不代存 API Key）。请在目标电脑终端完成任一引擎登录，再点下方重新检测：',
+                          'MuseDesk reuses your local CLI login (never stores your keys). Sign in to any CLI on that machine, then click Re-check below:',
+                        )
+                      : pick(
+                          '你可以直接切到上方带绿点的已登录引擎，或在目标电脑终端执行下方命令登录：',
+                          'Switch to a green-dot engine above, or sign in on that machine with:',
+                        )}
+                  </p>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-[#12141c] px-3 py-2 text-[11.5px] text-zinc-100">
+                      <div className="min-w-0 flex-1 truncate font-mono">
+                        <span className="mr-1.5 text-zinc-400">1. {pick('如未安装', 'Install')}:</span>
+                        {installCmd}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyCmd(installCmd)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10.5px] font-semibold text-zinc-200 hover:bg-white/20"
+                      >
+                        {copiedCmd === installCmd ? <Check size={10} className="text-emerald-400" /> : <Copy size={10} />}
+                        {copiedCmd === installCmd ? pick('已复制', 'Copied') : pick('复制', 'Copy')}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-[#12141c] px-3 py-2 text-[11.5px] text-zinc-100">
+                      <div className="min-w-0 flex-1 truncate font-mono">
+                        <span className="mr-1.5 text-emerald-400">2. {pick('登录授权', 'Login')}:</span>
+                        {loginCmd}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyCmd(loginCmd)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-300 hover:bg-emerald-500/30"
+                      >
+                        {copiedCmd === loginCmd ? <Check size={10} /> : <Copy size={10} />}
+                        {copiedCmd === loginCmd ? pick('已复制', 'Copied') : pick('复制', 'Copy')}
+                      </button>
+                    </div>
+                  </div>
+                  {onRefreshEngines && (
+                    <button
+                      type="button"
+                      onClick={() => onRefreshEngines()}
+                      className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-solid)] text-xs font-semibold text-[var(--accent)] ring-1 ring-black/6 transition hover:bg-[var(--fill)] dark:ring-white/10"
+                    >
+                      <RefreshCw size={12} className={probingEngines ? 'animate-spin' : ''} />
+                      {pick('我已登录，立即重新检测状态', 'I’ve logged in — Re-check now')}
+                    </button>
+                  )}
+                </div>
+              );
+            })()
+          )}
         </div>
       </div>
 

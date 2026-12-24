@@ -201,6 +201,27 @@ CREATE TABLE IF NOT EXISTS shared_docs (
   updated_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_docs_ws ON shared_docs(workspace_id, pinned DESC, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS schedules (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'cron',
+  cron_expr TEXT NOT NULL DEFAULT '',
+  run_at_ms INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  fallback_engine INTEGER NOT NULL DEFAULT 1,
+  notify_channels INTEGER NOT NULL DEFAULT 1,
+  next_run_ms INTEGER NOT NULL DEFAULT 0,
+  last_run_ms INTEGER NOT NULL DEFAULT 0,
+  last_status TEXT NOT NULL DEFAULT '',
+  last_summary TEXT NOT NULL DEFAULT '',
+  run_count INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_schedules_next ON schedules(enabled, next_run_ms);
 `
 	if _, err := db.Exec(schema); err != nil {
 		_ = db.Close()

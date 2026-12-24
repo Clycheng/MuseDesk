@@ -25,10 +25,11 @@ type FeishuConfig struct {
 }
 
 type ChannelsConfig struct {
-	DefaultThreadID string            `json:"defaultThreadId,omitempty"`
-	ChatBindings    map[string]string `json:"chatBindings,omitempty"` // "weixin:<chatId>" -> threadID
-	Weixin          WeixinConfig      `json:"weixin"`
-	Feishu          FeishuConfig      `json:"feishu"`
+	DefaultThreadID string                    `json:"defaultThreadId,omitempty"`
+	ChatBindings    map[string]string         `json:"chatBindings,omitempty"` // "weixin:<chatId>" -> threadID
+	LastTargets     map[string]OutboundTarget `json:"lastTargets,omitempty"`  // channel kind -> latest active chat for scheduled notifications
+	Weixin          WeixinConfig              `json:"weixin"`
+	Feishu          FeishuConfig              `json:"feishu"`
 }
 
 type ConfigStore struct {
@@ -56,6 +57,9 @@ func (s *ConfigStore) Load() (*ChannelsConfig, error) {
 	}
 	if cfg.ChatBindings == nil {
 		cfg.ChatBindings = map[string]string{}
+	}
+	if cfg.LastTargets == nil {
+		cfg.LastTargets = map[string]OutboundTarget{}
 	}
 	return &cfg, nil
 }

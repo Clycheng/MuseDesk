@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   BookOpen,
+  CalendarClock,
   Check,
   ChevronDown,
   Copy,
@@ -54,6 +55,7 @@ import { AppleSelect } from '@/components/AppleSelect';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { LocalFilePreviewModal, LocalImageLightbox, LocalMediaDrawer } from '@/components/LocalMediaDrawer';
 import { ChannelsModal } from '@/components/ChannelsModal';
+import { SchedulesModal } from '@/components/SchedulesModal';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { WorkLogCard, parseLegacySteps } from '@/components/WorkLogCard';
 import { useT } from '@/lib/i18n';
@@ -217,6 +219,7 @@ export function WorkspacePage() {
   const [docsOpen, setDocsOpen] = useState(false);
   const [mediaOpen, setMediaOpen] = useState(false);
   const [channelsOpen, setChannelsOpen] = useState(false);
+  const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [skillsModal, setSkillsModal] = useState(false);
   const [wizardModal, setWizardModal] = useState(false);
   const [hostModal, setHostModal] = useState(false);
@@ -891,15 +894,26 @@ export function WorkspacePage() {
             </span>
           </button>
           {activeHost && (
-            <button
-              type="button"
-              onClick={() => setChannelsOpen(true)}
-              title={pick('微信 ClawBot & 飞书长连接通道', 'WeChat ClawBot & Feishu Channels')}
-              aria-label={pick('微信与飞书通道', 'Mobile IM Channels')}
-              className="inline-flex h-10.5 w-10.5 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/12 text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400"
-            >
-              <Smartphone size={17} />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setSchedulesOpen(true)}
+                title={pick('定时任务 (Cron)', 'Scheduled Tasks (Cron)')}
+                aria-label={pick('定时任务', 'Scheduled Tasks')}
+                className="inline-flex h-10.5 w-10.5 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/12 text-indigo-600 transition hover:bg-indigo-500/20 dark:text-indigo-400"
+              >
+                <CalendarClock size={17} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setChannelsOpen(true)}
+                title={pick('微信 ClawBot & 飞书长连接通道', 'WeChat ClawBot & Feishu Channels')}
+                aria-label={pick('微信与飞书通道', 'Mobile IM Channels')}
+                className="inline-flex h-10.5 w-10.5 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/12 text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400"
+              >
+                <Smartphone size={17} />
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -1920,6 +1934,7 @@ export function WorkspacePage() {
         wsStatus={wsStatus}
         probingEngines={probingEngines}
         creating={creatingAgent}
+        onRefreshEngines={refreshQuotas}
         onCreate={(n, r, e, wsPath) => createAgent(n, r, e, wsPath)}
       />
 
@@ -2067,6 +2082,13 @@ export function WorkspacePage() {
       <ChannelsModal
         open={channelsOpen}
         onClose={() => setChannelsOpen(false)}
+        threads={threads.filter((t) => t.hostId === activeHost?.id)}
+        agents={hostAgents}
+      />
+
+      <SchedulesModal
+        open={schedulesOpen}
+        onClose={() => setSchedulesOpen(false)}
         threads={threads.filter((t) => t.hostId === activeHost?.id)}
         agents={hostAgents}
       />
