@@ -1558,6 +1558,46 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	}
 	var turnAttachments []protocol.Attachment
 	seenImgSources := map[string]bool{}
+	type stepRecord struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Summary string `json:"summary"`
+		Status  string `json:"status"`
+		TS      int64  `json:"ts"`
+	}
+	var turnSteps []stepRecord
+	stepIndex := map[string]int{}
+	recordStep := func(callID, name, summary, status string) {
+		summary = strings.TrimSpace(summary)
+		if summary == "" {
+			summary = strings.TrimSpace(name)
+		}
+		if summary == "" {
+			return
+		}
+		if len(summary) > 360 {
+			summary = summary[:360] + "…"
+		}
+		key := callID
+		if key == "" {
+			key = fmt.Sprintf("step_%d", len(turnSteps))
+		}
+		if idx, ok := stepIndex[key]; ok {
+			if summary != "" {
+				turnSteps[idx].Summary = summary
+			}
+			turnSteps[idx].Status = status
+			return
+		}
+		stepIndex[key] = len(turnSteps)
+		turnSteps = append(turnSteps, stepRecord{
+			ID:      key,
+			Name:    name,
+			Summary: summary,
+			Status:  status,
+			TS:      time.Now().UnixMilli(),
+		})
+	}
 	registerOutgoingAttachments := func(rawAtts []protocol.Attachment) {
 		var liveBatch []protocol.Attachment
 		for _, a := range rawAtts {
@@ -1608,6 +1648,15 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		}
 		// Detect autonomous MCP memory/skill tool calls and emit crisp UI citations
 		if ev.Kind == "tool.started" || ev.Kind == "tool.completed" {
+			st := "running"
+			if ev.Kind == "tool.completed" {
+				if ev.OK != nil && !*ev.OK {
+					st = "failed"
+				} else {
+					st = "done"
+				}
+			}
+			recordStep(ev.CallID, ev.Name, ev.Summary, st)
 			if cit := detectMCPCitation(ev.Name, ev.Summary); cit != nil {
 				k := cit.Kind + ":" + cit.ID
 				if !seenCitKey[k] {
@@ -1665,11 +1714,23 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	}
 
 	finalText := strings.TrimSpace(reply.String())
+	stepsJSON := ""
+	if len(turnSteps) > 0 {
+		for i := range turnSteps {
+			if turnSteps[i].Status == "running" {
+				turnSteps[i].Status = "done"
+			}
+		}
+		if rawSteps, err := json.Marshal(turnSteps); err == nil {
+			stepsJSON = string(rawSteps)
+		}
+	}
 	if finalText != "" || len(turnAttachments) > 0 {
 		o.appendMessage(threadID, MessageRecord{
 			From:        agentID,
 			Engine:      engineID,
 			Text:        finalText,
+			Steps:       stepsJSON,
 			Attachments: turnAttachments,
 			Citations:   turnCitations,
 			TS:          time.Now().UnixMilli(),

@@ -102,12 +102,23 @@ export interface MemoryCitation {
   summary?: string;
 }
 
+export interface WorkLogEntry {
+  id: string;
+  name: string;
+  summary: string;
+  status: 'running' | 'done' | 'failed';
+  ts?: number;
+}
+
 export interface ChatMessage {
   id: string;
   from: 'user' | 'system' | string;
   engine?: EngineKey;
   text: string;
   steps?: string;
+  workLog?: WorkLogEntry[];
+  thought?: string;
+  streaming?: boolean;
   attachments?: MessageAttachment[];
   citations?: MemoryCitation[];
   approval?: ApprovalRequest;

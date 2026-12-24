@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  ArrowDown,
   ArrowUp,
   BookOpen,
   Check,
@@ -48,6 +49,7 @@ import { DiffDrawer, SettingsDrawer } from '@/components/Drawers';
 import { MarkdownBody } from '@/components/MarkdownBody';
 import { AppleSelect } from '@/components/AppleSelect';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
+import { WorkLogCard, parseLegacySteps } from '@/components/WorkLogCard';
 import type { Agent, ArchivedSession, PendingAttachment, Thread } from '@/types/musedesk';
 
 async function readFileAsPendingAttachment(file: File): Promise<PendingAttachment | null> {
@@ -192,8 +194,11 @@ export function WorkspacePage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
   const [copiedStart, setCopiedStart] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   const feedRef = useRef<HTMLDivElement>(null);
+  const feedInnerRef = useRef<HTMLDivElement>(null);
+  const autoFollowRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -245,14 +250,62 @@ export function WorkspacePage() {
     return sharedDocs.filter((d) => d.workspaceId === activeDocsWorkspaceId || d.workspaceId === 'ws_shared').length;
   }, [sharedDocs, activeDocsWorkspaceId]);
 
-  const lastMsg = activeThread?.messages[activeThread.messages.length - 1];
-  const lastMsgAttCount = lastMsg?.attachments?.length ?? 0;
+  const scrollToBottom = (smooth = false) => {
+    const el = feedRef.current;
+    if (!el) return;
+    autoFollowRef.current = true;
+    setShowScrollBottom(false);
+    if (smooth) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  };
 
+  const handleFeedScroll = () => {
+    const el = feedRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom < 84;
+    autoFollowRef.current = nearBottom;
+    setShowScrollBottom(!nearBottom && el.scrollHeight > el.clientHeight + 120);
+  };
+
+  // Switch thread -> snap to bottom & re-enable ChatGPT-style auto-follow
   useEffect(() => {
-    if (feedRef.current) {
+    autoFollowRef.current = true;
+    setShowScrollBottom(false);
+    requestAnimationFrame(() => {
+      if (feedRef.current) {
+        feedRef.current.scrollTop = feedRef.current.scrollHeight;
+      }
+    });
+  }, [activeThreadId]);
+
+  // ChatGPT-style ResizeObserver: continuously follow streaming tokens, work logs, thoughts & loaded images
+  // ONLY while the user hasn't scrolled up to read earlier messages
+  useEffect(() => {
+    const inner = feedInnerRef.current;
+    const feed = feedRef.current;
+    if (!inner || !feed) return;
+    const ro = new ResizeObserver(() => {
+      if (autoFollowRef.current) {
+        feed.scrollTop = feed.scrollHeight;
+      } else {
+        const dist = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+        setShowScrollBottom(dist >= 84 && feed.scrollHeight > feed.clientHeight + 120);
+      }
+    });
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, [activeThreadId, Boolean(activeThread)]);
+
+  // Also keep pinned if pending attachment bar grows the composer
+  useEffect(() => {
+    if (autoFollowRef.current && feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
-  }, [activeThread?.messages.length, activeThread?.typing.length, activeThreadId, lastMsgAttCount, pendingAttachments.length]);
+  }, [pendingAttachments.length]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -300,6 +353,8 @@ export function WorkspacePage() {
 
   const handleSend = () => {
     if (!input.trim() && pendingAttachments.length === 0) return;
+    autoFollowRef.current = true;
+    setShowScrollBottom(false);
     sendMessage(input, {
       attachments: pendingAttachments,
       citedSessionIds: citedSessions.map((s) => s.id),
@@ -309,6 +364,7 @@ export function WorkspacePage() {
     setCitedSessions([]);
     setMentionOpen(false);
     setCiteOpen(false);
+    requestAnimationFrame(() => scrollToBottom(true));
   };
 
   const enabledSkillsCount = skills.filter((s) => s.enabled).length;
@@ -917,8 +973,12 @@ export function WorkspacePage() {
         </header>
 
         {/* Feed / Onboarding / Empty Host / Chat Thread */}
-        <div ref={feedRef} className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-5 sm:px-6">
-          <div className="mx-auto flex max-w-[780px] flex-col gap-3.5">
+        <div
+          ref={feedRef}
+          onScroll={handleFeedScroll}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-6 pb-5 sm:px-6"
+        >
+          <div ref={feedInnerRef} className="mx-auto flex max-w-[780px] flex-col gap-3.5">
             {!user ? null : !activeHost ? (
               <OnboardingGuide
                 user={user}
@@ -1162,12 +1222,18 @@ export function WorkspacePage() {
                             ))}
                           </div>
                         )}
-                        {m.steps && (
-                          <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill-2)] px-2.5 py-1 text-xs text-[var(--ink-2)]">
-                            <Check size={12} className="text-[#34c759]" strokeWidth={2.8} />
-                            {m.steps}
-                          </div>
-                        )}
+                        {(() => {
+                          const entries = m.workLog && m.workLog.length > 0 ? m.workLog : parseLegacySteps(m.steps);
+                          if (entries.length === 0 && !m.thought) return null;
+                          return (
+                            <WorkLogCard
+                              entries={entries}
+                              thought={m.thought}
+                              streaming={Boolean(m.streaming)}
+                              hasFinalText={Boolean(m.text && m.text.trim())}
+                            />
+                          );
+                        })()}
                         {m.attachments && m.attachments.length > 0 && (
                           <AttachmentGallery
                             attachments={m.attachments}
@@ -1252,6 +1318,23 @@ export function WorkspacePage() {
               if (e.dataTransfer.files?.length) void addFiles(e.dataTransfer.files);
             }}
           >
+            <AnimatePresence>
+              {showScrollBottom && (
+                <motion.button
+                  type="button"
+                  initial={{ opacity: 0, y: 10, scale: 0.9 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 8, scale: 0.9 }}
+                  transition={APPLE_SPRING}
+                  onClick={() => scrollToBottom(true)}
+                  aria-label="回到底部"
+                  className="absolute -top-11 left-1/2 z-30 inline-flex h-8.5 -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--sep)] bg-[var(--elevated)] px-3.5 text-xs font-semibold text-[var(--ink)] shadow-lg backdrop-blur-2xl transition hover:bg-[var(--surface-solid)]"
+                >
+                  <ArrowDown size={13} strokeWidth={2.4} />
+                  <span>回到底部</span>
+                </motion.button>
+              )}
+            </AnimatePresence>
             <input
               ref={fileInputRef}
               type="file"

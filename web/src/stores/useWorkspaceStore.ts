@@ -30,6 +30,7 @@ import type {
   Skill,
   Thread,
   User,
+  WorkLogEntry,
   WorkspaceInfo,
   WsEnvelope,
 } from '@/types/musedesk';
@@ -916,7 +917,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             return {
               ...t,
               typing,
-              messages: t.messages.map((m) => (m.id === existingId ? { ...m, text: m.text + delta } : m)),
+              messages: t.messages.map((m) => (m.id === existingId ? { ...m, text: m.text + delta, streaming: true } : m)),
             };
           }
           const newId = `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -926,7 +927,35 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             typing,
             messages: [
               ...t.messages,
-              { id: newId, from: aid || t.agentId, engine: agent?.engine || 'Antigravity', text: delta },
+              { id: newId, from: aid || t.agentId, engine: agent?.engine || 'Antigravity', text: delta, streaming: true },
+            ],
+          };
+        }),
+      });
+    } else if (b.kind === 'thought.delta' && b.delta) {
+      const delta = String(b.delta);
+      const existingId = streamingMsgId[streamKey];
+      set({
+        threads: get().threads.map((t) => {
+          if (t.id !== tid) return t;
+          const typing = t.typing.filter((x) => x !== aid);
+          if (existingId && t.messages.some((m) => m.id === existingId)) {
+            return {
+              ...t,
+              typing,
+              messages: t.messages.map((m) =>
+                m.id === existingId ? { ...m, thought: (m.thought || '') + delta, streaming: true } : m,
+              ),
+            };
+          }
+          const newId = `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          streamingMsgId[streamKey] = newId;
+          return {
+            ...t,
+            typing,
+            messages: [
+              ...t.messages,
+              { id: newId, from: aid || t.agentId, engine: agent?.engine || 'Antigravity', text: '', thought: delta, streaming: true },
             ],
           };
         }),
@@ -994,24 +1023,59 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         }),
       });
     } else if (b.kind === 'tool.started' || b.kind === 'tool.completed') {
-      const stepText = String(b.summary || b.name || '');
+      const callId = String(b.callId || `step_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`);
+      const name = String(b.name || 'tool');
+      const stepText = String(b.summary || b.name || '').trim();
+      const nextStatus: WorkLogEntry['status'] =
+        b.kind === 'tool.started' ? 'running' : b.ok === false ? 'failed' : 'done';
       const existingId = streamingMsgId[streamKey];
+      const mergeWorkLog = (prev: WorkLogEntry[] | undefined): WorkLogEntry[] => {
+        const list = prev ? [...prev] : [];
+        const idx = list.findIndex((x) => x.id === callId);
+        if (idx >= 0) {
+          list[idx] = {
+            ...list[idx],
+            name: name || list[idx].name,
+            summary: stepText || list[idx].summary,
+            status: nextStatus,
+          };
+          return list;
+        }
+        return [
+          ...list,
+          { id: callId, name, summary: stepText || name, status: nextStatus, ts: Date.now() },
+        ];
+      };
       set({
         threads: get().threads.map((t) => {
           if (t.id !== tid) return t;
+          const typing = t.typing.filter((x) => x !== aid);
           if (existingId && t.messages.some((m) => m.id === existingId)) {
             return {
               ...t,
-              messages: t.messages.map((m) => (m.id === existingId ? { ...m, steps: stepText || m.steps } : m)),
+              typing,
+              messages: t.messages.map((m) =>
+                m.id === existingId
+                  ? { ...m, workLog: mergeWorkLog(m.workLog), streaming: true }
+                  : m,
+              ),
             };
           }
           const newId = `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
           streamingMsgId[streamKey] = newId;
           return {
             ...t,
+            typing,
             messages: [
               ...t.messages,
-              { id: newId, from: aid || t.agentId, engine: agent?.engine || 'Antigravity', text: '', steps: stepText },
+              {
+                id: newId,
+                from: aid || t.agentId,
+                engine: agent?.engine || 'Antigravity',
+                text: '',
+                workLog: mergeWorkLog(undefined),
+                streaming: true,
+              },
             ],
           };
         }),
@@ -1063,10 +1127,28 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         ),
       });
     } else if (b.kind === 'turn.completed') {
+      const finishedId = streamingMsgId[streamKey];
       delete streamingMsgId[streamKey];
       set({
         agents: get().agents.map((a) => (a.id === aid ? { ...a, status: 'idle' } : a)),
-        threads: get().threads.map((t) => (t.id === tid ? { ...t, typing: t.typing.filter((x) => x !== aid) } : t)),
+        threads: get().threads.map((t) => {
+          if (t.id !== tid) return t;
+          return {
+            ...t,
+            typing: t.typing.filter((x) => x !== aid),
+            messages: finishedId
+              ? t.messages.map((m) =>
+                  m.id === finishedId
+                    ? {
+                        ...m,
+                        streaming: false,
+                        workLog: m.workLog?.map((e) => (e.status === 'running' ? { ...e, status: 'done' as const } : e)),
+                      }
+                    : m,
+                )
+              : t.messages,
+          };
+        }),
       });
     }
   },
