@@ -21,6 +21,7 @@ import (
 	"github.com/musedesk/musedesk/node/internal/connector"
 	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/harvester"
+	"github.com/musedesk/musedesk/node/internal/memorymcp"
 	"github.com/musedesk/musedesk/node/internal/orchestrator"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/skillhub"
@@ -28,7 +29,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const version = "0.3.1"
+const version = "0.5.0"
 
 func buildDrivers() map[protocol.EngineID]driver.EngineDriver {
 	return map[protocol.EngineID]driver.EngineDriver{
@@ -50,6 +51,7 @@ func main() {
 		newVersionCmd(),
 		newDoctorCmd(),
 		newHarvestCmd(),
+		newMCPMemoryCmd(),
 		newPairCmd(),
 		newStartCmd(),
 		newSkillsCmd(),
@@ -105,6 +107,40 @@ func newHarvestCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func newMCPMemoryCmd() *cobra.Command {
+	var dataDir, homeDir string
+	cmd := &cobra.Command{
+		Use:    "mcp-memory",
+		Short:  "Run the local MuseDesk Global Session & Smart Skill MCP stdio server",
+		Hidden: true,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if strings.TrimSpace(dataDir) == "" {
+				base, err := config.BaseDir()
+				if err != nil {
+					return err
+				}
+				dataDir = filepath.Join(base, "data")
+			}
+			if strings.TrimSpace(homeDir) == "" {
+				homeDir, _ = os.UserHomeDir()
+			}
+			st, err := storage.Open(dataDir)
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+
+			h := harvester.New(harvester.Config{HomeDir: homeDir, DataDir: dataDir}, st)
+			hub := &skillhub.Hub{HomeDir: homeDir}
+			srv := memorymcp.NewServer(dataDir, st, h, hub)
+			return srv.ServeStdio(os.Stdin, os.Stdout)
+		},
+	}
+	cmd.Flags().StringVar(&dataDir, "data-dir", "", "Path to MuseDesk data directory containing node.db")
+	cmd.Flags().StringVar(&homeDir, "home-dir", "", "User home directory for local skills & transcripts")
+	return cmd
 }
 
 func newDoctorCmd() *cobra.Command {
@@ -309,6 +345,10 @@ func startDaemon(cfg *config.NodeConfig) error {
 	if err != nil {
 		return err
 	}
+	if strings.TrimSpace(cfg.DefaultWorkspace) == "" {
+		cfg.DefaultWorkspace = filepath.Join(baseDir, "general")
+	}
+	_ = os.MkdirAll(filepath.Join(baseDir, "general"), 0o755)
 	hub, _ := skillhub.NewDefault()
 	if hub != nil {
 		_ = hub.SyncAll()

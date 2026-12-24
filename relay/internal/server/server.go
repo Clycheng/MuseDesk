@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	Version           = "0.4.0-oss"
+	Version           = "0.5.0-oss"
 	accessCookieName  = "musedesk_oss_token"
 )
 
@@ -329,11 +329,22 @@ func (s *Server) handleToggleSkill(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"message": "skill not found"})
 		return
 	}
+	env, _ := json.Marshal(map[string]any{
+		"v": 1, "type": "skill.sync", "ts": time.Now().UnixMilli(),
+		"body": map[string]any{"action": "toggle", "skill": sk},
+	})
+	s.hub.BroadcastToAllHosts(env)
 	c.JSON(http.StatusOK, gin.H{"skill": sk})
 }
 
 func (s *Server) handleDeleteSkill(c *gin.Context) {
-	_ = s.store.DeleteSkill(c.Param("name"))
+	name := c.Param("name")
+	_ = s.store.DeleteSkill(name)
+	env, _ := json.Marshal(map[string]any{
+		"v": 1, "type": "skill.sync", "ts": time.Now().UnixMilli(),
+		"body": map[string]any{"action": "remove", "name": name},
+	})
+	s.hub.BroadcastToAllHosts(env)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 

@@ -150,6 +150,7 @@ func (c *Connector) connectOnce(ctx context.Context) error {
 		}
 	}()
 
+	conn.SetReadLimit(16 << 20) // 16 MiB max frame for pasted screenshots
 	_ = conn.SetReadDeadline(time.Now().Add(45 * time.Second))
 	conn.SetPongHandler(func(string) error {
 		return conn.SetReadDeadline(time.Now().Add(45 * time.Second))
@@ -160,7 +161,8 @@ func (c *Connector) connectOnce(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		_ = conn.SetReadDeadline(time.Now().Add(45 * time.Second))
+		conn.SetReadLimit(16 << 20) // 16 MiB max frame for pasted screenshots
+	_ = conn.SetReadDeadline(time.Now().Add(45 * time.Second))
 		if c.onMessage != nil {
 			c.onMessage(msg)
 		}

@@ -185,8 +185,10 @@ func (h *Hub) Install(ctx context.Context, source string) (*Skill, error) {
 	}, nil
 }
 
-// List discovers skills across ~/.agents/skills, ~/.claude/skills, and ~/.codex/skills.
+// List discovers skills across ~/.agents/skills, ~/.claude/skills, ~/.codex/skills,
+// and ~/.gemini/antigravity/skills (never touching Codex's .system dir).
 func (h *Hub) List() []Skill {
+	disabled := h.loadDisabledMap()
 	seen := map[string]*Skill{}
 	scan := func(dir, engine string) {
 		entries, err := os.ReadDir(dir)
@@ -208,7 +210,7 @@ func (h *Hub) List() []Skill {
 					Name:        e.Name(),
 					Description: readDescription(md),
 					Path:        full,
-					Enabled:     true,
+					Enabled:     !disabled[e.Name()],
 				}
 				seen[e.Name()] = sk
 			}
@@ -216,6 +218,7 @@ func (h *Hub) List() []Skill {
 		}
 	}
 	scan(h.SharedDir(), "antigravity")
+	scan(filepath.Join(h.HomeDir, ".gemini", "antigravity", "skills"), "antigravity")
 	scan(h.ClaudeSkillsDir(), "claude")
 	scan(h.CodexSkillsDir(), "codex")
 
@@ -225,6 +228,139 @@ func (h *Hub) List() []Skill {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+func (h *Hub) statePath() string {
+	return filepath.Join(h.HomeDir, ".musedesk", "skills-state.json")
+}
+
+func (h *Hub) loadDisabledMap() map[string]bool {
+	out := map[string]bool{}
+	raw, err := os.ReadFile(h.statePath())
+	if err != nil {
+		return out
+	}
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+// SetEnabled persists enable/disable state for smart auto-invocation across all engines.
+func (h *Hub) SetEnabled(name string, enabled bool) error {
+	disabled := h.loadDisabledMap()
+	if enabled {
+		delete(disabled, name)
+	} else {
+		disabled[name] = true
+	}
+	if err := os.MkdirAll(filepath.Dir(h.statePath()), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(disabled, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(h.statePath(), b, 0o600)
+}
+
+// Remove deletes a skill from ~/.agents/skills and cleans up symlinks created in engine dirs.
+func (h *Hub) Remove(name string) error {
+	name = filepath.Base(strings.TrimSpace(name))
+	if name == "" || name == "." || name == "/" || strings.HasPrefix(name, ".") {
+		return fmt.Errorf("invalid skill name")
+	}
+	for _, dir := range []string{h.ClaudeSkillsDir(), h.CodexSkillsDir()} {
+		dst := filepath.Join(dir, name)
+		if fi, err := os.Lstat(dst); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			_ = os.Remove(dst)
+		}
+	}
+	shared := filepath.Join(h.SharedDir(), name)
+	if _, err := os.Stat(shared); err == nil {
+		return os.RemoveAll(shared)
+	}
+	return nil
+}
+
+// ReadSkillContent loads full SKILL.md instructions plus lists companion files in the skill folder.
+func (h *Hub) ReadSkillContent(name string) (content string, skillMDPath string, extraFiles []string, err error) {
+	target := strings.ToLower(strings.TrimSpace(name))
+	if target == "" {
+		return "", "", nil, fmt.Errorf("skill name is required")
+	}
+	skills := h.List()
+	var matched *Skill
+	for i := range skills {
+		if strings.ToLower(skills[i].Name) == target {
+			matched = &skills[i]
+			break
+		}
+	}
+	if matched == nil {
+		for i := range skills {
+			if strings.Contains(strings.ToLower(skills[i].Name), target) {
+				matched = &skills[i]
+				break
+			}
+		}
+	}
+	if matched == nil {
+		return "", "", nil, fmt.Errorf("skill %q not found", name)
+	}
+	skillMDPath = filepath.Join(matched.Path, "SKILL.md")
+	raw, err := os.ReadFile(skillMDPath)
+	if err != nil {
+		return "", "", nil, err
+	}
+	_ = filepath.WalkDir(matched.Path, func(p string, d os.DirEntry, werr error) error {
+		if werr != nil {
+			return nil
+		}
+		if d.IsDir() && strings.HasPrefix(d.Name(), ".") {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && p != skillMDPath {
+			if rel, rerr := filepath.Rel(matched.Path, p); rerr == nil && len(extraFiles) < 20 {
+				extraFiles = append(extraFiles, rel)
+			}
+		}
+		return nil
+	})
+	return string(raw), skillMDPath, extraFiles, nil
+}
+
+// BuildSmartSkillCatalog generates a lightweight skill index (~150-400 tokens) so any
+// engine (Claude, Codex, Antigravity) autonomously decides when to invoke a user-installed
+// global skill without the user needing to type manual slash commands.
+func (h *Hub) BuildSmartSkillCatalog() string {
+	skills := h.List()
+	var enabled []Skill
+	for _, s := range skills {
+		if s.Enabled {
+			enabled = append(enabled, s)
+		}
+	}
+	if len(enabled) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("## Global Installed Skills (Auto-Invocation Enabled)\n")
+	sb.WriteString("The user installed these global skills once in MuseDesk and expects you to invoke them AUTOMATICALLY whenever a task matches—never ask the user to manually type a skill command.\n")
+	sb.WriteString("If a skill matches the current request, call MCP tool `musedesk_read_skill(name)` (or read its SKILL.md path directly) first, then follow its workflow. Ignore unrelated skills.\n")
+	limit := len(enabled)
+	if limit > 25 {
+		limit = 25
+	}
+	for _, s := range enabled[:limit] {
+		desc := strings.TrimSpace(s.Description)
+		if desc == "" {
+			desc = "Reusable global skill"
+		}
+		sb.WriteString(fmt.Sprintf("- **%s**: %s (`%s`)\n", s.Name, desc, filepath.Join(s.Path, "SKILL.md")))
+	}
+	if len(enabled) > limit {
+		sb.WriteString(fmt.Sprintf("- ...(%d more skills available via `musedesk_list_skills`)\n", len(enabled)-limit))
+	}
+	return strings.TrimSpace(sb.String())
 }
 
 func appendUnique(s []string, v string) []string {
@@ -242,14 +378,30 @@ func readDescription(path string) string {
 		return ""
 	}
 	lines := strings.Split(string(raw), "\n")
-	for _, line := range lines {
+	for i, line := range lines {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "description:") {
 			d := strings.TrimSpace(strings.TrimPrefix(t, "description:"))
 			d = strings.Trim(d, `"'`)
-			if d != "" && d != ">-" && d != "|" {
-				if len(d) > 120 {
-					return d[:120] + "…"
+			if d == ">-" || d == ">" || d == "|" || d == "|-" || d == "" {
+				var parts []string
+				for j := i + 1; j < len(lines) && j < i+6; j++ {
+					sub := lines[j]
+					if strings.HasPrefix(sub, " ") || strings.HasPrefix(sub, "\t") {
+						trimmed := strings.TrimSpace(sub)
+						if trimmed != "" {
+							parts = append(parts, trimmed)
+						}
+					} else {
+						break
+					}
+				}
+				d = strings.Join(parts, " ")
+			}
+			if d != "" {
+				r := []rune(d)
+				if len(r) > 140 {
+					return string(r[:140]) + "…"
 				}
 				return d
 			}

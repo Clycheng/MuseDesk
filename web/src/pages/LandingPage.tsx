@@ -7,145 +7,174 @@ import { APPLE_SPRING } from '@/lib/constants';
 type Mood = 'blue' | 'violet' | 'teal' | 'amber';
 type HeroEngine = 'antigravity' | 'codex' | 'claude';
 
-const HERO_DEMOS: Record<HeroEngine, Array<{ role: 'user' | 'ai'; who?: string; chip?: string; text: string }>> = {
+const HERO_DEMOS: Record<HeroEngine, Array<{ role: 'user' | 'ai'; who?: string; chip?: string; cite?: string; text: string }>> = {
   antigravity: [
-    { role: 'user', text: '把顶部额度做成苹果灵动岛，平时只露三个圆环，点开看详情。' },
+    { role: 'user', text: '参考上周 Codex 聊的增长方案，帮我把官网首页痛点讲透，顺便套用我装的 Apple UI Skill。' },
     {
       role: 'ai',
-      who: '前端小助手',
+      who: '产品设计搭档',
       chip: 'Antigravity · ACP',
-      text: '已用 Framer Motion 弹簧物理曲线实现灵动岛展开动画，并接通 agy usage --json 真实余量。',
+      cite: '🔍 已按需查阅 1 条 Codex 历史会话 · 🧩 已自动调用 apple-ui Skill',
+      text: '已通过本地 MCP 精准定位到上周的增长方案记录，并自动加载你的全局 UI 技能，首页 4 大痛点模块已重写完成。',
     },
   ],
   codex: [
-    { role: 'user', text: '接手刚才的分支，把 Gin + GORM 事务配对码和跨租户隔离单测补齐。' },
+    { role: 'user', text: '就在这条对话切给你接手：把全局会话游标同步和本地 MCP 单测补齐。' },
     {
       role: 'ai',
-      who: '后端老张',
+      who: '产品设计搭档（已切 Codex）',
       chip: 'Codex · app-server',
-      text: '已继承共享上下文。已完成 GORM 事务防复用、403 跨租户隔离与 200 帧补帧，全部 Go 单测通过。',
+      cite: '🔄 游标增量同步已接力 · 0 额外 Worktree',
+      text: '已无缝接手刚才的上下文与同一代码目录，完成跨引擎增量游标同步与 MCP 单元测试，全部 Go 单测通过。',
     },
   ],
   claude: [
-    { role: 'user', text: '审查刚刚这两轮改动，确认没有安全隐患后准备上线。' },
+    { role: 'user', text: '再切回 Claude 审查刚才 Codex 写的内容，没问题就发版。' },
     {
       role: 'ai',
-      who: '审查小王',
+      who: '产品设计搭档（切回 Claude）',
       chip: 'Claude Code · stream-json',
-      text: '已核对 Argon2id 哈希、HttpOnly Cookie 与 Ed25519 设备身份校验，未发现高危风险。',
+      cite: '🔄 仅补发中间 2 轮增量 · 零 Token 浪费',
+      text: '已原会话续接并补齐 Codex 中间改动记录：Ed25519 设备鉴权、跨租户隔离与 16MB 截图帧校验全部安全，可发版。',
     },
   ],
 };
 
 const ISLAND_STATES = [
-  'Mac mini 在线 · 3 引擎就绪',
-  '反重力 1% · Codex 92% · Claude 就绪',
-  '开发协同群 · 正在同步全局 Skill',
+  'Mac mini 在线 · 177 条跨端会话已索引',
+  '反重力余量 97% · Codex 余量 5% · Claude 就绪',
+  '全局 Skill 智能自动调用已开启 · 0 残留 Worktree',
 ];
 
 const CMP_DATA = {
   after: [
     {
-      title: '打开网址就能指挥本机',
-      desc: '告别卡顿的远程桌面，手机和公司电脑打开 musedesk.cc 即可丝滑下达指令、审批命令、看 Diff。',
+      title: '独立全局会话引擎，随时切引擎接力',
+      desc: '单聊上一句用 Claude、下一句切 Codex、再切回反重力，MuseDesk 游标增量同步自动接住上下文，群聊 @ 协作共享同一黑板。',
     },
     {
-      title: '同屏拉群，上下文自动接力',
-      desc: '让反重力写界面、Codex 写后端、Claude 做审查，全群共享一份代码与上下文账本。',
+      title: '零额外成本，按需检索全部三端历史',
+      desc: '本机 SQLite 索引 CC / Codex / 反重力所有历史会话，通过本地 MCP 让引擎用自身 AI 大脑只挑最相关的 1～3 条精读，不失忆也不爆 Token。',
     },
     {
-      title: '装一次 Skill，三端自动同步',
-      desc: '网页端输入一次仓库地址，自动挂载到 Claude Code、Codex 与反重力，不重复折腾目录。',
+      title: '终结 98 个失控 Worktree 与伪工作区',
+      desc: '彻底过滤临时任务区，纯聊写方案免选目录；同会话三端直改同一项目目录 + 写入租约防撞，磁盘不再长满副本。',
+    },
+    {
+      title: '全局 Skill 装一次，Agent 自行智能调用',
+      desc: '网页装一次同步三端，全局 Skill 目录自动注入 + MCP 按需读取；你只管安装，Agent 自己判断何时触发，不用背斜杠命令。',
+    },
+    {
+      title: '告别卡顿远程桌面，手机电脑随处派活',
+      desc: '6MB 静态节点走 443 出站，代码和凭证 100% 留在本机；网页端与手机 PWA/开源 App 直接贴截图、审批命令、看 Git Diff。',
+    },
+    {
+      title: '灵动岛透明余量，三家额度一眼看清',
+      desc: '实时读取本机三家真实剩余额度与重置倒计时，哪家余量充足就一键切给哪家接力干活。',
     },
   ],
   before: [
     {
-      title: '远程桌面高延迟、窗口满天飞',
-      desc: '为了操作家里的 Mac mini，不得不开远程桌面在三个黑框和编辑器之间反复切屏。',
+      title: '三端会话彻底割裂，天天当传话筒',
+      desc: 'CC 读不到 Codex 昨天定好的方案，反重力不知道 CC 刚修的坑，切一次引擎就要手动复制粘贴半天背景。',
     },
     {
-      title: 'Worktree 越积越多、记忆全孤立',
-      desc: '切到另一个 AI 就要重新解释背景，各家插件建出的临时 Worktree 目录堆满硬盘。',
+      title: '历史记忆翻不到，全量塞入又爆 Token',
+      desc: '电脑里攒了一两百条历史记录分散在三个客户端里，需要参考旧决策时根本无从下手。',
     },
     {
-      title: '同一套技能要手动装三遍',
-      desc: '~/.claude/skills、~/.codex/skills、~/.gemini/config 互不互通，维护成本极高。',
+      title: 'Worktree 堆满硬盘、伪工作区满天飞',
+      desc: 'Codex 任务区、Claude 临时工作区乱成一团，一个仓库不知不觉长出几十上百个残留 Worktree 副本。',
+    },
+    {
+      title: '同一套 Skill 装三遍，每次还要手动敲命令',
+      desc: '~/.claude/skills、~/.codex/skills、~/.gemini/config 互不互通，装完还经常忘了手动触发。',
+    },
+    {
+      title: '远程桌面高延迟卡顿，出门彻底没法干活',
+      desc: '想远程操作家里 Mac mini 只能开远程桌面，手机根本没法点，窗口切来切去极度影响心流。',
+    },
+    {
+      title: '各家额度盲盒消耗，写到一半撞限流',
+      desc: '不知道哪家额度快见底，撞限流后换另一家重头再来，进度和思路直接被打断。',
     },
   ],
 };
 
 const FEATURE_CARDS = [
   {
-    eyebrow: '群聊编排引擎',
-    navTitle: 'Agent 即联系人，支持拉群协作',
-    navSub: '没有繁琐会话管理；@ 谁就由谁接力，不 @ 时组长自动拆任务',
-    title: '把 Claude、Codex、反重力拉进一个群',
-    desc: '每个 Agent 绑定固定单聊并支持拉入群聊，成员自动接力并内置防循环上限，切引擎时自动注入最近上下文。',
+    eyebrow: '全局会话引擎 · 核心壁垒',
+    navTitle: '单聊随切引擎 + 群聊公共黑板',
+    navSub: '分引擎增量同步游标，切去再切回永远零断层、不重复塞历史',
+    title: '会话属于 MuseDesk，引擎只是可热插拔的大脑',
+    desc: 'MuseDesk 维护独立主账本并为每个引擎记录同步游标：切给 Codex 时自动补上下文，切回 Claude 时仅补发中间漏掉的几轮增量，支持单聊接力与群聊 @ 协同。',
     lines: [
-      { cls: 'text-zinc-400', text: '// 同一条对话，无缝切换引擎接力' },
-      { cls: 'text-sky-300', text: '[前端小助手 · Antigravity] 已完成登录表单 → @后端老张' },
-      { cls: 'text-emerald-400', text: '[后端老张 · Codex] 已继承共享上下文，正在编写校验接口…' },
+      { cls: 'text-zinc-400', text: '// 同一条会话：Claude(#2) -> Codex(#4) -> 切回 Claude' },
+      { cls: 'text-sky-300', text: 'Watermark: claude_synced=2 < thread_len=4' },
+      { cls: 'text-emerald-400', text: 'Inject Delta(#3..#4) -> Claude 原会话无损续接 ✓' },
     ],
   },
   {
-    eyebrow: '写入租约 + 持久化',
-    navTitle: '同一份代码，写作租约零冲突',
-    navSub: '全群共享主工作区，本地 SQLite 持久化记录，告别残留 Worktree',
-    title: '共用一个工作区，不再到处长出 Worktree',
-    desc: '普通任务直接共享项目目录，节点守护进程通过写入租约保证不互相覆盖；所有会话与 Agent 落盘本地 SQLite，重启不丢失。',
+    eyebrow: '本地 Memory MCP · 零额外模型费',
+    navTitle: '跨端历史记忆，按需挑 1～3 条精读',
+    navSub: '纯 Go + SQLite FTS5 本地建索引，借用当前引擎 AI 自主检索',
+    title: '不花一分额外 API 费，让三个终端共享大脑',
+    desc: '自动只读索引本机 CC / Codex / 反重力及 MuseDesk 的全部历史会话，暴露本地 MCP 工具给正在干活的引擎：简单问题 0 检索，复杂任务自主挑最相关的 1～3 条精读。',
     lines: [
-      { cls: 'text-sky-300', text: 'WriteLease.Acquire("/repo/app", "后端老张")  OK' },
-      { cls: 'text-zinc-400', text: '其他成员自动保持只读审查，0 文件冲突、0 残留目录' },
+      { cls: 'text-sky-300', text: 'MCP -> musedesk_search_sessions("增长定价方案")' },
+      { cls: 'text-amber-300', text: 'Hit: [codex #104] Q1 定价讨论 · [claude #19] SSO 改造' },
+      { cls: 'text-emerald-400', text: 'MCP -> musedesk_read_session(only_relevant_turns) · 0 额外模型费' },
     ],
   },
   {
-    eyebrow: 'Unified Skill Hub',
-    navTitle: '装一次 Skill，三个终端同时生效',
-    navSub: '统一存于 ~/.agents/skills，自动规范化并安全挂载到三家引擎',
-    title: '网页安装一次，三端即刻同步',
-    desc: '自动写入 ~/.agents/skills 并补全 YAML frontmatter；Antigravity 走 skills.json、Codex 走原生 extraRoots、Claude 走单目录软链，零破坏保护原有技能。',
+    eyebrow: 'Smart Global Skill Hub',
+    navTitle: '全局 Skill 装一次，Agent 自行智能调用',
+    navSub: '三端自动同步 + 轻量目录注入 + MCP 按需加载，用户只管安装',
+    title: '用户只管安装，何时调用交给 Agent 自己判断',
+    desc: '一次安装自动同步 ~/.agents/skills 到三家引擎，并将精简全局技能目录注入会话；当任务匹配某个 Skill 时，Agent 自主调用 musedesk_read_skill 加载执行，无需手敲命令。',
     lines: [
-      { cls: 'text-sky-300', text: '~/.agents/skills/ui-ux-pro-max' },
-      { cls: 'text-emerald-400', text: '├── Antigravity → ~/.gemini/config/skills.json' },
-      { cls: 'text-emerald-400', text: '├── Codex       → skills/extraRoots/set (保留 .system)' },
-      { cls: 'text-emerald-400', text: '└── Claude Code → ~/.claude/skills/ui-ux-pro-max' },
+      { cls: 'text-sky-300', text: 'Install Once -> ~/.agents/skills (同步 Claude / Codex / 反重力)' },
+      { cls: 'text-amber-300', text: 'Auto-Match   -> Agent 识别任务匹配 "apple-ui-polish"' },
+      { cls: 'text-emerald-400', text: 'Auto-Invoke  -> musedesk_read_skill("apple-ui-polish") ✓' },
     ],
   },
   {
-    eyebrow: '开源现代技术栈',
-    navTitle: 'React 19 + Go Gin + GORM + Cobra',
-    navSub: '全栈强类型与分层架构，单镜像零依赖自建，也支持 PostgreSQL 扩容',
-    title: '为开源社区与长期演进而生的工程架构',
-    desc: '前端采用 React 19 + TypeScript + Tailwind v4 + Framer Motion；服务端采用 Go Gin + GORM（纯 Go SQLite 默认 0 依赖，一键切换 PostgreSQL）；客户端基于 Cobra CLI + SQLite。',
+    eyebrow: '统一目录调度 · 终结 Worktree 爆炸',
+    navTitle: '纯聊免选目录，同会话零多余 Worktree',
+    navSub: '过滤伪工作区，三端直改同一项目目录，写入租约防并发冲突',
+    title: '不再被 98 个残留 Worktree 和临时目录折磨',
+    desc: '自动屏蔽 Claude 临时工作区、Codex 日期任务区等噪音目录；非代码任务免选目录即聊，写代码时同会话三端共享一处目录与写入租约，彻底消灭目录污染。',
     lines: [
-      { cls: 'text-sky-300', text: 'web/   → React 19 + TS + Vite 6 + Tailwind v4 + Motion' },
-      { cls: 'text-emerald-400', text: 'cloud/ → Go + Gin + GORM (SQLite / PostgreSQL) + WSS Hub' },
-      { cls: 'text-amber-300', text: 'node/  → Go + Cobra + SQLite + ACP / app-server / stream-json' },
+      { cls: 'text-sky-300', text: 'Workspace: 可选挂载（纯聊走 ~/.musedesk/general）' },
+      { cls: 'text-emerald-400', text: 'WriteLease.Acquire("/repo/app") -> 同会话三端直改同一目录' },
+      { cls: 'text-zinc-400', text: '0 伪工作区污染 · 0 失控 Worktree 副本' },
     ],
   },
   {
-    eyebrow: '安全第一 · 零暴露',
-    navTitle: '只出站不开端口，代码永不出本机',
-    navSub: '443 端口穿透公司网，源码与各家登录凭证 100% 留在你自己的电脑里',
-    title: '你的代码与凭证，永远留在你电脑上',
-    desc: 'Go 静态单文件客户端仅需 6MB，主动走 443 端口外连，不用配路由器端口映射、不用在公司电脑装 VPN；支持开源一键部署到你自己的服务器。',
+    eyebrow: '全端远程 · 安全零暴露',
+    navTitle: '桌面 / 手机贴截图派活，代码永不出本机',
+    navSub: '6MB 静态节点 443 出站 + 开源 React 19 / Expo App + Open-Core',
+    title: '开源可自建，你的代码与凭证永远留在自己电脑里',
+    desc: '支持 Cmd+V 粘贴截图与大输入框，网页 PWA 与开源 React Native 手机端随时审批看 Diff；节点只出站不开端口，源码与各家登录态 100% 留在本机。',
     lines: [
-      { cls: 'text-emerald-400', text: 'Host:   Ed25519 设备密钥 + 仅出站 WSS (443)' },
-      { cls: 'text-sky-300', text: 'Server: Argon2id + HttpOnly Secure JWT + 跨租户 403 隔离' },
+      { cls: 'text-emerald-400', text: 'Host:   6MB 静态节点 + Ed25519 + 仅出站 WSS (443)' },
+      { cls: 'text-sky-300', text: 'Client: React 19 PWA + 开源 Expo App + Cmd+V 截图直传' },
     ],
   },
 ];
 
 const MARQUEE_TAGS = [
-  'React 19 + TypeScript',
-  'Go Gin + GORM',
-  'Cobra CLI + SQLite',
+  '统一全局会话引擎',
+  '本地 MCP 按需跨端记忆',
+  '全局 Skill 智能自动调用',
+  '游标增量切引擎接力',
+  '告别 98 个残留 Worktree',
+  'Cmd+V 截图直传三引擎',
+  '灵动岛实时剩余额度',
   'Claude Code stream-json',
   'Codex app-server',
   'Antigravity ACP',
-  '灵动岛实时额度',
-  '跨引擎群聊协作',
-  '全局 Skill 一次安装',
+  'React 19 PWA + 开源手机端',
   'Docker 3 分钟自建',
 ];
 
@@ -267,18 +296,18 @@ export function LandingPage() {
                   className="mb-4.5 inline-flex items-center rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
                   style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
                 >
-                  开源远程 Vibecoding 平台 · v0.2
+                  开源全局 AI 会话引擎 · v0.5
                 </span>
                 <h1 className="text-[clamp(40px,5.6vw,68px)] leading-[1.06] font-extrabold tracking-[-0.04em]">
                   一个面板，
                   <br />
-                  指挥你的{' '}
+                  打通你的{' '}
                   <span className="bg-gradient-to-br from-[#0071e3] via-[#7d5bf2] to-[#0ea5e9] bg-clip-text text-transparent">
-                    AI 团队
+                    三端 AI 大脑
                   </span>
                 </h1>
                 <p className="mt-5.5 max-w-[48ch] text-[clamp(17px,1.8vw,20px)] leading-relaxed text-[var(--ink-2)]">
-                  把本机的 Claude Code、Codex 与反重力收进同一个苹果风网页工作台。告别卡顿的远程桌面与窗口来回切换——随时随地单聊、拉群派活、共用代码与全局技能。
+                  不再只是给三个终端套壳——MuseDesk 在本机建立独立全局会话引擎：单聊随时切 Claude / Codex / 反重力无损接力，本地 MCP 按需查阅全部三端历史，全局 Skill 装一次自动智能调用，彻底终结失控的 Worktree。
                 </p>
                 <div className="mt-8 flex flex-wrap items-center gap-3">
                   <Link
@@ -391,7 +420,12 @@ export function LandingPage() {
                                 {m.chip}
                               </span>
                             </div>
-                            {m.text}
+                            {m.cite && (
+                              <div className="mb-1.5 inline-flex rounded-full bg-sky-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-sky-600 dark:text-sky-300">
+                                {m.cite}
+                              </div>
+                            )}
+                            <div>{m.text}</div>
                           </div>
                         ),
                       )}
@@ -423,10 +457,10 @@ export function LandingPage() {
             <h2 className="text-[clamp(32px,4.6vw,54px)] leading-[1.1] font-bold tracking-[-0.035em]">
               为什么不再忍受
               <br />
-              三个终端来回切？
+              三端失忆、Worktree 爆炸？
             </h2>
-            <p className="mt-4 max-w-[58ch] text-[clamp(16px,1.8vw,19px)] text-[var(--ink-2)]">
-              你明明同时拥有 Claude Code、Codex 和反重力，却不得不开着卡顿的远程桌面在几个窗口里复制粘贴、重复装 Skill、清理满地残留的 Worktree。
+            <p className="mt-4 max-w-[60ch] text-[clamp(16px,1.8vw,19px)] text-[var(--ink-2)]">
+              同时用 Claude Code、Codex 和反重力最痛的不是装三个软件，而是上下文互不相通、历史记忆散落三处、硬盘长满残留 Worktree、Skill 要装三遍还老忘调用——MuseDesk 从底层会话架构一次性解决。
             </p>
 
             <div className="mt-7 inline-flex gap-1 rounded-full p-1.5" style={{ background: 'var(--mood-block)' }}>
@@ -568,7 +602,7 @@ export function LandingPage() {
                   <div className="flex flex-col gap-3 rounded-[22px] p-4.5" style={{ background: 'var(--mood-block)' }}>
                     <div className="inline-flex items-center gap-2.5 self-center rounded-full bg-[#0c0d12] px-4 py-2 text-xs font-semibold text-white">
                       <span className="h-2 w-2 rounded-full bg-amber-400" />
-                      后端老张 等你确认 · 反重力 1% · Codex 92%
+                      后端老张 等你确认 · 反重力余量 97% · Codex 余量 5%
                     </div>
 
                     <div
@@ -807,7 +841,7 @@ export function LandingPage() {
 
                 <div className="mt-4 flex flex-wrap justify-between gap-2 text-xs text-[var(--ink-2)]">
                   <span>支持 macOS (Apple Silicon / Intel) · Linux (x64 / arm64)</span>
-                  <span className="font-mono">v0.2.0</span>
+                  <span className="font-mono">v0.5.0</span>
                 </div>
               </div>
             </div>

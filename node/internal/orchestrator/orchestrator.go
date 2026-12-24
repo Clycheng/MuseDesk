@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -21,8 +22,11 @@ import (
 )
 
 const (
-	MaxGroupRelayHops = 6
-	hotWindowTurns    = 12
+	MaxGroupRelayHops   = 6
+	hotWindowTurns      = 12
+	GeneralWorkspaceKey = "__general__"
+	maxAttachmentBytes  = 8 << 20 // 8 MiB per file
+	maxAttachmentsCount = 4
 )
 
 type AgentRecord struct {
@@ -36,11 +40,13 @@ type AgentRecord struct {
 }
 
 type MessageRecord struct {
-	From   string            `json:"from"` // "user" | agentID | "system"
-	Engine protocol.EngineID `json:"engine,omitempty"`
-	Text   string            `json:"text"`
-	Steps  string            `json:"steps,omitempty"`
-	TS     int64             `json:"ts"`
+	From        string                    `json:"from"` // "user" | agentID | "system"
+	Engine      protocol.EngineID         `json:"engine,omitempty"`
+	Text        string                    `json:"text"`
+	Steps       string                    `json:"steps,omitempty"`
+	Attachments []protocol.Attachment     `json:"attachments,omitempty"`
+	Citations   []protocol.MemoryCitation `json:"citations,omitempty"`
+	TS          int64                     `json:"ts"`
 }
 
 type ThreadRecord struct {
@@ -53,8 +59,20 @@ type ThreadRecord struct {
 	WorkspaceID     string            `json:"workspaceId,omitempty"`
 	WorkspacePath   string            `json:"workspacePath"`
 	NativeRefs      map[string]string `json:"nativeRefs,omitempty"`
+	SyncedCounts    map[string]int    `json:"syncedCounts,omitempty"`
 	SourceSessionID string            `json:"sourceSessionId,omitempty"`
 	Messages        []MessageRecord   `json:"messages"`
+}
+
+type IncomingAttachment struct {
+	Name       string `json:"name"`
+	MimeType   string `json:"mimeType"`
+	DataBase64 string `json:"dataBase64"`
+}
+
+type SendOptions struct {
+	Attachments     []IncomingAttachment
+	CitedSessionIDs []string
 }
 
 type activeSession struct {
@@ -150,15 +168,28 @@ func (o *Orchestrator) restoreFromDB() {
 		if refs == nil {
 			refs = map[string]string{}
 		}
+		synced := t.SyncedCounts
+		if synced == nil {
+			synced = map[string]int{}
+		}
 		rec := &ThreadRecord{
 			ID: t.ID, Type: t.Type, Name: t.Name, AgentID: t.AgentID,
 			Members: t.Members, LeadAgentID: t.LeadAgentID,
 			WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath,
-			NativeRefs: refs, SourceSessionID: t.SourceSessionID,
+			NativeRefs: refs, SyncedCounts: synced, SourceSessionID: t.SourceSessionID,
 		}
 		for _, m := range msgs[t.ID] {
+			var atts []protocol.Attachment
+			var cits []protocol.MemoryCitation
+			if m.AttachmentsJSON != "" && m.AttachmentsJSON != "[]" {
+				_ = json.Unmarshal([]byte(m.AttachmentsJSON), &atts)
+			}
+			if m.CitationsJSON != "" && m.CitationsJSON != "[]" {
+				_ = json.Unmarshal([]byte(m.CitationsJSON), &cits)
+			}
 			rec.Messages = append(rec.Messages, MessageRecord{
-				From: m.From, Engine: protocol.EngineID(m.Engine), Text: m.Text, Steps: m.Steps, TS: m.TS,
+				From: m.From, Engine: protocol.EngineID(m.Engine), Text: m.Text, Steps: m.Steps,
+				Attachments: atts, Citations: cits, TS: m.TS,
 			})
 		}
 		o.threads[t.ID] = rec
@@ -194,7 +225,7 @@ func (o *Orchestrator) RunHarvest(ctx context.Context) storage.ArchiveStats {
 		return storage.ArchiveStats{ByEngine: map[string]int{}}
 	}
 	stats, _ := o.harvester.HarvestAll(ctx)
-	workspaces, _ := o.store.ListWorkspaces()
+	workspaces, _ := o.store.ListRealWorkspaces()
 	docs, _ := o.store.ListSharedDocs("all", "")
 	o.sendEnv("archive.state", "", "", map[string]any{
 		"stats":      stats,
@@ -353,8 +384,9 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		if tid == "" {
 			tid, _ = env.Body["threadId"].(string)
 		}
-		if tid != "" && strings.TrimSpace(text) != "" {
-			go o.HandleUserMessage(ctx, tid, text)
+		opts := parseSendOptions(env.Body)
+		if tid != "" && (strings.TrimSpace(text) != "" || len(opts.Attachments) > 0) {
+			go o.HandleUserMessageWithOptions(ctx, tid, text, opts)
 		}
 	case "permission.answer":
 		reqID, _ := env.Body["requestId"].(string)
@@ -416,7 +448,9 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		o.sendEnv("workspace.commit.result", env.ThreadID, "", map[string]any{"ok": err == nil, "output": out, "error": errString(err)})
 	case "skill.sync":
 		if o.skills != nil {
-			if action, _ := env.Body["action"].(string); action == "install" {
+			action, _ := env.Body["action"].(string)
+			switch action {
+			case "install":
 				if skMap, ok := env.Body["skill"].(map[string]any); ok {
 					if src, _ := skMap["source"].(string); src != "" {
 						go func() {
@@ -424,6 +458,28 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 							o.sendEnv("skill.sync.result", "", "", map[string]any{"ok": err == nil, "skill": sk, "error": errString(err)})
 						}()
 					}
+				}
+			case "toggle":
+				name, _ := env.Body["name"].(string)
+				enabled, _ := env.Body["enabled"].(bool)
+				if skMap, ok := env.Body["skill"].(map[string]any); ok {
+					if n, _ := skMap["name"].(string); n != "" {
+						name = n
+					}
+					if e, ok := skMap["enabled"].(bool); ok {
+						enabled = e
+					}
+				}
+				if name != "" {
+					_ = o.skills.SetEnabled(name, enabled)
+				}
+			case "delete", "remove":
+				name, _ := env.Body["name"].(string)
+				if skMap, ok := env.Body["skill"].(map[string]any); ok && name == "" {
+					name, _ = skMap["name"].(string)
+				}
+				if name != "" {
+					_ = o.skills.Remove(name)
 				}
 			}
 		}
@@ -515,7 +571,7 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 }
 
 func (o *Orchestrator) handleArchiveList(wsID, engine, query string) {
-	workspaces, _ := o.store.ListWorkspaces()
+	workspaces, _ := o.store.ListRealWorkspaces()
 	sessions, _ := o.store.ListImportedSessions(wsID, engine, query, 150)
 	docs, _ := o.store.ListSharedDocs(wsID, query)
 	stats, _ := o.store.ArchiveSummary()
@@ -655,8 +711,12 @@ func (o *Orchestrator) AdoptSession(sessionID string, targetEngine protocol.Engi
 		WorkspaceID:     sess.WorkspaceID,
 		WorkspacePath:   wsPath,
 		NativeRefs:      nativeRefs,
+		SyncedCounts:    map[string]int{},
 		SourceSessionID: sess.ID,
 		Messages:        records,
+	}
+	if mode == "native" && string(targetEngine) == sess.SourceEngine {
+		t.SyncedCounts[string(targetEngine)] = len(records)
 	}
 	o.threads[tid] = t
 
@@ -666,7 +726,7 @@ func (o *Orchestrator) AdoptSession(sessionID string, targetEngine protocol.Engi
 	_ = o.store.SaveThread(storage.ThreadRow{
 		ID: t.ID, Type: t.Type, Name: t.Name, AgentID: t.AgentID,
 		WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath,
-		NativeRefs: t.NativeRefs, SourceSessionID: t.SourceSessionID,
+		NativeRefs: t.NativeRefs, SyncedCounts: t.SyncedCounts, SourceSessionID: t.SourceSessionID,
 	})
 	for _, m := range records {
 		_ = o.store.AppendMessage(storage.MessageRow{
@@ -697,7 +757,7 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 	if o.skills != nil {
 		skills = o.skills.List()
 	}
-	workspaces, _ := o.store.ListWorkspaces()
+	workspaces, _ := o.store.ListRealWorkspaces()
 	stats, _ := o.store.ArchiveSummary()
 	docs, _ := o.store.ListSharedDocs("all", "")
 
@@ -744,11 +804,38 @@ func (o *Orchestrator) lookupWorkspaceID(wsPath string) string {
 	return ""
 }
 
-func (o *Orchestrator) CreateAgent(name, role string, engine protocol.EngineID, workspacePath ...string) *AgentRecord {
-	ws := o.defaultWorkspace
-	if len(workspacePath) > 0 && strings.TrimSpace(workspacePath[0]) != "" {
-		ws = strings.TrimSpace(workspacePath[0])
+func (o *Orchestrator) generalWorkspaceDir() string {
+	dir := filepath.Join(filepath.Dir(o.dataDir), "general")
+	_ = os.MkdirAll(dir, 0o755)
+	return dir
+}
+
+func (o *Orchestrator) attachmentsDir() string {
+	dir := filepath.Join(o.dataDir, "attachments")
+	_ = os.MkdirAll(dir, 0o700)
+	return dir
+}
+
+func (o *Orchestrator) resolveWorkspacePath(requested string) string {
+	req := strings.TrimSpace(requested)
+	if req == GeneralWorkspaceKey {
+		return o.generalWorkspaceDir()
 	}
+	if req != "" {
+		return req
+	}
+	if strings.TrimSpace(o.defaultWorkspace) != "" {
+		return o.defaultWorkspace
+	}
+	return o.generalWorkspaceDir()
+}
+
+func (o *Orchestrator) CreateAgent(name, role string, engine protocol.EngineID, workspacePath ...string) *AgentRecord {
+	reqWS := ""
+	if len(workspacePath) > 0 {
+		reqWS = workspacePath[0]
+	}
+	ws := o.resolveWorkspacePath(reqWS)
 	wsID := o.lookupWorkspaceID(ws)
 
 	o.mu.Lock()
@@ -761,15 +848,19 @@ func (o *Orchestrator) CreateAgent(name, role string, engine protocol.EngineID, 
 	}
 	a := &AgentRecord{ID: id, Name: name, Role: role, Engine: engine, WorkspacePath: ws, PermissionMode: protocol.PermissionAuto, Status: "idle"}
 	o.agents[id] = a
-	welcome := MessageRecord{From: id, Engine: engine, Text: fmt.Sprintf("你好，我是%s，由 %s 驱动。当前工作目录：%s", name, engine, ws), TS: time.Now().UnixMilli()}
+	wsLabel := ws
+	if storage.IsPseudoWorkspace("", ws) {
+		wsLabel = "通用工作区（免项目绑定，全局记忆与技能已联通）"
+	}
+	welcome := MessageRecord{From: id, Engine: engine, Text: fmt.Sprintf("你好，我是%s，当前由 %s 驱动。随时可在底部切换其他引擎接力，并按需检索全部跨端历史会话。工作目录：%s", name, engineDisplayCN(string(engine)), wsLabel), TS: time.Now().UnixMilli()}
 	t := &ThreadRecord{
-		ID: "dm-" + id, Type: "dm", AgentID: id,
-		WorkspaceID: wsID, WorkspacePath: ws, NativeRefs: map[string]string{},
+		ID: "dm-" + id, Type: "dm", Name: name, AgentID: id,
+		WorkspaceID: wsID, WorkspacePath: ws, NativeRefs: map[string]string{}, SyncedCounts: map[string]int{},
 		Messages: []MessageRecord{welcome},
 	}
 	o.threads[t.ID] = t
 	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status})
-	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, AgentID: t.AgentID, WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath, NativeRefs: t.NativeRefs})
+	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, Name: t.Name, AgentID: t.AgentID, WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath, NativeRefs: t.NativeRefs, SyncedCounts: t.SyncedCounts})
 	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: welcome.From, Engine: string(welcome.Engine), Text: welcome.Text, TS: welcome.TS})
 	o.mu.Unlock()
 	o.sendEnv("agent.created", t.ID, a.ID, map[string]any{"agent": a, "thread": t})
@@ -820,10 +911,11 @@ func (o *Orchestrator) CreateGroup(name string, members []string, leadID string,
 		WorkspaceID:   wsID,
 		WorkspacePath: ws,
 		NativeRefs:    map[string]string{},
+		SyncedCounts:  map[string]int{},
 		Messages:      []MessageRecord{sysMsg},
 	}
 	o.threads[id] = t
-	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, Name: t.Name, Members: t.Members, LeadAgentID: t.LeadAgentID, WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath, NativeRefs: t.NativeRefs})
+	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, Name: t.Name, Members: t.Members, LeadAgentID: t.LeadAgentID, WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath, NativeRefs: t.NativeRefs, SyncedCounts: t.SyncedCounts})
 	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
 	o.mu.Unlock()
 	o.sendEnv("group.created", t.ID, "", map[string]any{"thread": t})
@@ -876,7 +968,7 @@ func (o *Orchestrator) UpdateGroup(threadID, action, agentID string) {
 			}
 		}
 	}
-	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, Name: t.Name, Members: t.Members, LeadAgentID: t.LeadAgentID, WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath, NativeRefs: t.NativeRefs, SourceSessionID: t.SourceSessionID})
+	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, Name: t.Name, Members: t.Members, LeadAgentID: t.LeadAgentID, WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath, NativeRefs: t.NativeRefs, SyncedCounts: t.SyncedCounts, SourceSessionID: t.SourceSessionID})
 	o.mu.Unlock()
 	o.sendEnv("group.updated", threadID, "", map[string]any{"threadId": threadID})
 }
@@ -933,6 +1025,9 @@ func (o *Orchestrator) SetAgentWorkspace(agentID, wsPath string) error {
 	if wsPath == "" {
 		return nil
 	}
+	if wsPath == GeneralWorkspaceKey {
+		wsPath = o.generalWorkspaceDir()
+	}
 	wsID := o.lookupWorkspaceID(wsPath)
 	o.mu.Lock()
 	a, ok := o.agents[agentID]
@@ -949,7 +1044,7 @@ func (o *Orchestrator) SetAgentWorkspace(agentID, wsPath string) error {
 			ID: th.ID, Type: th.Type, Name: th.Name, AgentID: th.AgentID,
 			Members: th.Members, LeadAgentID: th.LeadAgentID,
 			WorkspaceID: th.WorkspaceID, WorkspacePath: th.WorkspacePath,
-			NativeRefs: th.NativeRefs, SourceSessionID: th.SourceSessionID,
+			NativeRefs: th.NativeRefs, SyncedCounts: th.SyncedCounts, SourceSessionID: th.SourceSessionID,
 		})
 	}
 	for k, as := range o.sessions {
@@ -977,11 +1072,26 @@ func (o *Orchestrator) AnswerPermission(ctx context.Context, requestID string, a
 }
 
 func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
+	attJSON := "[]"
+	if len(msg.Attachments) > 0 {
+		if b, err := json.Marshal(msg.Attachments); err == nil {
+			attJSON = string(b)
+		}
+	}
+	citJSON := "[]"
+	if len(msg.Citations) > 0 {
+		if b, err := json.Marshal(msg.Citations); err == nil {
+			citJSON = string(b)
+		}
+	}
 	o.mu.Lock()
 	if t, ok := o.threads[threadID]; ok {
 		t.Messages = append(t.Messages, msg)
 	}
-	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: threadID, From: msg.From, Engine: string(msg.Engine), Text: msg.Text, Steps: msg.Steps, TS: msg.TS})
+	_ = o.store.AppendMessage(storage.MessageRow{
+		ThreadID: threadID, From: msg.From, Engine: string(msg.Engine), Text: msg.Text, Steps: msg.Steps,
+		AttachmentsJSON: attJSON, CitationsJSON: citJSON, TS: msg.TS,
+	})
 	o.mu.Unlock()
 	p := filepath.Join(o.dataDir, "threads", threadID+".jsonl")
 	if f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
@@ -990,6 +1100,110 @@ func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
 		}
 		_ = f.Close()
 	}
+}
+
+func (o *Orchestrator) buildCapabilityPrimer() string {
+	var sb strings.Builder
+	sb.WriteString("## MuseDesk Global Session Engine (On-Demand Memory MCP)\n")
+	if o.store != nil {
+		if stats, err := o.store.ArchiveSummary(); err == nil && stats.SessionCount > 0 {
+			sb.WriteString(fmt.Sprintf("You have local MCP tools (`musedesk_search_sessions`, `musedesk_read_session`, `musedesk_search_docs`) indexing %d historical sessions across Claude Code, Codex, Antigravity, and MuseDesk threads.\n", stats.SessionCount))
+		} else {
+			sb.WriteString("You have local MCP tools (`musedesk_search_sessions`, `musedesk_read_session`, `musedesk_search_docs`) covering all local sessions and shared docs.\n")
+		}
+	}
+	sb.WriteString("Rules: Do NOT load unrelated history. Only when the user refers to earlier work, another engine's conversation, or cross-session context, call `musedesk_search_sessions` first and read only the 1-3 most relevant sessions via `musedesk_read_session`.\n")
+	if o.skills != nil {
+		if cat := o.skills.BuildSmartSkillCatalog(); cat != "" {
+			sb.WriteString("\n")
+			sb.WriteString(cat)
+			sb.WriteString("\n")
+		}
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+func (o *Orchestrator) buildMCPServers() []driver.MCPServerConfig {
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return nil
+	}
+	// Skip spawning test binaries as MCP subprocesses during `go test`
+	if strings.HasSuffix(filepath.Base(exe), ".test") {
+		return nil
+	}
+	args := []string{"mcp-memory", "--data-dir", o.dataDir}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		args = append(args, "--home-dir", home)
+	}
+	return []driver.MCPServerConfig{{
+		Name:    "musedesk",
+		Command: exe,
+		Args:    args,
+	}}
+}
+
+func (o *Orchestrator) buildExtraDirs() []string {
+	dirs := []string{o.attachmentsDir()}
+	if o.skills != nil && o.skills.SharedDir() != "" {
+		dirs = append(dirs, o.skills.SharedDir())
+	}
+	return dirs
+}
+
+// BuildDeltaSyncContext returns ONLY the thread messages added since an engine's last
+// synced watermark (for mid-chat engine switching CC -> Codex -> CC or group chat relay).
+func (o *Orchestrator) BuildDeltaSyncContext(threadID string, fromIdx, toIdx int) string {
+	o.mu.Lock()
+	t, ok := o.threads[threadID]
+	if !ok || fromIdx < 0 || toIdx <= fromIdx || fromIdx >= len(t.Messages) {
+		o.mu.Unlock()
+		return ""
+	}
+	if toIdx > len(t.Messages) {
+		toIdx = len(t.Messages)
+	}
+	slice := make([]MessageRecord, toIdx-fromIdx)
+	copy(slice, t.Messages[fromIdx:toIdx])
+	wsPath := t.WorkspacePath
+	names := map[string]string{}
+	for id, a := range o.agents {
+		names[id] = a.Name
+	}
+	o.mu.Unlock()
+
+	var lines []string
+	for _, m := range slice {
+		if m.From == "system" || strings.TrimSpace(m.Text) == "" {
+			continue
+		}
+		who := resolveSenderName(m.From, names)
+		if m.From != "user" && m.Engine != "" {
+			who = fmt.Sprintf("%s (%s)", who, engineDisplayCN(string(m.Engine)))
+		}
+		lines = append(lines, fmt.Sprintf("- [%s]: %s", who, truncateRunes(strings.TrimSpace(m.Text), 1400)))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("<musedesk_sync_delta>\n")
+	sb.WriteString("Messages exchanged in this shared thread since your last turn (cross-engine / group handoff):\n")
+	sb.WriteString(strings.Join(lines, "\n"))
+	if wsPath != "" && !storage.IsPseudoWorkspace("", wsPath) {
+		gctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		diff, err := workspace.InspectDiff(gctx, wsPath)
+		cancel()
+		if err == nil && diff != nil && len(diff.ChangedFiles) > 0 {
+			limit := len(diff.ChangedFiles)
+			if limit > 12 {
+				limit = 12
+			}
+			sb.WriteString("\nCurrent modified files in workspace: " + strings.Join(diff.ChangedFiles[:limit], ", "))
+		}
+	}
+	sb.WriteString("\n</musedesk_sync_delta>")
+	return sb.String()
 }
 
 // BuildBootstrapContext assembles the 4-layer shared memory (L0 Shared Docs + L1 Earlier Summary
@@ -1016,6 +1230,11 @@ func (o *Orchestrator) BuildBootstrapContext(threadID string) string {
 	}
 
 	var sb strings.Builder
+
+	if primer := o.buildCapabilityPrimer(); primer != "" {
+		sb.WriteString(primer)
+		sb.WriteString("\n\n")
+	}
 
 	// L0: Shared Project Docs (Pinned inline or referenced by local mirror path)
 	if o.store != nil {
@@ -1149,12 +1368,26 @@ func (o *Orchestrator) ResolveRecipients(threadID, text string) []string {
 }
 
 func (o *Orchestrator) HandleUserMessage(ctx context.Context, threadID, text string) {
-	o.appendMessage(threadID, MessageRecord{From: "user", Text: text, TS: time.Now().UnixMilli()})
-	recipients := o.ResolveRecipients(threadID, text)
-	o.dispatchChain(ctx, threadID, text, recipients, 0)
+	o.HandleUserMessageWithOptions(ctx, threadID, text, SendOptions{})
 }
 
-func (o *Orchestrator) dispatchChain(ctx context.Context, threadID, prompt string, agentIDs []string, hop int) {
+func (o *Orchestrator) HandleUserMessageWithOptions(ctx context.Context, threadID, text string, opts SendOptions) {
+	savedAtts, promptAtts := o.persistIncomingAttachments(opts.Attachments)
+	displayText := strings.TrimSpace(text)
+	if displayText == "" && len(savedAtts) > 0 {
+		displayText = "请查看我发送的截图/附件并处理。"
+	}
+	o.appendMessage(threadID, MessageRecord{
+		From:        "user",
+		Text:        displayText,
+		Attachments: savedAtts,
+		TS:          time.Now().UnixMilli(),
+	})
+	recipients := o.ResolveRecipients(threadID, displayText)
+	o.dispatchChain(ctx, threadID, displayText, recipients, 0, promptAtts, opts.CitedSessionIDs)
+}
+
+func (o *Orchestrator) dispatchChain(ctx context.Context, threadID, prompt string, agentIDs []string, hop int, attachments []driver.PromptAttachment, citedSessionIDs []string) {
 	if hop >= MaxGroupRelayHops {
 		o.sendEnv("agent.event", threadID, "", map[string]any{
 			"kind":    "error",
@@ -1164,7 +1397,7 @@ func (o *Orchestrator) dispatchChain(ctx context.Context, threadID, prompt strin
 		return
 	}
 	for _, aid := range agentIDs {
-		replyText := o.runAgentTurn(ctx, threadID, aid, prompt)
+		replyText := o.runAgentTurn(ctx, threadID, aid, prompt, attachments, citedSessionIDs)
 		if replyText == "" {
 			continue
 		}
@@ -1182,13 +1415,20 @@ func (o *Orchestrator) dispatchChain(ctx context.Context, threadID, prompt strin
 			}
 			o.mu.Unlock()
 			if len(next) > 0 {
-				o.dispatchChain(ctx, threadID, fmt.Sprintf("上一位同事回复并 @ 了你：\n%s", replyText), next, hop+1)
+				o.dispatchChain(ctx, threadID, fmt.Sprintf("上一位同事回复并 @ 了你：\n%s", replyText), next, hop+1, nil, nil)
 			}
 		}
 	}
 }
 
-func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prompt string) string {
+func threadSyncKey(threadType, agentID string, engineID protocol.EngineID) string {
+	if threadType == "group" {
+		return agentID + ":" + string(engineID)
+	}
+	return string(engineID)
+}
+
+func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prompt string, attachments []driver.PromptAttachment, citedSessionIDs []string) string {
 	o.mu.Lock()
 	a, ok := o.agents[agentID]
 	t := o.threads[threadID]
@@ -1198,6 +1438,17 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	}
 	engineID := a.Engine
 	wsPath := t.WorkspacePath
+	threadType := t.Type
+	syncKey := threadSyncKey(threadType, agentID, engineID)
+	prevSynced := 0
+	if t.SyncedCounts != nil {
+		prevSynced = t.SyncedCounts[syncKey]
+	}
+	// Prior message count before the current user/relay trigger turn
+	priorCount := len(t.Messages) - 1
+	if priorCount < 0 {
+		priorCount = 0
+	}
 	a.Status = "working"
 	o.mu.Unlock()
 
@@ -1217,9 +1468,18 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		return ""
 	}
 
+	waitedForLease := false
 	for {
 		if err := o.leases.Acquire(wsPath, agentID); err == nil {
 			break
+		}
+		if !waitedForLease {
+			waitedForLease = true
+			o.sendEnv("agent.event", threadID, agentID, map[string]any{
+				"kind":    "tool.started",
+				"name":    "workspace.lease",
+				"summary": "等待同一工作目录写入租约释放，避免文件冲突…",
+			})
 		}
 		select {
 		case <-ctx.Done():
@@ -1229,7 +1489,7 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	}
 	defer o.leases.Release(wsPath, agentID)
 
-	sess, err := o.getOrOpenSession(ctx, threadID, agentID, drv, wsPath)
+	sess, freshWithBootstrap, err := o.getOrOpenSession(ctx, threadID, agentID, drv, wsPath, syncKey)
 	if err != nil {
 		o.sendEnv("agent.event", threadID, agentID, map[string]any{
 			"kind": "error", "code": "session_open_failed", "message": err.Error(),
@@ -1237,7 +1497,43 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		return ""
 	}
 
-	if err := sess.SendPrompt(ctx, prompt); err != nil {
+	// Build final prompt: incremental delta sync (for mid-chat engine switching or group relay)
+	// + manually cited sessions + attachment disk paths.
+	var prefixParts []string
+	if !freshWithBootstrap && prevSynced > 0 && priorCount > prevSynced {
+		if delta := o.BuildDeltaSyncContext(threadID, prevSynced, priorCount); delta != "" {
+			prefixParts = append(prefixParts, delta)
+		}
+	}
+	var turnCitations []protocol.MemoryCitation
+	if len(citedSessionIDs) > 0 {
+		citedText, cits := o.buildManualCitations(citedSessionIDs)
+		if citedText != "" {
+			prefixParts = append(prefixParts, citedText)
+		}
+		turnCitations = append(turnCitations, cits...)
+	}
+	if len(attachments) > 0 {
+		var attLines []string
+		for _, att := range attachments {
+			attLines = append(attLines, fmt.Sprintf("- %s (%s): %s", att.Name, att.MimeType, att.Path))
+		}
+		prefixParts = append(prefixParts, "<attached_files>\nThe user attached the following file(s), saved locally on disk:\n"+strings.Join(attLines, "\n")+"\n</attached_files>")
+	}
+
+	finalPrompt := prompt
+	if len(prefixParts) > 0 {
+		finalPrompt = strings.Join(prefixParts, "\n\n") + "\n\n" + prompt
+	}
+
+	if len(turnCitations) > 0 {
+		o.sendEnv("agent.event", threadID, agentID, map[string]any{
+			"kind":      "memory.retrieved",
+			"citations": turnCitations,
+		})
+	}
+
+	if err := sess.SendPrompt(ctx, finalPrompt, attachments...); err != nil {
 		o.sendEnv("agent.event", threadID, agentID, map[string]any{
 			"kind": "error", "code": "send_failed", "message": err.Error(),
 		})
@@ -1245,6 +1541,10 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	}
 
 	var reply strings.Builder
+	seenCitKey := map[string]bool{}
+	for _, c := range turnCitations {
+		seenCitKey[c.Kind+":"+c.ID] = true
+	}
 	for ev := range sess.Events() {
 		if ev.Kind == "permission.requested" {
 			o.mu.Lock()
@@ -1257,6 +1557,20 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		if ev.Kind == "message.delta" {
 			reply.WriteString(ev.Delta)
 		}
+		// Detect autonomous MCP memory/skill tool calls and emit crisp UI citations
+		if ev.Kind == "tool.started" || ev.Kind == "tool.completed" {
+			if cit := detectMCPCitation(ev.Name, ev.Summary); cit != nil {
+				k := cit.Kind + ":" + cit.ID
+				if !seenCitKey[k] {
+					seenCitKey[k] = true
+					turnCitations = append(turnCitations, *cit)
+					o.sendEnv("agent.event", threadID, agentID, map[string]any{
+						"kind":      "memory.retrieved",
+						"citations": turnCitations,
+					})
+				}
+			}
+		}
 		bodyBytes, _ := json.Marshal(ev)
 		var bodyMap map[string]any
 		_ = json.Unmarshal(bodyBytes, &bodyMap)
@@ -1267,31 +1581,41 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		}
 	}
 
-	// Persist native session ID back to thread so restarts resume seamlessly
-	if nid := sess.NativeID(); nid != "" {
-		o.mu.Lock()
-		if th, ok := o.threads[threadID]; ok {
-			if th.NativeRefs == nil {
-				th.NativeRefs = map[string]string{}
-			}
-			if th.NativeRefs[string(engineID)] != nid {
-				th.NativeRefs[string(engineID)] = nid
-				_ = o.store.SaveThread(storage.ThreadRow{
-					ID: th.ID, Type: th.Type, Name: th.Name, AgentID: th.AgentID,
-					Members: th.Members, LeadAgentID: th.LeadAgentID,
-					WorkspaceID: th.WorkspaceID, WorkspacePath: th.WorkspacePath,
-					NativeRefs: th.NativeRefs, SourceSessionID: th.SourceSessionID,
-				})
-			}
-		}
-		o.mu.Unlock()
-	}
-
 	finalText := strings.TrimSpace(reply.String())
 	if finalText != "" {
-		o.appendMessage(threadID, MessageRecord{From: agentID, Engine: engineID, Text: finalText, TS: time.Now().UnixMilli()})
+		o.appendMessage(threadID, MessageRecord{
+			From:      agentID,
+			Engine:    engineID,
+			Text:      finalText,
+			Citations: turnCitations,
+			TS:        time.Now().UnixMilli(),
+		})
 		o.emitCachedQuotas()
 	}
+
+	// Persist native session ID AND updated per-engine sync watermark
+	nid := sess.NativeID()
+	o.mu.Lock()
+	if th, ok := o.threads[threadID]; ok {
+		if th.NativeRefs == nil {
+			th.NativeRefs = map[string]string{}
+		}
+		if th.SyncedCounts == nil {
+			th.SyncedCounts = map[string]int{}
+		}
+		if nid != "" {
+			th.NativeRefs[syncKey] = nid
+		}
+		th.SyncedCounts[syncKey] = len(th.Messages)
+		_ = o.store.SaveThread(storage.ThreadRow{
+			ID: th.ID, Type: th.Type, Name: th.Name, AgentID: th.AgentID,
+			Members: th.Members, LeadAgentID: th.LeadAgentID,
+			WorkspaceID: th.WorkspaceID, WorkspacePath: th.WorkspacePath,
+			NativeRefs: th.NativeRefs, SyncedCounts: th.SyncedCounts, SourceSessionID: th.SourceSessionID,
+		})
+	}
+	o.mu.Unlock()
+
 	if diff, err := workspace.InspectDiff(ctx, wsPath); err == nil && diff != nil {
 		n := len(diff.ChangedFiles)
 		o.sendEnv("agent.event", threadID, agentID, map[string]any{
@@ -1301,12 +1625,12 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	return finalText
 }
 
-func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID string, drv driver.EngineDriver, wsPath string) (driver.EngineSession, error) {
+func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID string, drv driver.EngineDriver, wsPath, syncKey string) (driver.EngineSession, bool, error) {
 	key := threadID + ":" + agentID
 	o.mu.Lock()
 	if cur, ok := o.sessions[key]; ok && cur.engine == drv.ID() {
 		o.mu.Unlock()
-		return cur.sess, nil
+		return cur.sess, false, nil
 	}
 	if cur, ok := o.sessions[key]; ok {
 		_ = cur.sess.Close()
@@ -1314,7 +1638,10 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 	}
 	resumeID := ""
 	if th, ok := o.threads[threadID]; ok && th.NativeRefs != nil {
-		resumeID = th.NativeRefs[string(drv.ID())]
+		resumeID = th.NativeRefs[syncKey]
+		if resumeID == "" && th.Type == "dm" {
+			resumeID = th.NativeRefs[string(drv.ID())]
+		}
 	}
 	permMode := protocol.PermissionAuto
 	if a, ok := o.agents[agentID]; ok && a.PermissionMode != "" {
@@ -1330,11 +1657,14 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 		WorkspacePath: wsPath,
 		ResumeID:      resumeID,
 		BootstrapCtx:  o.BuildBootstrapContext(threadID),
+		SystemAppend:  o.buildCapabilityPrimer(),
 		SkillsDir:     skillsDir,
+		ExtraDirs:     o.buildExtraDirs(),
+		MCPServers:    o.buildMCPServers(),
 		Permission:    permMode,
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	o.mu.Lock()
 	o.sessions[key] = &activeSession{engine: drv.ID(), sess: sess}
@@ -1343,17 +1673,193 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 			if th.NativeRefs == nil {
 				th.NativeRefs = map[string]string{}
 			}
-			th.NativeRefs[string(drv.ID())] = nid
+			th.NativeRefs[syncKey] = nid
 			_ = o.store.SaveThread(storage.ThreadRow{
 				ID: th.ID, Type: th.Type, Name: th.Name, AgentID: th.AgentID,
 				Members: th.Members, LeadAgentID: th.LeadAgentID,
 				WorkspaceID: th.WorkspaceID, WorkspacePath: th.WorkspacePath,
-				NativeRefs: th.NativeRefs, SourceSessionID: th.SourceSessionID,
+				NativeRefs: th.NativeRefs, SyncedCounts: th.SyncedCounts, SourceSessionID: th.SourceSessionID,
 			})
 		}
 	}
 	o.mu.Unlock()
-	return sess, nil
+	// If resumeID was empty, the driver will inject BootstrapCtx on the first SendPrompt.
+	return sess, resumeID == "", nil
+}
+
+func parseSendOptions(body map[string]any) SendOptions {
+	var opts SendOptions
+	if rawAtts, ok := body["attachments"].([]any); ok {
+		for _, item := range rawAtts {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			name, _ := m["name"].(string)
+			mime, _ := m["mimeType"].(string)
+			b64, _ := m["dataBase64"].(string)
+			if b64 == "" {
+				continue
+			}
+			if idx := strings.Index(b64, ","); idx >= 0 && strings.HasPrefix(b64[:idx], "data:") {
+				b64 = b64[idx+1:]
+			}
+			opts.Attachments = append(opts.Attachments, IncomingAttachment{
+				Name:       strings.TrimSpace(name),
+				MimeType:   strings.TrimSpace(mime),
+				DataBase64: b64,
+			})
+			if len(opts.Attachments) >= maxAttachmentsCount {
+				break
+			}
+		}
+	}
+	if rawCites, ok := body["citedSessionIds"].([]any); ok {
+		for _, item := range rawCites {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				opts.CitedSessionIDs = append(opts.CitedSessionIDs, strings.TrimSpace(s))
+			}
+		}
+	}
+	return opts
+}
+
+func (o *Orchestrator) persistIncomingAttachments(in []IncomingAttachment) ([]protocol.Attachment, []driver.PromptAttachment) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	dir := o.attachmentsDir()
+	var meta []protocol.Attachment
+	var promptAtts []driver.PromptAttachment
+	for idx, a := range in {
+		raw, err := base64.StdEncoding.DecodeString(a.DataBase64)
+		if err != nil || len(raw) == 0 || len(raw) > maxAttachmentBytes {
+			continue
+		}
+		mime := a.MimeType
+		if mime == "" {
+			mime = "image/png"
+		}
+		name := sanitizeAttachmentName(a.Name, mime, idx)
+		id := fmt.Sprintf("att_%d_%d", time.Now().UnixNano(), idx)
+		fullPath := filepath.Join(dir, id+"-"+name)
+		if err := os.WriteFile(fullPath, raw, 0o600); err != nil {
+			continue
+		}
+		meta = append(meta, protocol.Attachment{
+			ID:       id,
+			Name:     name,
+			MimeType: mime,
+			Path:     fullPath,
+			Size:     int64(len(raw)),
+		})
+		promptAtts = append(promptAtts, driver.PromptAttachment{
+			ID:         id,
+			Name:       name,
+			MimeType:   mime,
+			Path:       fullPath,
+			Size:       int64(len(raw)),
+			DataBase64: a.DataBase64,
+		})
+	}
+	return meta, promptAtts
+}
+
+func sanitizeAttachmentName(name, mime string, idx int) string {
+	base := filepath.Base(strings.TrimSpace(name))
+	var out strings.Builder
+	for _, r := range base {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' {
+			out.WriteRune(r)
+		}
+	}
+	clean := strings.Trim(out.String(), ".-_")
+	if clean == "" {
+		ext := ".bin"
+		switch strings.ToLower(mime) {
+		case "image/png":
+			ext = ".png"
+		case "image/jpeg", "image/jpg":
+			ext = ".jpg"
+		case "image/webp":
+			ext = ".webp"
+		case "image/gif":
+			ext = ".gif"
+		case "application/pdf":
+			ext = ".pdf"
+		case "text/plain", "text/markdown":
+			ext = ".txt"
+		}
+		clean = fmt.Sprintf("attachment-%d%s", idx+1, ext)
+	}
+	return clean
+}
+
+func (o *Orchestrator) buildManualCitations(sessionIDs []string) (string, []protocol.MemoryCitation) {
+	if o.store == nil || len(sessionIDs) == 0 {
+		return "", nil
+	}
+	var sb strings.Builder
+	var cits []protocol.MemoryCitation
+	for _, sid := range sessionIDs {
+		if sess, err := o.store.GetImportedSession(sid); err == nil && sess != nil {
+			cits = append(cits, protocol.MemoryCitation{
+				Kind:    "session",
+				ID:      sess.ID,
+				Title:   sess.Title,
+				Engine:  sess.SourceEngine,
+				Summary: sess.WorkspaceName,
+			})
+			sb.WriteString(fmt.Sprintf("### Cited Session: %s (%s)\n", sess.Title, engineDisplayCN(sess.SourceEngine)))
+			if o.harvester != nil {
+				if msgs, rerr := o.harvester.ReadSessionMessages(sess, 10); rerr == nil {
+					for _, m := range msgs {
+						sb.WriteString(fmt.Sprintf("- [%s]: %s\n", m.From, truncateRunes(strings.TrimSpace(m.Text), 500)))
+					}
+				}
+			}
+			sb.WriteString("\n")
+		} else if th, msgs, err := o.store.GetThreadWithMessages(sid, 10); err == nil && th != nil {
+			title := th.Name
+			if title == "" {
+				title = th.ID
+			}
+			cits = append(cits, protocol.MemoryCitation{
+				Kind:   "session",
+				ID:     th.ID,
+				Title:  title,
+				Engine: "musedesk",
+			})
+			sb.WriteString(fmt.Sprintf("### Cited MuseDesk Thread: %s\n", title))
+			for _, m := range msgs {
+				if m.From == "system" {
+					continue
+				}
+				sb.WriteString(fmt.Sprintf("- [%s]: %s\n", m.From, truncateRunes(strings.TrimSpace(m.Text), 500)))
+			}
+			sb.WriteString("\n")
+		}
+	}
+	if len(cits) == 0 {
+		return "", nil
+	}
+	return "<cited_sessions>\nThe user explicitly referenced these historical session(s) for this turn:\n\n" + strings.TrimSpace(sb.String()) + "\n</cited_sessions>", cits
+}
+
+func detectMCPCitation(name, summary string) *protocol.MemoryCitation {
+	low := strings.ToLower(name + " " + summary)
+	switch {
+	case strings.Contains(low, "musedesk_read_skill"):
+		return &protocol.MemoryCitation{Kind: "skill", ID: "auto_skill", Title: "已自动调用全局 Skill", Summary: summary}
+	case strings.Contains(low, "musedesk_read_session"):
+		return &protocol.MemoryCitation{Kind: "session", ID: "auto_session", Title: "已按需查阅跨端历史会话", Summary: summary}
+	case strings.Contains(low, "musedesk_search_sessions"):
+		return &protocol.MemoryCitation{Kind: "session", ID: "auto_search", Title: "已检索全局会话索引", Summary: summary}
+	case strings.Contains(low, "musedesk_search_docs"):
+		return &protocol.MemoryCitation{Kind: "doc", ID: "auto_doc", Title: "已检索共享文档与附件", Summary: summary}
+	default:
+		return nil
+	}
 }
 
 func engineDisplayCN(eng string) string {

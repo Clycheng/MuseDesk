@@ -3,6 +3,7 @@ package driver
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -194,6 +195,11 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 	if opts.Permission == protocol.PermissionAuto {
 		args = append(args, "--dangerously-skip-permissions")
 	}
+	for _, dir := range opts.ExtraDirs {
+		if strings.TrimSpace(dir) != "" {
+			args = append(args, "--add-dir", dir)
+		}
+	}
 	cmd := exec.Command(bin, args...)
 	if opts.WorkspacePath != "" {
 		cmd.Dir = opts.WorkspacePath
@@ -235,12 +241,21 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
+	mcpList := acpMCPServers(opts.MCPServers)
 	if opts.ResumeID != "" {
-		if _, err := s.call(ctx, "session/load", map[string]any{
+		_, err := s.call(ctx, "session/load", map[string]any{
 			"sessionId":  opts.ResumeID,
 			"cwd":        cwd,
-			"mcpServers": []any{},
-		}); err == nil {
+			"mcpServers": mcpList,
+		})
+		if err != nil && len(mcpList) > 0 {
+			_, err = s.call(ctx, "session/load", map[string]any{
+				"sessionId":  opts.ResumeID,
+				"cwd":        cwd,
+				"mcpServers": []any{},
+			})
+		}
+		if err == nil {
 			s.sessionID = opts.ResumeID
 			s.usedBoot = true
 			return s, nil
@@ -248,8 +263,14 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 	}
 	raw, err := s.call(ctx, "session/new", map[string]any{
 		"cwd":        cwd,
-		"mcpServers": []any{},
+		"mcpServers": mcpList,
 	})
+	if err != nil && len(mcpList) > 0 {
+		raw, err = s.call(ctx, "session/new", map[string]any{
+			"cwd":        cwd,
+			"mcpServers": []any{},
+		})
+	}
 	if err != nil {
 		_ = s.Close()
 		return nil, fmt.Errorf("acp session/new: %w", err)
@@ -455,10 +476,49 @@ func (s *agySession) emit(ev protocol.AgentEvent) {
 
 func (s *agySession) NativeID() string { return s.sessionID }
 
-func (s *agySession) SendPrompt(ctx context.Context, text string) error {
+func acpMCPServers(cfgs []MCPServerConfig) []any {
+	out := make([]any, 0, len(cfgs))
+	for _, c := range cfgs {
+		if c.Command == "" {
+			continue
+		}
+		envList := make([]map[string]string, 0, len(c.Env))
+		for k, v := range c.Env {
+			envList = append(envList, map[string]string{"name": k, "value": v})
+		}
+		out = append(out, map[string]any{
+			"name":    c.Name,
+			"command": c.Command,
+			"args":    c.Args,
+			"env":     envList,
+		})
+	}
+	return out
+}
+
+func (s *agySession) SendPrompt(ctx context.Context, text string, attachments ...PromptAttachment) error {
 	if s.bootstrap != "" && !s.usedBoot {
 		text = "<shared_context>\n" + s.bootstrap + "\n</shared_context>\n\n" + text
 		s.usedBoot = true
+	}
+	blocks := []map[string]any{{"type": "text", "text": text}}
+	for _, att := range attachments {
+		if !strings.HasPrefix(strings.ToLower(att.MimeType), "image/") {
+			continue
+		}
+		b64 := att.DataBase64
+		if b64 == "" && att.Path != "" {
+			if raw, err := os.ReadFile(att.Path); err == nil {
+				b64 = base64.StdEncoding.EncodeToString(raw)
+			}
+		}
+		if b64 != "" {
+			blocks = append(blocks, map[string]any{
+				"type":     "image",
+				"data":     b64,
+				"mimeType": att.MimeType,
+			})
+		}
 	}
 	turnID := fmt.Sprintf("turn_%d", time.Now().UnixNano())
 	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: turnID, Engine: protocol.EngineAntigravity})
@@ -467,7 +527,7 @@ func (s *agySession) SendPrompt(ctx context.Context, text string) error {
 	go func() {
 		raw, err := s.call(ctx, "session/prompt", map[string]any{
 			"sessionId": s.sessionID,
-			"prompt":    []map[string]any{{"type": "text", "text": text}},
+			"prompt":    blocks,
 		})
 		if err != nil {
 			s.emit(protocol.AgentEvent{Kind: "error", Code: "agy_prompt_error", Message: err.Error()})

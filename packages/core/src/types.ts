@@ -76,12 +76,40 @@ export interface ApprovalRequest {
   done: boolean;
 }
 
+export interface MessageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  path?: string;
+  size?: number;
+  previewUrl?: string;
+}
+
+export interface PendingAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+  previewUrl: string;
+  size: number;
+}
+
+export interface MemoryCitation {
+  kind: 'session' | 'doc' | 'skill' | string;
+  id: string;
+  title: string;
+  engine?: string;
+  summary?: string;
+}
+
 export interface ChatMessage {
   id: string;
   from: 'user' | 'system' | string;
   engine?: EngineKey;
   text: string;
   steps?: string;
+  attachments?: MessageAttachment[];
+  citations?: MemoryCitation[];
   approval?: ApprovalRequest;
 }
 

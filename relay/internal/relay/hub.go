@@ -13,7 +13,7 @@ const (
 	pingInterval   = 15 * time.Second
 	pongWait       = 45 * time.Second
 	writeWait      = 10 * time.Second
-	maxMessageSize = 4 << 20
+	maxMessageSize = 16 << 20
 	sendBufferSize = 128
 )
 

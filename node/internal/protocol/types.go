@@ -58,25 +58,45 @@ type EngineStatus struct {
 	AccountLabel *string  `json:"accountLabel,omitempty"`
 }
 
+// Attachment describes a file or image attached to a chat message.
+type Attachment struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	MimeType   string `json:"mimeType"`
+	Path       string `json:"path,omitempty"`
+	Size       int64  `json:"size,omitempty"`
+	PreviewURL string `json:"previewUrl,omitempty"`
+}
+
+// MemoryCitation records a historical session, shared doc, or global skill consulted on demand.
+type MemoryCitation struct {
+	Kind    string `json:"kind"` // "session" | "doc" | "skill"
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Engine  string `json:"engine,omitempty"`
+	Summary string `json:"summary,omitempty"`
+}
+
 // AgentEvent is the normalized structured stream emitted by every EngineDriver.
 type AgentEvent struct {
-	Kind         string       `json:"kind"`
-	TurnID       string       `json:"turnId,omitempty"`
-	Engine       EngineID     `json:"engine,omitempty"`
-	Status       string       `json:"status,omitempty"`
-	Delta        string       `json:"delta,omitempty"`
-	CallID       string       `json:"callId,omitempty"`
-	Name         string       `json:"name,omitempty"`
-	Summary      string       `json:"summary,omitempty"`
-	OK           *bool        `json:"ok,omitempty"`
-	RequestID    string       `json:"requestId,omitempty"`
-	Action       string       `json:"action,omitempty"`
-	Command      *string      `json:"command,omitempty"`
-	RiskLevel    string       `json:"riskLevel,omitempty"`
-	ChangedFiles *int         `json:"changedFiles,omitempty"`
-	Quota        *EngineQuota `json:"quota,omitempty"`
-	InputTokens  int          `json:"inputTokens,omitempty"`
-	OutputTokens int          `json:"outputTokens,omitempty"`
-	Code         string       `json:"code,omitempty"`
-	Message      string       `json:"message,omitempty"`
+	Kind         string           `json:"kind"`
+	TurnID       string           `json:"turnId,omitempty"`
+	Engine       EngineID         `json:"engine,omitempty"`
+	Status       string           `json:"status,omitempty"`
+	Delta        string           `json:"delta,omitempty"`
+	CallID       string           `json:"callId,omitempty"`
+	Name         string           `json:"name,omitempty"`
+	Summary      string           `json:"summary,omitempty"`
+	OK           *bool            `json:"ok,omitempty"`
+	RequestID    string           `json:"requestId,omitempty"`
+	Action       string           `json:"action,omitempty"`
+	Command      *string          `json:"command,omitempty"`
+	RiskLevel    string           `json:"riskLevel,omitempty"`
+	ChangedFiles *int             `json:"changedFiles,omitempty"`
+	Quota        *EngineQuota     `json:"quota,omitempty"`
+	Citations    []MemoryCitation `json:"citations,omitempty"`
+	InputTokens  int              `json:"inputTokens,omitempty"`
+	OutputTokens int              `json:"outputTokens,omitempty"`
+	Code         string           `json:"code,omitempty"`
+	Message      string           `json:"message,omitempty"`
 }

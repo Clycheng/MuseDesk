@@ -16,12 +16,24 @@ type MCPServerConfig struct {
 	URL     string            `json:"url,omitempty"`
 }
 
+// PromptAttachment carries a locally persisted file or image sent alongside a user prompt.
+type PromptAttachment struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	MimeType   string `json:"mimeType"`
+	Path       string `json:"path"`
+	Size       int64  `json:"size,omitempty"`
+	DataBase64 string `json:"-"`
+}
+
 // SessionOptions configures a new or resumed engine session on a host workspace.
 type SessionOptions struct {
 	WorkspacePath string
 	ResumeID      string
 	BootstrapCtx  string
+	SystemAppend  string
 	SkillsDir     string
+	ExtraDirs     []string
 	MCPServers    []MCPServerConfig
 	Permission    protocol.PermissionMode
 }
@@ -29,7 +41,7 @@ type SessionOptions struct {
 // EngineSession represents one live engine conversation (backed by ACP, JSON-RPC, or stream-json).
 type EngineSession interface {
 	NativeID() string
-	SendPrompt(ctx context.Context, text string) error
+	SendPrompt(ctx context.Context, text string, attachments ...PromptAttachment) error
 	AnswerPermission(ctx context.Context, requestID string, allow bool) error
 	Interrupt(ctx context.Context) error
 	Events() <-chan protocol.AgentEvent

@@ -196,12 +196,26 @@ type codexSession struct {
 	closed      sync.Once
 }
 
-func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string) (*codexSession, error) {
+func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, mcpServers ...MCPServerConfig) (*codexSession, error) {
 	bin := findCodexBinary()
 	if bin == "" {
 		return nil, fmt.Errorf("codex binary not found")
 	}
-	cmd := exec.Command(bin, "app-server")
+	args := []string{"app-server"}
+	for _, m := range mcpServers {
+		if m.Name == "" || m.Command == "" {
+			continue
+		}
+		args = append(args, "-c", fmt.Sprintf("mcp_servers.%s.command=%q", m.Name, m.Command))
+		if len(m.Args) > 0 {
+			quoted := make([]string, len(m.Args))
+			for i, a := range m.Args {
+				quoted[i] = fmt.Sprintf("%q", a)
+			}
+			args = append(args, "-c", fmt.Sprintf("mcp_servers.%s.args=[%s]", m.Name, strings.Join(quoted, ",")))
+		}
+	}
+	cmd := exec.Command(bin, args...)
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
@@ -240,7 +254,10 @@ func (d *CodexDriver) OpenSession(ctx context.Context, opts SessionOptions) (Eng
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	s, err := d.spawnAppServer(ctx, cwd)
+	s, err := d.spawnAppServer(ctx, cwd, opts.MCPServers...)
+	if err != nil && len(opts.MCPServers) > 0 {
+		s, err = d.spawnAppServer(ctx, cwd)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -392,14 +409,25 @@ func (s *codexSession) readLoop(r io.Reader) {
 					ID      string `json:"id"`
 					Type    string `json:"type"`
 					Command string `json:"command"`
+					Tool    string `json:"tool"`
+					Server  string `json:"server"`
 				} `json:"item"`
 			}
-			if json.Unmarshal(msg.Params, &p) == nil && (p.Item.Type == "commandExecution" || p.Item.Type == "fileChange") {
+			if json.Unmarshal(msg.Params, &p) == nil && (p.Item.Type == "commandExecution" || p.Item.Type == "fileChange" || p.Item.Type == "mcpToolCall") {
+				name := p.Item.Type
 				summary := p.Item.Command
-				if summary == "" {
-					summary = p.Item.Type
+				if p.Item.Type == "mcpToolCall" {
+					name = p.Item.Tool
+					if p.Item.Server != "" && p.Item.Tool != "" {
+						summary = p.Item.Server + "." + p.Item.Tool
+					} else if p.Item.Tool != "" {
+						summary = p.Item.Tool
+					}
 				}
-				s.emit(protocol.AgentEvent{Kind: "tool.started", CallID: p.Item.ID, Name: p.Item.Type, Summary: summary})
+				if summary == "" {
+					summary = name
+				}
+				s.emit(protocol.AgentEvent{Kind: "tool.started", CallID: p.Item.ID, Name: name, Summary: summary})
 			}
 		case "item/completed":
 			var p struct {
@@ -407,15 +435,26 @@ func (s *codexSession) readLoop(r io.Reader) {
 					ID      string `json:"id"`
 					Type    string `json:"type"`
 					Command string `json:"command"`
+					Tool    string `json:"tool"`
+					Server  string `json:"server"`
 				} `json:"item"`
 			}
-			if json.Unmarshal(msg.Params, &p) == nil && (p.Item.Type == "commandExecution" || p.Item.Type == "fileChange") {
+			if json.Unmarshal(msg.Params, &p) == nil && (p.Item.Type == "commandExecution" || p.Item.Type == "fileChange" || p.Item.Type == "mcpToolCall") {
 				ok := true
+				name := p.Item.Type
 				summary := p.Item.Command
-				if summary == "" {
-					summary = p.Item.Type
+				if p.Item.Type == "mcpToolCall" {
+					name = p.Item.Tool
+					if p.Item.Server != "" && p.Item.Tool != "" {
+						summary = p.Item.Server + "." + p.Item.Tool
+					} else if p.Item.Tool != "" {
+						summary = p.Item.Tool
+					}
 				}
-				s.emit(protocol.AgentEvent{Kind: "tool.completed", CallID: p.Item.ID, OK: &ok, Summary: summary})
+				if summary == "" {
+					summary = name
+				}
+				s.emit(protocol.AgentEvent{Kind: "tool.completed", CallID: p.Item.ID, Name: name, OK: &ok, Summary: summary})
 			}
 		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 			reqKey := fmt.Sprintf("cdx_%d", time.Now().UnixNano())
@@ -497,15 +536,24 @@ func (s *codexSession) emit(ev protocol.AgentEvent) {
 
 func (s *codexSession) NativeID() string { return s.threadID }
 
-func (s *codexSession) SendPrompt(ctx context.Context, text string) error {
+func (s *codexSession) SendPrompt(ctx context.Context, text string, attachments ...PromptAttachment) error {
 	if s.bootstrap != "" && !s.usedBoot {
 		text = "<shared_context>\n" + s.bootstrap + "\n</shared_context>\n\n" + text
 		s.usedBoot = true
 	}
+	inputs := []map[string]any{{"type": "text", "text": text}}
+	for _, att := range attachments {
+		if att.Path != "" && strings.HasPrefix(strings.ToLower(att.MimeType), "image/") {
+			inputs = append(inputs, map[string]any{
+				"type": "localImage",
+				"path": att.Path,
+			})
+		}
+	}
 	s.driver.todayMessages.Add(1)
 	raw, err := s.call(ctx, "turn/start", map[string]any{
 		"threadId": s.threadID,
-		"input":    []map[string]any{{"type": "text", "text": text}},
+		"input":    inputs,
 	})
 	if err != nil {
 		return err

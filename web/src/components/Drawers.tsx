@@ -104,7 +104,9 @@ export function SettingsDrawer({
   if (!thread || !host) return null;
 
   const hostAgents = agents.filter((a) => a.hostId === host.id);
-  const realWorkspaces = workspaces.filter((w) => w.id !== 'ws_shared' && w.rootPath);
+  const realWorkspaces = workspaces.filter(
+    (w) => w.id !== 'ws_shared' && w.rootPath && w.name !== 'Codex 任务区' && w.name !== 'Claude 临时工作区',
+  );
 
   return (
     <DrawerShell open={open} onClose={onClose} title={isDm ? 'Agent 详情' : '群聊详情'}>
@@ -173,8 +175,22 @@ export function SettingsDrawer({
           <div>
             <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">工作目录</div>
             <div className="space-y-2 rounded-2xl bg-[var(--fill-2)] p-3.5">
-              {realWorkspaces.length > 0 && onSetWorkspace && (
+              {onSetWorkspace && (
                 <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWsInput('__general__');
+                      onSetWorkspace(dmAgent.id, '__general__');
+                    }}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                      dmAgent.workspace.includes('/.musedesk/general')
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'bg-[var(--surface-solid)] text-[var(--ink-2)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    不绑定项目（通用）
+                  </button>
                   {realWorkspaces.slice(0, 6).map((w) => (
                     <button
                       key={w.id}

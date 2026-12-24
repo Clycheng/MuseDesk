@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/harvester"
 	"github.com/musedesk/musedesk/node/internal/protocol"
+	"github.com/musedesk/musedesk/node/internal/skillhub"
+	"github.com/musedesk/musedesk/node/internal/storage"
 )
 
 type fakeSession struct {
@@ -18,14 +21,14 @@ type fakeSession struct {
 	bootstrap  string
 	reply      string
 	events     chan protocol.AgentEvent
-	onSend     func(string)
+	onSend     func(string, []driver.PromptAttachment)
 	answeredID string
 }
 
 func (f *fakeSession) NativeID() string { return f.id }
-func (f *fakeSession) SendPrompt(_ context.Context, text string) error {
+func (f *fakeSession) SendPrompt(_ context.Context, text string, attachments ...driver.PromptAttachment) error {
 	if f.onSend != nil {
-		f.onSend(text)
+		f.onSend(text, attachments)
 	}
 	go func() {
 		f.events <- protocol.AgentEvent{Kind: "turn.started", TurnID: "t1"}
@@ -43,12 +46,15 @@ func (f *fakeSession) Events() <-chan protocol.AgentEvent { return f.events }
 func (f *fakeSession) Close() error                       { return nil }
 
 type fakeDriver struct {
-	id         protocol.EngineID
-	reply      string
-	lastBoot   string
-	lastResume string
-	openCount  int
-	mu         sync.Mutex
+	id              protocol.EngineID
+	reply           string
+	lastBoot        string
+	lastSystem      string
+	lastResume      string
+	lastPrompt      string
+	lastAttachments []driver.PromptAttachment
+	openCount       int
+	mu              sync.Mutex
 }
 
 func (d *fakeDriver) ID() protocol.EngineID { return d.id }
@@ -63,12 +69,24 @@ func (d *fakeDriver) OpenSession(_ context.Context, opts driver.SessionOptions) 
 	defer d.mu.Unlock()
 	d.openCount++
 	d.lastBoot = opts.BootstrapCtx
+	d.lastSystem = opts.SystemAppend
 	d.lastResume = opts.ResumeID
 	nid := "s1"
 	if opts.ResumeID != "" {
 		nid = opts.ResumeID
 	}
-	return &fakeSession{id: nid, bootstrap: opts.BootstrapCtx, reply: d.reply, events: make(chan protocol.AgentEvent, 16)}, nil
+	return &fakeSession{
+		id:        nid,
+		bootstrap: opts.BootstrapCtx,
+		reply:     d.reply,
+		events:    make(chan protocol.AgentEvent, 16),
+		onSend: func(txt string, atts []driver.PromptAttachment) {
+			d.mu.Lock()
+			d.lastPrompt = txt
+			d.lastAttachments = atts
+			d.mu.Unlock()
+		},
+	}, nil
 }
 
 func TestEngineSwitchSharesContextAndGroupMentionsRelay(t *testing.T) {
@@ -187,5 +205,68 @@ func TestArchiveAdoptNativeResumeAndCrossEngineSharedDocs(t *testing.T) {
 	}
 	if !strings.Contains(dCodex.lastBoot, "OAuth state 校验设计") {
 		t.Fatalf("expected Codex L2 bootstrap to contain imported Claude history, got: %q", dCodex.lastBoot)
+	}
+}
+
+func TestRoundTripEngineWatermarkAttachmentsAndSmartSkills(t *testing.T) {
+	home := t.TempDir()
+	dataDir := filepath.Join(home, ".musedesk", "data")
+
+	// Install a global skill in ~/.agents/skills
+	skillDir := filepath.Join(home, ".agents", "skills", "clean-api-audit")
+	_ = os.MkdirAll(skillDir, 0o755)
+	_ = os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: clean-api-audit\ndescription: Audit REST endpoints for auth and validation gaps\n---\n\n# Audit Checklist\n"), 0o644)
+	hub := &skillhub.Hub{HomeDir: home}
+
+	dClaude := &fakeDriver{id: protocol.EngineClaude, reply: "Claude 收到并记录了接口规范。"}
+	dCodex := &fakeDriver{id: protocol.EngineCodex, reply: "Codex 已补齐 RateLimit 中间件。"}
+
+	orch := New("hst_1", dataDir, "", map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineClaude: dClaude,
+		protocol.EngineCodex:  dCodex,
+	}, hub, nil)
+	defer orch.Close()
+
+	// Create general-workspace agent (no project bound)
+	a := orch.CreateAgent("通用搭档", "全栈助手", protocol.EngineClaude, GeneralWorkspaceKey)
+	if !storage.IsPseudoWorkspace("", a.WorkspacePath) {
+		t.Fatalf("expected general workspace path, got %q", a.WorkspacePath)
+	}
+	dmID := "dm-" + a.ID
+
+	// Turn 1: Claude
+	orch.HandleUserMessage(context.Background(), dmID, "先定一个 REST API 认证规范")
+	if !strings.Contains(dClaude.lastSystem, "clean-api-audit") {
+		t.Fatalf("expected Smart Skill catalog in Claude system prompt, got: %q", dClaude.lastSystem)
+	}
+
+	// Turn 2: Switch to Codex with a pasted screenshot
+	if err := orch.SwitchAgentEngine(a.ID, protocol.EngineCodex); err != nil {
+		t.Fatal(err)
+	}
+	fakePNG := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nfake-image-payload"))
+	orch.HandleUserMessageWithOptions(context.Background(), dmID, "按这张截图加限流中间件", SendOptions{
+		Attachments: []IncomingAttachment{{Name: "ui.png", MimeType: "image/png", DataBase64: fakePNG}},
+	})
+	if len(dCodex.lastAttachments) != 1 || !strings.HasSuffix(dCodex.lastAttachments[0].Path, "ui.png") {
+		t.Fatalf("expected persisted attachment passed to Codex, got %+v", dCodex.lastAttachments)
+	}
+	if _, err := os.Stat(dCodex.lastAttachments[0].Path); err != nil {
+		t.Fatalf("expected attachment saved on disk: %v", err)
+	}
+
+	// Turn 3: Switch BACK to Claude -> Claude resumes native session AND receives Codex's delta sync!
+	if err := orch.SwitchAgentEngine(a.ID, protocol.EngineClaude); err != nil {
+		t.Fatal(err)
+	}
+	orch.HandleUserMessage(context.Background(), dmID, "审查一下刚才 Codex 写的内容")
+	if !strings.Contains(dClaude.lastPrompt, "<musedesk_sync_delta>") || !strings.Contains(dClaude.lastPrompt, "RateLimit 中间件") {
+		t.Fatalf("expected Claude round-trip resume to receive incremental delta from Codex, got: %q", dClaude.lastPrompt)
+	}
+
+	// Turn 4: Stay on Claude -> watermark caught up, ZERO redundant delta!
+	orch.HandleUserMessage(context.Background(), dmID, "没问题就准备发布")
+	if strings.Contains(dClaude.lastPrompt, "<musedesk_sync_delta>") {
+		t.Fatalf("expected zero redundant delta on consecutive same-engine turn, got: %q", dClaude.lastPrompt)
 	}
 }

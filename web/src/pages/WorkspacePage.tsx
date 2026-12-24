@@ -9,12 +9,15 @@ import {
   Copy,
   FileDiff,
   FolderGit2,
+  Hash,
   History,
+  ImagePlus,
   Info,
   Layers,
   Loader2,
   Menu,
   MoreHorizontal,
+  Paperclip,
   Plus,
   Search,
   Server,
@@ -22,6 +25,7 @@ import {
   Sparkles,
   UserPlus,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 import { APPLE_SPRING, ENGINE_FULL, ENGINES } from '@/lib/constants';
@@ -41,7 +45,63 @@ import {
   SkillsModal,
 } from '@/components/Modals';
 import { DiffDrawer, SettingsDrawer } from '@/components/Drawers';
-import type { Agent, Thread } from '@/types/musedesk';
+import type { Agent, ArchivedSession, PendingAttachment, Thread } from '@/types/musedesk';
+
+async function readFileAsPendingAttachment(file: File): Promise<PendingAttachment | null> {
+  const isImage = file.type.startsWith('image/');
+  // Resize oversized retina screenshots (>1920px or >1.5MB) so remote upload stays instant
+  if (isImage && file.size > 1_200_000) {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const maxDim = 1920;
+      const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+      const w = Math.max(1, Math.round(bitmap.width * scale));
+      const h = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(bitmap, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+        const b64 = dataUrl.split(',')[1] || '';
+        bitmap.close();
+        return {
+          id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: (file.name || 'screenshot.jpg').replace(/\.png$/i, '.jpg'),
+          mimeType: 'image/jpeg',
+          dataBase64: b64,
+          previewUrl: dataUrl,
+          size: Math.round((b64.length * 3) / 4),
+        };
+      }
+      bitmap.close();
+    } catch {
+      // Fall through to raw FileReader below
+    }
+  }
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
+      if (!b64) {
+        resolve(null);
+        return;
+      }
+      resolve({
+        id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: file.name || (isImage ? `screenshot-${Date.now()}.png` : 'file'),
+        mimeType: file.type || 'application/octet-stream',
+        dataBase64: b64,
+        previewUrl: isImage ? dataUrl : '',
+        size: file.size,
+      });
+    };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
 
 export function WorkspacePage() {
   const {
@@ -104,6 +164,12 @@ export function WorkspacePage() {
 
   const [search, setSearch] = useState('');
   const [input, setInput] = useState('');
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
+  const [citedSessions, setCitedSessions] = useState<ArchivedSession[]>([]);
+  const [citeOpen, setCiteOpen] = useState(false);
+  const [citeQuery, setCiteQuery] = useState('');
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
   const [sbOpen, setSbOpen] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
   const [hostMenuOpen, setHostMenuOpen] = useState(false);
@@ -122,6 +188,8 @@ export function WorkspacePage() {
   const [copiedStart, setCopiedStart] = useState(false);
 
   const feedRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     document.title = 'MuseDesk 工作台';
@@ -177,6 +245,39 @@ export function WorkspacePage() {
     }
   }, [activeThread?.messages.length, activeThread?.typing.length, activeThreadId]);
 
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(220, Math.max(54, el.scrollHeight))}px`;
+  }, [input, activeThreadId]);
+
+  useEffect(() => {
+    if (citeOpen && activeHost) {
+      listArchive('all', 'all', citeQuery);
+    }
+  }, [citeOpen, citeQuery, activeHost, listArchive]);
+
+  const addFiles = async (files: FileList | File[]) => {
+    const arr = Array.from(files).slice(0, Math.max(0, 4 - pendingAttachments.length));
+    if (arr.length === 0) {
+      flash('单条消息最多附带 4 个文件或截图');
+      return;
+    }
+    const added: PendingAttachment[] = [];
+    for (const f of arr) {
+      if (f.size > 12_000_000) {
+        flash(`${f.name} 超过 12MB，请压缩后再发送`);
+        continue;
+      }
+      const item = await readFileAsPendingAttachment(f);
+      if (item) added.push(item);
+    }
+    if (added.length > 0) {
+      setPendingAttachments((prev) => [...prev, ...added].slice(0, 4));
+    }
+  };
+
   const agentById = (id: string): Agent | undefined => agents.find((a) => a.id === id);
   const dmOf = (agentId: string): Thread | undefined => threads.find((t) => t.type === 'dm' && t.agentId === agentId);
 
@@ -189,10 +290,16 @@ export function WorkspacePage() {
   };
 
   const handleSend = () => {
-    if (!input.trim()) return;
-    sendMessage(input);
+    if (!input.trim() && pendingAttachments.length === 0) return;
+    sendMessage(input, {
+      attachments: pendingAttachments,
+      citedSessionIds: citedSessions.map((s) => s.id),
+    });
     setInput('');
+    setPendingAttachments([]);
+    setCitedSessions([]);
     setMentionOpen(false);
+    setCiteOpen(false);
   };
 
   const enabledSkillsCount = skills.filter((s) => s.enabled).length;
@@ -222,6 +329,7 @@ export function WorkspacePage() {
         setPlusOpen(false);
         setHostMenuOpen(false);
         setMentionOpen(false);
+        setCiteOpen(false);
       }}
     >
       {/* Ambient Light */}
@@ -799,7 +907,7 @@ export function WorkspacePage() {
         </header>
 
         {/* Feed / Onboarding / Empty Host / Chat Thread */}
-        <div ref={feedRef} className="flex-1 overflow-y-auto px-4 pt-6 pb-36 sm:px-6">
+        <div ref={feedRef} className="flex-1 overflow-y-auto px-4 pt-6 pb-48 sm:px-6">
           <div className="mx-auto flex max-w-[780px] flex-col gap-3.5">
             {!user ? null : !activeHost ? (
               <OnboardingGuide
@@ -968,8 +1076,32 @@ export function WorkspacePage() {
                         key={m.id}
                         initial={{ opacity: 0, y: 10 }}
                         animate={{ opacity: 1, y: 0 }}
-                        className="flex justify-end"
+                        className="flex flex-col items-end gap-1.5"
                       >
+                        {m.attachments && m.attachments.length > 0 && (
+                          <div className="flex max-w-[min(560px,82%)] flex-wrap justify-end gap-2">
+                            {m.attachments.map((att) =>
+                              att.previewUrl ? (
+                                <button
+                                  key={att.id}
+                                  type="button"
+                                  onClick={() => setLightboxUrl(att.previewUrl || null)}
+                                  className="group overflow-hidden rounded-2xl border border-black/10 shadow-sm transition hover:scale-[1.02] dark:border-white/15"
+                                >
+                                  <img src={att.previewUrl} alt={att.name} className="max-h-48 max-w-[240px] object-cover" />
+                                </button>
+                              ) : (
+                                <span
+                                  key={att.id}
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--fill)] px-3 py-1.5 text-xs font-medium text-[var(--ink-2)]"
+                                >
+                                  <Paperclip size={12} />
+                                  {att.name}
+                                </span>
+                              ),
+                            )}
+                          </div>
+                        )}
                         <div className="max-w-[min(560px,82%)] rounded-[20px] rounded-br-md bg-[var(--accent)] px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-white shadow-[0_6px_16px_-10px_var(--accent)]">
                           {renderMessageText(m.text)}
                         </div>
@@ -998,6 +1130,24 @@ export function WorkspacePage() {
                             {activeThread.type === 'group' && activeThread.lead === sender?.id && (
                               <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold">组长</span>
                             )}
+                          </div>
+                        )}
+                        {m.citations && m.citations.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {m.citations.map((c, cIdx) => (
+                              <span
+                                key={`${c.kind}-${c.id}-${cIdx}`}
+                                title={c.summary || c.title}
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${
+                                  c.kind === 'skill'
+                                    ? 'bg-violet-500/12 text-violet-600 dark:text-violet-300'
+                                    : 'bg-sky-500/12 text-sky-600 dark:text-sky-300'
+                                }`}
+                              >
+                                {c.kind === 'skill' ? <Sparkles size={11} /> : <History size={11} />}
+                                {c.title}
+                              </span>
+                            ))}
                           </div>
                         )}
                         {m.steps && (
@@ -1064,19 +1214,41 @@ export function WorkspacePage() {
           </div>
         </div>
 
-        {/* Floating Composer */}
+        {/* Floating Composer (Tall Auto-Grow + Screenshot Paste + Mid-Chat Engine Switch + #Cite Session) */}
         {activeHost && activeThread && (
           <div
             className="safe-pb absolute right-0 bottom-0 left-0 z-20 mx-auto w-[min(780px,calc(100%-24px))] sm:bottom-2"
             onClick={(e) => e.stopPropagation()}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragActive(false);
+              if (e.dataTransfer.files?.length) void addFiles(e.dataTransfer.files);
+            }}
           >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,.pdf,.md,.txt,.json,.csv"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files?.length) void addFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+
             <AnimatePresence>
               {mentionOpen && activeThread.type === 'group' && (
                 <motion.div
                   initial={{ opacity: 0, y: 8, scale: 0.94 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 6, scale: 0.95 }}
-                  className="mb-2.5 flex flex-wrap gap-1.5 rounded-2xl bg-[var(--elevated)] p-2 shadow-xl backdrop-blur-2xl"
+                  className="mb-2 flex flex-wrap gap-1.5 rounded-2xl bg-[var(--elevated)] p-2 shadow-xl backdrop-blur-2xl"
                 >
                   {activeThread.members.map((id) => {
                     const a = agentById(id);
@@ -1098,47 +1270,143 @@ export function WorkspacePage() {
                   })}
                 </motion.div>
               )}
-            </AnimatePresence>
 
-            <div className="flex items-end gap-2 rounded-[26px] border border-[var(--sep)] bg-[var(--elevated)] p-2 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.28)] backdrop-blur-2xl focus-within:ring-4 focus-within:ring-[var(--accent-soft)]">
-              {activeThread.type === 'group' ? (
-                <button
-                  type="button"
-                  onClick={() => setMentionOpen((v) => !v)}
-                  className="inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] font-semibold text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"
-                  aria-label="@ 群成员"
+              {citeOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                  className="mb-2 rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)] p-3 shadow-2xl"
                 >
-                  @
-                </button>
-              ) : (
-                (() => {
-                  const a = agentById(activeThread.agentId);
-                  if (!a) return null;
-                  const isAuto = (a.permissionMode ?? 'auto') === 'auto';
-                  return (
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--ink-2)]">
+                      手动引用跨端历史会话（不选也会由引擎通过本地 MCP 自动按需检索）
+                    </span>
                     <button
                       type="button"
-                      onClick={() => setAgentPermission(a.id, isAuto ? 'ask' : 'auto')}
-                      title={isAuto ? '当前：自动执行（免审批），点击切回手动审批' : '当前：手动审批，点击切为自动执行'}
-                      className={`inline-flex h-8.5 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-semibold transition ${
-                        isAuto
-                          ? 'bg-amber-500/15 text-amber-600 hover:bg-amber-500/25 dark:text-amber-400'
-                          : 'bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]'
-                      }`}
+                      onClick={() => setCiteOpen(false)}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)]"
                     >
-                      {isAuto ? <Zap size={13} /> : <Shield size={13} />}
-                      <span className="hidden sm:inline">{isAuto ? '自动' : '审批'}</span>
+                      <X size={12} />
                     </button>
-                  );
-                })()
+                  </div>
+                  <input
+                    value={citeQuery}
+                    onChange={(e) => setCiteQuery(e.target.value)}
+                    placeholder="按关键词筛选 CC / Codex / 反重力 历史会话…"
+                    className="mb-2 h-8.5 w-full rounded-xl bg-[var(--fill-2)] px-3 text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
+                  />
+                  <div className="max-h-44 space-y-1 overflow-y-auto">
+                    {archiveSessions.slice(0, 12).map((s) => {
+                      const picked = citedSessions.some((x) => x.id === s.id);
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            setCitedSessions((prev) =>
+                              picked ? prev.filter((x) => x.id !== s.id) : [...prev, s].slice(0, 3),
+                            );
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                            picked ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--fill-2)]'
+                          }`}
+                        >
+                          <span className="min-w-0 flex-1 truncate font-medium">{s.title}</span>
+                          <span className="shrink-0 rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] text-[var(--ink-2)]">
+                            {s.sourceEngine === 'claude' ? 'Claude' : s.sourceEngine === 'codex' ? 'Codex' : '反重力'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {archiveSessions.length === 0 && (
+                      <div className="py-3 text-center text-xs text-[var(--ink-3)]">暂无匹配的历史会话</div>
+                    )}
+                  </div>
+                </motion.div>
               )}
+            </AnimatePresence>
+
+            <div
+              className={`rounded-[24px] border bg-[var(--elevated)] p-2.5 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.28)] backdrop-blur-2xl transition focus-within:ring-4 focus-within:ring-[var(--accent-soft)] ${
+                dragActive ? 'border-[var(--accent)] ring-4 ring-[var(--accent-soft)]' : 'border-[var(--sep)]'
+              }`}
+            >
+              {/* Pending screenshots / files + manually cited sessions */}
+              {(pendingAttachments.length > 0 || citedSessions.length > 0) && (
+                <div className="mb-2 flex flex-wrap items-center gap-2 px-1">
+                  {pendingAttachments.map((att) => (
+                    <div
+                      key={att.id}
+                      className="relative flex items-center gap-2 rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] p-1.5 pr-7 shadow-xs"
+                    >
+                      {att.previewUrl ? (
+                        <img
+                          src={att.previewUrl}
+                          alt={att.name}
+                          onClick={() => setLightboxUrl(att.previewUrl)}
+                          className="h-11 w-11 cursor-pointer rounded-lg object-cover"
+                        />
+                      ) : (
+                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--fill)]">
+                          <Paperclip size={14} />
+                        </span>
+                      )}
+                      <div className="max-w-[140px]">
+                        <div className="truncate text-xs font-medium">{att.name}</div>
+                        <div className="text-[11px] text-[var(--ink-3)]">{Math.max(1, Math.round(att.size / 1024))} KB</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPendingAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                        className="absolute top-1 right-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/75"
+                        aria-label="移除附件"
+                      >
+                        <X size={11} />
+                      </button>
+                    </div>
+                  ))}
+                  {citedSessions.map((s) => (
+                    <span
+                      key={s.id}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/12 px-2.5 py-1 text-xs font-medium text-sky-600 dark:text-sky-300"
+                    >
+                      <History size={12} />
+                      <span className="max-w-[160px] truncate">{s.title}</span>
+                      <button
+                        type="button"
+                        onClick={() => setCitedSessions((prev) => prev.filter((x) => x.id !== s.id))}
+                        className="ml-0.5 hover:opacity-70"
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
               <textarea
-                rows={1}
+                ref={textareaRef}
+                rows={2}
                 value={input}
                 onChange={(e) => {
                   const val = e.target.value;
                   setInput(val);
                   if (activeThread.type === 'group' && val.endsWith('@')) setMentionOpen(true);
+                }}
+                onPaste={(e) => {
+                  const items = Array.from(e.clipboardData?.items || []);
+                  const imgFiles: File[] = [];
+                  for (const item of items) {
+                    if (item.kind === 'file' && item.type.startsWith('image/')) {
+                      const f = item.getAsFile();
+                      if (f) imgFiles.push(f);
+                    }
+                  }
+                  if (imgFiles.length > 0) {
+                    e.preventDefault();
+                    void addFiles(imgFiles);
+                  }
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1148,25 +1416,138 @@ export function WorkspacePage() {
                 }}
                 placeholder={
                   activeThread.type === 'group'
-                    ? '发消息，@ 某位成员直接派活'
-                    : `给 ${agentById(activeThread.agentId)?.name || 'Agent'} 发消息`
+                    ? '发消息，@ 某位成员直接派活 · 支持 Cmd+V 粘贴截图 · Shift+Enter 换行'
+                    : `给 ${agentById(activeThread.agentId)?.name || 'Agent'} 发消息 · 支持 Cmd+V 粘贴截图 · Shift+Enter 换行`
                 }
-                className="max-h-40 min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] outline-none placeholder:text-[var(--ink-3)]"
+                className="max-h-[220px] min-h-[54px] w-full resize-none bg-transparent px-2 py-1 text-[15px] leading-relaxed outline-none placeholder:text-[var(--ink-3)]"
               />
-              <button
-                type="button"
-                onClick={handleSend}
-                disabled={!input.trim()}
-                aria-label="发送"
-                className={`inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full transition ${
-                  input.trim() ? 'scale-100 bg-[var(--accent)] text-white' : 'scale-90 bg-[var(--fill)] text-[var(--ink-3)]'
-                }`}
-              >
-                <ArrowUp size={17} strokeWidth={2.6} />
-              </button>
+
+              {/* Bottom Composer Toolbar */}
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--sep)]/70 pt-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="上传截图或文件（也支持直接 Cmd+V 粘贴或拖入）"
+                    className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 text-xs font-medium text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"
+                  >
+                    <ImagePlus size={14} />
+                    <span className="hidden sm:inline">截图/文件</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCiteOpen((v) => !v);
+                      setMentionOpen(false);
+                    }}
+                    title="引用跨端历史会话"
+                    className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition ${
+                      citeOpen || citedSessions.length > 0
+                        ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                        : 'bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]'
+                    }`}
+                  >
+                    <Hash size={13} />
+                    <span className="hidden sm:inline">引用历史</span>
+                  </button>
+
+                  {activeThread.type === 'group' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMentionOpen((v) => !v);
+                        setCiteOpen(false);
+                      }}
+                      className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 text-xs font-semibold text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"
+                    >
+                      @ 成员
+                    </button>
+                  ) : (
+                    (() => {
+                      const a = agentById(activeThread.agentId);
+                      if (!a) return null;
+                      const isAuto = (a.permissionMode ?? 'auto') === 'auto';
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setAgentPermission(a.id, isAuto ? 'ask' : 'auto')}
+                            title={isAuto ? '当前：自动执行（免审批），点击切回手动审批' : '当前：手动审批，点击切为自动执行'}
+                            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-semibold transition ${
+                              isAuto
+                                ? 'bg-amber-500/15 text-amber-600 hover:bg-amber-500/25 dark:text-amber-400'
+                                : 'bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]'
+                            }`}
+                          >
+                            {isAuto ? <Zap size={13} /> : <Shield size={13} />}
+                            <span>{isAuto ? '自动' : '审批'}</span>
+                          </button>
+
+                          {/* Mid-chat 1-click engine switcher with automatic watermark sync */}
+                          <div className="inline-flex items-center rounded-full bg-[var(--fill)] p-0.5">
+                            {ENGINES.map((eng) => {
+                              const active = a.engine === eng;
+                              const logged = Boolean(activeHost.engines[eng]?.logged);
+                              return (
+                                <button
+                                  key={eng}
+                                  type="button"
+                                  disabled={!logged && !active}
+                                  onClick={() => switchAgentEngine(activeThread.id, a.id, eng)}
+                                  title={logged ? `切换到 ${ENGINE_FULL[eng]} 接力续聊` : `${ENGINE_FULL[eng]} 尚未登录`}
+                                  className={`rounded-full px-2.5 py-1 text-xs font-semibold transition ${
+                                    active
+                                      ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
+                                      : logged
+                                        ? 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                                        : 'cursor-not-allowed text-[var(--ink-3)] opacity-50'
+                                  }`}
+                                >
+                                  {eng}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      );
+                    })()
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSend}
+                  disabled={!input.trim() && pendingAttachments.length === 0}
+                  aria-label="发送"
+                  className={`inline-flex h-8.5 items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition ${
+                    input.trim() || pendingAttachments.length > 0
+                      ? 'bg-[var(--accent)] text-white shadow-sm hover:brightness-110'
+                      : 'bg-[var(--fill)] text-[var(--ink-3)]'
+                  }`}
+                >
+                  <span>发送</span>
+                  <ArrowUp size={14} strokeWidth={2.6} />
+                </button>
+              </div>
             </div>
           </div>
         )}
+
+        {/* Image Lightbox */}
+        <AnimatePresence>
+          {lightboxUrl && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setLightboxUrl(null)}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6 backdrop-blur-md"
+            >
+              <img src={lightboxUrl} alt="预览" className="max-h-[88vh] max-w-[92vw] rounded-2xl shadow-2xl" />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </main>
 
       {/* Modals & Drawers */}

@@ -32,16 +32,35 @@ type ThreadRow struct {
 	WorkspaceID     string
 	WorkspacePath   string
 	NativeRefs      map[string]string
+	SyncedCounts    map[string]int
 	SourceSessionID string
 }
 
 type MessageRow struct {
-	ThreadID string
-	From     string
-	Engine   string
-	Text     string
-	Steps    string
-	TS       int64
+	ThreadID        string
+	From            string
+	Engine          string
+	Text            string
+	Steps           string
+	AttachmentsJSON string
+	CitationsJSON   string
+	TS              int64
+}
+
+// GlobalSessionHit is a compact search card returned by the Global Session Engine across
+// both local terminal histories (CC / Codex / Antigravity) and MuseDesk-native threads.
+type GlobalSessionHit struct {
+	ID            string `json:"id"`
+	Kind          string `json:"kind"` // "imported" | "thread"
+	Engine        string `json:"engine"`
+	WorkspaceID   string `json:"workspaceId,omitempty"`
+	WorkspaceName string `json:"workspaceName,omitempty"`
+	WorkspacePath string `json:"workspacePath,omitempty"`
+	Title         string `json:"title"`
+	Preview       string `json:"preview"`
+	GitBranch     string `json:"gitBranch,omitempty"`
+	MessageCount  int    `json:"messageCount"`
+	LastActiveAt  int64  `json:"lastActiveAt"`
 }
 
 type WorkspaceRow struct {
@@ -193,7 +212,10 @@ CREATE INDEX IF NOT EXISTS idx_docs_ws ON shared_docs(workspace_id, pinned DESC,
 		`ALTER TABLE agents ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'auto'`,
 		`ALTER TABLE threads ADD COLUMN workspace_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE threads ADD COLUMN native_refs_json TEXT NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE threads ADD COLUMN synced_counts_json TEXT NOT NULL DEFAULT '{}'`,
 		`ALTER TABLE threads ADD COLUMN source_session_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE messages ADD COLUMN citations_json TEXT NOT NULL DEFAULT '[]'`,
 	} {
 		_, _ = db.Exec(ddl)
 	}
@@ -246,9 +268,14 @@ func (s *Store) SaveThread(t ThreadRow) error {
 		refs = map[string]string{}
 	}
 	refsJSON, _ := json.Marshal(refs)
+	synced := t.SyncedCounts
+	if synced == nil {
+		synced = map[string]int{}
+	}
+	syncedJSON, _ := json.Marshal(synced)
 	_, err := s.db.Exec(`
-INSERT INTO threads(id, type, name, agent_id, members_json, lead_agent_id, workspace_id, workspace_path, native_refs_json, source_session_id, created_at)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO threads(id, type, name, agent_id, members_json, lead_agent_id, workspace_id, workspace_path, native_refs_json, synced_counts_json, source_session_id, created_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   name=excluded.name,
   members_json=excluded.members_json,
@@ -256,9 +283,13 @@ ON CONFLICT(id) DO UPDATE SET
   workspace_id=excluded.workspace_id,
   workspace_path=excluded.workspace_path,
   native_refs_json=excluded.native_refs_json,
+  synced_counts_json=excluded.synced_counts_json,
   source_session_id=excluded.source_session_id`,
-		t.ID, t.Type, t.Name, t.AgentID, string(memJSON), t.LeadAgentID, t.WorkspaceID, t.WorkspacePath, string(refsJSON), t.SourceSessionID, time.Now().UnixMilli(),
+		t.ID, t.Type, t.Name, t.AgentID, string(memJSON), t.LeadAgentID, t.WorkspaceID, t.WorkspacePath, string(refsJSON), string(syncedJSON), t.SourceSessionID, time.Now().UnixMilli(),
 	)
+	if err == nil && s.hasFTS && strings.TrimSpace(t.Name) != "" {
+		s.upsertFTS("thread", t.ID, t.WorkspaceID, t.Name, t.WorkspacePath)
+	}
 	return err
 }
 
@@ -266,11 +297,54 @@ func (s *Store) AppendMessage(m MessageRow) error {
 	if s == nil {
 		return nil
 	}
+	attJSON := m.AttachmentsJSON
+	if attJSON == "" {
+		attJSON = "[]"
+	}
+	citJSON := m.CitationsJSON
+	if citJSON == "" {
+		citJSON = "[]"
+	}
 	_, err := s.db.Exec(
-		`INSERT INTO messages(thread_id, sender, engine, text, steps, ts) VALUES(?, ?, ?, ?, ?, ?)`,
-		m.ThreadID, m.From, m.Engine, m.Text, m.Steps, m.TS,
+		`INSERT INTO messages(thread_id, sender, engine, text, steps, attachments_json, citations_json, ts) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ThreadID, m.From, m.Engine, m.Text, m.Steps, attJSON, citJSON, m.TS,
 	)
+	if err == nil && s.hasFTS && m.From != "system" && strings.TrimSpace(m.Text) != "" {
+		s.refreshThreadFTS(m.ThreadID)
+	}
 	return err
+}
+
+func (s *Store) refreshThreadFTS(threadID string) {
+	if !s.hasFTS || s.db == nil || threadID == "" {
+		return
+	}
+	var name, wsID, wsPath string
+	if err := s.db.QueryRow(`SELECT name, workspace_id, workspace_path FROM threads WHERE id = ?`, threadID).Scan(&name, &wsID, &wsPath); err != nil {
+		return
+	}
+	rows, err := s.db.Query(`SELECT text FROM messages WHERE thread_id = ? AND sender != 'system' ORDER BY id DESC LIMIT 12`, threadID)
+	if err != nil {
+		return
+	}
+	var parts []string
+	for rows.Next() {
+		var txt string
+		if rows.Scan(&txt) == nil && strings.TrimSpace(txt) != "" {
+			if len(txt) > 360 {
+				txt = txt[:360]
+			}
+			parts = append(parts, txt)
+		}
+	}
+	_ = rows.Close()
+	if name == "" && len(parts) > 0 {
+		name = parts[len(parts)-1]
+		if len(name) > 80 {
+			name = name[:80]
+		}
+	}
+	s.upsertFTS("thread", threadID, wsID, name, wsPath+" "+strings.Join(parts, " "))
 }
 
 func (s *Store) LoadAll() ([]AgentRow, []ThreadRow, map[string][]MessageRow, error) {
@@ -295,30 +369,32 @@ func (s *Store) LoadAll() ([]AgentRow, []ThreadRow, map[string][]MessageRow, err
 	_ = rows.Close()
 
 	var threads []ThreadRow
-	trows, err := s.db.Query(`SELECT id, type, name, agent_id, members_json, lead_agent_id, workspace_id, workspace_path, native_refs_json, source_session_id FROM threads ORDER BY created_at ASC`)
+	trows, err := s.db.Query(`SELECT id, type, name, agent_id, members_json, lead_agent_id, workspace_id, workspace_path, native_refs_json, COALESCE(synced_counts_json, '{}'), source_session_id FROM threads ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	for trows.Next() {
 		var t ThreadRow
-		var memJSON, refsJSON string
-		if err := trows.Scan(&t.ID, &t.Type, &t.Name, &t.AgentID, &memJSON, &t.LeadAgentID, &t.WorkspaceID, &t.WorkspacePath, &refsJSON, &t.SourceSessionID); err == nil {
+		var memJSON, refsJSON, syncedJSON string
+		if err := trows.Scan(&t.ID, &t.Type, &t.Name, &t.AgentID, &memJSON, &t.LeadAgentID, &t.WorkspaceID, &t.WorkspacePath, &refsJSON, &syncedJSON, &t.SourceSessionID); err == nil {
 			_ = json.Unmarshal([]byte(memJSON), &t.Members)
 			t.NativeRefs = map[string]string{}
 			_ = json.Unmarshal([]byte(refsJSON), &t.NativeRefs)
+			t.SyncedCounts = map[string]int{}
+			_ = json.Unmarshal([]byte(syncedJSON), &t.SyncedCounts)
 			threads = append(threads, t)
 		}
 	}
 	_ = trows.Close()
 
 	msgs := map[string][]MessageRow{}
-	mrows, err := s.db.Query(`SELECT thread_id, sender, engine, text, steps, ts FROM messages ORDER BY id ASC`)
+	mrows, err := s.db.Query(`SELECT thread_id, sender, engine, text, steps, COALESCE(attachments_json, '[]'), COALESCE(citations_json, '[]'), ts FROM messages ORDER BY id ASC`)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	for mrows.Next() {
 		var m MessageRow
-		if err := mrows.Scan(&m.ThreadID, &m.From, &m.Engine, &m.Text, &m.Steps, &m.TS); err == nil {
+		if err := mrows.Scan(&m.ThreadID, &m.From, &m.Engine, &m.Text, &m.Steps, &m.AttachmentsJSON, &m.CitationsJSON, &m.TS); err == nil {
 			msgs[m.ThreadID] = append(msgs[m.ThreadID], m)
 		}
 	}
@@ -664,4 +740,297 @@ func (s *Store) upsertFTS(kind, itemID, wsID, title, body string) {
 	}
 	_, _ = s.db.Exec(`DELETE FROM memory_fts WHERE kind = ? AND item_id = ?`, kind, itemID)
 	_, _ = s.db.Exec(`INSERT INTO memory_fts(kind, item_id, workspace_id, title, body) VALUES(?, ?, ?, ?, ?)`, kind, itemID, wsID, title, body)
+}
+
+// IsPseudoWorkspace identifies synthetic scratch/task folders auto-created by Claude Desktop
+// or Codex App (e.g. "Codex 任务区", "Claude 临时工作区", ~/.musedesk/general) so project
+// pickers stay clean while their historical sessions remain 100% searchable globally.
+func IsPseudoWorkspace(name, rootPath string) bool {
+	n := strings.TrimSpace(name)
+	p := filepath.ToSlash(strings.ToLower(strings.TrimSpace(rootPath)))
+	if n == "Codex 任务区" || n == "Claude 临时工作区" || n == "通用工作区" {
+		return true
+	}
+	if strings.Contains(p, "/documents/codex") ||
+		strings.Contains(p, "/claude/scratch-workspaces") ||
+		strings.Contains(p, "/.musedesk/general") ||
+		strings.Contains(p, "/private/tmp/claude-") {
+		return true
+	}
+	return false
+}
+
+// ListRealWorkspaces returns logical project workspaces excluding synthetic scratch dirs.
+func (s *Store) ListRealWorkspaces() ([]WorkspaceRow, error) {
+	all, err := s.ListWorkspaces()
+	if err != nil {
+		return all, err
+	}
+	out := make([]WorkspaceRow, 0, len(all))
+	for _, w := range all {
+		if IsPseudoWorkspace(w.Name, w.RootPath) {
+			continue
+		}
+		out = append(out, w)
+	}
+	return out, nil
+}
+
+// GetThreadWithMessages reads a MuseDesk-native thread and its recent messages on demand.
+func (s *Store) GetThreadWithMessages(threadID string, limit int) (*ThreadRow, []MessageRow, error) {
+	if s == nil {
+		return nil, nil, fmt.Errorf("store unavailable")
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 60
+	}
+	var t ThreadRow
+	var memJSON, refsJSON, syncedJSON string
+	err := s.db.QueryRow(`
+SELECT id, type, name, agent_id, members_json, lead_agent_id, workspace_id, workspace_path, native_refs_json, COALESCE(synced_counts_json, '{}'), source_session_id
+FROM threads WHERE id = ?`, threadID).Scan(
+		&t.ID, &t.Type, &t.Name, &t.AgentID, &memJSON, &t.LeadAgentID, &t.WorkspaceID, &t.WorkspacePath, &refsJSON, &syncedJSON, &t.SourceSessionID,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	_ = json.Unmarshal([]byte(memJSON), &t.Members)
+	t.NativeRefs = map[string]string{}
+	_ = json.Unmarshal([]byte(refsJSON), &t.NativeRefs)
+	t.SyncedCounts = map[string]int{}
+	_ = json.Unmarshal([]byte(syncedJSON), &t.SyncedCounts)
+
+	rows, err := s.db.Query(`
+SELECT thread_id, sender, engine, text, steps, COALESCE(attachments_json, '[]'), COALESCE(citations_json, '[]'), ts
+FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?`, threadID, limit)
+	if err != nil {
+		return &t, nil, err
+	}
+	defer rows.Close()
+	var rev []MessageRow
+	for rows.Next() {
+		var m MessageRow
+		if rows.Scan(&m.ThreadID, &m.From, &m.Engine, &m.Text, &m.Steps, &m.AttachmentsJSON, &m.CitationsJSON, &m.TS) == nil {
+			rev = append(rev, m)
+		}
+	}
+	msgs := make([]MessageRow, len(rev))
+	for i := range rev {
+		msgs[i] = rev[len(rev)-1-i]
+	}
+	return &t, msgs, nil
+}
+
+// SearchGlobalSessions searches across BOTH local terminal sessions (Claude Code, Codex,
+// Antigravity) and MuseDesk-native threads. Combines multi-term matching (great for Chinese/CJK
+// and English keywords) with recency sorting so engines can pick only the 1-3 sessions needed.
+func (s *Store) SearchGlobalSessions(query, project, engine string, limit int) ([]GlobalSessionHit, error) {
+	out := make([]GlobalSessionHit, 0)
+	if s == nil {
+		return out, nil
+	}
+	if limit <= 0 || limit > 30 {
+		limit = 8
+	}
+	terms := splitSearchTerms(query)
+	projLower := strings.ToLower(strings.TrimSpace(project))
+	engLower := strings.ToLower(strings.TrimSpace(engine))
+
+	seen := map[string]bool{}
+
+	// 1. Search MuseDesk-native threads first (if engine filter allows or matches)
+	if engLower == "" || engLower == "all" || engLower == "musedesk" {
+		type rawThread struct {
+			id, typ, name, wsID, wsName, wsPath, lastTxt string
+			mcnt                                         int
+			lastTS                                       int64
+		}
+		var candThreads []rawThread
+		trows, err := s.db.Query(`
+SELECT t.id, t.type, t.name, t.workspace_id, COALESCE(w.name, ''), t.workspace_path,
+       (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.sender != 'system') AS mcnt,
+       COALESCE((SELECT MAX(m.ts) FROM messages m WHERE m.thread_id = t.id), t.created_at) AS last_ts,
+       COALESCE((SELECT m.text FROM messages m WHERE m.thread_id = t.id AND m.sender != 'system' ORDER BY m.id DESC LIMIT 1), '') AS last_txt
+FROM threads t
+LEFT JOIN workspaces w ON w.id = t.workspace_id
+ORDER BY last_ts DESC
+LIMIT 60`)
+		if err == nil {
+			for trows.Next() {
+				var rt rawThread
+				if trows.Scan(&rt.id, &rt.typ, &rt.name, &rt.wsID, &rt.wsName, &rt.wsPath, &rt.mcnt, &rt.lastTS, &rt.lastTxt) == nil && rt.mcnt > 0 {
+					candThreads = append(candThreads, rt)
+				}
+			}
+			_ = trows.Close()
+		}
+		for _, rt := range candThreads {
+			if projLower != "" && !strings.Contains(strings.ToLower(rt.wsName+" "+rt.wsPath), projLower) {
+				continue
+			}
+			title := strings.TrimSpace(rt.name)
+			if title == "" {
+				title = "MuseDesk 会话 " + rt.id
+			}
+			if len(terms) > 0 {
+				// Check title + recent message corpus for CJK & English terms (safe after trows.Close)
+				matched := matchesAnyTerm(title+" "+rt.lastTxt+" "+rt.wsName+" "+rt.wsPath, terms)
+				if !matched {
+					for _, term := range terms {
+						var hit int
+						_ = s.db.QueryRow(`SELECT 1 FROM messages WHERE thread_id = ? AND text LIKE ? LIMIT 1`, rt.id, "%"+term+"%").Scan(&hit)
+						if hit == 1 {
+							matched = true
+							break
+						}
+					}
+				}
+				if !matched {
+					continue
+				}
+			}
+			preview := strings.Join(strings.Fields(rt.lastTxt), " ")
+			if len(preview) > 180 {
+				preview = preview[:180] + "…"
+			}
+			seen[rt.id] = true
+			out = append(out, GlobalSessionHit{
+				ID:            rt.id,
+				Kind:          "thread",
+				Engine:        "musedesk",
+				WorkspaceID:   rt.wsID,
+				WorkspaceName: rt.wsName,
+				WorkspacePath: rt.wsPath,
+				Title:         title,
+				Preview:       preview,
+				MessageCount:  rt.mcnt,
+				LastActiveAt:  rt.lastTS,
+			})
+		}
+	}
+
+	// 2. Search imported sessions from Claude Code, Codex, and Antigravity
+	conds := []string{"1=1"}
+	args := []any{}
+	if engLower != "" && engLower != "all" && engLower != "musedesk" {
+		conds = append(conds, "s.source_engine = ?")
+		args = append(args, engLower)
+	}
+	if projLower != "" {
+		likeProj := "%" + projLower + "%"
+		conds = append(conds, "(LOWER(COALESCE(w.name,'')) LIKE ? OR LOWER(s.workspace_path) LIKE ?)")
+		args = append(args, likeProj, likeProj)
+	}
+	if len(terms) > 0 {
+		orParts := make([]string, 0, len(terms))
+		for _, term := range terms {
+			like := "%" + term + "%"
+			orParts = append(orParts, "(s.title LIKE ? OR s.preview LIKE ? OR s.workspace_path LIKE ? OR s.git_branch LIKE ? OR COALESCE(w.name,'') LIKE ?)")
+			args = append(args, like, like, like, like, like)
+		}
+		conds = append(conds, "("+strings.Join(orParts, " OR ")+")")
+	}
+	args = append(args, limit*2)
+	sqlText := fmt.Sprintf(`
+SELECT s.id, s.source_engine, s.workspace_id, COALESCE(w.name, ''), s.workspace_path,
+       s.title, s.preview, s.git_branch, s.message_count, s.last_active_at
+FROM imported_sessions s
+LEFT JOIN workspaces w ON w.id = s.workspace_id
+WHERE %s
+ORDER BY s.last_active_at DESC
+LIMIT ?`, strings.Join(conds, " AND "))
+
+	rows, err := s.db.Query(sqlText, args...)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var h GlobalSessionHit
+			h.Kind = "imported"
+			if rows.Scan(&h.ID, &h.Engine, &h.WorkspaceID, &h.WorkspaceName, &h.WorkspacePath,
+				&h.Title, &h.Preview, &h.GitBranch, &h.MessageCount, &h.LastActiveAt) == nil {
+				if seen[h.ID] {
+					continue
+				}
+				seen[h.ID] = true
+				out = append(out, h)
+			}
+		}
+	}
+
+	// Sort combined results by keyword hit score (if query given) then recency
+	if len(out) > 1 {
+		for i := 0; i < len(out); i++ {
+			for j := i + 1; j < len(out); j++ {
+				si := scoreHit(out[i], terms)
+				sj := scoreHit(out[j], terms)
+				if sj > si || (sj == si && out[j].LastActiveAt > out[i].LastActiveAt) {
+					out[i], out[j] = out[j], out[i]
+				}
+			}
+		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func splitSearchTerms(q string) []string {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return nil
+	}
+	raw := strings.FieldsFunc(q, func(r rune) bool {
+		return r == ' ' || r == ',' || r == '，' || r == '、' || r == ';' || r == '\t' || r == '\n'
+	})
+	seen := map[string]bool{}
+	var out []string
+	for _, t := range raw {
+		t = strings.TrimSpace(t)
+		if t == "" || seen[strings.ToLower(t)] {
+			continue
+		}
+		seen[strings.ToLower(t)] = true
+		out = append(out, t)
+		if len(out) >= 6 {
+			break
+		}
+	}
+	return out
+}
+
+func matchesAnyTerm(haystack string, terms []string) bool {
+	hl := strings.ToLower(haystack)
+	for _, t := range terms {
+		if strings.Contains(hl, strings.ToLower(t)) {
+			return true
+		}
+	}
+	return false
+}
+
+func scoreHit(h GlobalSessionHit, terms []string) int {
+	if len(terms) == 0 {
+		return 0
+	}
+	score := 0
+	tl := strings.ToLower(h.Title)
+	pl := strings.ToLower(h.Preview)
+	wl := strings.ToLower(h.WorkspaceName + " " + h.WorkspacePath + " " + h.GitBranch)
+	for _, t := range terms {
+		low := strings.ToLower(t)
+		if strings.Contains(tl, low) {
+			score += 5
+		}
+		if strings.Contains(pl, low) {
+			score += 3
+		}
+		if strings.Contains(wl, low) {
+			score += 2
+		}
+	}
+	return score
 }

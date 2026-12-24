@@ -22,6 +22,9 @@ import type {
   EngineInfo,
   EngineKey,
   Host,
+  MemoryCitation,
+  MessageAttachment,
+  PendingAttachment,
   RawQuotaPayload,
   SharedDoc,
   Skill,
@@ -69,7 +72,10 @@ interface WorkspaceStore {
   selectWorkspace: (wsId: string) => void;
   flash: (text: string) => void;
 
-  sendMessage: (text: string) => void;
+  sendMessage: (
+    text: string,
+    options?: { attachments?: PendingAttachment[]; citedSessionIds?: string[] },
+  ) => void;
   answerPermission: (threadId: string, msgIndex: number, allow: boolean) => void;
   createAgent: (name: string, role: string, engine: EngineKey, workspacePath?: string) => boolean;
   switchAgentEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
@@ -284,15 +290,44 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   selectThread: (threadId) => set({ activeThreadId: threadId }),
   selectWorkspace: (wsId) => set({ selectedWorkspaceId: wsId || 'all' }),
 
-  sendMessage: (text) => {
+  sendMessage: (text, options) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    const attachments = options?.attachments ?? [];
+    const citedSessionIds = options?.citedSessionIds ?? [];
+    if (!trimmed && attachments.length === 0) return;
     const { activeThreadId, threads } = get();
     const t = threads.find((x) => x.id === activeThreadId);
     if (!t) return;
 
-    const userMsg: ChatMessage = { id: `u_${Date.now()}`, from: 'user', text: trimmed };
-    const sent = hostWS.send('thread.send', t.rawId || t.id, '', { threadId: t.rawId || t.id, text: trimmed });
+    const displayText = trimmed || '请查看我发送的截图/附件并处理。';
+    const uiAtts: MessageAttachment[] = attachments.map((a) => ({
+      id: a.id,
+      name: a.name,
+      mimeType: a.mimeType,
+      size: a.size,
+      previewUrl: a.previewUrl,
+    }));
+    const userMsg: ChatMessage = {
+      id: `u_${Date.now()}`,
+      from: 'user',
+      text: displayText,
+      ...(uiAtts.length > 0 ? { attachments: uiAtts } : {}),
+    };
+    const payload: Record<string, unknown> = {
+      threadId: t.rawId || t.id,
+      text: displayText,
+    };
+    if (attachments.length > 0) {
+      payload.attachments = attachments.map((a) => ({
+        name: a.name,
+        mimeType: a.mimeType,
+        dataBase64: a.dataBase64,
+      }));
+    }
+    if (citedSessionIds.length > 0) {
+      payload.citedSessionIds = citedSessionIds;
+    }
+    const sent = hostWS.send('thread.send', t.rawId || t.id, '', payload);
     const extra: ChatMessage[] = sent
       ? []
       : [{ id: `sys_${Date.now()}`, from: 'system', text: '主机当前未在线，连接恢复后请重试。' }];
@@ -645,6 +680,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             engine: ENG_TO_UI[String(m.engine || '')],
             text: String(m.text || ''),
             steps: m.steps ? String(m.steps) : undefined,
+            attachments: Array.isArray(m.attachments) ? (m.attachments as MessageAttachment[]) : undefined,
+            citations: Array.isArray(m.citations) ? (m.citations as MemoryCitation[]) : undefined,
           })),
         };
       });
@@ -859,6 +896,29 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             messages: [
               ...t.messages,
               { id: newId, from: aid || t.agentId, engine: agent?.engine || '反重力', text: delta },
+            ],
+          };
+        }),
+      });
+    } else if (b.kind === 'memory.retrieved' && Array.isArray(b.citations)) {
+      const citations = b.citations as MemoryCitation[];
+      const existingId = streamingMsgId[streamKey];
+      set({
+        threads: get().threads.map((t) => {
+          if (t.id !== tid) return t;
+          if (existingId && t.messages.some((m) => m.id === existingId)) {
+            return {
+              ...t,
+              messages: t.messages.map((m) => (m.id === existingId ? { ...m, citations } : m)),
+            };
+          }
+          const newId = `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          streamingMsgId[streamKey] = newId;
+          return {
+            ...t,
+            messages: [
+              ...t.messages,
+              { id: newId, from: aid || t.agentId, engine: agent?.engine || '反重力', text: '', citations },
             ],
           };
         }),

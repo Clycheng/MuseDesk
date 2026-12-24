@@ -79,14 +79,16 @@ export function CreateAgentModal({
   const [workspacePath, setWorkspacePath] = useState(defaultWorkspacePath);
   const [submitted, setSubmitted] = useState(false);
 
-  const realWorkspaces = workspaces.filter((w) => w.id !== 'ws_shared' && w.rootPath);
+  const realWorkspaces = workspaces.filter(
+    (w) => w.id !== 'ws_shared' && w.rootPath && w.name !== 'Codex 任务区' && w.name !== 'Claude 临时工作区',
+  );
 
   useEffect(() => {
     if (open) {
       setName('');
       setRole('前端工程师');
       setEngine((host && ENGINES.find((e) => host.engines[e]?.logged)) || '反重力');
-      setWorkspacePath(defaultWorkspacePath || realWorkspaces[0]?.rootPath || '');
+      setWorkspacePath(defaultWorkspacePath || '__general__');
       setSubmitted(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -161,32 +163,41 @@ export function CreateAgentModal({
         <div>
           <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
             <span className="inline-flex items-center gap-1">
-              <FolderGit2 size={12} /> 项目工作目录
+              <FolderGit2 size={12} /> 项目工作目录（可选）
             </span>
-            {realWorkspaces.length > 0 && <span className="font-normal text-[var(--ink-3)]">已自动发现本机项目</span>}
+            <span className="font-normal text-[var(--ink-3)]">纯聊/写方案可不绑定</span>
           </div>
-          {realWorkspaces.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-1.5">
-              {realWorkspaces.slice(0, 6).map((w) => (
-                <button
-                  key={w.id}
-                  type="button"
-                  onClick={() => setWorkspacePath(w.rootPath)}
-                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                    workspacePath === w.rootPath
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]'
-                      : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
-                  }`}
-                >
-                  {w.name}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setWorkspacePath('__general__')}
+              className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                workspacePath === '__general__' || !workspacePath
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]'
+                  : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
+              }`}
+            >
+              不绑定项目（通用）
+            </button>
+            {realWorkspaces.slice(0, 6).map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => setWorkspacePath(w.rootPath)}
+                className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                  workspacePath === w.rootPath
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]'
+                    : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
+                }`}
+              >
+                {w.name}
+              </button>
+            ))}
+          </div>
           <input
-            value={workspacePath}
+            value={workspacePath === '__general__' ? '' : workspacePath}
             onChange={(e) => setWorkspacePath(e.target.value)}
-            placeholder="留空则使用主机默认目录，例如 /Users/lucno/Documents/leappulse"
+            placeholder="留空则使用干净通用目录（~/.musedesk/general），或填写任意本机项目路径"
             className="h-10 w-full rounded-xl bg-[var(--fill-2)] px-3.5 font-mono text-xs outline-none focus:bg-[var(--surface-solid)] focus:ring-2 focus:ring-[var(--accent)]"
           />
         </div>
@@ -443,10 +454,14 @@ export function SkillsModal({
         <span className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
           <Layers size={26} />
         </span>
-        <h2 className="mt-3 text-[21px] font-bold tracking-tight">全局技能</h2>
+        <h2 className="mt-3 text-[21px] font-bold tracking-tight">全局技能中心</h2>
         <p className="mt-1 text-sm text-[var(--ink-2)]">
-          装一次，自动同步到所有在线主机的 Claude Code、Codex 与反重力。
+          你只管安装一次，自动同步到 Claude Code、Codex 与反重力，并通过本地 MCP 自动按需触发——无需手动输入斜杠命令。
         </p>
+        <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+          <Check size={13} strokeWidth={2.6} />
+          Agent 智能自动调用已开启
+        </div>
       </div>
 
       <div className="mt-5 flex gap-2">

@@ -3,6 +3,7 @@ package driver
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -154,6 +155,17 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 	if opts.ResumeID != "" {
 		args = append(args, "--resume", opts.ResumeID)
 	}
+	if strings.TrimSpace(opts.SystemAppend) != "" {
+		args = append(args, "--append-system-prompt", opts.SystemAppend)
+	}
+	for _, dir := range opts.ExtraDirs {
+		if strings.TrimSpace(dir) != "" {
+			args = append(args, "--add-dir", dir)
+		}
+	}
+	if cfgPath := writeClaudeMCPConfig(opts.MCPServers); cfgPath != "" {
+		args = append(args, "--mcp-config", cfgPath)
+	}
 	cmd := exec.Command(bin, args...)
 	if opts.WorkspacePath != "" {
 		cmd.Dir = opts.WorkspacePath
@@ -280,7 +292,45 @@ func (s *claudeSession) emit(ev protocol.AgentEvent) {
 
 func (s *claudeSession) NativeID() string { return s.sessionID }
 
-func (s *claudeSession) SendPrompt(_ context.Context, text string) error {
+func writeClaudeMCPConfig(cfgs []MCPServerConfig) string {
+	if len(cfgs) == 0 {
+		return ""
+	}
+	servers := map[string]any{}
+	for _, c := range cfgs {
+		if c.Name == "" || c.Command == "" {
+			continue
+		}
+		entry := map[string]any{
+			"command": c.Command,
+			"args":    c.Args,
+		}
+		if len(c.Env) > 0 {
+			entry["env"] = c.Env
+		}
+		servers[c.Name] = entry
+	}
+	if len(servers) == 0 {
+		return ""
+	}
+	raw, err := json.MarshalIndent(map[string]any{"mcpServers": servers}, "", "  ")
+	if err != nil {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Join(home, ".musedesk", "data")
+	_ = os.MkdirAll(dir, 0o700)
+	p := filepath.Join(dir, "claude-mcp.json")
+	if err := os.WriteFile(p, raw, 0o600); err != nil {
+		return ""
+	}
+	return p
+}
+
+func (s *claudeSession) SendPrompt(_ context.Context, text string, attachments ...PromptAttachment) error {
 	if s.bootstrap != "" && !s.usedBoot {
 		text = "<shared_context>\n" + s.bootstrap + "\n</shared_context>\n\n" + text
 		s.usedBoot = true
@@ -288,11 +338,39 @@ func (s *claudeSession) SendPrompt(_ context.Context, text string) error {
 	turnID := fmt.Sprintf("turn_%d", time.Now().UnixNano())
 	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: turnID, Engine: protocol.EngineClaude})
 	s.driver.todayMessages.Add(1)
+
+	var content any = text
+	var blocks []map[string]any
+	for _, att := range attachments {
+		if !strings.HasPrefix(strings.ToLower(att.MimeType), "image/") {
+			continue
+		}
+		b64 := att.DataBase64
+		if b64 == "" && att.Path != "" {
+			if raw, err := os.ReadFile(att.Path); err == nil {
+				b64 = base64.StdEncoding.EncodeToString(raw)
+			}
+		}
+		if b64 != "" {
+			blocks = append(blocks, map[string]any{
+				"type": "image",
+				"source": map[string]any{
+					"type":       "base64",
+					"media_type": att.MimeType,
+					"data":       b64,
+				},
+			})
+		}
+	}
+	if len(blocks) > 0 {
+		blocks = append(blocks, map[string]any{"type": "text", "text": text})
+		content = blocks
+	}
 	return s.writeJSON(map[string]any{
 		"type": "user",
 		"message": map[string]any{
 			"role":    "user",
-			"content": text,
+			"content": content,
 		},
 	})
 }
