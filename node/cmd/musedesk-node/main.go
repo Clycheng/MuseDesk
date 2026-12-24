@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/musedesk/musedesk/node/internal/channel"
 	"github.com/musedesk/musedesk/node/internal/config"
 	"github.com/musedesk/musedesk/node/internal/connector"
 	"github.com/musedesk/musedesk/node/internal/driver"
@@ -55,6 +56,7 @@ func main() {
 		newPairCmd(),
 		newStartCmd(),
 		newSkillsCmd(),
+		newChannelsCmd(),
 	)
 
 	if err := rootCmd.Execute(); err != nil {
@@ -372,6 +374,23 @@ func startDaemon(cfg *config.NodeConfig) error {
 	)
 	defer orch.Close()
 
+	// Start local mobile IM Channel Bridge (WeChat ClawBot & Feishu WebSocket)
+	bridge := channel.NewBridge(baseDir, orch, func(snapshot map[string]any) {
+		if conn != nil {
+			conn.SendEnvelope(protocol.Envelope{
+				V:      protocol.ProtocolVersion,
+				ID:     fmt.Sprintf("ch_%d", time.Now().UnixNano()),
+				Type:   "channels.status.result",
+				HostID: cfg.HostID,
+				TS:     time.Now().UnixMilli(),
+				Body:   snapshot,
+			})
+		}
+	})
+	orch.AttachChannelBridge(bridge)
+	bridge.Start(ctx)
+	defer bridge.Stop()
+
 	// Kick off non-blocking initial harvest of local sessions & shared docs on startup
 	go func() {
 		stats := orch.RunHarvest(ctx)
@@ -421,4 +440,112 @@ func ptrStr(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+func newChannelsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "channels",
+		Short: "Manage local mobile IM channels (WeChat ClawBot & Feishu WebSocket)",
+	}
+
+	cmd.AddCommand(&cobra.Command{
+		Use:   "status",
+		Short: "Print configured WeChat ClawBot & Feishu channel status",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			baseDir, err := config.BaseDir()
+			if err != nil {
+				return err
+			}
+			cfg, err := channel.NewConfigStore(baseDir).Load()
+			if err != nil {
+				return err
+			}
+			fmt.Printf("WeChat ClawBot: enabled=%v loggedIn=%v userId=%q\n", cfg.Weixin.Enabled, cfg.Weixin.BotToken != "", cfg.Weixin.UserID)
+			fmt.Printf("Feishu WS Bot : enabled=%v appId=%q domain=%q\n", cfg.Feishu.Enabled, cfg.Feishu.AppID, cfg.Feishu.Domain)
+			return nil
+		},
+	})
+
+	var feishuAppID, feishuAppSecret, feishuDomain string
+	feishuCmd := &cobra.Command{
+		Use:   "feishu-set",
+		Short: "Configure Feishu/Lark WebSocket long-connection credentials locally",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if strings.TrimSpace(feishuAppID) == "" || strings.TrimSpace(feishuAppSecret) == "" {
+				return fmt.Errorf("--app-id and --app-secret are required")
+			}
+			baseDir, err := config.BaseDir()
+			if err != nil {
+				return err
+			}
+			store := channel.NewConfigStore(baseDir)
+			cfg, _ := store.Load()
+			cfg.Feishu = channel.FeishuConfig{
+				Enabled:   true,
+				AppID:     strings.TrimSpace(feishuAppID),
+				AppSecret: strings.TrimSpace(feishuAppSecret),
+				Domain:    strings.TrimSpace(feishuDomain),
+			}
+			if err := store.Save(cfg); err != nil {
+				return err
+			}
+			fmt.Println("Saved Feishu credentials locally to ~/.musedesk/channels.json. Restart musedesk-node to connect.")
+			return nil
+		},
+	}
+	feishuCmd.Flags().StringVar(&feishuAppID, "app-id", "", "Feishu App ID (cli_xxx)")
+	feishuCmd.Flags().StringVar(&feishuAppSecret, "app-secret", "", "Feishu App Secret")
+	feishuCmd.Flags().StringVar(&feishuDomain, "domain", "feishu", "feishu (CN) or lark (Global)")
+	cmd.AddCommand(feishuCmd)
+
+	var wxBaseURL string
+	wxCmd := &cobra.Command{
+		Use:   "weixin-login",
+		Short: "Scan QR code in WeChat (Settings -> Plugins -> ClawBot) to link this machine",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			qr, err := channel.FetchWeixinQRCode(ctx, wxBaseURL)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("\nOpen WeChat -> Settings -> Plugins -> ClawBot and scan the QR code:\nQR URL: %s\n\nWaiting for scan...\n", qr.QRImageURL)
+			for {
+				st, err := channel.PollWeixinQRStatus(ctx, qr.BaseURL, qr.QRCode)
+				if err != nil {
+					return err
+				}
+				switch st.Status {
+				case "confirmed":
+					baseDir, err := config.BaseDir()
+					if err != nil {
+						return err
+					}
+					store := channel.NewConfigStore(baseDir)
+					cfg, _ := store.Load()
+					cfg.Weixin = channel.WeixinConfig{
+						Enabled:  true,
+						BaseURL:  st.BaseURL,
+						BotToken: st.BotToken,
+						BotID:    st.ILinkBotID,
+						UserID:   st.ILinkUserID,
+					}
+					if err := store.Save(cfg); err != nil {
+						return err
+					}
+					fmt.Printf("✅ WeChat ClawBot linked! (user=%s, bot=%s)\nCredentials stored locally in ~/.musedesk/channels.json.\n", st.ILinkUserID, st.ILinkBotID)
+					return nil
+				case "expired":
+					return fmt.Errorf("QR code expired, please re-run `musedesk-node channels weixin-login`")
+				case "scaned":
+					fmt.Println("QR scanned on mobile — please tap Confirm in WeChat...")
+				}
+				time.Sleep(2 * time.Second)
+			}
+		},
+	}
+	wxCmd.Flags().StringVar(&wxBaseURL, "base-url", channel.DefaultWeixinBaseURL, "iLink API base URL")
+	cmd.AddCommand(wxCmd)
+
+	return cmd
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/musedesk/musedesk/node/internal/channel"
 	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/harvester"
 	"github.com/musedesk/musedesk/node/internal/protocol"
@@ -102,6 +103,7 @@ type Orchestrator struct {
 	lastQuotas       map[protocol.EngineID]*protocol.EngineQuota
 	lastQuotaAt      time.Time
 	lastEngines      []protocol.EngineStatus
+	channelBridge    *channel.Bridge
 	seq              atomic.Uint64
 	emit             func(protocol.Envelope)
 }
@@ -201,10 +203,7 @@ func (o *Orchestrator) restoreFromDB() {
 }
 
 func (o *Orchestrator) sendEnv(typ, threadID, agentID string, body map[string]any) {
-	if o.emit == nil {
-		return
-	}
-	o.emit(protocol.Envelope{
+	env := protocol.Envelope{
 		V:        protocol.ProtocolVersion,
 		ID:       fmt.Sprintf("ev_%d", time.Now().UnixNano()),
 		Seq:      o.seq.Add(1),
@@ -214,7 +213,13 @@ func (o *Orchestrator) sendEnv(typ, threadID, agentID string, body map[string]an
 		AgentID:  agentID,
 		TS:       time.Now().UnixMilli(),
 		Body:     body,
-	})
+	}
+	if o.emit != nil {
+		o.emit(env)
+	}
+	if o.channelBridge != nil {
+		o.channelBridge.ObserveEnvelope(env)
+	}
 }
 
 // RunHarvest executes a single-flight incremental scan of local CC, Codex, and Antigravity sessions & docs.
@@ -611,6 +616,28 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		rawPath, _ := env.Body["path"].(string)
 		reqID, _ := env.Body["requestId"].(string)
 		go o.handleFSReadImage(rawPath, strings.TrimSpace(reqID))
+	case "channels.status":
+		go o.handleChannelsStatus()
+	case "channels.feishu.save":
+		enabled, _ := env.Body["enabled"].(bool)
+		appID, _ := env.Body["appId"].(string)
+		appSecret, _ := env.Body["appSecret"].(string)
+		domain, _ := env.Body["domain"].(string)
+		go o.handleChannelsFeishuSave(enabled, appID, appSecret, domain)
+	case "channels.weixin.qr":
+		baseURL, _ := env.Body["baseUrl"].(string)
+		go o.handleChannelsWeixinQR(baseURL)
+	case "channels.weixin.poll":
+		baseURL, _ := env.Body["baseUrl"].(string)
+		qrcode, _ := env.Body["qrcode"].(string)
+		go o.handleChannelsWeixinPoll(baseURL, qrcode)
+	case "channels.weixin.toggle":
+		enabled, _ := env.Body["enabled"].(bool)
+		logout, _ := env.Body["logout"].(bool)
+		go o.handleChannelsWeixinToggle(enabled, logout)
+	case "channels.setDefaultThread":
+		tid, _ := env.Body["threadId"].(string)
+		go o.handleChannelsSetDefaultThread(tid)
 	}
 }
 

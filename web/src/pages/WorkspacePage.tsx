@@ -24,6 +24,7 @@ import {
   Search,
   Server,
   Shield,
+  Smartphone,
   Sparkles,
   Square,
   UserPlus,
@@ -52,6 +53,7 @@ import { MarkdownBody } from '@/components/MarkdownBody';
 import { AppleSelect } from '@/components/AppleSelect';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { LocalImageLightbox, LocalMediaDrawer } from '@/components/LocalMediaDrawer';
+import { ChannelsModal } from '@/components/ChannelsModal';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { WorkLogCard, parseLegacySteps } from '@/components/WorkLogCard';
 import { useT } from '@/lib/i18n';
@@ -209,6 +211,7 @@ export function WorkspacePage() {
   const [archiveModal, setArchiveModal] = useState(false);
   const [docsOpen, setDocsOpen] = useState(false);
   const [mediaOpen, setMediaOpen] = useState(false);
+  const [channelsOpen, setChannelsOpen] = useState(false);
   const [skillsModal, setSkillsModal] = useState(false);
   const [wizardModal, setWizardModal] = useState(false);
   const [hostModal, setHostModal] = useState(false);
@@ -877,11 +880,22 @@ export function WorkspacePage() {
             className="flex h-10.5 flex-1 items-center gap-2 rounded-2xl bg-[var(--fill-2)] px-3 text-sm font-medium hover:bg-[var(--fill)]"
           >
             <Layers size={16} className="text-[var(--accent)]" />
-            <span>{t('wb.skills')}</span>
+            <span className="truncate">{t('wb.skills')}</span>
             <span className="ml-auto rounded-full bg-[var(--fill)] px-2 py-0.5 text-xs text-[var(--ink-2)]">
               {enabledSkillsCount}
             </span>
           </button>
+          {activeHost && (
+            <button
+              type="button"
+              onClick={() => setChannelsOpen(true)}
+              title={pick('微信 ClawBot & 飞书长连接通道', 'WeChat ClawBot & Feishu Channels')}
+              aria-label={pick('微信与飞书通道', 'Mobile IM Channels')}
+              className="inline-flex h-10.5 w-10.5 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/12 text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400"
+            >
+              <Smartphone size={17} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => user && setAccountModal(true)}
@@ -2035,6 +2049,13 @@ export function WorkspacePage() {
         imageLoading={localImageLoading}
         onSelectPath={(nextPath) => openLocalImage(nextPath, localImageViewer.list)}
         onClose={closeLocalImage}
+      />
+
+      <ChannelsModal
+        open={channelsOpen}
+        onClose={() => setChannelsOpen(false)}
+        threads={threads.filter((t) => t.hostId === activeHost?.id)}
+        agents={hostAgents}
       />
 
       <WorkspaceOverlaySlot identity={user} onRefreshIdentity={async () => { await syncServer(); }} />

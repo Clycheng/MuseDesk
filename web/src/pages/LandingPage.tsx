@@ -4,29 +4,26 @@ import { AnimatePresence, motion, useScroll, useSpring, useTransform } from 'fra
 import { Check, Copy, Github, Sparkles } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
 import { ArchitectureFlow } from '@/components/ArchitectureFlow';
+import { HeroLiveDemo } from '@/components/HeroLiveDemo';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { PainPointShowcase } from '@/components/PainPointShowcase';
 import { PrivacyShowcase } from '@/components/PrivacyShowcase';
+import { VisualFeatureTour } from '@/components/VisualFeatureTour';
 import { LandingExtensionSlot } from '@/plugins/edition';
 import { useT } from '@/lib/i18n';
-import { getLandingCopy, type HeroEngine } from '@/lib/landingContent';
+import { getLandingCopy } from '@/lib/landingContent';
 
 type Mood = 'blue' | 'violet' | 'teal' | 'amber';
-
-const ISLAND_KEYS = ['hero.island0', 'hero.island1', 'hero.island2'] as const;
 
 export function LandingPage() {
   const [mood, setMood] = useState<Mood>('blue');
   const [chapter, setChapter] = useState('top');
   const [pastHero, setPastHero] = useState(false);
 
-  const { t, locale } = useT();
+  const { t, locale, pick } = useT();
   const copy = getLandingCopy(locale);
-  const [heroEng, setHeroEng] = useState<HeroEngine>('antigravity');
-  const [islandIdx, setIslandIdx] = useState(0);
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [mockApproved, setMockApproved] = useState(false);
-  const [activeCard, setActiveCard] = useState(0);
   const [installTab, setInstallTab] = useState<'host' | 'selfhost'>('host');
   const [copied, setCopied] = useState(false);
 
@@ -39,14 +36,6 @@ export function LandingPage() {
   useEffect(() => {
     document.title = locale === 'zh-CN' ? 'MuseDesk — 多端合一，思考不断线' : 'MuseDesk — Every AI Terminal, One Unbroken Flow';
   }, [locale]);
-
-  // Auto-cycle Dynamic Island pill smoothly on landing hero
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setIslandIdx((i) => (i + 1) % ISLAND_KEYS.length);
-    }, 4200);
-    return () => window.clearInterval(id);
-  }, []);
 
   useEffect(() => {
     const onScroll = () => setPastHero(window.scrollY > window.innerHeight * 0.52);
@@ -219,137 +208,14 @@ export function LandingPage() {
                 </motion.div>
               </motion.div>
 
-              {/* Interactive Hero Workbench Stage with Parallax & Liquid Dynamic Island */}
+              {/* Live Auto-Playing Product Walkthrough Stage */}
               <motion.div
                 initial={{ opacity: 0, y: 28, scale: 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={{ ...APPLE_SPRING, delay: 0.14 }}
                 style={{ y: heroStageY }}
-                className="tactile-card rounded-[34px] bg-[var(--mood-surface)]/90 p-5.5 shadow-[0_34px_80px_-28px_rgba(0,0,0,0.22)] backdrop-blur-2xl"
               >
-                <motion.button
-                  layout
-                  transition={APPLE_SPRING}
-                  type="button"
-                  onClick={() => setIslandIdx((i) => (i + 1) % ISLAND_KEYS.length)}
-                  title={locale === 'zh-CN' ? '点击切换实时状态预览' : 'Click to cycle live status preview'}
-                  className="mx-auto mb-4.5 flex items-center gap-3 rounded-full bg-[#0c0d12] px-4 py-2 text-[13px] font-medium text-white shadow-[0_14px_30px_-12px_rgba(0,0,0,0.45)] transition hover:scale-[1.03] active:scale-[0.97]"
-                >
-                  <span className="relative flex h-2.5 w-2.5 items-center justify-center">
-                    <span className="radar-ring absolute inset-0 rounded-full bg-[#28c840]" />
-                    <span className="relative h-2 w-2 rounded-full bg-[#28c840]" />
-                  </span>
-                  <AnimatePresence mode="wait">
-                    <motion.span
-                      key={islandIdx}
-                      initial={{ opacity: 0, y: 6, filter: 'blur(3px)' }}
-                      animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                      exit={{ opacity: 0, y: -6, filter: 'blur(3px)' }}
-                      transition={{ duration: 0.22 }}
-                      className="whitespace-nowrap"
-                    >
-                      {t(ISLAND_KEYS[islandIdx])}
-                    </motion.span>
-                  </AnimatePresence>
-                  <span className="inline-flex h-3 items-end gap-0.5 border-l border-white/15 pl-2.5" aria-hidden="true">
-                    <i className="eq-bar block h-3 w-0.5 rounded-full bg-[#ff9f0a]" />
-                    <i className="eq-bar block h-3 w-0.5 rounded-full bg-[#40c8e0]" />
-                    <i className="eq-bar block h-3 w-0.5 rounded-full bg-[#7d7aff]" />
-                  </span>
-                </motion.button>
-
-                <div className="mb-4 grid grid-cols-3 gap-1 rounded-2xl p-1" style={{ background: 'var(--mood-block)' }}>
-                  {(
-                    [
-                      ['antigravity', 'Antigravity'],
-                      ['codex', 'Codex'],
-                      ['claude', 'Claude Code'],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setHeroEng(id)}
-                      className={`relative rounded-xl py-2 text-[13px] font-semibold transition ${
-                        heroEng === id ? 'text-[var(--ink)]' : 'text-[var(--ink-2)]'
-                      }`}
-                    >
-                      {heroEng === id && (
-                        <motion.span
-                          layoutId="hero-seg-pill"
-                          transition={APPLE_SPRING}
-                          className="absolute inset-0 rounded-xl shadow-xs"
-                          style={{ background: 'var(--mood-surface)' }}
-                        />
-                      )}
-                      <span className="relative z-10">{label}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex min-h-[235px] flex-col gap-2.5">
-                  <AnimatePresence mode="wait">
-                    <motion.div
-                      key={heroEng}
-                      initial="hidden"
-                      animate="show"
-                      exit="exit"
-                      variants={{
-                        hidden: {},
-                        show: { transition: { staggerChildren: 0.1 } },
-                        exit: { opacity: 0, y: -6, transition: { duration: 0.16 } },
-                      }}
-                      className="flex flex-col gap-2.5"
-                    >
-                      {copy.heroDemos[heroEng].map((m, i) =>
-                        m.role === 'user' ? (
-                          <motion.div
-                            key={i}
-                            variants={{
-                              hidden: { opacity: 0, y: 10, scale: 0.96 },
-                              show: { opacity: 1, y: 0, scale: 1, transition: APPLE_SPRING },
-                            }}
-                            className="max-w-[84%] self-end rounded-[20px] rounded-br-md px-4 py-3 text-[14px] leading-relaxed text-white shadow-sm"
-                            style={{ background: 'var(--mood-accent)' }}
-                          >
-                            {m.text}
-                          </motion.div>
-                        ) : (
-                          <motion.div
-                            key={i}
-                            variants={{
-                              hidden: { opacity: 0, y: 12, scale: 0.96 },
-                              show: { opacity: 1, y: 0, scale: 1, transition: APPLE_SPRING },
-                            }}
-                            className="max-w-[92%] self-start rounded-[20px] rounded-bl-md px-4 py-3 text-[14px] leading-relaxed"
-                            style={{ background: 'var(--mood-block)' }}
-                          >
-                            <div className="mb-1 flex items-center gap-2 text-xs font-bold">
-                              <span>{m.who}</span>
-                              <span
-                                className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-2)]"
-                                style={{ background: 'var(--mood-surface)' }}
-                              >
-                                {m.chip}
-                              </span>
-                            </div>
-                            {m.cite && (
-                              <motion.div
-                                initial={{ opacity: 0, scale: 0.92 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                transition={{ ...APPLE_SPRING, delay: 0.18 }}
-                                className="pill-sheen mb-1.5 inline-flex rounded-full bg-sky-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-sky-600 dark:text-sky-300"
-                              >
-                                {m.cite}
-                              </motion.div>
-                            )}
-                            <div>{m.text}</div>
-                          </motion.div>
-                        ),
-                      )}
-                    </motion.div>
-                  </AnimatePresence>
-                </div>
+                <HeroLiveDemo />
               </motion.div>
             </div>
 
@@ -558,91 +424,28 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* SECTION 3: INTERACTIVE TILTED FEATURE DECK */}
-        <section id="features" className="py-28" data-chapter="features" data-mood="teal">
+        {/* SECTION 3: VISUAL INTERACTIVE PRODUCT TOUR (Zero-Jargon HTML Motion Demos) */}
+        <section id="features" className="py-24 sm:py-28" data-chapter="features" data-mood="teal">
           <div className="mx-auto max-w-[1180px] px-5 sm:px-6">
             <span
               className="mb-4 inline-flex rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
               style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
             >
-              {copy.featuresEyebrow}
+              {pick('核心能力 · 看动画就懂', 'Core Capabilities · Visual Tour')}
             </span>
             <h2 className="text-[clamp(32px,4.6vw,54px)] leading-[1.1] font-bold tracking-[-0.035em]">
-              {copy.featuresTitle1}
+              {pick('不用看文档，', 'Watch how it works,')}
               <br />
-              {copy.featuresTitle2}
+              {pick('五组演示看懂 MuseDesk。', 'in five live demos.')}
             </h2>
-            <p className="mt-4 max-w-[58ch] text-[clamp(16px,1.8vw,19px)] text-[var(--ink-2)]">
-              {copy.featuresSub}
+            <p className="mt-3 max-w-[54ch] text-[clamp(16px,1.8vw,19px)] text-[var(--ink-2)]">
+              {pick(
+                '点左侧任意场景，右侧直接演示真实使用过程——换引擎、微信遥控、群聊协作、零存储看图、跨端记忆一目了然。',
+                'Click any capability on the left to watch it run live on the right — zero jargon, pure workflow.',
+              )}
             </p>
 
-            <div className="mt-10 grid items-center gap-10 lg:grid-cols-[0.92fr_1.08fr]">
-              <div className="flex flex-col gap-2">
-                {copy.featureCards.map((card, i) => (
-                  <button
-                    key={card.eyebrow}
-                    type="button"
-                    onClick={() => setActiveCard(i)}
-                    className={`rounded-[22px] px-5.5 py-4.5 text-left transition ${
-                      activeCard === i ? 'shadow-[0_18px_40px_-22px_rgba(0,0,0,0.22)]' : 'hover:bg-white/40 dark:hover:bg-white/5'
-                    }`}
-                    style={activeCard === i ? { background: 'var(--mood-surface)' } : undefined}
-                  >
-                    <div className="text-[17.5px] font-bold tracking-tight">{card.navTitle}</div>
-                    <div className="mt-1 text-sm text-[var(--ink-2)]">{card.navSub}</div>
-                  </button>
-                ))}
-              </div>
-
-              <div className="relative h-[390px]">
-                {copy.featureCards.map((card, i) => {
-                  const pos = (i - activeCard + copy.featureCards.length) % copy.featureCards.length;
-                  const transforms = [
-                    { x: 0, y: 0, rotate: 0, scale: 1, opacity: 1, zIndex: 5 },
-                    { x: 18, y: 16, rotate: 2.4, scale: 0.95, opacity: 0.72, zIndex: 4 },
-                    { x: 34, y: 30, rotate: 4.6, scale: 0.9, opacity: 0.44, zIndex: 3 },
-                    { x: -16, y: 24, rotate: -3, scale: 0.88, opacity: 0.2, zIndex: 2 },
-                    { x: -24, y: 34, rotate: -4.5, scale: 0.84, opacity: 0, zIndex: 1 },
-                  ][pos];
-
-                  return (
-                    <motion.div
-                      key={card.eyebrow}
-                      animate={transforms}
-                      transition={APPLE_SPRING}
-                      className={`absolute inset-0 flex flex-col justify-between rounded-[32px] p-8 shadow-[0_30px_70px_-28px_rgba(0,0,0,0.25)] ${
-                        pos === 0 ? 'pointer-events-auto' : 'pointer-events-none'
-                      }`}
-                      style={{ background: 'var(--mood-surface)', zIndex: transforms.zIndex }}
-                    >
-                      <div>
-                        <span
-                          className="mb-3.5 inline-flex rounded-full px-3 py-1 text-xs font-semibold"
-                          style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
-                        >
-                          {card.eyebrow}
-                        </span>
-                        <h3 className="text-[25px] leading-tight font-bold tracking-tight">{card.title}</h3>
-                        <p className="mt-2.5 text-[15px] leading-relaxed text-[var(--ink-2)]">{card.desc}</p>
-                      </div>
-                      <div className="overflow-x-auto rounded-[18px] bg-[#12141c] p-4 font-mono text-[12.5px] leading-relaxed">
-                        {card.lines.map((l, idx) => (
-                          <motion.div
-                            key={`${activeCard}-${idx}`}
-                            initial={{ opacity: 0, x: -8 }}
-                            animate={{ opacity: 1, x: 0 }}
-                            transition={{ duration: 0.25, delay: pos === 0 ? idx * 0.08 : 0 }}
-                            className={l.cls}
-                          >
-                            {l.text}
-                          </motion.div>
-                        ))}
-                      </div>
-                    </motion.div>
-                  );
-                })}
-              </div>
-            </div>
+            <VisualFeatureTour />
 
             {/* Marquee */}
             <div
