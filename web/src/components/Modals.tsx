@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ChevronRight, Copy, FolderGit2, Layers, Loader2, RefreshCw, Server, Terminal, Trash2, Users } from 'lucide-react';
@@ -22,7 +23,9 @@ function ModalShell({ open, onClose, wide, children }: { open: boolean; onClose:
     return () => document.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
@@ -32,7 +35,7 @@ function ModalShell({ open, onClose, wide, children }: { open: boolean; onClose:
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-5 backdrop-blur-md"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/25 p-5 backdrop-blur-md"
         >
           <motion.div
             initial={{ opacity: 0, y: 24, scale: 0.95 }}
@@ -47,7 +50,8 @@ function ModalShell({ open, onClose, wide, children }: { open: boolean; onClose:
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
 

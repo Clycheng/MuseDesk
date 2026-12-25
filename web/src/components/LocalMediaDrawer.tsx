@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
@@ -144,7 +145,9 @@ export function LocalMediaDrawer({
     }
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
@@ -154,7 +157,7 @@ export function LocalMediaDrawer({
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-50 bg-black/28 backdrop-blur-md"
+          className="fixed inset-0 z-[70] bg-black/28 backdrop-blur-md"
         >
           <motion.div
             initial={{ x: '105%' }}
@@ -462,7 +465,8 @@ export function LocalMediaDrawer({
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
 
@@ -514,7 +518,9 @@ export function LocalImageLightbox({
   const loading = Boolean(imageLoading[path]);
   const displayName = item?.name || list[curIdx]?.name || path.split('/').pop() || 'Image';
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
@@ -675,7 +681,8 @@ export function LocalImageLightbox({
           )}
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
 
@@ -724,7 +731,9 @@ export function LocalFilePreviewModal({
 
   const showRendered = canRender && viewMode === 'preview';
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {viewer.open && (
         <motion.div
@@ -734,7 +743,7 @@ export function LocalFilePreviewModal({
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-[78] flex items-center justify-center bg-black/50 p-2 backdrop-blur-md sm:p-4"
+          className="fixed inset-0 z-[85] flex items-center justify-center bg-black/50 p-2 backdrop-blur-md sm:p-4"
         >
           <motion.div
             initial={{ opacity: 0, y: 18, scale: 0.96 }}
@@ -982,6 +991,7 @@ export function LocalFilePreviewModal({
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

@@ -478,7 +478,7 @@ export function WorkspacePage() {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex h-full min-h-0 w-[300px] flex-col border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex h-full min-h-0 w-[300px] flex-col border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:z-auto md:transform-none ${
           sbOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
         }`}
       >
@@ -1962,28 +1962,29 @@ export function WorkspacePage() {
         )}
 
         {/* Image Lightbox */}
-        <AnimatePresence>
-          {lightboxUrl && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setLightboxUrl(null)}
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6 backdrop-blur-md"
-            >
-              <motion.img
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.92 }}
-                transition={APPLE_SPRING}
-                src={lightboxUrl}
-                alt="预览"
-                className="max-h-[88vh] max-w-[92vw] rounded-2xl shadow-2xl"
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
       </main>
+
+      <AnimatePresence>
+        {lightboxUrl && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setLightboxUrl(null)}
+            className="fixed inset-0 z-[85] flex items-center justify-center bg-black/75 p-6 backdrop-blur-md"
+          >
+            <motion.img
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.92 }}
+              transition={APPLE_SPRING}
+              src={lightboxUrl}
+              alt="预览"
+              className="max-h-[88vh] max-w-[92vw] rounded-2xl shadow-2xl"
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Modals & Drawers */}
       {booted && !user && (
