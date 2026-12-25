@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,13 +26,20 @@ import (
 )
 
 const (
-	MaxGroupRelayHops   = 6
-	hotWindowTurns      = 12
-	GeneralWorkspaceKey = "__general__"
+	// MaxGroupRelayHops defaults to 0 (unlimited): multi-agent group pipelines keep
+	// relaying until no teammate is @-mentioned, <PROJECT_COMPLETED> is emitted, or
+	// the user explicitly interrupts the turn. Set MUSEDESK_MAX_GROUP_RELAY_HOPS>0
+	// to enforce an explicit hop ceiling.
+	MaxGroupRelayHops     = 0
+	groupCompleteMarker   = "<PROJECT_COMPLETED>"
+	hotWindowTurns        = 12
+	GeneralWorkspaceKey   = "__general__"
 	maxAttachmentBytes    = 8 << 20 // 8 MiB per file
 	maxInlinePreviewBytes = 4 << 20 // 4 MiB inline preview over live WS event
 	maxAttachmentsCount   = 4
 )
+
+var fencedCodeBlockRe = regexp.MustCompile("(?s)```[^\\n]*\\n.*?```")
 
 type AgentRecord struct {
 	ID             string                  `json:"id"`
@@ -1862,41 +1871,110 @@ func (o *Orchestrator) HandleUserMessageWithOptions(ctx context.Context, threadI
 	o.dispatchChain(turnCtx, threadID, displayText, recipients, 0, promptAtts, opts.CitedSessionIDs)
 }
 
+type relayStep struct {
+	prompt          string
+	agentID         string
+	hop             int
+	attachments     []driver.PromptAttachment
+	citedSessionIDs []string
+}
+
+func effectiveMaxGroupRelayHops() int {
+	if raw := strings.TrimSpace(os.Getenv("MUSEDESK_MAX_GROUP_RELAY_HOPS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			return n
+		}
+	}
+	return MaxGroupRelayHops
+}
+
+func hasCompletionMarker(replyText string) bool {
+	cleaned := fencedCodeBlockRe.ReplaceAllString(replyText, " ")
+	cleaned = strings.ReplaceAll(cleaned, "`"+groupCompleteMarker+"`", " ")
+	return strings.Contains(cleaned, groupCompleteMarker)
+}
+
+func extractMentionedGroupMembers(replyText, senderID string, members []string, agents map[string]*AgentRecord) []string {
+	cleaned := fencedCodeBlockRe.ReplaceAllString(replyText, " ")
+	type matched struct {
+		id  string
+		pos int
+	}
+	var hits []matched
+	seen := make(map[string]struct{}, len(members))
+	for _, mid := range members {
+		if mid == senderID {
+			continue
+		}
+		if _, dup := seen[mid]; dup {
+			continue
+		}
+		a, ok := agents[mid]
+		if !ok || strings.TrimSpace(a.Name) == "" {
+			continue
+		}
+		if idx := strings.Index(cleaned, "@"+a.Name); idx >= 0 {
+			seen[mid] = struct{}{}
+			hits = append(hits, matched{id: mid, pos: idx})
+		}
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		return hits[i].pos < hits[j].pos
+	})
+	out := make([]string, len(hits))
+	for i, h := range hits {
+		out[i] = h.id
+	}
+	return out
+}
+
 func (o *Orchestrator) dispatchChain(ctx context.Context, threadID, prompt string, agentIDs []string, hop int, attachments []driver.PromptAttachment, citedSessionIDs []string) {
-	if ctx.Err() != nil {
-		return
-	}
-	if hop >= MaxGroupRelayHops {
-		o.sendEnv("agent.event", threadID, "", map[string]any{
-			"kind":    "error",
-			"code":    "relay_limit_reached",
-			"message": fmt.Sprintf("群聊自动接力达到上限（%d 次），已暂停等待你确认。", MaxGroupRelayHops),
-		})
-		return
-	}
+	queue := make([]relayStep, 0, len(agentIDs))
 	for _, aid := range agentIDs {
+		queue = append(queue, relayStep{
+			prompt:          prompt,
+			agentID:         aid,
+			hop:             hop,
+			attachments:     attachments,
+			citedSessionIDs: citedSessionIDs,
+		})
+	}
+	maxHops := effectiveMaxGroupRelayHops()
+	for len(queue) > 0 {
 		if ctx.Err() != nil {
 			return
 		}
-		replyText := o.runAgentTurn(ctx, threadID, aid, prompt, attachments, citedSessionIDs)
+		step := queue[0]
+		queue = queue[1:]
+		if maxHops > 0 && step.hop >= maxHops {
+			o.sendEnv("agent.event", threadID, "", map[string]any{
+				"kind":    "error",
+				"code":    "relay_limit_reached",
+				"message": fmt.Sprintf("群聊自动接力达到上限（%d 次），已暂停等待你确认。", maxHops),
+			})
+			return
+		}
+		replyText := o.runAgentTurn(ctx, threadID, step.agentID, step.prompt, step.attachments, step.citedSessionIDs)
 		if replyText == "" || ctx.Err() != nil {
 			continue
 		}
+		if hasCompletionMarker(replyText) {
+			return
+		}
 		t := o.getThread(threadID)
 		if t != nil && t.Type == "group" {
-			var next []string
 			o.mu.Lock()
-			for _, mid := range t.Members {
-				if mid == aid {
-					continue
-				}
-				if a, ok := o.agents[mid]; ok && strings.Contains(replyText, "@"+a.Name) {
-					next = append(next, mid)
-				}
-			}
+			next := extractMentionedGroupMembers(replyText, step.agentID, t.Members, o.agents)
 			o.mu.Unlock()
 			if len(next) > 0 {
-				o.dispatchChain(ctx, threadID, fmt.Sprintf("上一位同事回复并 @ 了你：\n%s", replyText), next, hop+1, nil, nil)
+				handoffPrompt := fmt.Sprintf("上一位同事回复并 @ 了你：\n%s", replyText)
+				for _, mid := range next {
+					queue = append(queue, relayStep{
+						prompt:  handoffPrompt,
+						agentID: mid,
+						hop:     step.hop + 1,
+					})
+				}
 			}
 		}
 	}

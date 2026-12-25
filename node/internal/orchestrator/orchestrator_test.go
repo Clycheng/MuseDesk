@@ -21,6 +21,7 @@ type fakeSession struct {
 	id         string
 	bootstrap  string
 	reply      string
+	replyFn    func(string) string
 	events     chan protocol.AgentEvent
 	onSend     func(string, []driver.PromptAttachment)
 	answeredID string
@@ -32,9 +33,13 @@ func (f *fakeSession) SendPrompt(_ context.Context, text string, attachments ...
 	if f.onSend != nil {
 		f.onSend(text, attachments)
 	}
+	out := f.reply
+	if f.replyFn != nil {
+		out = f.replyFn(text)
+	}
 	go func() {
 		f.events <- protocol.AgentEvent{Kind: "turn.started", TurnID: "t1"}
-		f.events <- protocol.AgentEvent{Kind: "message.delta", Delta: f.reply}
+		f.events <- protocol.AgentEvent{Kind: "message.delta", Delta: out}
 		f.events <- protocol.AgentEvent{Kind: "turn.completed", TurnID: "t1", Status: "completed"}
 	}()
 	return nil
@@ -50,12 +55,14 @@ func (f *fakeSession) Close() error                       { return nil }
 type fakeDriver struct {
 	id              protocol.EngineID
 	reply           string
+	replyFn         func(string) string
 	lastBoot        string
 	lastSystem      string
 	lastResume      string
 	lastPrompt      string
 	lastAttachments []driver.PromptAttachment
 	openCount       int
+	sendCount       int
 	mu              sync.Mutex
 }
 
@@ -81,9 +88,11 @@ func (d *fakeDriver) OpenSession(_ context.Context, opts driver.SessionOptions) 
 		id:        nid,
 		bootstrap: opts.BootstrapCtx,
 		reply:     d.reply,
+		replyFn:   d.replyFn,
 		events:    make(chan protocol.AgentEvent, 16),
 		onSend: func(txt string, atts []driver.PromptAttachment) {
 			d.mu.Lock()
+			d.sendCount++
 			d.lastPrompt = txt
 			d.lastAttachments = atts
 			d.mu.Unlock()
@@ -401,5 +410,125 @@ func TestUpdateClearInterruptAndDeleteLifecycle(t *testing.T) {
 	}
 	if orch.getThread(g.ID) != nil {
 		t.Fatalf("expected group deleted")
+	}
+}
+
+func TestGroupRelayExceedsSixHopsAndStopsOnProjectCompleted(t *testing.T) {
+	var turnsA, turnsB int
+	var mu sync.Mutex
+	var emitted []protocol.Envelope
+
+	dAgy := &fakeDriver{
+		id: protocol.EngineAntigravity,
+		replyFn: func(string) string {
+			mu.Lock()
+			turnsA++
+			n := turnsA
+			mu.Unlock()
+			if n >= 5 {
+				// Emit completion marker alongside a mention to prove completion halts relay.
+				return "全部任务已完成，不再继续派单（@开发B） <PROJECT_COMPLETED>"
+			}
+			// Mention inside backticked completion doc should NOT halt prematurely.
+			return "阶段推进完成（未达成 `<PROJECT_COMPLETED>`），移交 @开发B 继续。"
+		},
+	}
+	dCodex := &fakeDriver{
+		id: protocol.EngineCodex,
+		replyFn: func(string) string {
+			mu.Lock()
+			turnsB++
+			mu.Unlock()
+			return "已处理本步，交回 @负责人A 推进下一阶段。"
+		},
+	}
+
+	orch := New("hst_relay", t.TempDir(), t.TempDir(), map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineAntigravity: dAgy,
+		protocol.EngineCodex:       dCodex,
+	}, nil, func(env protocol.Envelope) {
+		mu.Lock()
+		emitted = append(emitted, env)
+		mu.Unlock()
+	})
+	defer orch.Close()
+
+	a1 := orch.CreateAgent("负责人A", "Tech Lead", protocol.EngineAntigravity)
+	a2 := orch.CreateAgent("开发B", "工程师", protocol.EngineCodex)
+	grp := orch.CreateGroup("长流程协作群", []string{a1.ID, a2.ID}, a1.ID)
+
+	orch.HandleUserMessage(context.Background(), grp.ID, "开始全流程执行")
+
+	// 5 turns by A + 4 turns by B = 9 turns (8 hops > old 6-hop cap).
+	if turnsA != 5 || turnsB != 4 {
+		t.Fatalf("expected 5 turns for A and 4 turns for B (8 relay hops), got A=%d B=%d", turnsA, turnsB)
+	}
+	for _, env := range emitted {
+		if env.Body != nil && env.Body["code"] == "relay_limit_reached" {
+			t.Fatalf("unexpected relay_limit_reached error with unlimited default: %+v", env)
+		}
+	}
+}
+
+func TestGroupRelayRespectsExplicitEnvCapAndSkipsFencedMentions(t *testing.T) {
+	t.Setenv("MUSEDESK_MAX_GROUP_RELAY_HOPS", "3")
+	var mu sync.Mutex
+	var order []string
+	var sawLimit bool
+
+	dAgy := &fakeDriver{
+		id: protocol.EngineAntigravity,
+		replyFn: func(string) string {
+			mu.Lock()
+			order = append(order, "A")
+			mu.Unlock()
+			// Mention C inside a fenced code block (must be ignored), then mention B.
+			return "```json\n{\"ignored\": \"@审查C\"}\n```\n移交 @开发B 处理。"
+		},
+	}
+	dCodex := &fakeDriver{
+		id: protocol.EngineCodex,
+		replyFn: func(string) string {
+			mu.Lock()
+			order = append(order, "B")
+			mu.Unlock()
+			return "交回 @负责人A 继续。"
+		},
+	}
+	dClaude := &fakeDriver{
+		id: protocol.EngineClaude,
+		replyFn: func(string) string {
+			mu.Lock()
+			order = append(order, "C")
+			mu.Unlock()
+			return "不应被代码块内提及触发。"
+		},
+	}
+
+	orch := New("hst_cap", t.TempDir(), t.TempDir(), map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineAntigravity: dAgy,
+		protocol.EngineCodex:       dCodex,
+		protocol.EngineClaude:      dClaude,
+	}, nil, func(env protocol.Envelope) {
+		if env.Body != nil && env.Body["code"] == "relay_limit_reached" {
+			mu.Lock()
+			sawLimit = true
+			mu.Unlock()
+		}
+	})
+	defer orch.Close()
+
+	a1 := orch.CreateAgent("负责人A", "Tech Lead", protocol.EngineAntigravity)
+	a2 := orch.CreateAgent("开发B", "工程师", protocol.EngineCodex)
+	a3 := orch.CreateAgent("审查C", "代码审查", protocol.EngineClaude)
+	grp := orch.CreateGroup("限流测试群", []string{a3.ID, a1.ID, a2.ID}, a1.ID)
+
+	orch.HandleUserMessage(context.Background(), grp.ID, "测试环境变量上限")
+
+	if !sawLimit {
+		t.Fatalf("expected relay_limit_reached when MUSEDESK_MAX_GROUP_RELAY_HOPS=3")
+	}
+	if len(order) != 3 || order[0] != "A" || order[1] != "B" || order[2] != "A" {
+		t.Fatalf("expected exact sequence [A B A] with fenced @审查C ignored, got %v", order)
 	}
 }
