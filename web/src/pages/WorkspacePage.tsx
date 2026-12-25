@@ -33,8 +33,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { APPLE_SPRING, ENGINE_FULL, ENGINES, UI_TO_ENG } from '@/lib/constants';
-import { hostWS } from '@/lib/ws';
+import { APPLE_SPRING, ENGINE_FULL, ENGINES } from '@/lib/constants';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { AgentAvatar, EnginePill, GroupAvatar, HostIcon } from '@/components/Avatar';
 import { DynamicIsland } from '@/components/DynamicIsland';
@@ -57,11 +56,10 @@ import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { LocalFilePreviewModal, LocalImageLightbox, LocalMediaDrawer } from '@/components/LocalMediaDrawer';
 import { ChannelsModal } from '@/components/ChannelsModal';
 import { SchedulesModal } from '@/components/SchedulesModal';
-import { AccountsModal, type AccountPoolSnapshot } from '@/components/AccountsModal';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { WorkLogCard, parseLegacySteps } from '@/components/WorkLogCard';
 import { useT } from '@/lib/i18n';
-import type { Agent, ArchivedSession, EngineKey, PendingAttachment, Thread } from '@/types/musedesk';
+import type { Agent, ArchivedSession, PendingAttachment, Thread } from '@/types/musedesk';
 
 async function readFileAsPendingAttachment(file: File): Promise<PendingAttachment | null> {
   const isImage = file.type.startsWith('image/');
@@ -222,10 +220,6 @@ export function WorkspacePage() {
   const [mediaOpen, setMediaOpen] = useState(false);
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
-  const [accountsOpen, setAccountsOpen] = useState(false);
-  const [accountsEngine, setAccountsEngine] = useState<EngineKey>('Codex');
-  const [accountPool, setAccountPool] = useState<AccountPoolSnapshot | null>(null);
-  const [acctMenuOpen, setAcctMenuOpen] = useState(false);
   const [skillsModal, setSkillsModal] = useState(false);
   const [wizardModal, setWizardModal] = useState(false);
   const [hostModal, setHostModal] = useState(false);
@@ -245,39 +239,6 @@ export function WorkspacePage() {
     document.title = 'MuseDesk 工作台';
     void boot();
   }, [boot]);
-
-  useEffect(() => {
-    const onEnv = (ev: Event) => {
-      const env = (ev as CustomEvent<{ type?: string; body?: Record<string, unknown> }>).detail;
-      if (env?.type === 'accounts.state' && env.body) {
-        setAccountPool(env.body as unknown as AccountPoolSnapshot);
-      }
-    };
-    window.addEventListener('musedesk:ws-envelope', onEnv);
-    return () => window.removeEventListener('musedesk:ws-envelope', onEnv);
-  }, []);
-
-  useEffect(() => {
-    if (activeHostId && wsStatus === 'connected') {
-      hostWS.send('accounts.list', '', '', {});
-    }
-  }, [activeHostId, wsStatus]);
-
-  const activeAccountLabels = useMemo(() => {
-    const map: Partial<Record<EngineKey, string>> = {};
-    if (!accountPool?.accounts?.length) return map;
-    for (const eng of ENGINES) {
-      const raw = UI_TO_ENG[eng];
-      const list = accountPool.accounts.filter((x) => x.engine === raw);
-      if (list.length > 1) {
-        const cur = list.find((x) => x.active);
-        if (cur && !cur.isDefault) {
-          map[eng] = cur.name;
-        }
-      }
-    }
-    return map;
-  }, [accountPool]);
 
   const activeHost = useMemo(() => hosts.find((h) => h.id === activeHostId) ?? null, [hosts, activeHostId]);
   const activeThread = useMemo(() => threads.find((t) => t.id === activeThreadId) ?? null, [threads, activeThreadId]);
@@ -1040,13 +1001,8 @@ export function WorkspacePage() {
             flashText={flashText}
             wsStatus={wsStatus}
             probingEngines={probingEngines}
-            activeAccountLabels={activeAccountLabels}
             onOpenWizard={() => setWizardModal(true)}
             onOpenHostDetail={() => setHostModal(true)}
-            onOpenAccounts={(eng) => {
-              setAccountsEngine(eng || 'Codex');
-              setAccountsOpen(true);
-            }}
             onRefreshQuota={refreshQuotas}
           />
 
@@ -1857,10 +1813,7 @@ export function WorkspacePage() {
                                   key={eng}
                                   type="button"
                                   disabled={!logged && !active}
-                                  onClick={() => {
-                                    setAcctMenuOpen(false);
-                                    switchAgentEngine(activeThread.id, a.id, eng);
-                                  }}
+                                  onClick={() => switchAgentEngine(activeThread.id, a.id, eng)}
                                   title={logged ? `切换到 ${ENGINE_FULL[eng]} 接力续聊` : `${ENGINE_FULL[eng]} 尚未登录`}
                                   className={`relative rounded-full px-2.5 py-1 text-xs font-semibold transition ${
                                     active
@@ -1882,131 +1835,6 @@ export function WorkspacePage() {
                               );
                             })}
                           </div>
-
-                          {/* Progressive-disclosure inline account switcher: only visible when current engine has 2+ accounts */}
-                          {(() => {
-                            const rawEng = UI_TO_ENG[a.engine];
-                            const accts = (accountPool?.accounts || []).filter((x) => x.engine === rawEng);
-                            if (accts.length < 2) return null;
-                            const curAcct = accts.find((x) => x.active) || accts[0];
-                            const curRem = curAcct.hasQuota ? Math.max(0, Math.round(100 - curAcct.usedPercent)) : null;
-                            return (
-                              <div className="relative">
-                                <button
-                                  type="button"
-                                  onClick={() => setAcctMenuOpen((v) => !v)}
-                                  title={pick('切换当前引擎的登录账号（自动延续上下文）', 'Switch login account for this CLI (context preserved)')}
-                                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent)] transition hover:brightness-95"
-                                >
-                                  <span
-                                    className={`h-1.5 w-1.5 rounded-full ${
-                                      !curAcct.loggedIn
-                                        ? 'bg-amber-400'
-                                        : curRem !== null && curRem <= 5
-                                          ? 'bg-red-500'
-                                          : 'bg-emerald-500'
-                                    }`}
-                                  />
-                                  <span className="max-w-[82px] truncate">
-                                    {curAcct.isDefault ? pick('默认号', 'Default') : curAcct.name}
-                                  </span>
-                                  <ChevronDown size={12} className={`transition ${acctMenuOpen ? 'rotate-180' : ''}`} />
-                                </button>
-                                <AnimatePresence>
-                                  {acctMenuOpen && (
-                                    <motion.div
-                                      initial={{ opacity: 0, y: 8, scale: 0.96 }}
-                                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                                      exit={{ opacity: 0, y: 6, scale: 0.96 }}
-                                      transition={APPLE_SPRING}
-                                      className="absolute right-0 bottom-10 z-50 w-[236px] overflow-hidden rounded-2xl bg-[var(--surface-solid)] p-1.5 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.35)] ring-1 ring-black/8 dark:ring-white/12"
-                                    >
-                                      <div className="px-2.5 py-1 text-[10.5px] font-bold text-[var(--ink-3)] uppercase">
-                                        {pick(`${a.engine} 账号切换`, `${a.engine} Accounts`)}
-                                      </div>
-                                      <div className="space-y-0.5">
-                                        {accts.map((item) => {
-                                          const rem = item.hasQuota ? Math.max(0, Math.round(100 - item.usedPercent)) : null;
-                                          return (
-                                            <button
-                                              key={item.id}
-                                              type="button"
-                                              disabled={!item.loggedIn && !item.active}
-                                              onClick={() => {
-                                                setAcctMenuOpen(false);
-                                                if (!item.active && item.loggedIn) {
-                                                  hostWS.send('accounts.setActive', '', '', {
-                                                    engine: rawEng,
-                                                    accountId: item.id,
-                                                  });
-                                                  flash(
-                                                    pick(
-                                                      `已切换 ${a.engine} 至「${item.isDefault ? '默认账号' : item.name}」`,
-                                                      `Switched ${a.engine} to ${item.isDefault ? 'Default' : item.name}`,
-                                                    ),
-                                                  );
-                                                }
-                                              }}
-                                              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                                                item.active
-                                                  ? 'bg-[var(--accent-soft)] font-bold text-[var(--accent)]'
-                                                  : item.loggedIn
-                                                    ? 'font-medium text-[var(--ink)] hover:bg-[var(--fill)]'
-                                                    : 'cursor-not-allowed text-[var(--ink-3)] opacity-55'
-                                              }`}
-                                            >
-                                              <div className="min-w-0 flex-1">
-                                                <div className="flex items-center gap-1.5">
-                                                  <span
-                                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                                      !item.loggedIn
-                                                        ? 'bg-amber-400'
-                                                        : rem !== null && rem <= 5
-                                                          ? 'bg-red-500'
-                                                          : 'bg-emerald-500'
-                                                    }`}
-                                                  />
-                                                  <span className="truncate">
-                                                    {item.isDefault ? pick('默认账号', 'Default') : item.name}
-                                                  </span>
-                                                </div>
-                                                {item.accountLabel && (
-                                                  <div className="truncate pl-3 text-[10.5px] font-normal text-[var(--ink-3)]">
-                                                    {item.accountLabel}
-                                                  </div>
-                                                )}
-                                              </div>
-                                              <span className="shrink-0 font-mono text-[10.5px]">
-                                                {!item.loggedIn
-                                                  ? pick('未登录', 'Off')
-                                                  : rem !== null
-                                                    ? `${rem}%`
-                                                    : item.active
-                                                      ? '✓'
-                                                      : ''}
-                                              </span>
-                                            </button>
-                                          );
-                                        })}
-                                      </div>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setAcctMenuOpen(false);
-                                          setAccountsEngine(a.engine);
-                                          setAccountsOpen(true);
-                                        }}
-                                        className="mt-1 flex w-full items-center justify-center gap-1 border-t border-[var(--sep)] pt-2 pb-1 text-[11.5px] font-semibold text-[var(--accent)] hover:underline"
-                                      >
-                                        <Plus size={12} />
-                                        {pick('添加 / 管理多账号池…', 'Manage Account Pool…')}
-                                      </button>
-                                    </motion.div>
-                                  )}
-                                </AnimatePresence>
-                              </div>
-                            );
-                          })()}
                         </>
                       );
                     })()
@@ -2263,13 +2091,6 @@ export function WorkspacePage() {
         onClose={() => setSchedulesOpen(false)}
         threads={threads.filter((t) => t.hostId === activeHost?.id)}
         agents={hostAgents}
-      />
-
-      <AccountsModal
-        open={accountsOpen}
-        initialEngine={accountsEngine}
-        snapshot={accountPool}
-        onClose={() => setAccountsOpen(false)}
       />
 
       <WorkspaceOverlaySlot identity={user} onRefreshIdentity={async () => { await syncServer(); }} />
