@@ -156,7 +156,7 @@ export function OnboardingGuide({ user, onHostDetected }: OnboardingGuideProps) 
             )
           )}
           <p className="text-xs text-[var(--ink-2)]">
-            仅需 443 端口出站，无需端口映射或 VPN；源代码与三家 AI 登录凭证 100% 留在你本机。
+            只需要 443 端口出站，不用配端口映射或 VPN；源代码和各家 AI 的登录凭证都留在你本机。
           </p>
         </div>
       </div>

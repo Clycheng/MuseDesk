@@ -424,7 +424,7 @@ export function CreateGroupModal({
           <Users size={26} />
         </span>
         <h2 className="mt-3 text-[21px] font-bold tracking-tight">发起群聊</h2>
-        <p className="mt-1 text-sm text-[var(--ink-2)]">全群共用一份代码和上下文账本，成员之间接力干活。</p>
+        <p className="mt-1 text-sm text-[var(--ink-2)]">群里成员共用同一个项目目录和对话记录，可以互相接力推进。</p>
       </div>
 
       <div className="mt-5 space-y-4">

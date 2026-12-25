@@ -479,7 +479,7 @@ export function SettingsDrawer({
                       {pick('删除此 Agent', 'Delete Agent')}
                     </div>
                     <div className="text-xs text-[var(--ink-2)]">
-                      {pick('仅移除该联系人及单聊，不影响本地代码与原生历史', 'Removes only this contact; local code & native history stay intact')}
+                      {pick('只移除这个联系人和单聊记录，不会动本地代码和原终端的历史记录', 'Removes only this contact and chat; your local code and terminal history stay intact')}
                     </div>
                   </div>
                 </button>
@@ -491,7 +491,7 @@ export function SettingsDrawer({
             open={confirmClear}
             tone="warning"
             title={pick('确认清空当前对话？', 'Clear this conversation?')}
-            description={pick('将重置当前上下文开启新话题，Agent 配置与本地代码不受影响。', 'Resets conversation context for a fresh topic; your Agent and local code stay intact.')}
+            description={pick('会清空这段对话重新开始，Agent 设置和本地代码都不会受影响。', 'Clears this conversation to start fresh; your Agent settings and local code stay intact.')}
             confirmLabel={pick('确认清空', 'Clear')}
             onCancel={() => setConfirmClear(false)}
             onConfirm={() => {
@@ -505,7 +505,7 @@ export function SettingsDrawer({
             open={confirmDelete}
             tone="danger"
             title={pick(`确认删除「${dmAgent.name}」？`, `Delete "${dmAgent.name}"?`)}
-            description={pick('仅移除该联系人及单聊记录，不会删除本地代码仓库和原生终端历史。', 'Removes only this Agent contact and thread. Your local code and native CLI history stay intact.')}
+            description={pick('只移除这个联系人和单聊记录，不会删除本地代码仓库和原终端的历史记录。', 'Removes only this Agent contact and thread. Your local code and terminal history stay intact.')}
             confirmLabel={pick('确认删除', 'Delete')}
             onCancel={() => setConfirmDelete(false)}
             onConfirm={() => {

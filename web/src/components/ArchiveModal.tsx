@@ -377,14 +377,14 @@ export function ArchiveModal({
                             className="inline-flex h-9.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold transition hover:bg-[var(--fill-strong)] disabled:opacity-45"
                           >
                             <Sparkles size={13} className="text-[var(--accent)]" />
-                            用 {eng} 跨引擎接手
+                            用 {eng} 接着聊
                           </button>
                         ))}
                       </div>
                       <p className="mt-2 text-[11px] text-[var(--ink-2)]">
                         {!sourceLogged && otherLoggedEngines.length > 0
-                          ? `${selectedSourceUI} 在本机尚未授权 CLI，但你可以立刻用 ${otherLoggedEngines.join(' / ')} 跨引擎无损接手上下文与共享文档。`
-                          : '原目录文件严格只读；接管后会自动同步到 MuseDesk 统一账本，随时可以换引擎或拉群协作。'}
+                          ? `${selectedSourceUI} 在本机还没有登录，你可以直接用 ${otherLoggedEngines.join(' / ')} 接着聊，保留之前的对话记录和共享文档。`
+                          : '原目录文件只读不改；导入后会同步到 MuseDesk 对话记录，随时可以换 AI 或拉群协作。'}
                       </p>
                     </div>
                   </>

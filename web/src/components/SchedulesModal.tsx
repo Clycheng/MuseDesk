@@ -636,7 +636,7 @@ export function SchedulesModal({
             {/* Footer */}
             <div className="flex items-center justify-center gap-1.5 border-t border-[var(--sep)] bg-[var(--fill-2)]/40 px-4 py-2 text-[11px] text-[var(--ink-3)]">
               <ShieldCheck size={12} className="text-emerald-500" />
-              {pick('所有定时规则与执行记录 100% 存储在你的本机 SQLite (node.db)，网页关闭也照常准点运行', 'All schedules persist locally in SQLite (node.db) and run even when your browser is closed')}
+              {pick('定时规则和执行记录都保存在你本机数据库（node.db）里，关掉网页也会按时运行', 'Schedules and logs are stored locally in SQLite (node.db) and run even when the browser is closed')}
             </div>
           </motion.div>
 
