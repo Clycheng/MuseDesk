@@ -8,6 +8,7 @@ import {
   CalendarClock,
   Check,
   ChevronDown,
+  Cloud,
   Copy,
   FileDiff,
   FolderGit2,
@@ -59,6 +60,7 @@ import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { LocalFilePreviewModal, LocalImageLightbox, LocalMediaDrawer } from '@/components/LocalMediaDrawer';
 import { ChannelsModal } from '@/components/ChannelsModal';
 import { SchedulesModal } from '@/components/SchedulesModal';
+import { MemorySyncModal } from '@/components/MemorySyncModal';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { WorkLogCard, parseLegacySteps } from '@/components/WorkLogCard';
 import { useT } from '@/lib/i18n';
@@ -236,6 +238,7 @@ export function WorkspacePage() {
   const [mediaOpen, setMediaOpen] = useState(false);
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
+  const [memorySyncOpen, setMemorySyncOpen] = useState(false);
   const [skillsModal, setSkillsModal] = useState(false);
   const [wizardModal, setWizardModal] = useState(false);
   const [hostModal, setHostModal] = useState(false);
@@ -940,6 +943,15 @@ export function WorkspacePage() {
           </button>
           {activeHost && (
             <>
+              <button
+                type="button"
+                onClick={() => setMemorySyncOpen(true)}
+                title={pick('跨电脑工作记忆加密同步 (E2EE)', 'Cross-Host E2EE Memory Sync')}
+                aria-label={pick('跨电脑记忆同步', 'Cross-Host Memory Sync')}
+                className="inline-flex h-10.5 w-10.5 shrink-0 items-center justify-center rounded-2xl bg-sky-500/12 text-sky-600 transition hover:bg-sky-500/20 dark:text-sky-400"
+              >
+                <Cloud size={17} />
+              </button>
               <button
                 type="button"
                 onClick={() => setSchedulesOpen(true)}
@@ -2275,6 +2287,12 @@ export function WorkspacePage() {
         onClose={() => setSchedulesOpen(false)}
         threads={threads.filter((t) => t.hostId === activeHost?.id)}
         agents={hostAgents}
+      />
+
+      <MemorySyncModal
+        open={memorySyncOpen}
+        onClose={() => setMemorySyncOpen(false)}
+        hostName={activeHost?.name}
       />
 
       <WorkspaceOverlaySlot identity={user} onRefreshIdentity={async () => { await syncServer(); }} />

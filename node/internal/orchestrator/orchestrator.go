@@ -124,6 +124,11 @@ type Orchestrator struct {
 	lastEngines      []protocol.EngineStatus
 	runningSchedules map[string]bool
 	channelBridge    *channel.Bridge
+	syncMu           sync.Mutex
+	syncServerURL    string
+	syncHostName     string
+	syncDeviceToken  string
+	syncDirty        atomic.Bool
 	seq              atomic.Uint64
 	emit             func(protocol.Envelope)
 }
@@ -747,6 +752,34 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		aid, _ := env.Body["accountId"].(string)
 		go o.handleAccountsDelete(aid)
 
+	// --- Zero-Knowledge E2EE Cross-Host Memory Sync Vault ---
+	case "sync.status":
+		go o.handleSyncStatus(ctx)
+	case "sync.push":
+		pass, _ := env.Body["passphrase"].(string)
+		savePass := true
+		if v, ok := env.Body["savePassphrase"].(bool); ok {
+			savePass = v
+		}
+		var autoPtr *bool
+		if v, ok := env.Body["autoSync"].(bool); ok {
+			autoPtr = &v
+		}
+		go o.handleSyncPush(ctx, pass, savePass, autoPtr)
+	case "sync.pull":
+		pass, _ := env.Body["passphrase"].(string)
+		savePass := true
+		if v, ok := env.Body["savePassphrase"].(bool); ok {
+			savePass = v
+		}
+		go o.handleSyncPull(ctx, pass, savePass)
+	case "sync.setAuto":
+		en, _ := env.Body["autoSync"].(bool)
+		pass, _ := env.Body["passphrase"].(string)
+		go o.handleSyncSetAuto(ctx, en, pass)
+	case "sync.deleteCloud":
+		go o.handleSyncDeleteCloud(ctx)
+
 	// --- Anti-Amnesia Working Memory Engine ---
 	case "memory.get":
 		tid := env.ThreadID
@@ -964,6 +997,7 @@ func (o *Orchestrator) AdoptSession(sessionID string, targetEngine protocol.Engi
 	}
 	_ = o.store.MarkSessionAdopted(sess.ID, tid)
 	o.mu.Unlock()
+	o.MarkSyncDirty()
 
 	return t, a, nil
 }
@@ -1607,6 +1641,7 @@ func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
 		AttachmentsJSON: attJSON, CitationsJSON: citJSON, TS: msg.TS,
 	})
 	o.mu.Unlock()
+	o.MarkSyncDirty()
 	p := filepath.Join(o.dataDir, "threads", threadID+".jsonl")
 	if f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		if b, err := json.Marshal(msg); err == nil {

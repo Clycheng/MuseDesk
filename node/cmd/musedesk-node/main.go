@@ -27,6 +27,7 @@ import (
 	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/skillhub"
 	"github.com/musedesk/musedesk/node/internal/storage"
+	"github.com/musedesk/musedesk/node/internal/syncvault"
 	"github.com/spf13/cobra"
 )
 
@@ -57,6 +58,7 @@ func main() {
 		newStartCmd(),
 		newSkillsCmd(),
 		newChannelsCmd(),
+		newVaultCmd(),
 	)
 
 	if err := rootCmd.Execute(); err != nil {
@@ -394,6 +396,10 @@ func startDaemon(cfg *config.NodeConfig) error {
 	// Start local persistent scheduled tasks (Cron & one-shot jobs)
 	orch.StartScheduler(ctx)
 
+	// Enable Zero-Knowledge E2EE cross-host memory sync
+	orch.ConfigureSyncEndpoint(cfg.ServerURL, cfg.HostName, cfg.DeviceToken)
+	orch.StartAutoSyncLoop(ctx)
+
 	// Kick off non-blocking initial harvest of local sessions & shared docs on startup
 	go func() {
 		stats := orch.RunHarvest(ctx)
@@ -550,5 +556,135 @@ func newChannelsCmd() *cobra.Command {
 	wxCmd.Flags().StringVar(&wxBaseURL, "base-url", channel.DefaultWeixinBaseURL, "iLink API base URL")
 	cmd.AddCommand(wxCmd)
 
+	return cmd
+}
+
+func newVaultCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "vault",
+		Short: "Zero-Knowledge E2EE cross-host working memory backup, restore & cloud sync",
+	}
+
+	var passphrase, outFile, inFile string
+
+	pushCmd := &cobra.Command{
+		Use:   "push",
+		Short: "Encrypt local working memory with AES-256-GCM and upload ciphertext to MuseDesk server",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			baseDir, err := config.BaseDir()
+			if err != nil {
+				return err
+			}
+			orch := orchestrator.New(cfg.HostID, filepath.Join(baseDir, "data"), cfg.DefaultWorkspace, nil, nil, nil)
+			defer orch.Close()
+			orch.ConfigureSyncEndpoint(cfg.ServerURL, cfg.HostName, cfg.DeviceToken)
+			env, size, err := orch.PushVaultToCloud(context.Background(), passphrase, true, nil)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("✅ Encrypted E2EE vault pushed (%d KB)\n   Agents=%d Threads=%d Messages=%d Docs=%d Memory=%d Schedules=%d\n",
+				(size+1023)/1024, env.Stats.Agents, env.Stats.Threads, env.Stats.Messages, env.Stats.Docs, env.Stats.MemoryItems, env.Stats.Schedules)
+			return nil
+		},
+	}
+	pushCmd.Flags().StringVarP(&passphrase, "passphrase", "p", "", "E2EE sync passphrase (never sent to server)")
+
+	pullCmd := &cobra.Command{
+		Use:   "pull",
+		Short: "Download ciphertext from MuseDesk server, decrypt locally, and smart-merge into this host",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			baseDir, err := config.BaseDir()
+			if err != nil {
+				return err
+			}
+			orch := orchestrator.New(cfg.HostID, filepath.Join(baseDir, "data"), cfg.DefaultWorkspace, nil, nil, nil)
+			defer orch.Close()
+			orch.ConfigureSyncEndpoint(cfg.ServerURL, cfg.HostName, cfg.DeviceToken)
+			rep, env, err := orch.PullVaultFromCloud(context.Background(), passphrase, true)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("✅ Restored E2EE vault from %s\n   Agents=%d Threads=%d +Messages=%d Docs=%d Memory=%d RemappedRepos=%d\n",
+				env.SourceHost, rep.AgentsMerged, rep.ThreadsMerged, rep.MessagesAdded, rep.DocsMerged, rep.MemoryItemsMerged, rep.WorkspacesRemapped)
+			return nil
+		},
+	}
+	pullCmd.Flags().StringVarP(&passphrase, "passphrase", "p", "", "E2EE sync passphrase")
+
+	exportCmd := &cobra.Command{
+		Use:   "export",
+		Short: "Export an offline AES-256-GCM encrypted .mdvault file",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			baseDir, err := config.BaseDir()
+			if err != nil {
+				return err
+			}
+			orch := orchestrator.New("local", filepath.Join(baseDir, "data"), filepath.Join(baseDir, "general"), nil, nil, nil)
+			defer orch.Close()
+			payload, err := orch.BuildVaultPayload()
+			if err != nil {
+				return err
+			}
+			env, err := syncvault.Seal(payload, passphrase)
+			if err != nil {
+				return err
+			}
+			raw, _ := json.MarshalIndent(env, "", "  ")
+			if outFile == "" {
+				outFile = "musedesk-memory.mdvault"
+			}
+			if err := os.WriteFile(outFile, raw, 0o600); err != nil {
+				return err
+			}
+			fmt.Printf("✅ Exported encrypted vault to %s (%d KB)\n", outFile, (len(raw)+1023)/1024)
+			return nil
+		},
+	}
+	exportCmd.Flags().StringVarP(&passphrase, "passphrase", "p", "", "E2EE encryption passphrase")
+	exportCmd.Flags().StringVarP(&outFile, "out", "o", "musedesk-memory.mdvault", "Output .mdvault path")
+
+	importCmd := &cobra.Command{
+		Use:   "import",
+		Short: "Decrypt an offline .mdvault file and smart-merge into this host",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			raw, err := os.ReadFile(inFile)
+			if err != nil {
+				return err
+			}
+			var env syncvault.VaultEnvelope
+			if err := json.Unmarshal(raw, &env); err != nil {
+				return err
+			}
+			payload, err := syncvault.Open(&env, passphrase)
+			if err != nil {
+				return err
+			}
+			baseDir, err := config.BaseDir()
+			if err != nil {
+				return err
+			}
+			orch := orchestrator.New("local", filepath.Join(baseDir, "data"), filepath.Join(baseDir, "general"), nil, nil, nil)
+			defer orch.Close()
+			rep, err := orch.ImportVaultPayload(nil, payload)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("✅ Imported vault from %s (Agents=%d Threads=%d +Messages=%d Docs=%d Memory=%d RemappedRepos=%d)\n",
+				env.SourceHost, rep.AgentsMerged, rep.ThreadsMerged, rep.MessagesAdded, rep.DocsMerged, rep.MemoryItemsMerged, rep.WorkspacesRemapped)
+			return nil
+		},
+	}
+	importCmd.Flags().StringVarP(&passphrase, "passphrase", "p", "", "E2EE decryption passphrase")
+	importCmd.Flags().StringVarP(&inFile, "in", "i", "musedesk-memory.mdvault", "Input .mdvault path")
+
+	cmd.AddCommand(pushCmd, pullCmd, exportCmd, importCmd)
 	return cmd
 }

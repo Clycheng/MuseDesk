@@ -76,6 +76,11 @@ func (s *Server) Router() *gin.Engine {
 	r.POST("/api/hosts/claim", s.handleClaimHost)
 	r.GET("/ws/host", s.handleHostWS)
 
+	// Zero-Knowledge E2EE Cross-Host Memory Sync Vault (host device token OR self-hosted token)
+	r.GET("/api/sync/vault", s.handleGetSyncVault)
+	r.PUT("/api/sync/vault", s.handlePutSyncVault)
+	r.DELETE("/api/sync/vault", s.handleDeleteSyncVault)
+
 	authed := r.Group("/api", s.requireAccess)
 	{
 		authed.GET("/hosts", s.handleListHosts)
