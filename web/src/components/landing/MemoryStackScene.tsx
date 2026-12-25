@@ -70,7 +70,7 @@ export function MemoryStackScene() {
   const levels = [
     {
       code: 'L0',
-      name: pick('原话与规则', 'Verbatim & Rules'),
+      name: pick('原话与规矩', 'Verbatim & Rules'),
       detail: pick('你的原始要求、必须遵守的约束、项目文档', 'Original prompts, locked rules & project docs'),
     },
     {
@@ -80,31 +80,31 @@ export function MemoryStackScene() {
     },
     {
       code: 'L2',
-      name: pick('增量游标', 'Delta Stream'),
-      detail: pick('每个引擎单独记进度，只补发没看过的对话', 'Per-engine watermarks sending only unread turns'),
+      name: pick('最新对话', 'Recent Turns'),
+      detail: pick('各引擎记住读到哪一句，只补刚聊过的新内容', 'Per-engine progress carrying only unread turns'),
     },
   ];
 
   const beats = [
     {
-      title: pick('长对话一压缩，AI 容易忘掉开头定好的规矩', 'When long chats compact, early rules get lost'),
+      title: pick('聊久了一压缩，开头定好的规矩容易丢', 'Long chats compact, and early rules slip away'),
       body: pick(
         '命令输出、报错日志和你的核心要求全混在一条记录里，聊久了自动压缩很容易把最早的约定一起压没。',
         'When build logs, raw output, and your hard constraints sit in one flat transcript, compaction quietly wipes out the rules you set at the start.',
       ),
     },
     {
-      title: pick('把记忆拆成三层，规矩不会被日志冲掉', 'Split memory into three layers so key rules stay pinned'),
+      title: pick('三层分开存，规矩不会被日志冲掉', 'Three separate layers keep rules out of the noise'),
       body: pick(
-        'MuseDesk 把原话规则、已定方案和实时新对话分开存。你可以随时点开右侧抽屉修改，换了引擎也照同一套规矩执行。',
-        'MuseDesk separates verbatim rules, structured decisions, and live deltas. You can inspect or edit them anytime so every engine stays aligned.',
+        'MuseDesk 把原话规矩、已定方案和最新对话分层存放。你可以随时点开右侧抽屉修改，换了引擎也照同一套规矩执行。',
+        'MuseDesk separates verbatim rules, structured decisions, and live turns. You can inspect or edit them anytime so every engine stays aligned.',
       ),
     },
     {
-      title: pick('上下文用到 78% 时，自动交接进新会话', 'At 78% window usage, hand off cleanly to a fresh session'),
+      title: pick('不等忘光才补救，78% 提前交棒新会话', 'Hand off at 78% before memory degrades'),
       body: pick(
-        '不等窗口爆满开始失忆，系统会提前把关键规则、踩过的坑和当前进度整理好，带进全新的上下文继续执行。',
-        'Before the context degrades, MuseDesk packs your locked rules, pitfalls, and current step into a fresh window and keeps shipping.',
+        '上下文用到 78% 时，系统提前把关键规矩、踩过的坑和当前进度打包好，带进全新的窗口继续干活。',
+        'At 78% window usage, MuseDesk packs your locked rules, pitfalls, and current step into a fresh window and keeps shipping.',
       ),
     },
   ];
@@ -126,11 +126,16 @@ export function MemoryStackScene() {
                 className="inline-flex rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
                 style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
               >
-                {pick('三层工作记忆', 'Three-Layer Memory')}
+                {pick('三层工作记忆 · 防失忆', 'Three-Layer Memory · Anti-Amnesia')}
               </span>
+              <h2 className="mt-4 text-[clamp(30px,3.5vw,46px)] leading-[1.14] font-extrabold tracking-[-0.035em] text-[var(--ink)]">
+                {pick('日志归日志去压缩，', 'Logs compact away,')}
+                <br />
+                {pick('规矩归规矩留手边。', 'your rules stay pinned.')}
+              </h2>
 
               {/* 3 Story Beats */}
-              <div className="md-views mt-5">
+              <div className="md-views mt-6">
                 {beats.map((b, i) => {
                   const on = beat === i;
                   return (
@@ -256,7 +261,7 @@ export function MemoryStackScene() {
                   >
                     <div className="flex items-center justify-between">
                       <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-bold text-white" style={{ background: 'var(--mood-accent)' }}>
-                        <Layers size={13} /> L2 · {pick('分引擎增量游标', 'Per-Engine Delta')}
+                        <Layers size={13} /> L2 · {pick('只补最新对话', 'Unread Turns Only')}
                       </span>
                       <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
                         <FileCode2 size={12} /> +3 turns

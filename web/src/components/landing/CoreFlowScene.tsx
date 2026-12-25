@@ -16,11 +16,11 @@ const CAPABILITY_ROW_A = [
   'Claude Code',
   'OpenAI Codex',
   'Antigravity',
-  'Delta Watermarks',
-  'SQLite FTS5',
+  '换 AI 只补新对话',
+  '本机历史一搜即回',
   '78% 安全点交接',
-  '全局 Skills 同步',
-  '危险命令审批',
+  '全局技能三端共享',
+  '危险命令人工审批',
   '本机媒体与 HTML 预览',
   '定时任务自动化',
 ];
@@ -75,42 +75,42 @@ export function CoreFlowScene() {
 
   const rules: FlowRule[] = [
     {
-      src: pick('修改登录页交互', 'Refactor login flow'),
+      src: pick('写完登录页，接着补后端', 'Finish UI, then wire backend'),
       srcSub: 'web/src/pages/Login.tsx',
-      badge: 'DELTA SYNC',
-      rule: pick('只补发漏掉的新对话，不重复塞整段记录', 'Injects only unread turns instead of replaying full logs'),
+      badge: pick('只补新对话', 'NEW TURNS ONLY'),
+      rule: pick('系统只把刚聊过的几句带给下一个 AI，不用重复交代背景', 'Carries over only the latest turns so you never re-explain'),
       dstIdx: 0,
       dstLabel: 'Claude Code',
     },
     {
-      src: pick('Claude 撞限流，切到 Codex', 'Rate limit hit, switch engine'),
+      src: pick('Claude 限流了，换 Codex 接着写', 'Claude rate-limited, switch to Codex'),
       srcSub: 'Codex CLI',
-      badge: 'HOT SWAP',
-      rule: pick('带着已定方案和改动文件，直接接着写测试', 'Resumes with locked decisions & edited files intact'),
+      badge: pick('直接接手', 'HOT SWAP'),
+      rule: pick('已定方案和改过的文件都在，换完引擎立刻接着跑测试', 'Locked decisions and changed files stay ready for Codex'),
       dstIdx: 1,
       dstLabel: 'OpenAI Codex',
     },
     {
-      src: pick('群里 @ 多位角色接力', 'Group @mentions multiple roles'),
+      src: pick('群里 @ 不同角色接力推进', 'Mention multiple roles in one chat'),
       srcSub: 'frontend + backend',
-      badge: 'GROUP RELAY',
-      rule: pick('按角色分工推进，大家共用同一份工作记忆', 'Coordinates role handoffs on one shared working memory'),
+      badge: pick('群聊接力', 'GROUP RELAY'),
+      rule: pick('前端、后端、测试在同一个群里分工，共享同一份记忆', 'Frontend, backend, and QA share one working memory'),
       dstIdx: 2,
       dstLabel: 'Antigravity',
     },
     {
-      src: pick('上下文接近 78% 上限', 'Context approaches 78% limit'),
-      srcSub: 'Safe-Point Handoff',
-      badge: 'HANDOFF',
-      rule: pick('提前打包关键规则和进度，平滑切进新会话', 'Packs rules & progress into a clean fresh session'),
+      src: pick('长对话快满，提前打包交接', 'Long chat nearing limit'),
+      srcSub: '78% Safe-Point',
+      badge: pick('自动交接', 'AUTO HANDOFF'),
+      rule: pick('到 78% 时自动整理规矩和进度，带进新会话不失忆', 'Packs rules and progress at 78% into a fresh session'),
       dstIdx: 3,
       dstLabel: pick('三层工作记忆', 'Working Memory'),
     },
     {
-      src: pick('出门在外用手机审批', 'Approve command from phone'),
+      src: pick('出门在外，手机点一下允许执行', 'Approve a command from your phone'),
       srcSub: 'Outbound HTTPS :443',
-      badge: 'LOCAL FIRST',
-      rule: pick('命令经加密通道发回本机执行，代码不离开电脑', 'Runs locally via encrypted relay; code stays on disk'),
+      badge: pick('本机执行', 'RUNS LOCALLY'),
+      rule: pick('指令加密发回家里电脑执行，源码和密钥始终留在本机', 'Runs on your home machine over :443; code never leaves'),
       dstIdx: 4,
       dstLabel: pick('本机守护进程', 'Local Daemon'),
     },
@@ -128,29 +128,29 @@ export function CoreFlowScene() {
     {
       figure: '3 合 1',
       figureEn: '3-in-1',
-      title: pick('三套本地终端，共用一份上下文', 'Three local CLIs, one shared context'),
+      title: pick('换个 AI 接着干，不用重讲一遍', 'Switch AI anytime without repeating yourself'),
       desc: pick(
-        'Claude Code、Codex 和 Antigravity 各自记录阅读进度，切换时只补发没看过的新对话，不用重新交代背景。',
-        'Claude Code, Codex, and Antigravity track per-engine delta watermarks, receiving only what changed when you switch.',
+        'Claude Code、Codex 和 Antigravity 各自记住读到哪一句，切换时只补刚聊过的新内容，不用把前面重新贴一遍。',
+        'Claude Code, Codex, and Antigravity each track where they left off, syncing only new turns when you switch.',
       ),
       icon: RefreshCw,
     },
     {
       figure: '78%',
       figureEn: '78%',
-      title: pick('接近上限前自动交接，长对话不失忆', 'Auto handoff before compaction'),
+      title: pick('不等忘光才补救，快满前自动交棒', 'Auto handoff at 78% before memory fades'),
       desc: pick(
-        '窗口快满时，系统会提前整理好关键规则、已定方案和相关文件，平滑交给新会话接着干。',
-        'Before raw compaction erases constraints, MuseDesk snapshots your rules, decisions, and active files into a fresh window.',
+        '对话窗口快满时，系统提前整理好必须遵守的规矩、已定方案和相关文件，带进新会话接着干。',
+        'Before compaction erases constraints, MuseDesk packs your rules, decisions, and active files into a clean new window.',
       ),
       icon: ShieldCheck,
     },
     {
       figure: '6 MB',
       figureEn: '6 MB',
-      title: pick('代码与密钥，全部留在本机', 'Code and keys stay on your machine'),
+      title: pick('远程管得到进度，代码出不了本机', 'Steer work remotely while code stays local'),
       desc: pick(
-        '电脑上只跑一个 6 MB 轻量守护进程，走 443 出站连接；源码、聊天记录和 API 密钥都不会上传云端。',
+        '电脑上只跑一个 6 MB 轻量守护进程，仅走 443 出站连接；源码、聊天记录和 API 密钥全部留在本机。',
         'A 6 MB local daemon connects outbound over port 443. Source code, transcripts, and API keys never leave your computer.',
       ),
       icon: Smartphone,
@@ -205,29 +205,52 @@ export function CoreFlowScene() {
           <div className="mx-auto w-full max-w-[1180px] px-5 py-16 sm:px-6 lg:py-0">
             {/* DESKTOP: 3-Beat Scroll-Choreographed Stage */}
             <div className="relative hidden min-h-[600px] lg:block">
-              {/* Beat 1: Centered Editorial Opening */}
+              {/* Beat 1: Centered Editorial Opening — Hardcore Underneath, Effortless Up Front */}
               <motion.div
                 style={{ opacity: introOpacity, y: introY, scale: introScale }}
                 className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center"
               >
                 <span
-                  className="mb-4 inline-flex rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
+                  className="mb-5 inline-flex rounded-full px-4 py-1.5 text-[13px] font-semibold"
                   style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
                 >
-                  {pick('核心引擎', 'Core Engine')}
+                  {pick('底层扎实 · 用着轻快', 'Solid Underneath · Light Up Front')}
                 </span>
-                <h2 className="text-[clamp(48px,7.2vw,108px)] leading-[1.04] font-extrabold tracking-[-0.045em] text-[var(--ink)]">
-                  {pick('共享上下文', 'Shared Context')}
+                <h2 className="text-[clamp(42px,5.8vw,80px)] leading-[1.12] font-extrabold tracking-[-0.04em] text-[var(--ink)]">
+                  {pick('看不见的工程硬核，', 'Hardcore engineering underneath,')}
+                  <br />
+                  <span style={{ color: 'var(--mood-accent)' }}>
+                    {pick('看得见的丝滑好用。', 'effortless flow up front.')}
+                  </span>
                 </h2>
-                <p className="mt-5 max-w-[46ch] text-[clamp(17px,1.5vw,21px)] leading-relaxed text-[var(--ink-2)]">
+                <p className="mt-5 max-w-[46ch] text-[clamp(16.5px,1.45vw,20px)] leading-relaxed text-[var(--ink-2)]">
                   {pick(
-                    '同一台电脑上装了好几款 AI 编程工具，聊过的内容却互不相通。MuseDesk 在本机把它们连进同一条上下文里。',
-                    'Your local AI coding tools run side by side, yet each starts from scratch. MuseDesk connects them into one shared local context.',
+                    '繁琐的多引擎同步、防失忆交接和本地安全通道都留在后台处理，你面前只有一个清爽好用的聊天工作台。',
+                    'Multi-engine sync, anti-amnesia handoffs, and encrypted local relays stay out of sight—leaving one clean chat workspace in front of you.',
                   )}
                 </p>
+
+                <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+                  {[
+                    { k: pick('3 合 1', '3-in-1'), v: pick('换 AI 不用重讲', 'Switch AI seamlessly') },
+                    { k: '78%', v: pick('快满提前交棒', 'Safe-point handoff') },
+                    { k: '6 MB', v: pick('代码留在本机', 'Local-first daemon') },
+                  ].map((pill) => (
+                    <div
+                      key={pill.k}
+                      className="inline-flex items-center gap-2.5 rounded-full px-4 py-2 text-[13.5px] shadow-xs"
+                      style={{ background: 'var(--mood-surface)' }}
+                    >
+                      <span className="font-mono font-extrabold" style={{ color: 'var(--mood-accent)' }}>
+                        {pill.k}
+                      </span>
+                      <span className="font-medium text-[var(--ink-2)]">{pill.v}</span>
+                    </div>
+                  ))}
+                </div>
               </motion.div>
 
-              {/* Beat 2: 5-Step Live Routing Choreography */}
+              {/* Beat 2: 5-Step Live Routing Choreography — Plain-Language Hot Swap */}
               <motion.div
                 style={{ opacity: flowOpacity, y: flowY }}
                 className="absolute inset-0 flex flex-col justify-center"
@@ -235,10 +258,10 @@ export function CoreFlowScene() {
                 <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
                   <div>
                     <div className="text-[13px] font-semibold" style={{ color: 'var(--mood-accent)' }}>
-                      {pick('向下滚动 · 看每一步怎么衔接', 'Scroll through · Follow each handoff')}
+                      {pick('向下滚动 · 看看每一步怎么衔接', 'Scroll through · See how each handoff works')}
                     </div>
-                    <h3 className="mt-1 text-[clamp(28px,3.2vw,42px)] leading-[1.12] font-bold tracking-[-0.03em]">
-                      {pick('只补发没看过的新对话，不重放整段历史', 'Send only unread turns, never replay the whole log')}
+                    <h3 className="mt-1 text-[clamp(28px,3.2vw,42px)] leading-[1.14] font-bold tracking-[-0.03em]">
+                      {pick('换个 AI 接着干，不用从头讲一遍。', 'Switch AI mid-task, never explain twice.')}
                     </h3>
                   </div>
 
@@ -395,17 +418,17 @@ export function CoreFlowScene() {
                       className="inline-flex rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
                       style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
                     >
-                      {pick('核心设计', 'Core Design')}
+                      {pick('三块硬核底座', 'Three Core Pillars')}
                     </span>
                     <h3 className="mt-4 text-[clamp(30px,3.6vw,48px)] leading-[1.14] font-bold tracking-[-0.035em]">
-                      {pick('切引擎不用重讲，', 'Switch tools without starting over.')}
+                      {pick('繁琐的交给底层，', 'Complexity stays underneath,')}
                       <br />
-                      {pick('聊再久不丢规矩。', 'Stay on track in long sessions.')}
+                      {pick('轻松的留给桌面。', 'clarity stays on your screen.')}
                     </h3>
                     <p className="mt-3.5 max-w-[38ch] text-[15.5px] leading-relaxed text-[var(--ink-2)]">
                       {pick(
-                        '加上 6 MB 本机轻量守护进程，代码与密钥始终留在你自己的电脑上。',
-                        'Paired with a 6 MB local daemon so your source code and keys stay on your own computer.',
+                        '三端互通、自动防失忆和 6 MB 本机守护进程协同运转，你只管推进需求。',
+                        'Unified engines, automatic memory handoffs, and a 6 MB local daemon work quietly so you stay focused on shipping.',
                       )}
                     </p>
                     <div className="mt-6 flex flex-wrap gap-2">
@@ -475,15 +498,19 @@ export function CoreFlowScene() {
                   className="inline-flex rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold"
                   style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
                 >
-                  {pick('核心引擎 · Shared Context', 'Core Engine · Shared Context')}
+                  {pick('底层扎实 · 用着轻快', 'Solid Underneath · Light Up Front')}
                 </span>
-                <h2 className="mt-3 text-[32px] leading-[1.12] font-extrabold tracking-[-0.03em]">
-                  {pick('只补发没看过的新对话，不重放整段历史', 'Send only unread turns, never replay the whole log')}
+                <h2 className="mt-3 text-[30px] leading-[1.15] font-extrabold tracking-[-0.03em]">
+                  {pick('看不见的工程硬核，', 'Hardcore engineering underneath,')}
+                  <br />
+                  <span style={{ color: 'var(--mood-accent)' }}>
+                    {pick('看得见的丝滑好用。', 'effortless flow up front.')}
+                  </span>
                 </h2>
                 <p className="mt-2.5 text-[15.5px] leading-relaxed text-[var(--ink-2)]">
                   {pick(
-                    '一台主机上的 Claude Code、Codex 和 Antigravity 共用同一条本地上下文，切换引擎后直接接着往下写。',
-                    'Claude Code, Codex, and Antigravity share one local context stream so switching engines picks up right where you left off.',
+                    '换个 AI 接着干，不用从头讲一遍。一台主机上的 Claude Code、Codex 和 Antigravity 共用同一份上下文，切换后直接接着往下写。',
+                    'Switch AI mid-task and never explain twice. Claude Code, Codex, and Antigravity share one local context stream.',
                   )}
                 </p>
               </div>

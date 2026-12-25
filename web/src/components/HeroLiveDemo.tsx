@@ -42,7 +42,7 @@ export function HeroLiveDemo() {
 
   const tabs: Array<{ key: SceneKey; icon: typeof RefreshCw; label: string }> = [
     { key: 'handoff', icon: RefreshCw, label: pick('中途换 AI', 'Hot-Swap AI') },
-    { key: 'quota', icon: Gauge, label: pick('撞限流切换', 'Beat Limits') },
+    { key: 'quota', icon: Gauge, label: pick('限流接着干', 'Beat Limits') },
     { key: 'mobile', icon: Smartphone, label: pick('手机遥控', 'Mobile') },
   ];
 

@@ -19,10 +19,10 @@ type Mood = 'blue' | 'violet' | 'teal' | 'amber';
 const WORDMARK_LETTERS = [...'MuseDesk'];
 
 const RAIL_STOPS: RailStop[] = [
-  { id: 'core', labelZh: '共享上下文', labelEn: 'Context' },
-  { id: 'platforms', labelZh: '跨端协同', labelEn: 'Devices' },
+  { id: 'core', labelZh: '工程与热切', labelEn: 'Engine' },
   { id: 'memory', labelZh: '三层记忆', labelEn: 'Memory' },
-  { id: 'features', labelZh: '核心能力', labelEn: 'Features' },
+  { id: 'platforms', labelZh: '远程与安全', labelEn: 'Remote & Local' },
+  { id: 'features', labelZh: '核心能力', labelEn: 'Capabilities' },
   { id: 'deploy', labelZh: '快速接入', labelEn: 'Deploy' },
 ];
 
@@ -78,8 +78,8 @@ export function LandingPage() {
 
   useEffect(() => {
     document.title = pick(
-      'MuseDesk — 多端合一，思考不断线',
-      'MuseDesk — Every AI Terminal, One Unbroken Flow',
+      'MuseDesk — 多端合一，共享思路',
+      'MuseDesk — Every AI Terminal, One Shared Mind',
     );
   }, [pick]);
 
@@ -248,22 +248,22 @@ export function LandingPage() {
 
                 <motion.h1
                   variants={{ hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0, transition: APPLE_SPRING } }}
-                  className="text-[clamp(38px,5.4vw,68px)] leading-[1.08] font-extrabold tracking-[-0.04em]"
+                  className="text-[clamp(44px,6vw,74px)] leading-[1.06] font-extrabold tracking-[-0.04em]"
                 >
-                  {pick('多端合一，', 'Every AI terminal,')}
+                  {pick('多端合一，', 'Every terminal unified,')}
                   <br />
                   <span className="animate-gradient-text bg-gradient-to-br from-[#0071e3] via-[#7d5bf2] to-[#0ea5e9] bg-clip-text text-transparent">
-                    {pick('思考不断线。', 'one unbroken flow.')}
+                    {pick('共享思路。', 'one shared mind.')}
                   </span>
                 </motion.h1>
 
                 <motion.p
                   variants={{ hidden: { opacity: 0, y: 18 }, show: { opacity: 1, y: 0, transition: APPLE_SPRING } }}
-                  className="mt-5 max-w-[46ch] text-[clamp(16.5px,1.65vw,19.5px)] leading-relaxed text-[var(--ink-2)]"
+                  className="mt-5 max-w-[44ch] text-[clamp(16.5px,1.6vw,19px)] leading-relaxed text-[var(--ink-2)]"
                 >
                   {pick(
-                    '把本机的 Claude Code、Codex 和 Antigravity 接进同一个工作台。中途切换引擎不用重讲背景，长对话自动留住关键规则，出门用手机也能接着推进，代码和密钥始终留在本机。',
-                    'Unite Claude Code, Codex, and Antigravity on your machine in one workspace. Switch engines without repeating context, keep key rules intact across long sessions, and continue from your phone while code and keys stay local.',
+                    '把本机的 Claude Code、Codex 和 Antigravity 接进同一个工作台。换个 AI 也能接着干，长对话自动留住规矩，出门用手机、微信或飞书都能继续推进，代码和密钥始终留在你自己的电脑上。',
+                    'Unite Claude Code, Codex, and Antigravity on your machine in one workspace. Switch AI mid-task without repeating context, keep rules intact across long chats, and steer progress from phone, WeChat, or Feishu while code stays local.',
                   )}
                 </motion.p>
 
@@ -295,13 +295,22 @@ export function LandingPage() {
 
                 <motion.div
                   variants={{ hidden: { opacity: 0 }, show: { opacity: 1, transition: { duration: 0.6 } } }}
-                  className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[var(--ink-2)]"
+                  className="mt-6 flex flex-wrap items-center gap-2 text-[12.5px] font-medium text-[var(--ink-2)]"
                 >
-                  <span>React 19 + Go Gin</span>
-                  <span>·</span>
-                  <span>{locale === 'zh-CN' ? '6 MB 本地节点 · 443 出站连接' : '6 MB Local Daemon · Outbound :443'}</span>
-                  <span>·</span>
-                  <span>PolyForm Noncommercial 1.0.0</span>
+                  {[
+                    locale === 'zh-CN' ? '3 套本地终端互通' : '3 Local CLIs Unified',
+                    locale === 'zh-CN' ? '6 MB 本机节点 · 443 出站' : '6 MB Local Daemon · :443',
+                    locale === 'zh-CN' ? '代码与密钥留在本机' : 'Code & Keys Stay Local',
+                  ].map((pill) => (
+                    <span
+                      key={pill}
+                      className="inline-flex items-center gap-1.5 rounded-full px-3 py-1"
+                      style={{ background: 'var(--mood-block)' }}
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--mood-accent)' }} />
+                      <span>{pill}</span>
+                    </span>
+                  ))}
                 </motion.div>
               </motion.div>
 
@@ -324,7 +333,7 @@ export function LandingPage() {
                 style={{ background: 'var(--mood-block)' }}
               >
                 <ArrowDown size={13} />
-                <span>{pick('向下滚动，看看共享记忆与跨端协同如何运转', 'Scroll to see shared memory and multi-device control in action')}</span>
+                <span>{pick('向下滚动，看看底层硬核如何撑起丝滑体验', 'Scroll down to see how it all works together')}</span>
               </a>
 
               <div
@@ -340,14 +349,14 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* SCENE 2 & 3: STICKY SHARED CONTEXT ENGINE + SCROLL-COUPLED DRIFT STRIP */}
+        {/* SCENE 2 & 3: STICKY ENGINEERING OPENING + PLAIN HOT-SWAP ENGINE + DRIFT STRIP */}
         <CoreFlowScene />
 
-        {/* SCENE 4: STICKY DESKTOP <-> PHONE CONTINUOUS MORPHING WORKSPACE */}
-        <DeviceMorphScene />
-
-        {/* SCENE 5: STICKY 3D ISOMETRIC EXPLODED ANTI-AMNESIA MEMORY STACK */}
+        {/* SCENE 4: STICKY 3D ISOMETRIC EXPLODED ANTI-AMNESIA MEMORY STACK */}
         <MemoryStackScene />
+
+        {/* SCENE 5: STICKY REMOTE CONTROL & LOCAL-FIRST DEVICE MORPH */}
+        <DeviceMorphScene />
 
         {/* SCENE 6: STICKY 5-CARD 3D PERSPECTIVE FEATURE DECK */}
         <FeatureDeckScene />
@@ -364,9 +373,9 @@ export function LandingPage() {
                   {pick('快速接入', 'Quick Start')}
                 </span>
                 <h2 className="mt-4 text-[clamp(30px,3.8vw,48px)] leading-[1.12] font-extrabold tracking-[-0.035em]">
-                  {pick('连上你的电脑，', 'Pair your computer,')}
+                  {pick('一条命令连本机，', 'One command to pair your host,')}
                   <br />
-                  {pick('或者自己部署一套。', 'or self-host the full stack.')}
+                  {pick('一套开源自部署。', 'one stack to self-host.')}
                 </h2>
                 <p className="mt-3 max-w-[44ch] text-[16px] leading-relaxed text-[var(--ink-2)]">
                   {pick(

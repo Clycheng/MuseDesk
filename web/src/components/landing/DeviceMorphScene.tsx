@@ -54,7 +54,7 @@ export function DeviceMorphScene() {
 
   const views = [
     {
-      title: pick('电脑端：一个窗口管好所有 Agent', 'Desktop: manage every agent in one window'),
+      title: pick('坐回桌前是大屏：一个窗口管好所有 Agent', 'At your desk: manage every agent in one window'),
       body: pick(
         '左侧直接看清每位 Agent 在干什么，中间在群聊或私信里分派前后端任务，不用在好几个终端窗口之间来回切换。',
         'See every agent’s live status in the sidebar while assigning frontend, backend, and test work from one clean workspace.',
@@ -62,10 +62,10 @@ export function DeviceMorphScene() {
       icon: Laptop,
     },
     {
-      title: pick('手机端：出门也能审批和追问', 'Mobile: approve commands and follow up anywhere'),
+      title: pick('走出门去装口袋：手机微信飞书都能批', 'On the go: follow up and approve from anywhere'),
       body: pick(
-        '离开电脑后，页面自动收拢成单手好点的手机视图。遇到数据库迁移或发版命令，直接在手机上点允许，家里的主机继续把活干完。',
-        'Away from your desk, the same workspace folds into a thumb-friendly phone layout. Approve a migration or send a follow-up while your home Mac finishes the job.',
+        '离开电脑后，页面自动收拢成单手好点的手机视图，也支持微信 ClawBot 和飞书直连。指令经 443 加密通道回到家里电脑执行，源码和密钥始终留在本机。',
+        'Away from your desk, the workspace folds into a thumb-friendly mobile view alongside WeChat ClawBot and Feishu. Commands run on your home computer over :443 while source code and keys stay local.',
       ),
       icon: Smartphone,
     },
@@ -94,12 +94,12 @@ export function DeviceMorphScene() {
                 className="inline-flex rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
                 style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
               >
-                {pick('跨端协同', 'Desktop & Mobile')}
+                {pick('跨端协同 · 本地优先', 'Remote Control · Local First')}
               </span>
               <h2 className="mt-4 text-[clamp(30px,3.6vw,50px)] leading-[1.12] font-extrabold tracking-[-0.035em] text-[var(--ink)]">
-                {pick('电脑和手机，', 'Desktop and phone,')}
+                {pick('远程管得到进度，', 'Steer progress anywhere,')}
                 <br />
-                {pick('共用同一个工作台。', 'one connected workspace.')}
+                {pick('代码出不了本机。', 'keep code on your machine.')}
               </h2>
 
               <div className="md-views mt-7">
@@ -127,7 +127,24 @@ export function DeviceMorphScene() {
                 })}
               </div>
 
-              <div className="mt-5 flex items-center gap-2 text-[13px] text-[var(--ink-2)]">
+              <div className="mt-5 flex flex-wrap items-center gap-2 text-[12px] font-semibold text-[var(--ink-2)]">
+                {[
+                  pick('443 纯出站加密', 'Outbound :443 TLS'),
+                  pick('微信 ClawBot 直连', 'WeChat ClawBot'),
+                  pick('飞书 / Lark 长连接', 'Feishu / Lark WS'),
+                ].map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1.5 rounded-full px-3 py-1"
+                    style={{ background: 'var(--mood-block)' }}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--mood-accent)' }} />
+                    <span>{tag}</span>
+                  </span>
+                ))}
+              </div>
+
+              <div className="mt-4 flex items-center gap-2 text-[13px] text-[var(--ink-2)]">
                 <span className="h-2 w-2 rounded-full" style={{ background: 'var(--mood-accent)' }} />
                 <span>
                   {pick('右侧演示可直接点击「允许执行」体验审批反馈', 'Try clicking “Approve” inside the live preview on the right')}
@@ -154,7 +171,7 @@ export function DeviceMorphScene() {
                   </div>
                   <div className="inline-flex items-center gap-2 rounded-full bg-[#0d1018] px-3 py-1 text-[11px] font-semibold text-white">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    <span>{pick('Mac mini · 在线', 'Mac mini · Online')}</span>
+                    <span>{pick('Mac mini · 代码留本机', 'Mac mini · Code Stays Local')}</span>
                   </div>
                   <div className="text-[11px] font-semibold text-[var(--ink-2)]">
                     {viewIdx === 0 ? pick('桌面视图', 'Desktop') : pick('手机视图', 'Mobile')}
