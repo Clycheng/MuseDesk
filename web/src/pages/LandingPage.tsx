@@ -19,9 +19,9 @@ type Mood = 'blue' | 'violet' | 'teal' | 'amber';
 const WORDMARK_LETTERS = [...'MuseDesk'];
 
 const RAIL_STOPS: RailStop[] = [
-  { id: 'core', labelZh: '核心引擎', labelEn: 'Core' },
-  { id: 'platforms', labelZh: '跨端衔接', labelEn: 'Devices' },
-  { id: 'memory', labelZh: '防失忆架构', labelEn: 'Memory' },
+  { id: 'core', labelZh: '共享上下文', labelEn: 'Context' },
+  { id: 'platforms', labelZh: '跨端协同', labelEn: 'Devices' },
+  { id: 'memory', labelZh: '三层记忆', labelEn: 'Memory' },
   { id: 'features', labelZh: '核心能力', labelEn: 'Features' },
   { id: 'deploy', labelZh: '快速接入', labelEn: 'Deploy' },
 ];
@@ -78,8 +78,8 @@ export function LandingPage() {
 
   useEffect(() => {
     document.title = pick(
-      'MuseDesk — 把多款本地 AI 编程终端接进同一个工作台',
-      'MuseDesk — One workspace for your local AI coding terminals',
+      'MuseDesk — 多端合一，思考不断线',
+      'MuseDesk — Every AI Terminal, One Unbroken Flow',
     );
   }, [pick]);
 
@@ -248,12 +248,12 @@ export function LandingPage() {
 
                 <motion.h1
                   variants={{ hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0, transition: APPLE_SPRING } }}
-                  className="text-[clamp(36px,5.1vw,64px)] leading-[1.08] font-extrabold tracking-[-0.04em]"
+                  className="text-[clamp(38px,5.4vw,68px)] leading-[1.08] font-extrabold tracking-[-0.04em]"
                 >
-                  {pick('多款本地 AI 终端，', 'Every local AI terminal,')}
+                  {pick('多端合一，', 'Every AI terminal,')}
                   <br />
                   <span className="animate-gradient-text bg-gradient-to-br from-[#0071e3] via-[#7d5bf2] to-[#0ea5e9] bg-clip-text text-transparent">
-                    {pick('共用同一份记忆。', 'sharing one living memory.')}
+                    {pick('思考不断线。', 'one unbroken flow.')}
                   </span>
                 </motion.h1>
 
@@ -262,8 +262,8 @@ export function LandingPage() {
                   className="mt-5 max-w-[46ch] text-[clamp(16.5px,1.65vw,19.5px)] leading-relaxed text-[var(--ink-2)]"
                 >
                   {pick(
-                    '在电脑和手机上同时指挥本机的 Claude Code、Codex 与 Antigravity。切换引擎不丢上下文，长对话自动沉淀关键规则，源码与凭证始终留在本机。',
-                    'Steer Claude Code, Codex, and Antigravity on your machine from desktop or mobile. Hot-swap engines with shared memory while code and keys stay local.',
+                    '把本机的 Claude Code、Codex 和 Antigravity 接进同一个工作台。中途切换引擎不用重讲背景，长对话自动留住关键规则，出门用手机也能接着推进，代码和密钥始终留在本机。',
+                    'Unite Claude Code, Codex, and Antigravity on your machine in one workspace. Switch engines without repeating context, keep key rules intact across long sessions, and continue from your phone while code and keys stay local.',
                   )}
                 </motion.p>
 
@@ -324,7 +324,7 @@ export function LandingPage() {
                 style={{ background: 'var(--mood-block)' }}
               >
                 <ArrowDown size={13} />
-                <span>{pick('向下滚动，看共享记忆、跨端变形与核心能力演示', 'Scroll to explore shared memory, device morph & live feature deck')}</span>
+                <span>{pick('向下滚动，看看共享记忆与跨端协同如何运转', 'Scroll to see shared memory and multi-device control in action')}</span>
               </a>
 
               <div
@@ -363,13 +363,15 @@ export function LandingPage() {
                 >
                   {pick('快速接入', 'Quick Start')}
                 </span>
-                <h2 className="mt-4 text-[clamp(30px,3.8vw,48px)] leading-[1.1] font-extrabold tracking-[-0.035em]">
-                  {pick('一分钟把本机接入工作台', 'Connect your machine in one minute')}
+                <h2 className="mt-4 text-[clamp(30px,3.8vw,48px)] leading-[1.12] font-extrabold tracking-[-0.035em]">
+                  {pick('连上你的电脑，', 'Pair your computer,')}
+                  <br />
+                  {pick('或者自己部署一套。', 'or self-host the full stack.')}
                 </h2>
                 <p className="mt-3 max-w-[44ch] text-[16px] leading-relaxed text-[var(--ink-2)]">
                   {pick(
-                    '可以直接把主力 Mac 或 Linux 主机配对到云端工作台，也可以克隆开源仓库在自己的服务器上完整部署。',
-                    'Pair your Mac or Linux workstation with one command, or clone the open-source repository to run the full stack on your own server.',
+                    '运行一条安装命令就能把 Mac 或 Linux 主机配对到工作台；也可以克隆开源仓库，用 Docker Compose 完整部署到自己的服务器上。',
+                    'Run one command to pair your Mac or Linux workstation, or clone the open-source repository and run the full stack on your own server with Docker Compose.',
                   )}
                 </p>
 

@@ -54,17 +54,17 @@ export function DeviceMorphScene() {
 
   const views = [
     {
-      title: pick('电脑端：一个窗口指挥多位 Agent', 'Desktop: coordinate multiple agents side by side'),
+      title: pick('电脑端：一个窗口管好所有 Agent', 'Desktop: manage every agent in one window'),
       body: pick(
-        '左侧直接看清每位 Agent 的在线状态和正在做的任务，中间在同一个群聊或私信里分派前后端改动，不需要在多个终端窗口之间来回切换。',
-        'Track every agent’s live status in the sidebar while steering frontend, backend, and test tasks from one clean workspace—no terminal tab juggling.',
+        '左侧直接看清每位 Agent 在干什么，中间在群聊或私信里分派前后端任务，不用在好几个终端窗口之间来回切换。',
+        'See every agent’s live status in the sidebar while assigning frontend, backend, and test work from one clean workspace.',
       ),
       icon: Laptop,
     },
     {
       title: pick('手机端：出门也能审批和追问', 'Mobile: approve commands and follow up anywhere'),
       body: pick(
-        '离开工位后，页面自动收拢成单手好点的移动端视图。遇到数据库迁移或发布命令时，直接在手机上点一下允许，家里的主机继续把活干完。',
+        '离开电脑后，页面自动收拢成单手好点的手机视图。遇到数据库迁移或发版命令，直接在手机上点允许，家里的主机继续把活干完。',
         'Away from your desk, the same workspace folds into a thumb-friendly phone layout. Approve a migration or send a follow-up while your home Mac finishes the job.',
       ),
       icon: Smartphone,
@@ -94,10 +94,12 @@ export function DeviceMorphScene() {
                 className="inline-flex rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
                 style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
               >
-                {pick('跨端衔接', 'Desktop to Mobile')}
+                {pick('跨端协同', 'Desktop & Mobile')}
               </span>
-              <h2 className="mt-4 text-[clamp(30px,3.6vw,50px)] leading-[1.1] font-extrabold tracking-[-0.035em] text-[var(--ink)]">
-                {pick('一套工作台，电脑和手机自然衔接', 'One workspace that folds smoothly to your phone')}
+              <h2 className="mt-4 text-[clamp(30px,3.6vw,50px)] leading-[1.12] font-extrabold tracking-[-0.035em] text-[var(--ink)]">
+                {pick('电脑和手机，', 'Desktop and phone,')}
+                <br />
+                {pick('共用同一个工作台。', 'one connected workspace.')}
               </h2>
 
               <div className="md-views mt-7">

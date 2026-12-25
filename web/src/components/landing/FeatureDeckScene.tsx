@@ -86,9 +86,9 @@ export function FeatureDeckScene() {
 
   const features = [
     {
-      title: pick('多人真群聊，按角色分工协作', 'Real multi-agent group threads'),
+      title: pick('多人真群聊，按角色分工', 'Real multi-agent group threads'),
       desc: pick(
-        '把负责架构、前端、后端与测试的 Agent 拉进同一个群聊。按需 @ 对应角色接力完成改动，在群里直接看清每一步执行过程。',
+        '把负责架构、前端、后端和测试的 Agent 拉进同一个群。需要谁干活就 @ 谁，每一步改动和输出都在群里清清楚楚。',
         'Bring architecture, frontend, backend, and QA agents into one thread. Mention the right role to pick up each step with full visibility.',
       ),
       icon: Users,
@@ -96,9 +96,9 @@ export function FeatureDeckScene() {
       footnote: pick('多角色接力推进 · 共享同一份工作记忆', 'Multi-role handoffs · Shared working memory'),
     },
     {
-      title: pick('危险命令先过你这一关', 'Human approval for sensitive commands'),
+      title: pick('高风险命令，先过你这一关', 'Human approval for sensitive commands'),
       desc: pick(
-        '数据库迁移、强制推送或删除目录这类高风险动作，不会在后台悄悄跑掉。系统会弹出清晰确认卡，手机和电脑都能一键允许或拦截。',
+        '数据库迁移、强制推送或删目录这类高风险命令，不会在后台偷偷执行。系统会弹出确认卡片，电脑和手机都能一键允许或拦截。',
         'Migrations, force pushes, or destructive shell commands pause for explicit approval—review and allow or block them from desktop or mobile.',
       ),
       icon: ShieldCheck,
@@ -106,9 +106,9 @@ export function FeatureDeckScene() {
       footnote: pick('高风险命令全部留本地记录 · 支持手机端确认', 'All sensitive commands logged locally · Mobile-ready'),
     },
     {
-      title: pick('随时切换引擎，不重新讲背景', 'Hot-swap engines without re-explaining'),
+      title: pick('中途换引擎，不用重新讲背景', 'Hot-swap engines without re-explaining'),
       desc: pick(
-        'Claude 写完交互发现限流了，直接在同一个聊天框切成 Codex 或 Antigravity。系统自动补发这段对话的增量与关键记忆，立刻接着往下写。',
+        'Claude 写完界面撞限流了，在同一个聊天框里直接切成 Codex 或 Antigravity。系统自动补上这段对话的新增记录和核心记忆，立刻接着写。',
         'Hit a rate limit on Claude mid-task? Switch to Codex or Antigravity inside the same chat—delta turns and working memory carry over automatically.',
       ),
       icon: RefreshCw,
@@ -116,9 +116,9 @@ export function FeatureDeckScene() {
       footnote: pick('各引擎独立游标 · 只补发未读增量', 'Per-engine delta watermarks · Zero full transcript replay'),
     },
     {
-      title: pick('本地历史会话与全局技能共享', 'Unified local history & global Skills'),
+      title: pick('本机历史随时可查，技能三端共享', 'Unified local history & global Skills'),
       desc: pick(
-        '自动汇总本机已有的 Claude Code、Codex 和 Antigravity 历史会话，一句关键词即可按需召回；技能文件安装一次，三端共同生效。',
+        '自动整理本机已有的 Claude Code、Codex 和 Antigravity 历史对话，搜个关键词就能找回原话；技能装一次，三个终端一起生效。',
         'Index existing Claude Code, Codex, and Antigravity sessions locally for instant lookup, and install a Skill once to activate it across all three engines.',
       ),
       icon: BookOpen,
@@ -126,9 +126,9 @@ export function FeatureDeckScene() {
       footnote: pick('本机 SQLite FTS5 按需召回 · 技能一次安装三端生效', 'Local SQLite FTS5 retrieval · Install Skills once'),
     },
     {
-      title: pick('微信与飞书直连，加上私有化部署', 'WeChat & Feishu channels plus self-hosting'),
+      title: pick('微信和飞书直连，也支持私有化部署', 'WeChat & Feishu channels plus self-hosting'),
       desc: pick(
-        '支持电脑网页、手机端，以及个人微信 ClawBot 扫码直连和飞书 / Lark 官方长连接；开源版提供完整 Docker Compose 编排，可部署在自己的服务器。',
+        '除了电脑网页和手机浏览器，还支持个人微信 ClawBot 扫码直连和飞书 / Lark 长连接；开源版自带 Docker Compose，可以直接部署在自己的服务器上。',
         'Control your machine from web, mobile, WeChat ClawBot QR link, or Feishu/Lark WebSocket—or self-host the open-source stack with Docker Compose.',
       ),
       icon: Globe,
@@ -335,7 +335,7 @@ export function FeatureDeckScene() {
                 {pick('核心能力', 'Core Capabilities')}
               </span>
               <h2 className="mt-4 text-[clamp(30px,3.6vw,48px)] leading-[1.1] font-extrabold tracking-[-0.035em] text-[var(--ink)]">
-                {pick('用它能做什么', 'What MuseDesk handles every day')}
+                {pick('每天用得上的五项能力', 'Five things it handles every day')}
               </h2>
 
               <div className="md-views mt-6">

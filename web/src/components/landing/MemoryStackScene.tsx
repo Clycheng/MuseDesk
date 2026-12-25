@@ -70,40 +70,40 @@ export function MemoryStackScene() {
   const levels = [
     {
       code: 'L0',
-      name: pick('原话与规则层', 'Verbatim & Rules'),
-      detail: pick('用户原始要求、必须遵守、项目文档路径', 'Original prompts, locked rules & project docs'),
+      name: pick('原话与规则', 'Verbatim & Rules'),
+      detail: pick('你的原始要求、必须遵守的约束、项目文档', 'Original prompts, locked rules & project docs'),
     },
     {
       code: 'L1',
-      name: pick('结构化记忆层', 'Structured Memory'),
-      detail: pick('已定方案、踩过的坑、关键改动文件', 'Locked decisions, pitfalls & active file paths'),
+      name: pick('结构化记忆', 'Structured Memory'),
+      detail: pick('已定方案、踩过的坑、改动过的文件', 'Locked decisions, pitfalls & active file paths'),
     },
     {
       code: 'L2',
-      name: pick('增量上下文层', 'Delta Stream'),
-      detail: pick('各引擎独立游标，只补发没看过的最新对话', 'Per-engine watermarks sending only unread turns'),
+      name: pick('增量游标', 'Delta Stream'),
+      detail: pick('每个引擎单独记进度，只补发没看过的对话', 'Per-engine watermarks sending only unread turns'),
     },
   ];
 
   const beats = [
     {
-      title: pick('长对话一压缩，AI 常忘掉开头定好的规矩', 'When long chats compact, early rules get lost'),
+      title: pick('长对话一压缩，AI 容易忘掉开头定好的规矩', 'When long chats compact, early rules get lost'),
       body: pick(
-        '把工具日志、报错输出和你的核心约束全混在同一条上下文里，聊久了压缩器很容易把最早的约定一起压掉。',
+        '命令输出、报错日志和你的核心要求全混在一条记录里，聊久了自动压缩很容易把最早的约定一起压没。',
         'When build logs, raw output, and your hard constraints sit in one flat transcript, compaction quietly wipes out the rules you set at the start.',
       ),
     },
     {
-      title: pick('把记忆拆成三层，规则不被日志冲掉', 'Split memory into three layers so key rules stay pinned'),
+      title: pick('把记忆拆成三层，规矩不会被日志冲掉', 'Split memory into three layers so key rules stay pinned'),
       body: pick(
-        'MuseDesk 会自动把原话规则、已定方案和实时增量分开保存。随时可以点开右侧抽屉增删修改，确保每个引擎都按同一套约束干活。',
+        'MuseDesk 把原话规则、已定方案和实时新对话分开存。你可以随时点开右侧抽屉修改，换了引擎也照同一套规矩执行。',
         'MuseDesk separates verbatim rules, structured decisions, and live deltas. You can inspect or edit them anytime so every engine stays aligned.',
       ),
     },
     {
-      title: pick('接近 78% 窗口上限时，自动交接进新会话', 'At 78% window usage, hand off cleanly to a fresh session'),
+      title: pick('上下文用到 78% 时，自动交接进新会话', 'At 78% window usage, hand off cleanly to a fresh session'),
       body: pick(
-        '不等模型进入失忆状态，系统会提前把规则、踩过的坑和当前进度整理成交接快照，切进全新上下文继续执行。',
+        '不等窗口爆满开始失忆，系统会提前把关键规则、踩过的坑和当前进度整理好，带进全新的上下文继续执行。',
         'Before the context degrades, MuseDesk packs your locked rules, pitfalls, and current step into a fresh window and keeps shipping.',
       ),
     },
@@ -126,7 +126,7 @@ export function MemoryStackScene() {
                 className="inline-flex rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
                 style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
               >
-                {pick('防失忆工作记忆', 'Anti-Amnesia Memory')}
+                {pick('三层工作记忆', 'Three-Layer Memory')}
               </span>
 
               {/* 3 Story Beats */}
@@ -210,10 +210,10 @@ export function MemoryStackScene() {
                     </div>
                     <div className="space-y-2 text-[12.5px] text-[var(--ink)]">
                       <div className="rounded-xl px-3 py-2" style={{ background: 'var(--mood-surface)' }}>
-                        {pick('• 必须保留原品牌浅蓝与深色主题，不改全局主色调', '• Preserve original brand palette across light and dark modes')}
+                        {pick('• 所有数据库改动必须先在测试库跑通再动生产', '• Run and verify all schema migrations on test DB first')}
                       </div>
                       <div className="rounded-xl px-3 py-2" style={{ background: 'var(--mood-surface)' }}>
-                        {pick('• 涉及数据库迁移与生产推仓前必须人工确认', '• Require approval before running migrations or deploys')}
+                        {pick('• 涉及迁移脚本或生产发布前必须人工确认', '• Require approval before running migrations or deploys')}
                       </div>
                     </div>
                   </motion.div>
