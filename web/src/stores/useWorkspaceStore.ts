@@ -101,6 +101,13 @@ export interface LocalFileViewerState {
   error: string;
 }
 
+export interface QueuedMessageItem {
+  id: string;
+  text: string;
+  attachmentCount?: number;
+  enqueuedAt?: number;
+}
+
 const emptyLocalFileViewer: LocalFileViewerState = {
   open: false,
   loading: false,
@@ -156,6 +163,7 @@ interface WorkspaceStore {
   localImageLoading: Record<string, boolean>;
   localImageViewer: LocalImageViewerState;
   localFileViewer: LocalFileViewerState;
+  queuedMessages: Record<string, QueuedMessageItem[]>;
 
   boot: () => Promise<void>;
   syncServer: (preferredHostId?: string) => Promise<void>;
@@ -170,6 +178,9 @@ interface WorkspaceStore {
     text: string,
     options?: { attachments?: PendingAttachment[]; citedSessionIds?: string[] },
   ) => void;
+  removeQueuedMessage: (threadId: string, messageId: string) => void;
+  clearThreadQueue: (threadId: string) => void;
+  steerThreadNow: (threadId: string) => void;
   answerPermission: (threadId: string, msgIndex: number, allow: boolean) => void;
   createAgent: (name: string, role: string, engine: EngineKey, workspacePath?: string) => boolean;
   switchAgentEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
@@ -249,6 +260,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   localImageLoading: {},
   localImageViewer: emptyLocalImageViewer,
   localFileViewer: emptyLocalFileViewer,
+  queuedMessages: {},
 
   flash: (text) => {
     set({ flashText: text });
@@ -444,6 +456,28 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       payload.citedSessionIds = citedSessionIds;
     }
     const sent = hostWS.send('thread.send', t.rawId || t.id, '', payload);
+    const isBusy =
+      t.typing.length > 0 ||
+      t.messages.some((m) => m.streaming) ||
+      (t.type === 'dm' && get().agents.some((a) => a.id === t.agentId && a.status === 'working'));
+
+    if (sent && isBusy) {
+      const prevQ = get().queuedMessages[t.id] || [];
+      const optItem: QueuedMessageItem = {
+        id: `opt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        text: displayText,
+        attachmentCount: attachments.length || undefined,
+        enqueuedAt: Date.now(),
+      };
+      set({
+        queuedMessages: {
+          ...get().queuedMessages,
+          [t.id]: [...prevQ, optItem],
+        },
+      });
+      return;
+    }
+
     const extra: ChatMessage[] = sent
       ? []
       : [{ id: `sys_${Date.now()}`, from: 'system', text: '主机当前未在线，连接恢复后请重试。' }];
@@ -453,6 +487,45 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         x.id === t.id ? { ...x, messages: [...x.messages, userMsg, ...extra] } : x,
       ),
     });
+  },
+
+  removeQueuedMessage: (threadId, messageId) => {
+    const t = get().threads.find((x) => x.id === threadId);
+    if (!t) return;
+    hostWS.send('queue.remove', t.rawId || t.id, '', {
+      threadId: t.rawId || t.id,
+      messageId,
+    });
+    const cur = get().queuedMessages[threadId] || [];
+    set({
+      queuedMessages: {
+        ...get().queuedMessages,
+        [threadId]: cur.filter((x) => x.id !== messageId),
+      },
+    });
+  },
+
+  clearThreadQueue: (threadId) => {
+    const t = get().threads.find((x) => x.id === threadId);
+    if (!t) return;
+    hostWS.send('queue.clear', t.rawId || t.id, '', {
+      threadId: t.rawId || t.id,
+    });
+    set({
+      queuedMessages: {
+        ...get().queuedMessages,
+        [threadId]: [],
+      },
+    });
+  },
+
+  steerThreadNow: (threadId) => {
+    const t = get().threads.find((x) => x.id === threadId);
+    if (!t) return;
+    hostWS.send('queue.steerNow', t.rawId || t.id, '', {
+      threadId: t.rawId || t.id,
+    });
+    get().flash('已中断当前轮，正在合并执行排队消息…');
   },
 
   answerPermission: (threadId, msgIndex, allow) => {
@@ -1109,8 +1182,55 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       if (Array.isArray(b.workspaces)) patch.workspaces = b.workspaces as WorkspaceInfo[];
       if (b.archiveStats && typeof b.archiveStats === 'object') patch.archiveStats = b.archiveStats as ArchiveStats;
       if (Array.isArray(b.docs)) patch.sharedDocs = b.docs as SharedDoc[];
+      if (b.queuedMessages && typeof b.queuedMessages === 'object') {
+        const nextQueues: Record<string, QueuedMessageItem[]> = {};
+        for (const [k, v] of Object.entries(get().queuedMessages)) {
+          if (!k.startsWith(`${hostId}:`)) nextQueues[k] = v;
+        }
+        for (const [rawTid, rawItems] of Object.entries(b.queuedMessages as Record<string, unknown>)) {
+          if (Array.isArray(rawItems) && rawItems.length > 0) {
+            nextQueues[`${hostId}:${rawTid}`] = rawItems as QueuedMessageItem[];
+          }
+        }
+        patch.queuedMessages = nextQueues;
+      }
 
       set(patch);
+      return;
+    }
+
+    if (env.type === 'thread.queue.updated') {
+      const rawTid = String(b.threadId || env.threadId || '');
+      if (rawTid) {
+        const fullTid = `${hostId}:${rawTid}`;
+        const items = Array.isArray(b.items) ? (b.items as QueuedMessageItem[]) : [];
+        set({
+          queuedMessages: {
+            ...get().queuedMessages,
+            [fullTid]: items,
+          },
+        });
+      }
+      return;
+    }
+
+    if (env.type === 'thread.userMessages.committed') {
+      const rawTid = String(b.threadId || env.threadId || '');
+      const rawMsgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>) : [];
+      if (rawTid && rawMsgs.length > 0) {
+        const fullTid = `${hostId}:${rawTid}`;
+        const committed: ChatMessage[] = rawMsgs.map((m, i) => ({
+          id: `uc_${Date.now()}_${i}`,
+          from: 'user',
+          text: String(m.text || ''),
+          attachments: Array.isArray(m.attachments) ? (m.attachments as MessageAttachment[]) : undefined,
+        }));
+        set({
+          threads: get().threads.map((t) =>
+            t.id === fullTid ? { ...t, messages: [...t.messages, ...committed] } : t,
+          ),
+        });
+      }
       return;
     }
 

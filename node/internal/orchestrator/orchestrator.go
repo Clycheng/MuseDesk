@@ -98,6 +98,7 @@ type Orchestrator struct {
 	mu               sync.Mutex
 	probeMu          sync.Mutex
 	harvestMu        sync.Mutex
+	queueMu          sync.Mutex
 	hostID           string
 	dataDir          string
 	defaultWorkspace string
@@ -111,6 +112,7 @@ type Orchestrator struct {
 	threads          map[string]*ThreadRecord
 	sessions         map[string]*activeSession // threadID+":"+agentID -> live EngineSession
 	liveTurns        map[string]*liveTurnSnapshot
+	queues           map[string]*threadQueue
 	threadTurnMu     map[string]*sync.Mutex
 	turnCancels      map[string]context.CancelFunc
 	permIndex        map[string]driver.EngineSession
@@ -141,6 +143,7 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		threads:          map[string]*ThreadRecord{},
 		sessions:         map[string]*activeSession{},
 		liveTurns:        map[string]*liveTurnSnapshot{},
+		queues:           map[string]*threadQueue{},
 		threadTurnMu:     map[string]*sync.Mutex{},
 		turnCancels:      map[string]context.CancelFunc{},
 		permIndex:        map[string]driver.EngineSession{},
@@ -432,8 +435,27 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		}
 		opts := parseSendOptions(env.Body)
 		if tid != "" && (strings.TrimSpace(text) != "" || len(opts.Attachments) > 0) {
-			go o.HandleUserMessageWithOptions(ctx, tid, text, opts)
+			o.EnqueueUserMessage(ctx, tid, text, opts)
 		}
+	case "queue.remove":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		mid, _ := env.Body["messageId"].(string)
+		o.RemoveQueuedMessage(tid, mid)
+	case "queue.clear":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		o.ClearThreadQueue(tid)
+	case "queue.steerNow":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		go o.SteerThreadNow(ctx, tid)
 	case "permission.answer":
 		reqID, _ := env.Body["requestId"].(string)
 		allow, _ := env.Body["allow"].(bool)
@@ -920,14 +942,15 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 	docs, _ := o.store.ListSharedDocs("all", "")
 
 	o.sendEnv("host.state", "", "", map[string]any{
-		"workspace":    o.defaultWorkspace,
-		"agents":       agents,
-		"threads":      threads,
-		"activeTurns":  activeTurns,
-		"skills":       skills,
-		"workspaces":   workspaces,
-		"archiveStats": stats,
-		"docs":         docs,
+		"workspace":      o.defaultWorkspace,
+		"agents":         agents,
+		"threads":        threads,
+		"activeTurns":    activeTurns,
+		"queuedMessages": o.snapshotAllQueues(),
+		"skills":         skills,
+		"workspaces":     workspaces,
+		"archiveStats":   stats,
+		"docs":           docs,
 	})
 	o.emitCachedQuotas()
 	o.broadcastAccountsState()
@@ -1336,6 +1359,7 @@ func (o *Orchestrator) DeleteGroup(ctx context.Context, threadID string) error {
 		cancel()
 		delete(o.turnCancels, threadID)
 	}
+	o.ClearThreadQueue(threadID)
 	for k, as := range o.sessions {
 		if strings.HasPrefix(k, threadID+":") {
 			_ = as.sess.Close()
@@ -1365,6 +1389,7 @@ func (o *Orchestrator) ClearThread(ctx context.Context, threadID string) error {
 		cancel()
 		delete(o.turnCancels, threadID)
 	}
+	o.ClearThreadQueue(threadID)
 	for k, as := range o.sessions {
 		if strings.HasPrefix(k, threadID+":") {
 			_ = as.sess.Close()
