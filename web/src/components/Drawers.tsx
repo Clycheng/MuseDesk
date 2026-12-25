@@ -4,6 +4,7 @@ import { Check, ChevronRight, Eraser, FolderOpen, Pencil, Plus, Shield, Trash2, 
 import { APPLE_SPRING, ENGINES, ROLES } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import { AgentAvatar, EnginePill, GroupAvatar } from '@/components/Avatar';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import type { Agent, DiffState, EngineKey, Host, Thread, WorkspaceInfo } from '@/types/musedesk';
 
 function DrawerShell({
@@ -448,21 +449,13 @@ export function SettingsDrawer({
               {onClearThread && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!confirmClear) {
-                      setConfirmClear(true);
-                      setConfirmDelete(false);
-                      return;
-                    }
-                    onClearThread(thread.id);
-                    onClose();
-                  }}
+                  onClick={() => setConfirmClear(true)}
                   className="flex w-full items-center gap-2.5 rounded-2xl bg-[var(--fill-2)] px-4 py-3 text-left transition hover:bg-[var(--fill)]"
                 >
                   <Eraser size={15} className="shrink-0 text-amber-500" />
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold text-[var(--ink)]">
-                      {confirmClear ? pick('再点一次，确认清空当前对话', 'Click again to confirm clear') : pick('清空对话记录', 'Clear Conversation')}
+                      {pick('清空对话记录', 'Clear Conversation')}
                     </div>
                     <div className="text-xs text-[var(--ink-2)]">
                       {pick('重置上下文开启新话题，保留 Agent 与工作目录', 'Start a fresh topic while keeping this Agent and workspace')}
@@ -473,23 +466,13 @@ export function SettingsDrawer({
               {onDeleteAgent && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!confirmDelete) {
-                      setConfirmDelete(true);
-                      setConfirmClear(false);
-                      return;
-                    }
-                    onDeleteAgent(dmAgent.id);
-                    onClose();
-                  }}
+                  onClick={() => setConfirmDelete(true)}
                   className="flex w-full items-center gap-2.5 rounded-2xl bg-[var(--fill-2)] px-4 py-3 text-left transition hover:bg-red-500/10"
                 >
                   <Trash2 size={15} className="shrink-0 text-red-500" />
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold text-red-500">
-                      {confirmDelete
-                        ? pick(`再点一次，确认删除「${dmAgent.name}」`, `Click again to delete "${dmAgent.name}"`)
-                        : pick('删除此 Agent', 'Delete Agent')}
+                      {pick('删除此 Agent', 'Delete Agent')}
                     </div>
                     <div className="text-xs text-[var(--ink-2)]">
                       {pick('仅移除该联系人及单聊，不影响本地代码与原生历史', 'Removes only this contact; local code & native history stay intact')}
@@ -499,6 +482,34 @@ export function SettingsDrawer({
               )}
             </div>
           )}
+
+          <ConfirmDialog
+            open={confirmClear}
+            tone="warning"
+            title={pick('确认清空当前对话？', 'Clear this conversation?')}
+            description={pick('将重置当前上下文开启新话题，Agent 配置与本地代码不受影响。', 'Resets conversation context for a fresh topic; your Agent and local code stay intact.')}
+            confirmLabel={pick('确认清空', 'Clear')}
+            onCancel={() => setConfirmClear(false)}
+            onConfirm={() => {
+              onClearThread?.(thread.id);
+              setConfirmClear(false);
+              onClose();
+            }}
+          />
+
+          <ConfirmDialog
+            open={confirmDelete}
+            tone="danger"
+            title={pick(`确认删除「${dmAgent.name}」？`, `Delete "${dmAgent.name}"?`)}
+            description={pick('仅移除该联系人及单聊记录，不会删除本地代码仓库和原生终端历史。', 'Removes only this Agent contact and thread. Your local code and native CLI history stay intact.')}
+            confirmLabel={pick('确认删除', 'Delete')}
+            onCancel={() => setConfirmDelete(false)}
+            onConfirm={() => {
+              onDeleteAgent?.(dmAgent.id);
+              setConfirmDelete(false);
+              onClose();
+            }}
+          />
         </div>
       ) : (
         <div className="space-y-4">
@@ -639,55 +650,63 @@ export function SettingsDrawer({
 
           {(onClearThread || onDeleteGroup) && (
             <div className="space-y-2 pt-2">
-              <div className="text-xs font-semibold text-[var(--ink-2)]">群聊管理</div>
+              <div className="text-xs font-semibold text-[var(--ink-2)]">{pick('群聊管理', 'Group Management')}</div>
               {onClearThread && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!confirmClear) {
-                      setConfirmClear(true);
-                      setConfirmDelete(false);
-                      return;
-                    }
-                    onClearThread(thread.id);
-                    onClose();
-                  }}
+                  onClick={() => setConfirmClear(true)}
                   className="flex w-full items-center gap-2.5 rounded-2xl bg-[var(--fill-2)] px-4 py-3 text-left transition hover:bg-[var(--fill)]"
                 >
                   <Eraser size={15} className="shrink-0 text-amber-500" />
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold text-[var(--ink)]">
-                      {confirmClear ? '再点一次，确认清空群聊记录' : '清空群聊记录'}
-                    </div>
-                    <div className="text-xs text-[var(--ink-2)]">重置全群上下文开启新话题，成员配置保持不变</div>
+                    <div className="text-sm font-semibold text-[var(--ink)]">{pick('清空群聊记录', 'Clear Group Chat')}</div>
+                    <div className="text-xs text-[var(--ink-2)]">{pick('重置全群上下文开启新话题，成员配置保持不变', 'Resets group context for a fresh topic; members stay unchanged')}</div>
                   </div>
                 </button>
               )}
               {onDeleteGroup && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!confirmDelete) {
-                      setConfirmDelete(true);
-                      setConfirmClear(false);
-                      return;
-                    }
-                    onDeleteGroup(thread.id);
-                    onClose();
-                  }}
+                  onClick={() => setConfirmDelete(true)}
                   className="flex w-full items-center gap-2.5 rounded-2xl bg-[var(--fill-2)] px-4 py-3 text-left transition hover:bg-red-500/10"
                 >
                   <Trash2 size={15} className="shrink-0 text-red-500" />
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold text-red-500">
-                      {confirmDelete ? `再点一次，确认解散「${thread.name}」` : '解散此群聊'}
-                    </div>
-                    <div className="text-xs text-[var(--ink-2)]">仅解散群聊会话，群内 Agent 及其单聊均保留</div>
+                    <div className="text-sm font-semibold text-red-500">{pick('解散此群聊', 'Dissolve Group')}</div>
+                    <div className="text-xs text-[var(--ink-2)]">{pick('仅解散群聊会话，群内 Agent 及其单聊均保留', 'Dissolves only this group thread; all member Agents remain intact')}</div>
                   </div>
                 </button>
               )}
             </div>
           )}
+
+          <ConfirmDialog
+            open={confirmClear}
+            tone="warning"
+            title={pick('确认清空群聊记录？', 'Clear group conversation?')}
+            description={pick('将重置全群上下文开启新话题，群成员与本地代码不受影响。', 'Resets shared group context for a new topic; members and local code stay intact.')}
+            confirmLabel={pick('确认清空', 'Clear')}
+            onCancel={() => setConfirmClear(false)}
+            onConfirm={() => {
+              onClearThread?.(thread.id);
+              setConfirmClear(false);
+              onClose();
+            }}
+          />
+
+          <ConfirmDialog
+            open={confirmDelete}
+            tone="danger"
+            title={pick(`确认解散「${thread.name}」？`, `Dissolve "${thread.name}"?`)}
+            description={pick('仅解散该群聊，群内所有 Agent 及其各自单聊均会完整保留。', 'Only removes this group thread; all individual Agents and DMs remain intact.')}
+            confirmLabel={pick('确认解散', 'Dissolve')}
+            onCancel={() => setConfirmDelete(false)}
+            onConfirm={() => {
+              onDeleteGroup?.(thread.id);
+              setConfirmDelete(false);
+              onClose();
+            }}
+          />
         </div>
       )}
     </DrawerShell>

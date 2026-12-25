@@ -9,6 +9,7 @@ import { useT } from '@/lib/i18n';
 import { BillingSlot } from '@/plugins/edition';
 import type { WsConnectionStatus } from '@/lib/ws';
 import { AgentAvatar, EngineLogo, HostIcon } from '@/components/Avatar';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import type { Agent, EngineKey, Host, PairCodeResponse, Skill, User, WorkspaceInfo } from '@/types/musedesk';
 
 function ModalShell({ open, onClose, wide, children }: { open: boolean; onClose: () => void; wide?: boolean; children: ReactNode }) {
@@ -873,19 +874,26 @@ export function HostDetailModal({
 
       <button
         type="button"
-        onClick={async () => {
-          if (!armed) {
-            setArmed(true);
-            return;
-          }
-          const ok = await onRemoveHost(host.id);
-          if (ok) onClose();
-        }}
+        onClick={() => setArmed(true)}
         className="mt-4 w-full rounded-2xl bg-[var(--fill-2)] px-4 py-3 text-left transition hover:bg-red-500/10"
       >
-        <div className="text-sm font-semibold text-red-500">{armed ? '再点一次，确认解绑这台主机' : '解绑这台主机'}</div>
+        <div className="text-sm font-semibold text-red-500">解绑这台主机</div>
         <div className="text-xs text-[var(--ink-2)]">断开远程通道，你的本机代码和 AI 登录状态不受影响</div>
       </button>
+
+      <ConfirmDialog
+        open={armed}
+        tone="danger"
+        title={`确认解绑「${host.name}」？`}
+        description="将断开远程通道并从列表移除该主机，你电脑上的代码、本地会话和 AI 登录状态均不受影响。"
+        confirmLabel="确认解绑"
+        onCancel={() => setArmed(false)}
+        onConfirm={async () => {
+          const ok = await onRemoveHost(host.id);
+          setArmed(false);
+          if (ok) onClose();
+        }}
+      />
 
       <div className="mt-6 flex gap-2.5">
         <button

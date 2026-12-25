@@ -17,6 +17,7 @@ import {
 import { hostWS } from '@/lib/ws';
 import { APPLE_SPRING, ENGINE_FULL, ENGINES, UI_TO_ENG } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import type { EngineKey } from '@/types/musedesk';
 
 export interface AccountPoolItem {
@@ -67,7 +68,7 @@ export function AccountsModal({
   const [newName, setNewName] = useState('');
   const [copiedId, setCopiedId] = useState('');
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState('');
+  const [confirmDeleteAcct, setConfirmDeleteAcct] = useState<AccountPoolItem | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -75,7 +76,7 @@ export function AccountsModal({
       setAdding(false);
       setNewName('');
       setFeedback(null);
-      setConfirmDeleteId('');
+      setConfirmDeleteAcct(null);
       hostWS.send('accounts.list', '', '', {});
     }
   }, [open, initialEngine]);
@@ -94,7 +95,7 @@ export function AccountsModal({
         } else {
           setAdding(false);
           setNewName('');
-          setConfirmDeleteId('');
+          setConfirmDeleteAcct(null);
           if (env.body?.loginCmd) {
             setFeedback({
               kind: 'ok',
@@ -381,21 +382,11 @@ export function AccountsModal({
                         {!acct.isDefault && (
                           <button
                             type="button"
-                            onClick={() => {
-                              if (confirmDeleteId !== acct.id) {
-                                setConfirmDeleteId(acct.id);
-                                return;
-                              }
-                              hostWS.send('accounts.delete', '', '', { accountId: acct.id });
-                            }}
-                            title={confirmDeleteId === acct.id ? pick('再点一次确认删除', 'Click again to confirm') : pick('移除账号槽位', 'Remove account')}
-                            className={`inline-flex h-8 items-center justify-center rounded-full px-2.5 text-xs font-semibold transition ${
-                              confirmDeleteId === acct.id
-                                ? 'bg-red-500 text-white'
-                                : 'bg-[var(--fill)] text-[var(--ink-3)] hover:bg-red-500/12 hover:text-red-500'
-                            }`}
+                            onClick={() => setConfirmDeleteAcct(acct)}
+                            title={pick('移除账号槽位', 'Remove account')}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-3)] transition hover:bg-red-500/12 hover:text-red-500"
                           >
-                            {confirmDeleteId === acct.id ? pick('确认删?', 'Delete?') : <Trash2 size={13} />}
+                            <Trash2 size={13} />
                           </button>
                         )}
                       </div>
@@ -507,6 +498,21 @@ export function AccountsModal({
               {pick('所有账号凭证仅保存在你本机 ~/.musedesk/profiles/，绝不上传云端，共享 ~/.agents/skills', 'All tokens stay strictly in local ~/.musedesk/profiles/ — never uploaded, shared skills included')}
             </div>
           </motion.div>
+
+          <ConfirmDialog
+            open={Boolean(confirmDeleteAcct)}
+            tone="danger"
+            title={pick(`确认移除账号「${confirmDeleteAcct?.name || ''}」？`, `Remove account "${confirmDeleteAcct?.name || ''}"?`)}
+            description={pick('将删除该账号槽位及其本机隔离配置目录，默认账号和历史对话不受影响。', 'Deletes this isolated account slot and profile folder; your default login and chat history remain intact.')}
+            confirmLabel={pick('确认移除', 'Remove')}
+            onCancel={() => setConfirmDeleteAcct(null)}
+            onConfirm={() => {
+              if (confirmDeleteAcct) {
+                hostWS.send('accounts.delete', '', '', { accountId: confirmDeleteAcct.id });
+              }
+              setConfirmDeleteAcct(null);
+            }}
+          />
         </motion.div>
       )}
     </AnimatePresence>

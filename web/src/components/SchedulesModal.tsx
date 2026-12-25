@@ -19,6 +19,7 @@ import {
 import { hostWS } from '@/lib/ws';
 import { APPLE_SPRING } from '@/lib/constants';
 import { AppleSelect } from '@/components/AppleSelect';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useT } from '@/lib/i18n';
 import type { Agent, Thread } from '@/types/musedesk';
 
@@ -104,6 +105,7 @@ export function SchedulesModal({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [confirmDeleteItem, setConfirmDeleteItem] = useState<ScheduleItem | null>(null);
 
   // Form fields
   const [editId, setEditId] = useState('');
@@ -617,7 +619,7 @@ export function SchedulesModal({
                           </button>
                           <button
                             type="button"
-                            onClick={() => hostWS.send('schedules.delete', '', '', { id: item.id })}
+                            onClick={() => setConfirmDeleteItem(item)}
                             title={pick('删除', 'Delete')}
                             className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-3)] hover:bg-red-500/12 hover:text-red-500"
                           >
@@ -637,6 +639,21 @@ export function SchedulesModal({
               {pick('所有定时规则与执行记录 100% 存储在你的本机 SQLite (node.db)，网页关闭也照常准点运行', 'All schedules persist locally in SQLite (node.db) and run even when your browser is closed')}
             </div>
           </motion.div>
+
+          <ConfirmDialog
+            open={Boolean(confirmDeleteItem)}
+            tone="danger"
+            title={pick(`确认删除定时任务「${confirmDeleteItem?.name || ''}」？`, `Delete schedule "${confirmDeleteItem?.name || ''}"?`)}
+            description={pick('删除后将停止后续自动触发，历史已发送的消息记录会保留在原对话中。', 'Stops future automatic triggers; past messages remain in the conversation.')}
+            confirmLabel={pick('确认删除', 'Delete')}
+            onCancel={() => setConfirmDeleteItem(null)}
+            onConfirm={() => {
+              if (confirmDeleteItem) {
+                hostWS.send('schedules.delete', '', '', { id: confirmDeleteItem.id });
+              }
+              setConfirmDeleteItem(null);
+            }}
+          />
         </motion.div>
       )}
     </AnimatePresence>
