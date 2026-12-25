@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useScroll, useSpring, useTransform } from 'framer-motion';
-import { ArrowDown, Check, Copy, Github, Sparkles, Terminal } from 'lucide-react';
+import { ArrowDown, Check, Copy, Github, Mail, Sparkles, Terminal } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
+import { CONTACT_EMAIL, buildContactMailto, copyTextWithFallback } from '@/lib/contact';
 import { HeroLiveDemo } from '@/components/HeroLiveDemo';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { UserPathsSection } from '@/components/landing/UserPathsSection';
 import { CoreFlowScene } from '@/components/landing/CoreFlowScene';
 import { DeviceMorphScene } from '@/components/landing/DeviceMorphScene';
 import { MemoryStackScene } from '@/components/landing/MemoryStackScene';
@@ -19,6 +21,7 @@ type Mood = 'blue' | 'violet' | 'teal' | 'amber';
 const WORDMARK_LETTERS = [...'MuseDesk'];
 
 const RAIL_STOPS: RailStop[] = [
+  { id: 'paths', labelZh: '选择入口', labelEn: 'Get Started' },
   { id: 'core', labelZh: '工程与热切', labelEn: 'Engine' },
   { id: 'memory', labelZh: '三层记忆', labelEn: 'Memory' },
   { id: 'platforms', labelZh: '远程与安全', labelEn: 'Remote & Local' },
@@ -62,8 +65,14 @@ export function LandingPage() {
   const [mood, setMood] = useState<Mood>('blue');
   const [barAway, setBarAway] = useState(false);
   const [installTab, setInstallTab] = useState<'host' | 'selfhost'>('host');
+  const [deployHighlight, setDeployHighlight] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [footerEmailCopied, setFooterEmailCopied] = useState(false);
+  const [footerCopyStatus, setFooterCopyStatus] = useState('');
   const footerRef = useRef<HTMLElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const footerCopyTimerRef = useRef<number | null>(null);
+  const deployHighlightTimerRef = useRef<number | null>(null);
 
   const { scrollYProgress, scrollY } = useScroll();
   const smoothProgress = useSpring(scrollYProgress, { stiffness: 180, damping: 28, restDelta: 0.001 });
@@ -78,10 +87,18 @@ export function LandingPage() {
 
   useEffect(() => {
     document.title = pick(
-      'MuseDesk — 多端合一，共享思路',
-      'MuseDesk — Every AI Terminal, One Shared Mind',
+      'MuseDesk — 个人与组织云端 AI 工作台',
+      'MuseDesk — Cloud AI Workbench for Individuals & Teams',
     );
   }, [pick]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (footerCopyTimerRef.current !== null) window.clearTimeout(footerCopyTimerRef.current);
+      if (deployHighlightTimerRef.current !== null) window.clearTimeout(deployHighlightTimerRef.current);
+    };
+  }, []);
 
   // Auto-hide top bar on scroll-down past hero, reveal cleanly on scroll-up; track active section mood
   useEffect(() => {
@@ -125,11 +142,47 @@ export function LandingPage() {
       ? `curl -fsSL ${origin}/install.sh | sh -s -- --pair YOUR_PAIR_CODE`
       : 'git clone https://github.com/Clycheng/MuseDesk.git && cd MuseDesk/deploy && cp .env.example .env && docker compose up -d';
 
-  const handleCopy = () => {
-    navigator.clipboard?.writeText(installCmd).catch(() => {});
+  const handleCopy = async () => {
+    const ok = await copyTextWithFallback(installCmd);
+    if (!ok) return;
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopied(false);
+      copyTimerRef.current = null;
+    }, 1600);
   };
+
+  const handleCopyFooterEmail = async () => {
+    const ok = await copyTextWithFallback(CONTACT_EMAIL);
+    if (!ok) return;
+    if (footerCopyTimerRef.current !== null) window.clearTimeout(footerCopyTimerRef.current);
+    setFooterEmailCopied(true);
+    setFooterCopyStatus(pick(`已复制邮箱 ${CONTACT_EMAIL}`, `Copied ${CONTACT_EMAIL} to clipboard`));
+    footerCopyTimerRef.current = window.setTimeout(() => {
+      setFooterEmailCopied(false);
+      footerCopyTimerRef.current = null;
+    }, 2000);
+  };
+
+  const jumpToDeploy = useCallback((tab: 'host' | 'selfhost') => {
+    setInstallTab(tab);
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById('deploy')?.scrollIntoView({
+      behavior: prefersReduced ? 'auto' : 'smooth',
+      block: 'start',
+    });
+    if (deployHighlightTimerRef.current !== null) {
+      window.clearTimeout(deployHighlightTimerRef.current);
+    }
+    setDeployHighlight(true);
+    deployHighlightTimerRef.current = window.setTimeout(() => {
+      setDeployHighlight(false);
+      deployHighlightTimerRef.current = null;
+    }, 900);
+  }, []);
 
   const changelog = [
     {
@@ -195,10 +248,16 @@ export function LandingPage() {
         <div className="flex items-center gap-2 sm:gap-2.5">
           <LanguageSwitcher />
           <a
+            href="#paths"
+            className="tactile-pill hidden h-11 items-center bg-[var(--mood-surface)]/82 px-4 text-sm font-semibold shadow-[0_8px_30px_-14px_rgba(0,0,0,0.16)] backdrop-blur-xl md:inline-flex"
+          >
+            {pick('托管与企业合作', 'Managed & Teams')}
+          </a>
+          <a
             href="https://github.com/Clycheng/MuseDesk"
             target="_blank"
             rel="noopener noreferrer"
-            className="tactile-pill hidden h-11 items-center gap-2 bg-[var(--mood-surface)]/82 px-4 text-sm font-semibold shadow-[0_8px_30px_-14px_rgba(0,0,0,0.16)] backdrop-blur-xl sm:inline-flex"
+            className="tactile-pill hidden h-11 items-center gap-2 bg-[var(--mood-surface)]/82 px-4 text-sm font-semibold shadow-[0_8px_30px_-14px_rgba(0,0,0,0.16)] backdrop-blur-xl lg:inline-flex"
           >
             <Github size={16} />
             <span>GitHub</span>
@@ -243,7 +302,7 @@ export function LandingPage() {
                   style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
                 >
                   <Sparkles size={13} />
-                  {pick('Claude Code · Codex · Antigravity 统一工作台', 'Claude Code · Codex · Antigravity in One Workspace')}
+                  {pick('个人与组织云端 AI 工作台', 'Cloud AI Workbench for Individuals & Teams')}
                 </motion.span>
 
                 <motion.h1
@@ -262,8 +321,8 @@ export function LandingPage() {
                   className="mt-5 max-w-[44ch] text-[clamp(16.5px,1.6vw,19px)] leading-relaxed text-[var(--ink-2)]"
                 >
                   {pick(
-                    '把本机的 Claude Code、Codex 和 Antigravity 接进同一个工作台。换个 AI 也能接着干，长对话自动留住规矩，出门用手机、微信或飞书都能继续推进，代码和密钥始终留在你自己的电脑上。',
-                    'Unite Claude Code, Codex, and Antigravity on your machine in one workspace. Switch AI mid-task without repeating context, keep rules intact across long chats, and steer progress from phone, WeChat, or Feishu while code stays local.',
+                    '面向个人与小团队的云端 AI 工作台。不想折腾服务器或命令行，可以直接联系我们配好主机、模型池和账号上手使用；电脑里已有 Claude Code、Codex 或 Antigravity，免费接入本机就能跨端统一管理，长对话留住规矩，代码和密钥仍留在本机。',
+                    'A cloud AI workbench for individuals and small teams. Prefer zero setup? Email us to configure your host, model pool, and accounts. Already using Claude Code, Codex, or Antigravity? Connect your machine for free to work across devices while code and keys stay local.',
                   )}
                 </motion.p>
 
@@ -276,21 +335,21 @@ export function LandingPage() {
                     className="tactile-pill inline-flex h-12 items-center px-6 text-[15px] font-semibold text-white shadow-[0_14px_28px_-12px_var(--mood-accent)]"
                     style={{ background: 'var(--mood-accent)' }}
                   >
-                    {pick('打开工作台', 'Launch Workbench')}
+                    {pick('进入工作台', 'Open Workbench')}
                   </Link>
+                  <a
+                    href="#paths"
+                    className="tactile-pill inline-flex h-12 items-center bg-[var(--ink)] px-6 text-[15px] font-semibold text-[var(--mood-surface)]"
+                  >
+                    {pick('托管与企业合作', 'Managed & Teams')}
+                  </a>
                   <Link
                     to="/demo"
                     className="tactile-pill inline-flex h-12 items-center px-6 text-[15px] font-semibold text-[var(--ink)]"
                     style={{ background: 'var(--mood-block)' }}
                   >
-                    {pick('交互体验', 'Interactive Demo')}
+                    {pick('在线体验', 'Live Demo')}
                   </Link>
-                  <a
-                    href="#deploy"
-                    className="tactile-pill inline-flex h-12 items-center bg-[var(--ink)] px-6 text-[15px] font-semibold text-[var(--mood-surface)]"
-                  >
-                    {pick('接入本机', 'Connect Host')}
-                  </a>
                 </motion.div>
 
                 <motion.div
@@ -298,9 +357,9 @@ export function LandingPage() {
                   className="mt-6 flex flex-wrap items-center gap-2 text-[12.5px] font-medium text-[var(--ink-2)]"
                 >
                   {[
-                    locale === 'zh-CN' ? '3 套本地终端互通' : '3 Local CLIs Unified',
-                    locale === 'zh-CN' ? '6 MB 本机节点 · 443 出站' : '6 MB Local Daemon · :443',
-                    locale === 'zh-CN' ? '代码与密钥留在本机' : 'Code & Keys Stay Local',
+                    locale === 'zh-CN' ? '支持个人与企业代配上手' : 'Managed Setup for Solo & Teams',
+                    locale === 'zh-CN' ? '免费连本机 Claude / Codex / Antigravity' : 'Free Local Claude / Codex / Antigravity',
+                    locale === 'zh-CN' ? '支持开源 Docker 自部署' : 'Open-Source Docker Self-Host',
                   ].map((pill) => (
                     <span
                       key={pill}
@@ -328,12 +387,12 @@ export function LandingPage() {
             {/* Scroll Prompt + Staggered-Parallax Brand Wordmark */}
             <div className="mt-10 flex flex-col items-center">
               <a
-                href="#core"
+                href="#paths"
                 className="mb-3 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold text-[var(--ink-2)] transition hover:text-[var(--ink)]"
                 style={{ background: 'var(--mood-block)' }}
               >
                 <ArrowDown size={13} />
-                <span>{pick('向下滚动，看看底层硬核如何撑起丝滑体验', 'Scroll down to see how it all works together')}</span>
+                <span>{pick('向下滚动，先选你的上手方式', 'Scroll down to choose your starting point')}</span>
               </a>
 
               <div
@@ -348,6 +407,9 @@ export function LandingPage() {
             </div>
           </div>
         </section>
+
+        {/* FOUR USER ENTRY PATHS (Managed Setup & Self-Serve) */}
+        <UserPathsSection onJumpToDeploy={jumpToDeploy} />
 
         {/* SCENE 2 & 3: STICKY ENGINEERING OPENING + PLAIN HOT-SWAP ENGINE + DRIFT STRIP */}
         <CoreFlowScene />
@@ -407,7 +469,9 @@ export function LandingPage() {
 
               {/* Command Card */}
               <div
-                className="rounded-[28px] p-5 shadow-[0_24px_60px_-28px_rgba(12,18,34,0.2)] sm:p-6"
+                className={`rounded-[28px] p-5 shadow-[0_24px_60px_-28px_rgba(12,18,34,0.2)] transition-shadow duration-300 motion-reduce:transition-none sm:p-6 ${
+                  deployHighlight ? 'ring-2 ring-[var(--mood-accent)]' : ''
+                }`}
                 style={{ background: 'var(--mood-surface)' }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -461,6 +525,19 @@ export function LandingPage() {
                         'Includes the Go relay server and React UI, secured by MUSEDESK_ACCESS_TOKEN with zero account signup required.',
                       )}
                 </p>
+
+                <div className="mt-4 border-t border-black/6 pt-3.5 dark:border-white/10">
+                  <a
+                    href="#paths"
+                    className="inline-flex items-center text-[13px] font-semibold hover:underline"
+                    style={{ color: 'var(--mood-accent)' }}
+                  >
+                    {pick(
+                      '不想自己配环境？查看托管与企业代配 →',
+                      'Prefer not to configure servers? See managed & team setup →',
+                    )}
+                  </a>
+                </div>
               </div>
             </div>
 
@@ -520,13 +597,21 @@ export function LandingPage() {
         className="relative z-10 border-t border-black/6 pt-12 pb-16 dark:border-white/10"
       >
         <div className="mx-auto max-w-[1180px] px-5 sm:px-6">
+          <span className="sr-only" aria-live="polite">
+            {footerCopyStatus}
+          </span>
           <div className="flex flex-wrap items-center justify-between gap-4 text-[13.5px] text-[var(--ink-2)]">
-            <div className="flex items-center gap-2.5 font-semibold text-[var(--ink)]">
+            <div className="flex flex-wrap items-center gap-2.5 font-semibold text-[var(--ink)]">
               <img src="/logo.svg" alt="" width={24} height={24} className="rounded-md" />
               <span>MuseDesk</span>
-              <span className="font-normal text-[var(--ink-2)]">· {pick('本地优先的多引擎 AI 编程工作台', 'Local-First Multi-Engine AI Workbench')}</span>
+              <span className="font-normal text-[var(--ink-2)]">
+                · {pick('个人与组织云端 AI 工作台', 'Cloud AI Workbench for Individuals & Teams')}
+              </span>
             </div>
-            <div className="flex flex-wrap items-center gap-5">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
+              <a href="#paths" className="hover:text-[var(--ink)]">
+                {pick('托管与合作', 'Managed & Teams')}
+              </a>
               <Link to="/app" className="hover:text-[var(--ink)]">{pick('工作台', 'Workbench')}</Link>
               <Link to="/demo" className="hover:text-[var(--ink)]">{pick('在线体验', 'Demo')}</Link>
               <a
@@ -545,6 +630,25 @@ export function LandingPage() {
               >
                 PolyForm 1.0.0
               </a>
+              <span className="inline-flex items-center gap-1.5">
+                <a
+                  href={buildContactMailto('enterprise', locale)}
+                  className="inline-flex items-center gap-1 font-mono text-[13px] font-medium text-[var(--ink)] hover:underline"
+                >
+                  <Mail size={13} style={{ color: 'var(--mood-accent)' }} />
+                  <span>{CONTACT_EMAIL}</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyFooterEmail}
+                  aria-label={pick('复制联系邮箱', 'Copy contact email')}
+                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-semibold text-[var(--ink)] transition hover:opacity-85"
+                  style={{ background: 'var(--mood-block)' }}
+                >
+                  {footerEmailCopied ? <Check size={12} /> : <Copy size={12} />}
+                  <span>{footerEmailCopied ? pick('已复制', 'Copied') : pick('复制', 'Copy')}</span>
+                </button>
+              </span>
             </div>
           </div>
 
