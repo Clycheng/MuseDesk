@@ -21,20 +21,20 @@ const CAPABILITY_ROW_A = [
   '78% 安全点交接',
   '全局 Skills 同步',
   '危险命令审批',
-  'Mac mini 本地节点',
-  'Git Worktree 隔离',
+  '本机媒体与 HTML 预览',
+  '定时任务自动化',
 ];
 
 const CAPABILITY_ROW_B = [
   '多人真群聊',
   '跨引擎热切换',
-  '飞书 / Telegram / 企业微信',
+  '微信 ClawBot 扫码直连',
+  '飞书 / Lark 长连接',
+  '端到端加密跨主机同步',
   'Docker Compose 私有部署',
   '代码与密钥留在本机',
   '历史会话跨引擎检索',
   '443 出站加密通道',
-  '手机端远程遥控',
-  'L0 / L1 / L2 分层记忆',
   'PolyForm 开源协议',
 ];
 
@@ -91,10 +91,10 @@ export function CoreFlowScene() {
       dstLabel: 'OpenAI Codex',
     },
     {
-      src: pick('群里同步触发前端与后端', 'Group @mentions multiple agents'),
+      src: pick('群里 @ 多位角色接力协作', 'Group @mentions multiple roles'),
       srcSub: 'frontend + backend',
-      badge: 'PARALLEL',
-      rule: pick('按会话与角色独立运行，共享同一份工作记忆', 'Runs per-agent streams in parallel on shared memory'),
+      badge: 'GROUP RELAY',
+      rule: pick('按角色分工接力推进，共享同一份工作记忆', 'Coordinates role handoffs on one shared working memory'),
       dstIdx: 2,
       dstLabel: 'Antigravity',
     },

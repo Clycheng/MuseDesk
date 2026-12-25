@@ -152,8 +152,8 @@ export function LandingPage() {
       ver: 'v0.5.7',
       date: '2026-12-21',
       items: [
-        pick('加入 78% 上下文安全点自动交接，长对话切换新窗口后保留核心规则。', 'Added 78% safe-point handoff so long sessions carry core rules into fresh windows.'),
-        pick('上线本地历史会话统一检索与全局技能三端同步。', 'Launched unified local session search and three-engine global Skills sync.'),
+        pick('上线端到端加密跨主机工作记忆同步库，换电脑也能带着记忆继续干活。', 'Added end-to-end encrypted cross-host working memory sync vault.'),
+        pick('支持 78% 上下文安全点自动交接，长对话切换新窗口后保留核心规则。', 'Added 78% safe-point handoff so long sessions carry core rules into fresh windows.'),
       ],
     },
   ];

@@ -88,12 +88,12 @@ export function FeatureDeckScene() {
     {
       title: pick('多人真群聊，按角色分工协作', 'Real multi-agent group threads'),
       desc: pick(
-        '把负责架构、前端、后端与测试的 Agent 拉进同一个群聊。你可以一次 @ 多位成员并行开工，在群里看清每个人的进度和改动。',
-        'Bring architecture, frontend, backend, and QA agents into one thread. Mention multiple roles at once and watch each stream report progress clearly.',
+        '把负责架构、前端、后端与测试的 Agent 拉进同一个群聊。按需 @ 对应角色接力完成改动，在群里直接看清每一步执行过程。',
+        'Bring architecture, frontend, backend, and QA agents into one thread. Mention the right role to pick up each step with full visibility.',
       ),
       icon: Users,
       tag: pick('群聊协同', 'Group Thread'),
-      footnote: pick('多角色并行推进 · 实时汇总到同一条工作记忆', 'Parallel roles · Synced to one shared working memory'),
+      footnote: pick('多角色接力推进 · 共享同一份工作记忆', 'Multi-role handoffs · Shared working memory'),
     },
     {
       title: pick('危险命令先过你这一关', 'Human approval for sensitive commands'),
@@ -126,10 +126,10 @@ export function FeatureDeckScene() {
       footnote: pick('本机 SQLite FTS5 按需召回 · 技能一次安装三端生效', 'Local SQLite FTS5 retrieval · Install Skills once'),
     },
     {
-      title: pick('多渠道远程遥控与私有化部署', 'Remote channels & self-hosted privacy'),
+      title: pick('微信与飞书直连，加上私有化部署', 'WeChat & Feishu channels plus self-hosting'),
       desc: pick(
-        '支持浏览器、手机端以及飞书、Telegram 和企业微信接入；开源版提供完整 Docker Compose 编排，一条命令就能部署到自己的服务器。',
-        'Control your local machine from web, mobile, Feishu, Telegram, or WeCom—or deploy the full open-source stack on your own server with Docker Compose.',
+        '支持电脑网页、手机端，以及个人微信 ClawBot 扫码直连和飞书 / Lark 官方长连接；开源版提供完整 Docker Compose 编排，可部署在自己的服务器。',
+        'Control your machine from web, mobile, WeChat ClawBot QR link, or Feishu/Lark WebSocket—or self-host the open-source stack with Docker Compose.',
       ),
       icon: Globe,
       tag: pick('远程与私有化', 'Channels & Deploy'),
@@ -293,10 +293,10 @@ export function FeatureDeckScene() {
           <div className="space-y-3 rounded-2xl p-4" style={{ background: 'var(--mood-block)' }}>
             <div className="grid grid-cols-2 gap-2.5 text-[12.5px]">
               {[
-                { name: pick('飞书 / 企业微信', 'Feishu / WeCom'), note: pick('随时发消息、批命令', 'Chat & approve anywhere') },
-                { name: 'Telegram Bot', note: pick('轻量移动指令通道', 'Instant mobile commands') },
-                { name: 'HTTPS :443', note: pick('纯出站连接，无需公网 IP', 'Outbound only, no open ports') },
-                { name: 'Docker Compose', note: pick('开源自托管一键起服', 'One-command self-hosting') },
+                { name: pick('微信 ClawBot', 'WeChat ClawBot'), note: pick('腾讯 iLink 扫码直连，出门随时发消息', 'QR link via Tencent iLink for mobile chat') },
+                { name: pick('飞书 / Lark 长连接', 'Feishu / Lark WS'), note: pick('官方 WebSocket 接入，无需公网 IP', 'Official WebSocket, no public IP needed') },
+                { name: 'HTTPS :443', note: pick('纯出站加密连接，本机零入站端口', 'Outbound TLS only, zero open ports') },
+                { name: 'Docker Compose', note: pick('开源自托管一键部署到自有服务器', 'One-command open-source self-hosting') },
               ].map((ch) => (
                 <div key={ch.name} className="rounded-xl p-3" style={{ background: 'var(--mood-surface)' }}>
                   <div className="font-bold text-[var(--ink)]">{ch.name}</div>
