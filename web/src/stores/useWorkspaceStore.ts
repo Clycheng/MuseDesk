@@ -90,6 +90,7 @@ const emptyLocalFS: LocalFSState = {
 export interface LocalFileViewerState {
   open: boolean;
   loading: boolean;
+  progress?: number;
   path: string;
   name: string;
   ext: string;
@@ -99,6 +100,20 @@ export interface LocalFileViewerState {
   textContent: string;
   dataUrl: string;
   error: string;
+}
+
+const pendingFileChunks: Record<
+  string,
+  { chunks: Array<Uint8Array<ArrayBuffer> | null>; received: number; total: number; mimeType: string }
+> = {};
+
+function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(new ArrayBuffer(bin.length));
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
 }
 
 export interface QueuedMessageItem {
@@ -952,6 +967,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
 
   closeLocalFile: () => {
+    const cur = get().localFileViewer;
+    if (cur.dataUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(cur.dataUrl);
+    }
+    if (cur.path) {
+      delete pendingFileChunks[cur.path];
+    }
     set({ localFileViewer: emptyLocalFileViewer });
   },
 
@@ -1343,28 +1365,87 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return;
     }
 
+    if (env.type === 'fs.readFile.chunk') {
+      const viewer = get().localFileViewer;
+      const p = String(b.path || '');
+      if (!viewer.open || (p && viewer.path !== p)) return;
+      const idx = Number(b.chunkIndex ?? -1);
+      const total = Number(b.totalChunks ?? 0);
+      const b64 = typeof b.dataBase64 === 'string' ? b.dataBase64 : '';
+      if (idx < 0 || total <= 0 || !b64) return;
+      const key = p || viewer.path;
+      let entry = pendingFileChunks[key];
+      if (!entry || entry.total !== total) {
+        entry = {
+          chunks: new Array<Uint8Array<ArrayBuffer> | null>(total).fill(null),
+          received: 0,
+          total,
+          mimeType: String(b.mimeType || 'application/octet-stream'),
+        };
+        pendingFileChunks[key] = entry;
+      }
+      if (entry.chunks[idx] === null) {
+        entry.chunks[idx] = base64ToBytes(b64);
+        entry.received++;
+      }
+      const pct = Math.min(99, Math.round((entry.received / total) * 100));
+      set({
+        localFileViewer: {
+          ...viewer,
+          loading: true,
+          progress: pct,
+          name: String(b.name || viewer.name),
+          ext: String(b.ext || viewer.ext),
+          mimeType: entry.mimeType,
+          size: Number(b.size || viewer.size),
+        },
+      });
+      return;
+    }
+
     if (env.type === 'fs.readFile.result') {
       const viewer = get().localFileViewer;
       const p = String(b.path || '');
       if (!viewer.open || (p && viewer.path !== p)) return;
       if (!b.ok) {
+        delete pendingFileChunks[p || viewer.path];
         set({
-          localFileViewer: { ...viewer, loading: false, error: String(b.error || '读取本机文件失败') },
+          localFileViewer: { ...viewer, loading: false, progress: undefined, error: String(b.error || '读取本机文件失败') },
         });
         return;
+      }
+      const mimeType = String(b.mimeType || 'application/octet-stream');
+      let dataUrl = typeof b.dataUrl === 'string' ? b.dataUrl : '';
+      if (b.chunked) {
+        const key = p || viewer.path;
+        const entry = pendingFileChunks[key];
+        delete pendingFileChunks[key];
+        if (!entry || entry.received < entry.total) {
+          set({
+            localFileViewer: { ...viewer, loading: false, progress: undefined, error: '分片传输未完整，请重试' },
+          });
+          return;
+        }
+        const parts = entry.chunks.filter((c): c is Uint8Array<ArrayBuffer> => c !== null);
+        const blob = new Blob(parts, { type: mimeType });
+        if (viewer.dataUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(viewer.dataUrl);
+        }
+        dataUrl = URL.createObjectURL(blob);
       }
       set({
         localFileViewer: {
           open: true,
           loading: false,
+          progress: 100,
           path: p || viewer.path,
           name: String(b.name || viewer.name),
           ext: String(b.ext || viewer.ext),
-          mimeType: String(b.mimeType || 'application/octet-stream'),
+          mimeType,
           size: Number(b.size || 0),
           isText: Boolean(b.isText),
           textContent: typeof b.textContent === 'string' ? b.textContent : '',
-          dataUrl: typeof b.dataUrl === 'string' ? b.dataUrl : '',
+          dataUrl,
           error: '',
         },
       });

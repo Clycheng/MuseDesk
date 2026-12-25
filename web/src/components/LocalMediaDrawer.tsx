@@ -694,6 +694,10 @@ export function LocalFilePreviewModal({
 
   const extLower = (viewer.ext || viewer.name.split('.').pop() || '').toLowerCase();
   const isPDF = viewer.mimeType === 'application/pdf' || extLower === 'pdf';
+  const isVideo =
+    viewer.mimeType.startsWith('video/') || ['mp4', 'webm', 'mov', 'm4v'].includes(extLower);
+  const isAudio =
+    viewer.mimeType.startsWith('audio/') || ['mp3', 'wav', 'm4a', 'ogg'].includes(extLower);
   const isHTML =
     viewer.isText &&
     (extLower === 'html' || extLower === 'htm' || viewer.mimeType.toLowerCase().includes('text/html'));
@@ -882,7 +886,22 @@ export function LocalFilePreviewModal({
               {viewer.loading ? (
                 <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
                   <Loader2 size={26} className="animate-spin text-[var(--accent)]" />
-                  <div className="text-sm font-semibold">{pick('正在从本机实时加密直读文件…', 'Streaming file live from your machine…')}</div>
+                  <div className="text-sm font-semibold">
+                    {typeof viewer.progress === 'number' && viewer.progress > 0
+                      ? pick(
+                          `正在从本机分片直读文件… ${viewer.progress}%`,
+                          `Streaming chunks live from your machine… ${viewer.progress}%`,
+                        )
+                      : pick('正在从本机实时加密直读文件…', 'Streaming file live from your machine…')}
+                  </div>
+                  {typeof viewer.progress === 'number' && viewer.progress > 0 && (
+                    <div className="h-1.5 w-56 overflow-hidden rounded-full bg-[var(--fill)]">
+                      <div
+                        className="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
+                        style={{ width: `${Math.min(100, viewer.progress)}%` }}
+                      />
+                    </div>
+                  )}
                   <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 px-3 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                     <ShieldCheck size={12} />
                     {pick('云端 0 存储 · 关闭即释放内存', 'Zero cloud storage · freed on close')}
@@ -891,6 +910,19 @@ export function LocalFilePreviewModal({
               ) : viewer.error ? (
                 <div className="rounded-2xl bg-red-500/10 px-4 py-4 text-center text-xs font-medium text-red-600 dark:text-red-400">
                   {viewer.error}
+                </div>
+              ) : isVideo && viewer.dataUrl ? (
+                <div className="flex flex-col items-center justify-center gap-3">
+                  <video
+                    src={viewer.dataUrl}
+                    controls
+                    playsInline
+                    className="max-h-[72vh] w-full rounded-2xl bg-black shadow-lg"
+                  />
+                </div>
+              ) : isAudio && viewer.dataUrl ? (
+                <div className="flex flex-col items-center justify-center gap-4 py-12">
+                  <audio src={viewer.dataUrl} controls className="w-full max-w-[480px]" />
                 </div>
               ) : showRendered && isHTML ? (
                 <iframe

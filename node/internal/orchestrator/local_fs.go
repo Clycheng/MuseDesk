@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"encoding/base64"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -9,9 +10,11 @@ import (
 )
 
 const (
-	maxLocalImageBytes = 12 << 20 // 12 MiB max single streamed image
-	maxLocalFileBytes  = 12 << 20 // 12 MiB max single streamed file download
-	maxInlineTextBytes = 2 << 20  // 2 MiB max inline text preview
+	maxLocalImageBytes = 20 << 20  // 20 MiB max single streamed image
+	maxLocalFileBytes  = 200 << 20 // 200 MiB max streamed file via 1 MiB chunks
+	singleFrameMaxSize = 4 << 20   // files <= 4 MiB return in one frame; larger stream in chunks
+	localFileChunkSize = 1 << 20   // 1 MiB raw (~1.33 MiB base64) per WS frame
+	maxInlineTextBytes = 2 << 20   // 2 MiB max inline text preview
 	maxFSListEntries   = 300
 )
 
@@ -286,6 +289,20 @@ func fileMimeFromExt(p string) string {
 		return "text/markdown; charset=utf-8"
 	case ".txt", ".log", ".go", ".ts", ".tsx", ".js", ".py", ".yaml", ".yml", ".toml", ".sql", ".sh", ".css", ".html":
 		return "text/plain; charset=utf-8"
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mov":
+		return "video/quicktime"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".wav":
+		return "audio/wav"
+	case ".m4a":
+		return "audio/mp4"
+	case ".ogg":
+		return "audio/ogg"
 	case ".docx":
 		return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 	case ".xlsx":
@@ -328,17 +345,69 @@ func (o *Orchestrator) handleFSReadFile(rawPath, requestID string) {
 		return
 	}
 	if info.Size() <= 0 || info.Size() > maxLocalFileBytes {
-		fail("文件为空或超过 12 MB 直读上限")
-		return
-	}
-	raw, err := os.ReadFile(clean)
-	if err != nil {
-		fail("读取本机文件失败，请检查文件权限")
+		fail("文件为空或超过 200 MB 直读上限")
 		return
 	}
 	ext := strings.ToLower(filepath.Ext(clean))
 	mime := fileMimeFromExt(clean)
 	isImg := localImageMime(clean) != ""
+
+	// Large files (> 4 MiB) stream incrementally in 1 MiB chunks so every WS frame stays
+	// well under the 16 MiB relay frame cap and memory stays bounded on both ends.
+	if info.Size() > singleFrameMaxSize {
+		f, err := os.Open(clean)
+		if err != nil {
+			fail("读取本机文件失败，请检查文件权限")
+			return
+		}
+		defer f.Close()
+
+		totalSize := info.Size()
+		totalChunks := int((totalSize + localFileChunkSize - 1) / localFileChunkSize)
+		buf := make([]byte, localFileChunkSize)
+		for idx := 0; idx < totalChunks; idx++ {
+			n, rerr := io.ReadFull(f, buf)
+			if rerr != nil && rerr != io.EOF && rerr != io.ErrUnexpectedEOF {
+				fail("分片读取本机文件失败")
+				return
+			}
+			if n <= 0 {
+				break
+			}
+			o.sendEnv("fs.readFile.chunk", "", "", map[string]any{
+				"requestId":   requestID,
+				"path":        clean,
+				"name":        filepath.Base(clean),
+				"ext":         strings.TrimPrefix(ext, "."),
+				"mimeType":    mime,
+				"size":        totalSize,
+				"chunkIndex":  idx,
+				"totalChunks": totalChunks,
+				"dataBase64":  base64.StdEncoding.EncodeToString(buf[:n]),
+			})
+		}
+		o.sendEnv("fs.readFile.result", "", "", map[string]any{
+			"ok":          true,
+			"chunked":     true,
+			"totalChunks": totalChunks,
+			"requestId":   requestID,
+			"path":        clean,
+			"name":        filepath.Base(clean),
+			"ext":         strings.TrimPrefix(ext, "."),
+			"mimeType":    mime,
+			"size":        totalSize,
+			"modTimeMs":   info.ModTime().UnixMilli(),
+			"isImage":     isImg,
+			"isText":      false,
+		})
+		return
+	}
+
+	raw, err := os.ReadFile(clean)
+	if err != nil {
+		fail("读取本机文件失败，请检查文件权限")
+		return
+	}
 	isText := !isImg && isPreviewableTextExt(ext) && len(raw) <= maxInlineTextBytes
 
 	body := map[string]any{
