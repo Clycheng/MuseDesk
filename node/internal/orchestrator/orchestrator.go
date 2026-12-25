@@ -78,6 +78,16 @@ type SendOptions struct {
 	CitedSessionIDs []string
 }
 
+type liveTurnSnapshot struct {
+	ThreadID  string                    `json:"threadId"`
+	AgentID   string                    `json:"agentId"`
+	Engine    protocol.EngineID         `json:"engine"`
+	Text      string                    `json:"text"`
+	Steps     string                    `json:"steps,omitempty"`
+	Citations []protocol.MemoryCitation `json:"citations,omitempty"`
+	StartedAt int64                     `json:"startedAt"`
+}
+
 type activeSession struct {
 	engine    protocol.EngineID
 	accountID string
@@ -100,6 +110,8 @@ type Orchestrator struct {
 	agents           map[string]*AgentRecord
 	threads          map[string]*ThreadRecord
 	sessions         map[string]*activeSession // threadID+":"+agentID -> live EngineSession
+	liveTurns        map[string]*liveTurnSnapshot
+	threadTurnMu     map[string]*sync.Mutex
 	turnCancels      map[string]context.CancelFunc
 	permIndex        map[string]driver.EngineSession
 	lastQuotas       map[protocol.EngineID]*protocol.EngineQuota
@@ -128,6 +140,8 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		agents:           map[string]*AgentRecord{},
 		threads:          map[string]*ThreadRecord{},
 		sessions:         map[string]*activeSession{},
+		liveTurns:        map[string]*liveTurnSnapshot{},
+		threadTurnMu:     map[string]*sync.Mutex{},
 		turnCancels:      map[string]context.CancelFunc{},
 		permIndex:        map[string]driver.EngineSession{},
 		lastQuotas:       map[protocol.EngineID]*protocol.EngineQuota{},
@@ -888,6 +902,13 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 		cp := *t
 		threads = append(threads, &cp)
 	}
+	activeTurns := make([]liveTurnSnapshot, 0, len(o.liveTurns))
+	for _, lt := range o.liveTurns {
+		if lt != nil {
+			cp := *lt
+			activeTurns = append(activeTurns, cp)
+		}
+	}
 	o.mu.Unlock()
 
 	var skills []skillhub.Skill
@@ -902,6 +923,7 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 		"workspace":    o.defaultWorkspace,
 		"agents":       agents,
 		"threads":      threads,
+		"activeTurns":  activeTurns,
 		"skills":       skills,
 		"workspaces":   workspaces,
 		"archiveStats": stats,
@@ -1733,7 +1755,28 @@ func (o *Orchestrator) HandleUserMessage(ctx context.Context, threadID, text str
 	o.HandleUserMessageWithOptions(ctx, threadID, text, SendOptions{})
 }
 
+func (o *Orchestrator) getThreadTurnMutex(threadID string) *sync.Mutex {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.threadTurnMu == nil {
+		o.threadTurnMu = map[string]*sync.Mutex{}
+	}
+	m, ok := o.threadTurnMu[threadID]
+	if !ok {
+		m = &sync.Mutex{}
+		o.threadTurnMu[threadID] = m
+	}
+	return m
+}
+
 func (o *Orchestrator) HandleUserMessageWithOptions(ctx context.Context, threadID, text string, opts SendOptions) {
+	// Serialize turns strictly per thread (FIFO) so concurrent user follow-ups never
+	// race on the same EngineSession event channel, never fuse two turns into one bubble,
+	// and always persist [User1 -> Agent1 -> User2 -> Agent2] in exact order.
+	thMu := o.getThreadTurnMutex(threadID)
+	thMu.Lock()
+	defer thMu.Unlock()
+
 	savedAtts, promptAtts := o.persistIncomingAttachments(opts.Attachments)
 	displayText := strings.TrimSpace(text)
 	if displayText == "" && len(savedAtts) > 0 {
@@ -1748,9 +1791,6 @@ func (o *Orchestrator) HandleUserMessageWithOptions(ctx context.Context, threadI
 	recipients := o.ResolveRecipients(threadID, displayText)
 	turnCtx, cancel := context.WithCancel(ctx)
 	o.mu.Lock()
-	if prev, ok := o.turnCancels[threadID]; ok {
-		prev()
-	}
 	o.turnCancels[threadID] = cancel
 	o.mu.Unlock()
 	defer func() {
@@ -2051,7 +2091,39 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		}
 	}
 
-	for ev := range sess.Events() {
+	o.mu.Lock()
+	if o.liveTurns == nil {
+		o.liveTurns = map[string]*liveTurnSnapshot{}
+	}
+	liveSnap := &liveTurnSnapshot{
+		ThreadID:  threadID,
+		AgentID:   agentID,
+		Engine:    engineID,
+		StartedAt: turnStartedAt.UnixMilli(),
+	}
+	o.liveTurns[threadID] = liveSnap
+	o.mu.Unlock()
+	defer func() {
+		o.mu.Lock()
+		if o.liveTurns[threadID] == liveSnap {
+			delete(o.liveTurns, threadID)
+		}
+		o.mu.Unlock()
+	}()
+
+	evCh := sess.Events()
+eventLoop:
+	for {
+		var ev protocol.AgentEvent
+		var ok bool
+		select {
+		case <-ctx.Done():
+			break eventLoop
+		case ev, ok = <-evCh:
+			if !ok {
+				break eventLoop
+			}
+		}
 		if ev.Kind == "permission.requested" {
 			o.mu.Lock()
 			o.permIndex[ev.RequestID] = sess
@@ -2062,6 +2134,9 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		}
 		if ev.Kind == "message.delta" {
 			reply.WriteString(ev.Delta)
+			o.mu.Lock()
+			liveSnap.Text = reply.String()
+			o.mu.Unlock()
 		}
 		if ev.Kind == "attachment.added" && len(ev.Attachments) > 0 {
 			registerOutgoingAttachments(ev.Attachments)
@@ -2078,11 +2153,19 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 				}
 			}
 			recordStep(ev.CallID, ev.Name, ev.Summary, st)
+			if rawSteps, err := json.Marshal(turnSteps); err == nil {
+				o.mu.Lock()
+				liveSnap.Steps = string(rawSteps)
+				o.mu.Unlock()
+			}
 			if cit := detectMCPCitation(ev.Name, ev.Summary); cit != nil {
 				k := cit.Kind + ":" + cit.ID
 				if !seenCitKey[k] {
 					seenCitKey[k] = true
 					turnCitations = append(turnCitations, *cit)
+					o.mu.Lock()
+					liveSnap.Citations = append([]protocol.MemoryCitation(nil), turnCitations...)
+					o.mu.Unlock()
 					o.sendEnv("agent.event", threadID, agentID, map[string]any{
 						"kind":      "memory.retrieved",
 						"citations": turnCitations,

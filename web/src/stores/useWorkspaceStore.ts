@@ -988,6 +988,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       const wsDefault = String(b.workspace || '主机工作区');
       const rawAgents = (b.agents as Array<Record<string, unknown>>) || [];
       const rawThreads = (b.threads as Array<Record<string, unknown>>) || [];
+      const rawActiveTurns = (b.activeTurns as Array<Record<string, unknown>>) || [];
+      const activeByThread = new Map<string, Record<string, unknown>>();
+      for (const turn of rawActiveTurns) {
+        const tRawId = String(turn.threadId || '');
+        if (tRawId) activeByThread.set(tRawId, turn);
+      }
 
       const newAgents: Agent[] = rawAgents.map((a, idx) => ({
         id: `${hostId}:${String(a.id)}`,
@@ -1002,12 +1008,73 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         status: (a.status as Agent['status']) || 'idle',
       }));
 
+      const prevThreadsById = new Map(get().threads.map((th) => [th.id, th]));
+
       const newThreads: Thread[] = rawThreads.map((t) => {
         const mapFrom = (f: string) => (f === 'user' || f === 'system' ? f : `${hostId}:${f}`);
+        const rawTid = String(t.id);
+        const fullTid = `${hostId}:${rawTid}`;
         const rawMsgs = (t.messages as Array<Record<string, unknown>>) || [];
+        const messages: ChatMessage[] = rawMsgs.map((m, idx) => ({
+          id: `${rawTid}_m_${idx}`,
+          from: mapFrom(String(m.from || 'system')),
+          engine: ENG_TO_UI[String(m.engine || '')],
+          text: String(m.text || ''),
+          steps: m.steps ? String(m.steps) : undefined,
+          attachments: Array.isArray(m.attachments) ? (m.attachments as MessageAttachment[]) : undefined,
+          citations: Array.isArray(m.citations) ? (m.citations as MemoryCitation[]) : undefined,
+        }));
+
+        const typing: string[] = [];
+        const liveTurn = activeByThread.get(rawTid);
+        if (liveTurn && liveTurn.agentId) {
+          const fullAid = `${hostId}:${String(liveTurn.agentId)}`;
+          typing.push(fullAid);
+          const streamKey = `${fullTid}:${fullAid}`;
+          const liveMsgId = streamingMsgId[streamKey] || `live_${rawTid}_${String(liveTurn.startedAt || Date.now())}`;
+          streamingMsgId[streamKey] = liveMsgId;
+          let parsedWorkLog: WorkLogEntry[] | undefined;
+          if (typeof liveTurn.steps === 'string' && liveTurn.steps.trim().startsWith('[')) {
+            try {
+              const arr = JSON.parse(liveTurn.steps) as Array<Record<string, unknown>>;
+              if (Array.isArray(arr) && arr.length > 0) {
+                parsedWorkLog = arr.map((s, i) => ({
+                  id: String(s.id || `step_${i}`),
+                  name: String(s.name || 'tool'),
+                  summary: String(s.summary || s.name || ''),
+                  status: (s.status as WorkLogEntry['status']) || 'running',
+                  ts: Number(s.ts || Date.now()),
+                }));
+              }
+            } catch {
+              // ignore malformed steps JSON
+            }
+          }
+          messages.push({
+            id: liveMsgId,
+            from: fullAid,
+            engine: ENG_TO_UI[String(liveTurn.engine || '')] || 'Antigravity',
+            text: String(liveTurn.text || ''),
+            workLog: parsedWorkLog,
+            citations: Array.isArray(liveTurn.citations) ? (liveTurn.citations as MemoryCitation[]) : undefined,
+            streaming: true,
+          });
+        } else {
+          // Fallback for older host nodes without activeTurns: keep local streaming bubble if agent is still working
+          const prev = prevThreadsById.get(fullTid);
+          const prevStreaming = prev?.messages.find((m) => m.streaming);
+          const agentWorking =
+            prevStreaming &&
+            newAgents.some((a) => a.id === prevStreaming.from && (a.status === 'working' || a.status === 'waiting'));
+          if (prevStreaming && agentWorking) {
+            typing.push(prevStreaming.from);
+            messages.push(prevStreaming);
+          }
+        }
+
         return {
-          id: `${hostId}:${String(t.id)}`,
-          rawId: String(t.id),
+          id: fullTid,
+          rawId: rawTid,
           hostId,
           type: (t.type as 'dm' | 'group') || 'dm',
           name: String(t.name || ''),
@@ -1018,16 +1085,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           workspace: String(t.workspacePath || wsDefault),
           changes: 0,
           writer: null,
-          typing: [],
-          messages: rawMsgs.map((m, idx) => ({
-            id: `${String(t.id)}_m_${idx}`,
-            from: mapFrom(String(m.from || 'system')),
-            engine: ENG_TO_UI[String(m.engine || '')],
-            text: String(m.text || ''),
-            steps: m.steps ? String(m.steps) : undefined,
-            attachments: Array.isArray(m.attachments) ? (m.attachments as MessageAttachment[]) : undefined,
-            citations: Array.isArray(m.citations) ? (m.citations as MemoryCitation[]) : undefined,
-          })),
+          typing,
+          messages,
         };
       });
 
@@ -1314,12 +1373,26 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const agent = aid ? get().agents.find((a) => a.id === aid) : undefined;
 
     if (b.kind === 'turn.started') {
+      const prevStreamingId = streamingMsgId[streamKey];
       delete streamingMsgId[streamKey];
       set({
         agents: get().agents.map((a) => (a.id === aid ? { ...a, status: 'working' } : a)),
-        threads: get().threads.map((t) =>
-          t.id === tid && aid && !t.typing.includes(aid) ? { ...t, typing: [...t.typing, aid] } : t,
-        ),
+        threads: get().threads.map((t) => {
+          if (t.id !== tid) return t;
+          const nextTyping = aid && !t.typing.includes(aid) ? [...t.typing, aid] : t.typing;
+          const nextMessages = prevStreamingId
+            ? t.messages.map((m) =>
+                m.id === prevStreamingId
+                  ? {
+                      ...m,
+                      streaming: false,
+                      workLog: m.workLog?.map((e) => (e.status === 'running' ? { ...e, status: 'done' as const } : e)),
+                    }
+                  : m,
+              )
+            : t.messages;
+          return { ...t, typing: nextTyping, messages: nextMessages };
+        }),
       });
     } else if (b.kind === 'message.delta' && b.delta) {
       const delta = String(b.delta);
