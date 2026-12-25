@@ -2221,17 +2221,27 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 
 	evCh := sess.Events()
 	sawRealUsage := false
+	activeTurnID := ""
+	canceledByCtx := false
 eventLoop:
 	for {
 		var ev protocol.AgentEvent
 		var ok bool
 		select {
 		case <-ctx.Done():
+			canceledByCtx = true
 			break eventLoop
 		case ev, ok = <-evCh:
 			if !ok {
 				break eventLoop
 			}
+		}
+		if ev.Kind == "turn.started" && ev.TurnID != "" {
+			activeTurnID = ev.TurnID
+		}
+		if ev.Kind == "turn.completed" && activeTurnID != "" && ev.TurnID != "" && ev.TurnID != activeTurnID {
+			// Ignore late turn.completed belonging to a previously canceled turn.
+			continue
 		}
 		if ev.Kind == "usage.updated" || ev.ContextTokens > 0 {
 			if ev.ContextTokens > 0 {
@@ -2332,6 +2342,11 @@ eventLoop:
 			break
 		}
 	}
+	if canceledByCtx {
+		// Evict the canceled subprocess so any late ACP response or stale turn state
+		// cannot poison the next turn; the next turn cleanly resumes via session/load.
+		o.evictSession(threadID, agentID)
+	}
 	if !completedEmitted {
 		var discovered []protocol.Attachment
 		for _, p := range extractLocalImagePaths(reply.String()) {
@@ -2345,9 +2360,13 @@ eventLoop:
 		if len(discovered) > 0 {
 			registerOutgoingAttachments(discovered)
 		}
+		endStatus := "completed"
+		if canceledByCtx {
+			endStatus = "interrupted"
+		}
 		o.sendEnv("agent.event", threadID, agentID, map[string]any{
 			"kind":   "turn.completed",
-			"status": "completed",
+			"status": endStatus,
 		})
 	}
 

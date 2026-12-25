@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/musedesk/musedesk/node/internal/driver"
@@ -26,6 +27,8 @@ type threadQueue struct {
 	pending []QueuedMessage
 }
 
+var queuedMsgSeq atomic.Uint64
+
 // EnqueueUserMessage routes an incoming user message through a strict per-thread FIFO queue.
 // - If the thread is idle, it starts immediately in a single worker goroutine (zero latency).
 // - If the thread is busy, it parks in `pending` and broadcasts `thread.queue.updated`.
@@ -39,7 +42,7 @@ func (o *Orchestrator) EnqueueUserMessage(ctx context.Context, threadID, text st
 		return
 	}
 	item := QueuedMessage{
-		ID:              fmt.Sprintf("qm_%d", time.Now().UnixNano()),
+		ID:              fmt.Sprintf("qm_%d_%d", time.Now().UnixNano(), queuedMsgSeq.Add(1)),
 		Text:            strings.TrimSpace(text),
 		Attachments:     opts.Attachments,
 		AttachmentCount: len(opts.Attachments),

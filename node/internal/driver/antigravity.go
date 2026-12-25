@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -268,6 +269,7 @@ type agySession struct {
 	nextID              atomic.Int64
 	lastContextWindow   atomic.Int64
 	suppressReplayRPCID atomic.Int64
+	activeTurnSeq       atomic.Uint64
 	sessionID           string
 	bootstrap    string
 	usedBoot     bool
@@ -316,7 +318,7 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 		driver:    d,
 		cmd:       cmd,
 		stdin:     stdin,
-		events:    make(chan protocol.AgentEvent, 128),
+		events:    make(chan protocol.AgentEvent, 1024),
 		done:      make(chan struct{}),
 		bootstrap: opts.BootstrapCtx,
 	}
@@ -749,19 +751,32 @@ func (s *agySession) emit(ev protocol.AgentEvent) {
 	if s.eventsClosed {
 		return
 	}
-	switch ev.Kind {
-	case "context.compacted", "usage.updated", "turn.completed", "permission.requested", "error":
-		t := time.NewTimer(200 * time.Millisecond)
-		defer t.Stop()
-		select {
-		case s.events <- ev:
-		case <-s.done:
-		case <-t.C:
-		}
+	timeout := 5 * time.Second
+	if ev.Kind == "thought.delta" {
+		timeout = 100 * time.Millisecond
+	}
+	select {
+	case s.events <- ev:
+		return
+	case <-s.done:
+		return
 	default:
+	}
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case s.events <- ev:
+	case <-s.done:
+	case <-t.C:
+	}
+}
+
+func (s *agySession) drainStaleEvents() {
+	for {
 		select {
-		case s.events <- ev:
+		case <-s.events:
 		default:
+			return
 		}
 	}
 }
@@ -812,6 +827,8 @@ func (s *agySession) SendPrompt(ctx context.Context, text string, attachments ..
 			})
 		}
 	}
+	mySeq := s.activeTurnSeq.Add(1)
+	s.drainStaleEvents()
 	turnID := fmt.Sprintf("turn_%d", time.Now().UnixNano())
 	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: turnID, Engine: protocol.EngineAntigravity})
 	s.driver.todayMessages.Add(1)
@@ -822,8 +839,20 @@ func (s *agySession) SendPrompt(ctx context.Context, text string, attachments ..
 			"prompt":    blocks,
 		})
 		if err != nil {
-			s.emit(protocol.AgentEvent{Kind: "error", Code: "agy_prompt_error", Message: err.Error()})
-			s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: turnID, Status: "failed"})
+			if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
+				_ = s.Interrupt(context.Background())
+				if s.activeTurnSeq.Load() == mySeq {
+					s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: turnID, Engine: protocol.EngineAntigravity, Status: "interrupted"})
+				}
+				return
+			}
+			if s.activeTurnSeq.Load() == mySeq {
+				s.emit(protocol.AgentEvent{Kind: "error", Code: "agy_prompt_error", Message: err.Error()})
+				s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: turnID, Engine: protocol.EngineAntigravity, Status: "failed"})
+			}
+			return
+		}
+		if s.activeTurnSeq.Load() != mySeq {
 			return
 		}
 		inTok, outTok, ctxTokens, ctxWindow := parseAgyPromptUsage(raw, int(s.lastContextWindow.Load()))
