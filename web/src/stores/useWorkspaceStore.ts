@@ -1525,6 +1525,20 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       set({
         threads: get().threads.map((t) => (t.id === tid ? { ...t, changes: Number(b.changedFiles || 0) } : t)),
       });
+    } else if (b.kind === 'system.notice') {
+      const notice = String(b.message || '').trim();
+      if (notice) {
+        set({
+          threads: get().threads.map((t) =>
+            t.id === tid
+              ? {
+                  ...t,
+                  messages: [...t.messages, { id: `sys_${Date.now()}`, from: 'system', text: notice }],
+                }
+              : t,
+          ),
+        });
+      }
     } else if (b.kind === 'error') {
       set({
         agents: get().agents.map((a) => (a.id === aid ? { ...a, status: 'idle' } : a)),

@@ -86,7 +86,7 @@ func (d *CodexDriver) Quota(ctx context.Context) (*protocol.EngineQuota, error) 
 
 	qctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	sess, err := d.spawnAppServer(qctx, "")
+	sess, err := d.spawnAppServer(qctx, "", nil)
 	if err != nil {
 		// Transient failure/timeout: preserve last known good quota rather than flickering to unauthenticated
 		if d.lastQuota != nil {
@@ -180,6 +180,95 @@ func (d *CodexDriver) Quota(ctx context.Context) (*protocol.EngineQuota, error) 
 	return q, nil
 }
 
+func (d *CodexDriver) ProbeProfile(ctx context.Context, envOverrides map[string]string) (*protocol.EngineQuota, error) {
+	if len(envOverrides) == 0 {
+		return d.Quota(ctx)
+	}
+	bin := findCodexBinary()
+	if bin == "" {
+		return &protocol.EngineQuota{Engine: protocol.EngineCodex, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	qctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	sess, err := d.spawnAppServer(qctx, "", envOverrides)
+	if err != nil {
+		// Check if isolated CODEX_HOME already has auth.json on disk
+		if ch := envOverrides["CODEX_HOME"]; ch != "" {
+			if st, serr := os.Stat(filepath.Join(ch, "auth.json")); serr == nil && !st.IsDir() && st.Size() > 20 {
+				plan := "Codex"
+				lbl := "本地已登录"
+				return &protocol.EngineQuota{
+					Engine:       protocol.EngineCodex,
+					LoggedIn:     true,
+					AccountLabel: &lbl,
+					PlanLabel:    &plan,
+					Buckets:      []protocol.QuotaBucket{},
+				}, nil
+			}
+		}
+		return &protocol.EngineQuota{Engine: protocol.EngineCodex, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	defer sess.Close()
+
+	accRaw, err := sess.call(qctx, "account/read", map[string]any{})
+	if err != nil {
+		return &protocol.EngineQuota{Engine: protocol.EngineCodex, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	var acc struct {
+		Account *struct {
+			Email    string `json:"email"`
+			PlanType string `json:"planType"`
+		} `json:"account"`
+	}
+	_ = json.Unmarshal(accRaw, &acc)
+	if acc.Account == nil {
+		return &protocol.EngineQuota{Engine: protocol.EngineCodex, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	email := acc.Account.Email
+	plan := acc.Account.PlanType
+	q := &protocol.EngineQuota{
+		Engine:       protocol.EngineCodex,
+		LoggedIn:     true,
+		AccountLabel: &email,
+		PlanLabel:    &plan,
+		Buckets:      []protocol.QuotaBucket{},
+	}
+	if rlRaw, err := sess.call(qctx, "account/rateLimits/read", map[string]any{}); err == nil {
+		var rl struct {
+			RateLimits struct {
+				Primary *struct {
+					UsedPercent        float64 `json:"usedPercent"`
+					WindowDurationMins int     `json:"windowDurationMins"`
+					ResetsAt           int64   `json:"resetsAt"`
+				} `json:"primary"`
+			} `json:"rateLimits"`
+		}
+		if json.Unmarshal(rlRaw, &rl) == nil && rl.RateLimits.Primary != nil {
+			win := "weekly"
+			lbl := "周额度"
+			if rl.RateLimits.Primary.WindowDurationMins <= 360 {
+				win = "5h"
+				lbl = "5h 额度"
+			} else if rl.RateLimits.Primary.WindowDurationMins <= 1440 {
+				win = "daily"
+				lbl = "日额度"
+			}
+			var rt *string
+			if rl.RateLimits.Primary.ResetsAt > 0 {
+				s := time.Unix(rl.RateLimits.Primary.ResetsAt, 0).UTC().Format(time.RFC3339)
+				rt = &s
+			}
+			q.Buckets = append(q.Buckets, protocol.QuotaBucket{
+				Window:      win,
+				Label:       lbl,
+				UsedPercent: rl.RateLimits.Primary.UsedPercent,
+				ResetsAt:    rt,
+			})
+		}
+	}
+	return q, nil
+}
+
 type codexSession struct {
 	driver       *CodexDriver
 	cmd          *exec.Cmd
@@ -198,7 +287,7 @@ type codexSession struct {
 	closed       sync.Once
 }
 
-func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, mcpServers ...MCPServerConfig) (*codexSession, error) {
+func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, envOverrides map[string]string, mcpServers ...MCPServerConfig) (*codexSession, error) {
 	bin := findCodexBinary()
 	if bin == "" {
 		return nil, fmt.Errorf("codex binary not found")
@@ -218,7 +307,7 @@ func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, mcpServers
 		}
 	}
 	cmd := exec.Command(bin, args...)
-	cmd.Env = BuildEngineEnv()
+	cmd.Env = BuildEngineEnvWithOverrides(envOverrides)
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
@@ -257,9 +346,9 @@ func (d *CodexDriver) OpenSession(ctx context.Context, opts SessionOptions) (Eng
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	s, err := d.spawnAppServer(ctx, cwd, opts.MCPServers...)
+	s, err := d.spawnAppServer(ctx, cwd, opts.EnvOverrides, opts.MCPServers...)
 	if err != nil && len(opts.MCPServers) > 0 {
-		s, err = d.spawnAppServer(ctx, cwd)
+		s, err = d.spawnAppServer(ctx, cwd, opts.EnvOverrides)
 	}
 	if err != nil {
 		return nil, err

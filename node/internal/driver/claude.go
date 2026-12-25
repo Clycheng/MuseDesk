@@ -124,6 +124,50 @@ func (d *ClaudeDriver) Quota(ctx context.Context) (*protocol.EngineQuota, error)
 	return q, nil
 }
 
+func (d *ClaudeDriver) ProbeProfile(ctx context.Context, envOverrides map[string]string) (*protocol.EngineQuota, error) {
+	if len(envOverrides) == 0 {
+		return d.Quota(ctx)
+	}
+	bin := findClaudeBinary()
+	plan := "Claude"
+	q := &protocol.EngineQuota{
+		Engine:    protocol.EngineClaude,
+		LoggedIn:  false,
+		PlanLabel: &plan,
+		Buckets:   []protocol.QuotaBucket{},
+	}
+	if bin == "" {
+		return q, nil
+	}
+	pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(pctx, bin, "auth", "status")
+	cmd.Env = BuildEngineEnvWithOverrides(envOverrides)
+	out, err := cmd.Output()
+	if err != nil {
+		return q, nil
+	}
+	var authSt struct {
+		LoggedIn   bool   `json:"loggedIn"`
+		Email      string `json:"email"`
+		AuthMethod string `json:"authMethod"`
+	}
+	if json.Unmarshal(out, &authSt) == nil && authSt.LoggedIn {
+		q.LoggedIn = true
+		if authSt.Email != "" {
+			q.AccountLabel = &authSt.Email
+		} else if authSt.AuthMethod != "" {
+			q.AccountLabel = &authSt.AuthMethod
+		}
+		q.Buckets = append(q.Buckets, protocol.QuotaBucket{
+			Window:      "daily",
+			UsedPercent: 0,
+			Estimated:   true,
+		})
+	}
+	return q, nil
+}
+
 type claudeSession struct {
 	driver       *ClaudeDriver
 	cmd          *exec.Cmd
@@ -169,7 +213,7 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 		args = append(args, "--mcp-config", cfgPath)
 	}
 	cmd := exec.Command(bin, args...)
-	cmd.Env = BuildEngineEnv()
+	cmd.Env = BuildEngineEnvWithOverrides(opts.EnvOverrides)
 	if opts.WorkspacePath != "" {
 		cmd.Dir = opts.WorkspacePath
 	}

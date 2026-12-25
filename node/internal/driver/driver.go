@@ -28,14 +28,16 @@ type PromptAttachment struct {
 
 // SessionOptions configures a new or resumed engine session on a host workspace.
 type SessionOptions struct {
-	WorkspacePath string
-	ResumeID      string
-	BootstrapCtx  string
-	SystemAppend  string
-	SkillsDir     string
-	ExtraDirs     []string
-	MCPServers    []MCPServerConfig
-	Permission    protocol.PermissionMode
+	WorkspacePath  string
+	ResumeID       string
+	BootstrapCtx   string
+	SystemAppend   string
+	SkillsDir      string
+	ExtraDirs      []string
+	MCPServers     []MCPServerConfig
+	Permission     protocol.PermissionMode
+	EnvOverrides   map[string]string
+	IsolatedServer bool
 }
 
 // EngineSession represents one live engine conversation (backed by ACP, JSON-RPC, or stream-json).
@@ -55,4 +57,10 @@ type EngineDriver interface {
 	Detect(ctx context.Context) (protocol.EngineStatus, error)
 	Quota(ctx context.Context) (*protocol.EngineQuota, error)
 	OpenSession(ctx context.Context, opts SessionOptions) (EngineSession, error)
+}
+
+// ProfileQuotaProber optionally probes authentication and real-time quota for an
+// isolated account profile (e.g. a second Claude Code or Codex login).
+type ProfileQuotaProber interface {
+	ProbeProfile(ctx context.Context, envOverrides map[string]string) (*protocol.EngineQuota, error)
 }

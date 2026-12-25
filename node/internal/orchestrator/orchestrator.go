@@ -79,8 +79,9 @@ type SendOptions struct {
 }
 
 type activeSession struct {
-	engine protocol.EngineID
-	sess   driver.EngineSession
+	engine    protocol.EngineID
+	accountID string
+	sess      driver.EngineSession
 }
 
 type Orchestrator struct {
@@ -95,6 +96,7 @@ type Orchestrator struct {
 	leases           *workspace.LeaseManager
 	store            *storage.Store
 	harvester        *harvester.Harvester
+	accounts         *accountPool
 	agents           map[string]*AgentRecord
 	threads          map[string]*ThreadRecord
 	sessions         map[string]*activeSession // threadID+":"+agentID -> live EngineSession
@@ -122,6 +124,7 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		leases:           workspace.NewLeaseManager(),
 		store:            st,
 		harvester:        h,
+		accounts:         newAccountPool(dataDir),
 		agents:           map[string]*AgentRecord{},
 		threads:          map[string]*ThreadRecord{},
 		sessions:         map[string]*activeSession{},
@@ -284,6 +287,7 @@ func (o *Orchestrator) RefreshQuotas(ctx context.Context, showProbing ...bool) [
 	}
 	if !o.probeMu.TryLock() {
 		o.emitCachedQuotas()
+	o.broadcastAccountsState()
 		return nil
 	}
 	defer o.probeMu.Unlock()
@@ -305,12 +309,29 @@ func (o *Orchestrator) RefreshQuotas(ctx context.Context, showProbing ...bool) [
 		wg.Add(1)
 		go func(idx int, eid protocol.EngineID, d driver.EngineDriver) {
 			defer wg.Done()
-			q, err := d.Quota(ctx)
+			activeProf := defaultProfileFor(eid)
+			if o.accounts != nil {
+				activeProf = o.accounts.activeProfile(eid)
+			}
+			var q *protocol.EngineQuota
+			var err error
+			if !activeProf.IsDefault {
+				if prober, ok := d.(driver.ProfileQuotaProber); ok {
+					envOv, _ := envOverridesForProfile(activeProf)
+					q, err = prober.ProbeProfile(ctx, envOv)
+				}
+			}
+			if q == nil && err == nil {
+				q, err = d.Quota(ctx)
+			}
 			if err == nil && q != nil {
 				if persisted := todayCounts[string(eid)]; persisted > q.TodayMessages {
 					q.TodayMessages = persisted
 				}
 				results[idx] = q
+				if o.accounts != nil {
+					o.accounts.setQuota(eid, activeProf.ID, q)
+				}
 				o.mu.Lock()
 				o.lastQuotas[eid] = q
 				o.mu.Unlock()
@@ -322,6 +343,7 @@ func (o *Orchestrator) RefreshQuotas(ctx context.Context, showProbing ...bool) [
 		}(i, id, drv)
 	}
 	wg.Wait()
+	o.broadcastAccountsState()
 
 	o.mu.Lock()
 	o.lastQuotaAt = time.Now()
@@ -658,6 +680,30 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 	case "schedules.runNow":
 		id, _ := env.Body["id"].(string)
 		go o.handleScheduleRunNow(ctx, id)
+	case "accounts.list":
+		go o.handleAccountsList()
+	case "accounts.probe":
+		eng, _ := env.Body["engine"].(string)
+		aid, _ := env.Body["accountId"].(string)
+		go o.probeAccountPool(ctx, protocol.EngineID(strings.ToLower(strings.TrimSpace(eng))), strings.TrimSpace(aid))
+	case "accounts.add":
+		eng, _ := env.Body["engine"].(string)
+		name, _ := env.Body["name"].(string)
+		go o.handleAccountsAdd(eng, name)
+	case "accounts.rename":
+		aid, _ := env.Body["accountId"].(string)
+		name, _ := env.Body["name"].(string)
+		go o.handleAccountsRename(aid, name)
+	case "accounts.setActive":
+		eng, _ := env.Body["engine"].(string)
+		aid, _ := env.Body["accountId"].(string)
+		go o.handleAccountsSetActive(ctx, eng, aid)
+	case "accounts.setAutoRotate":
+		en, _ := env.Body["enabled"].(bool)
+		go o.handleAccountsSetAutoRotate(en)
+	case "accounts.delete":
+		aid, _ := env.Body["accountId"].(string)
+		go o.handleAccountsDelete(aid)
 	}
 }
 
@@ -862,6 +908,7 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 		"docs":         docs,
 	})
 	o.emitCachedQuotas()
+	o.broadcastAccountsState()
 	o.mu.Lock()
 	lastAt := o.lastQuotaAt
 	o.mu.Unlock()
@@ -1755,11 +1802,15 @@ func (o *Orchestrator) dispatchChain(ctx context.Context, threadID, prompt strin
 	}
 }
 
-func threadSyncKey(threadType, agentID string, engineID protocol.EngineID) string {
-	if threadType == "group" {
-		return agentID + ":" + string(engineID)
+func threadSyncKey(threadType, agentID string, engineID protocol.EngineID, accountID ...string) string {
+	acctSuffix := ""
+	if len(accountID) > 0 && accountID[0] != "" && accountID[0] != DefaultAccountID {
+		acctSuffix = ":" + accountID[0]
 	}
-	return string(engineID)
+	if threadType == "group" {
+		return agentID + ":" + string(engineID) + acctSuffix
+	}
+	return string(engineID) + acctSuffix
 }
 
 func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prompt string, attachments []driver.PromptAttachment, citedSessionIDs []string) string {
@@ -1773,17 +1824,41 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	engineID := a.Engine
 	wsPath := t.WorkspacePath
 	threadType := t.Type
-	syncKey := threadSyncKey(threadType, agentID, engineID)
+	curDefaultQuota := o.lastQuotas[engineID]
+	o.mu.Unlock()
+
+	activeAcct := defaultProfileFor(engineID)
+	if o.accounts != nil {
+		if fromAcct, rotatedTo := o.accounts.pickAutoRotateCandidate(engineID, curDefaultQuota); rotatedTo != nil {
+			o.evictSessionsForEngine(engineID)
+			activeAcct = *rotatedTo
+			notice := fmt.Sprintf("🔁 %s「%s」额度已满，已自动轮换至同引擎「%s」继续执行（上下文已无缝衔接）。", engineDisplayCN(string(engineID)), fromAcct.Name, rotatedTo.Name)
+			o.appendMessage(threadID, MessageRecord{From: "system", Text: notice, TS: time.Now().UnixMilli()})
+			o.sendEnv("agent.event", threadID, "", map[string]any{"kind": "system.notice", "message": notice})
+			o.broadcastAccountsState()
+		} else {
+			activeAcct = o.accounts.activeProfile(engineID)
+		}
+	}
+
+	o.mu.Lock()
+	t = o.threads[threadID]
+	syncKey := threadSyncKey(threadType, agentID, engineID, activeAcct.ID)
 	prevSynced := 0
-	if t.SyncedCounts != nil {
+	if t != nil && t.SyncedCounts != nil {
 		prevSynced = t.SyncedCounts[syncKey]
 	}
 	// Prior message count before the current user/relay trigger turn
-	priorCount := len(t.Messages) - 1
+	priorCount := 0
+	if t != nil {
+		priorCount = len(t.Messages) - 1
+	}
 	if priorCount < 0 {
 		priorCount = 0
 	}
-	a.Status = "working"
+	if a, ok := o.agents[agentID]; ok {
+		a.Status = "working"
+	}
 	o.mu.Unlock()
 
 	defer func() {
@@ -1823,7 +1898,7 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	}
 	defer o.leases.Release(wsPath, agentID)
 
-	sess, freshWithBootstrap, err := o.getOrOpenSession(ctx, threadID, agentID, drv, wsPath, syncKey)
+	sess, freshWithBootstrap, err := o.getOrOpenSession(ctx, threadID, agentID, drv, wsPath, syncKey, activeAcct)
 	if err != nil {
 		o.sendEnv("agent.event", threadID, agentID, map[string]any{
 			"kind": "error", "code": "session_open_failed", "message": err.Error(),
@@ -1871,7 +1946,7 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	if err := sess.SendPrompt(ctx, finalPrompt, attachments...); err != nil {
 		// If a cached subprocess exited right before sending, evict and retry once on a fresh resumed session.
 		o.evictSession(threadID, agentID)
-		retrySess, _, rerr := o.getOrOpenSession(ctx, threadID, agentID, drv, wsPath, syncKey)
+		retrySess, _, rerr := o.getOrOpenSession(ctx, threadID, agentID, drv, wsPath, syncKey, activeAcct)
 		if rerr != nil {
 			o.sendEnv("agent.event", threadID, agentID, map[string]any{
 				"kind": "error", "code": "send_failed", "message": err.Error(),
@@ -2082,6 +2157,7 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 			TS:          time.Now().UnixMilli(),
 		})
 		o.emitCachedQuotas()
+	o.broadcastAccountsState()
 	}
 
 	// Persist native session ID AND updated per-engine sync watermark
@@ -2126,10 +2202,10 @@ func (o *Orchestrator) evictSession(threadID, agentID string) {
 	o.mu.Unlock()
 }
 
-func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID string, drv driver.EngineDriver, wsPath, syncKey string) (driver.EngineSession, bool, error) {
+func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID string, drv driver.EngineDriver, wsPath, syncKey string, acct AccountProfile) (driver.EngineSession, bool, error) {
 	key := threadID + ":" + agentID
 	o.mu.Lock()
-	if cur, ok := o.sessions[key]; ok && cur.engine == drv.ID() && cur.sess.Alive() {
+	if cur, ok := o.sessions[key]; ok && cur.engine == drv.ID() && cur.accountID == acct.ID && cur.sess.Alive() {
 		o.mu.Unlock()
 		return cur.sess, false, nil
 	}
@@ -2140,7 +2216,7 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 	resumeID := ""
 	if th, ok := o.threads[threadID]; ok && th.NativeRefs != nil {
 		resumeID = th.NativeRefs[syncKey]
-		if resumeID == "" && th.Type == "dm" {
+		if resumeID == "" && th.Type == "dm" && (acct.ID == "" || acct.ID == DefaultAccountID) {
 			resumeID = th.NativeRefs[string(drv.ID())]
 		}
 	}
@@ -2154,21 +2230,24 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 	if o.skills != nil {
 		skillsDir = o.skills.SharedDir()
 	}
+	envOv, isolatedSrv := envOverridesForProfile(acct)
 	sess, err := drv.OpenSession(ctx, driver.SessionOptions{
-		WorkspacePath: wsPath,
-		ResumeID:      resumeID,
-		BootstrapCtx:  o.BuildBootstrapContext(threadID),
-		SystemAppend:  o.buildCapabilityPrimer(),
-		SkillsDir:     skillsDir,
-		ExtraDirs:     o.buildExtraDirs(),
-		MCPServers:    o.buildMCPServers(),
-		Permission:    permMode,
+		WorkspacePath:  wsPath,
+		ResumeID:       resumeID,
+		BootstrapCtx:   o.BuildBootstrapContext(threadID),
+		SystemAppend:   o.buildCapabilityPrimer(),
+		SkillsDir:      skillsDir,
+		ExtraDirs:      o.buildExtraDirs(),
+		MCPServers:     o.buildMCPServers(),
+		Permission:     permMode,
+		EnvOverrides:   envOv,
+		IsolatedServer: isolatedSrv,
 	})
 	if err != nil {
 		return nil, false, err
 	}
 	o.mu.Lock()
-	o.sessions[key] = &activeSession{engine: drv.ID(), sess: sess}
+	o.sessions[key] = &activeSession{engine: drv.ID(), accountID: acct.ID, sess: sess}
 	if nid := sess.NativeID(); nid != "" {
 		if th, ok := o.threads[threadID]; ok {
 			if th.NativeRefs == nil {

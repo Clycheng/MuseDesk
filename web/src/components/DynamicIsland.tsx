@@ -17,8 +17,10 @@ interface DynamicIslandProps {
   onOpenAuth?: () => void;
   onOpenWizard?: () => void;
   onOpenHostDetail?: () => void;
+  onOpenAccounts?: (engine?: EngineKey) => void;
   onRefreshQuota?: () => void;
   onSwapEngine?: (from: EngineKey, to: EngineKey) => void;
+  activeAccountLabels?: Partial<Record<EngineKey, string>>;
 }
 
 export function DynamicIsland({
@@ -31,8 +33,10 @@ export function DynamicIsland({
   onOpenAuth,
   onOpenWizard,
   onOpenHostDetail,
+  onOpenAccounts,
   onRefreshQuota,
   onSwapEngine,
+  activeAccountLabels,
 }: DynamicIslandProps) {
   const { pick } = useT();
   const [open, setOpen] = useState(false);
@@ -256,6 +260,11 @@ export function DynamicIsland({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 text-[14.5px] font-semibold">
                               <span>{e}</span>
+                              {activeAccountLabels?.[e] && (
+                                <span className="max-w-[96px] truncate rounded-full bg-white/12 px-2 py-0.5 text-[10.5px] font-semibold text-sky-300">
+                                  {activeAccountLabels[e]}
+                                </span>
+                              )}
                               <span className="text-xs font-medium text-white/55">
                                 {logged ? u.plan : pick('未登录', 'Signed out')}
                               </span>
@@ -312,6 +321,27 @@ export function DynamicIsland({
                         {pick(`换成 ${swapTarget}`, `Switch to ${swapTarget}`)}
                       </button>
                     </div>
+                  )}
+
+                  {onOpenAccounts && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        onOpenAccounts(lowEngine || 'Codex');
+                      }}
+                      className="mt-2.5 flex w-full items-center justify-between gap-2 rounded-2xl bg-white/10 px-3.5 py-2.5 text-left text-xs text-white/90 transition hover:bg-white/15"
+                    >
+                      <div>
+                        <div className="font-semibold text-white">{pick('AI 多账号池 · 同引擎轮换', 'AI Account Pool · Multi-Login')}</div>
+                        <div className="text-[11px] text-white/55">
+                          {pick('添加备用号、查看各号余量、0% 自动切换不断线', 'Add backup logins & auto-rotate on 0% quota')}
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-[#0a84ff] px-3 py-1 font-semibold text-white">
+                        {pick('管理', 'Manage')}
+                      </span>
+                    </button>
                   )}
 
                   <div className="mt-3 flex items-center justify-between text-[11px] text-white/45">

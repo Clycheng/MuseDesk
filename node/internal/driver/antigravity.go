@@ -167,6 +167,90 @@ func (d *AntigravityDriver) Quota(ctx context.Context) (*protocol.EngineQuota, e
 	return q, nil
 }
 
+func (d *AntigravityDriver) ProbeProfile(ctx context.Context, envOverrides map[string]string) (*protocol.EngineQuota, error) {
+	if len(envOverrides) == 0 {
+		return d.Quota(ctx)
+	}
+	bin := findAgyBinary()
+	if bin == "" {
+		return &protocol.EngineQuota{Engine: protocol.EngineAntigravity, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	qctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	qcmd := exec.CommandContext(qctx, bin, "--no-server", "usage", "--json")
+	qcmd.Env = BuildEngineEnvWithOverrides(envOverrides)
+	out, err := qcmd.Output()
+	if err != nil {
+		return &protocol.EngineQuota{Engine: protocol.EngineAntigravity, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	var resp struct {
+		Status  string `json:"status"`
+		Command struct {
+			Data struct {
+				Groups []struct {
+					Name    string `json:"name"`
+					Buckets []struct {
+						ID                string  `json:"id"`
+						Window            string  `json:"window"`
+						RemainingFraction float64 `json:"remaining_fraction"`
+						ResetTime         string  `json:"reset_time"`
+					} `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return &protocol.EngineQuota{Engine: protocol.EngineAntigravity, LoggedIn: false, Buckets: []protocol.QuotaBucket{}}, nil
+	}
+	plan := "Google AI"
+	q := &protocol.EngineQuota{
+		Engine:    protocol.EngineAntigravity,
+		LoggedIn:  resp.Status == "SUCCESS",
+		PlanLabel: &plan,
+		Buckets:   []protocol.QuotaBucket{},
+	}
+	for _, g := range resp.Command.Data.Groups {
+		gLower := strings.ToLower(g.Name)
+		groupPrefix := g.Name
+		switch {
+		case strings.Contains(gLower, "gemini"):
+			groupPrefix = "Gemini"
+		case strings.Contains(gLower, "claude") || strings.Contains(gLower, "gpt"):
+			groupPrefix = "Claude/GPT"
+		}
+		for _, b := range g.Buckets {
+			used := math.Round((1.0 - b.RemainingFraction) * 100)
+			if used < 0 {
+				used = 0
+			}
+			if used > 100 {
+				used = 100
+			}
+			var rt *string
+			if b.ResetTime != "" {
+				s := b.ResetTime
+				rt = &s
+			}
+			win := b.Window
+			winCN := "周额度"
+			if win == "5h" {
+				winCN = "5h"
+			} else if win == "daily" {
+				winCN = "日额度"
+			} else if win != "weekly" && win != "monthly" {
+				win = "weekly"
+			}
+			q.Buckets = append(q.Buckets, protocol.QuotaBucket{
+				Window:      win,
+				Label:       groupPrefix + " " + winCN,
+				UsedPercent: used,
+				ResetsAt:    rt,
+			})
+		}
+	}
+	return q, nil
+}
+
 type agyPendingPerm struct {
 	rpcID   json.RawMessage
 	allowID string
@@ -196,6 +280,9 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 		return nil, fmt.Errorf("agy binary not found")
 	}
 	args := []string{"acp", "--disable-telemetry"}
+	if opts.IsolatedServer {
+		args = append([]string{"--no-server"}, args...)
+	}
 	if opts.Permission == protocol.PermissionAuto {
 		args = append(args, "--dangerously-skip-permissions")
 	}
@@ -205,7 +292,7 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 		}
 	}
 	cmd := exec.Command(bin, args...)
-	cmd.Env = BuildEngineEnv()
+	cmd.Env = BuildEngineEnvWithOverrides(opts.EnvOverrides)
 	if opts.WorkspacePath != "" {
 		cmd.Dir = opts.WorkspacePath
 	}

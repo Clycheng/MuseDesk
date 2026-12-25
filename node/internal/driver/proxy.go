@@ -31,6 +31,34 @@ func BuildEngineEnv() []string {
 	return append(env, extra...)
 }
 
+// BuildEngineEnvWithOverrides returns BuildEngineEnv() with per-account profile
+// environment overrides (e.g. CLAUDE_CONFIG_DIR, CODEX_HOME, HOME) applied cleanly
+// without duplicate keys so multiple accounts of the same engine run in strict isolation.
+func BuildEngineEnvWithOverrides(overrides map[string]string) []string {
+	base := BuildEngineEnv()
+	if len(overrides) == 0 {
+		return base
+	}
+	overrideKeys := make(map[string]bool, len(overrides))
+	for k := range overrides {
+		overrideKeys[k] = true
+	}
+	out := make([]string, 0, len(base)+len(overrides))
+	for _, kv := range base {
+		idx := strings.IndexByte(kv, '=')
+		if idx > 0 && overrideKeys[kv[:idx]] {
+			continue
+		}
+		out = append(out, kv)
+	}
+	for k, v := range overrides {
+		if strings.TrimSpace(k) != "" && v != "" {
+			out = append(out, k+"="+v)
+		}
+	}
+	return out
+}
+
 func hasProxyEnv(env []string) bool {
 	for _, kv := range env {
 		idx := strings.IndexByte(kv, '=')
