@@ -50,12 +50,12 @@
 ## 🎬 76 秒产品实录演示
 
 <p align="center">
-  <a href="https://github.com/Clycheng/MuseDesk/releases/download/v0.5.2/musedesk-shared-context-en-github.mp4" title="观看 76 秒 MuseDesk 公有上下文引擎实录演示">
+  <a href="https://www.youtube.com/watch?v=6AN70Ioj3js" title="在 YouTube 观看 76 秒 MuseDesk 公有上下文引擎实录演示">
     <img src="assets/demo-video-poster.png" alt="MuseDesk 76 秒英文实录演示" width="92%" />
   </a>
   <br />
   <sub>
-    ▶ 点击上方观看 76 秒实录演示（英文版 MP4）· 或 <a href="https://musedesk.cc/demo"><strong>免登录在浏览器直接体验交互工作台 →</strong></a>
+    ▶ 点击上方在 YouTube 观看 76 秒实录演示（英文版）· 或 <a href="https://musedesk.cc/demo"><strong>免登录在浏览器直接体验交互工作台 →</strong></a>
   </sub>
 </p>
 

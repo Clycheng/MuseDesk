@@ -50,12 +50,12 @@
 ## 🎬 76-Second Product Demo
 
 <p align="center">
-  <a href="https://github.com/Clycheng/MuseDesk/releases/download/v0.5.2/musedesk-shared-context-en-github.mp4" title="Watch the 76s MuseDesk Shared Context Engine Demo">
+  <a href="https://www.youtube.com/watch?v=6AN70Ioj3js" title="Watch the 76s MuseDesk Shared Context Engine Demo on YouTube">
     <img src="assets/demo-video-poster.png" alt="Watch MuseDesk 76-Second Shared Context Demo" width="92%" />
   </a>
   <br />
   <sub>
-    ▶ Click above to watch the 76-second English walkthrough (MP4) · Or <a href="https://musedesk.cc/demo"><strong>try the live interactive workbench in your browser →</strong></a>
+    ▶ Click above to watch the 76-second English walkthrough on YouTube · Or <a href="https://musedesk.cc/demo"><strong>try the live interactive workbench in your browser →</strong></a>
   </sub>
 </p>
 
