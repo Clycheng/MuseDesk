@@ -206,6 +206,30 @@ func toolDefinitions() []map[string]any {
 				},
 			},
 		},
+		{
+			"name":        "musedesk_read_turn",
+			"description": "Read exact verbatim conversation messages around a 1-based turn index (from [ref: seq N] citations) in a MuseDesk thread so you can inspect historical errors, constraints, or decisions after a session handoff without guessing.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"threadId", "seq"},
+				"properties": map[string]any{
+					"threadId": map[string]any{"type": "string", "description": "MuseDesk thread ID."},
+					"seq":      map[string]any{"type": "integer", "description": "1-based turn index from a [ref: seq N] citation."},
+					"window":   map[string]any{"type": "integer", "description": "Number of surrounding turns before and after seq to include (default 2, max 8)."},
+				},
+			},
+		},
+		{
+			"name":        "musedesk_get_working_memory",
+			"description": "Retrieve the structured 6-slot working memory ledger for a MuseDesk thread (locked constraints, decisions, dead ends, working set, facts, cursor, and stale warnings).",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"threadId"},
+				"properties": map[string]any{
+					"threadId": map[string]any{"type": "string", "description": "MuseDesk thread ID."},
+				},
+			},
+		},
 	}
 }
 
@@ -221,6 +245,10 @@ func (s *Server) callTool(name string, args map[string]any) (string, bool) {
 		return s.toolListSkills(args)
 	case "musedesk_read_skill":
 		return s.toolReadSkill(args)
+	case "musedesk_read_turn":
+		return s.toolReadTurn(args)
+	case "musedesk_get_working_memory":
+		return s.toolGetWorkingMemory(args)
 	default:
 		return "unknown tool: " + name, true
 	}
@@ -479,6 +507,242 @@ func (s *Server) toolReadSkill(args map[string]any) (string, bool) {
 	sb.WriteString("\n---\n\n")
 	sb.WriteString(truncateRunes(content, 16000))
 	return sb.String(), false
+}
+
+func (s *Server) toolReadTurn(args map[string]any) (string, bool) {
+	if s.store == nil {
+		return "MuseDesk store unavailable", true
+	}
+	threadID := strArg(args, "threadId")
+	if threadID == "" {
+		return "threadId is required", true
+	}
+	seq := intArgExact(args, "seq", 0)
+	if seq < 1 {
+		return "seq is required and must be a positive 1-based turn index", true
+	}
+	window := intArgExact(args, "window", 2)
+	if window < 0 {
+		window = 0
+	}
+	if window > 8 {
+		window = 8
+	}
+
+	msgs, total, err := s.store.GetThreadMessagesRange(threadID, seq, window)
+	if err != nil {
+		return fmt.Sprintf("read_turn error: %v", err), true
+	}
+	if total == 0 {
+		return fmt.Sprintf("Thread %q has no messages.", threadID), false
+	}
+	if len(msgs) == 0 {
+		return fmt.Sprintf("Turn seq %d is out of range for thread %q (total turns: %d).", seq, threadID, total), true
+	}
+
+	startSeq := seq - window
+	if startSeq < 1 {
+		startSeq = 1
+	}
+	endSeq := startSeq + len(msgs) - 1
+
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("# Verbatim Turns: `%s` (seq %d–%d of %d, target seq %d)\n\n", threadID, startSeq, endSeq, total, seq))
+	const totalBudget = 24000
+	written := 0
+	for i, m := range msgs {
+		curSeq := startSeq + i
+		role := m.From
+		if role != "user" && role != "system" && m.Engine != "" {
+			role = "assistant(" + m.Engine + ")"
+		}
+		targetTag := ""
+		if curSeq == seq {
+			targetTag = " [TARGET]"
+		}
+		tsStr := ""
+		if m.TS > 0 {
+			tsStr = " " + time.UnixMilli(m.TS).Format("2006-01-02 15:04:05")
+		}
+		var entry strings.Builder
+		entry.WriteString(fmt.Sprintf("## [seq %d]%s [%s%s]\n", curSeq, targetTag, role, tsStr))
+		entry.WriteString(truncateRunes(strings.TrimSpace(m.Text), 6000))
+		entry.WriteString("\n")
+		if strings.TrimSpace(m.Steps) != "" {
+			entry.WriteString("\nSteps:\n")
+			entry.WriteString(truncateRunes(strings.TrimSpace(m.Steps), 1200))
+			entry.WriteString("\n")
+		}
+		entry.WriteString("\n")
+		chunk := entry.String()
+		if written > 0 && written+len(chunk) > totalBudget {
+			sb.WriteString("...(truncated to stay within response budget)\n")
+			break
+		}
+		sb.WriteString(chunk)
+		written += len(chunk)
+	}
+	return sb.String(), false
+}
+
+func (s *Server) toolGetWorkingMemory(args map[string]any) (string, bool) {
+	if s.store == nil {
+		return "MuseDesk store unavailable", true
+	}
+	threadID := strArg(args, "threadId")
+	if threadID == "" {
+		return "threadId is required", true
+	}
+	items, err := s.store.ListMemoryItems(threadID)
+	if err != nil {
+		return fmt.Sprintf("working memory lookup error: %v", err), true
+	}
+	if len(items) == 0 {
+		return fmt.Sprintf("No working memory items recorded for thread %q.", threadID), false
+	}
+
+	type slotSpec struct {
+		key   string
+		title string
+	}
+	slots := []slotSpec{
+		{key: "constraint", title: "1. Constraints (Locked & Active)"},
+		{key: "decision", title: "2. Decisions"},
+		{key: "dead_end", title: "3. Dead Ends (Do Not Retry)"},
+		{key: "working_set", title: "4. Working Set"},
+		{key: "fact", title: "5. Facts"},
+		{key: "cursor", title: "6. Cursor (Current Progress & Next Step)"},
+	}
+	grouped := map[string][]storage.MemoryItem{}
+	var other []storage.MemoryItem
+	var staleItems []storage.MemoryItem
+	lockedCount := 0
+
+	for _, it := range items {
+		if it.Locked {
+			lockedCount++
+		}
+		if it.Stale {
+			staleItems = append(staleItems, it)
+		}
+		canon := canonicalMemorySlot(it.Slot)
+		if canon == "" {
+			other = append(other, it)
+		} else {
+			grouped[canon] = append(grouped[canon], it)
+		}
+	}
+
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("# Working Memory Ledger: `%s` (%d items, %d locked, %d stale)\n", threadID, len(items), lockedCount, len(staleItems)))
+	if epochs, eerr := s.store.ListSessionEpochs(threadID, 1); eerr == nil && len(epochs) > 0 {
+		ep := epochs[0]
+		sb.WriteString(fmt.Sprintf("Latest Epoch: #%d (engine=%s, reason=%s, context=%.1f%%, carried=%d)\n",
+			ep.EpochNum, ep.Engine, ep.Reason, ep.ContextPercent, ep.CarriedCount))
+	}
+	sb.WriteString("\n")
+
+	formatItem := func(it storage.MemoryItem, showSlot bool) string {
+		var tags []string
+		if it.Locked {
+			tags = append(tags, "[LOCKED]")
+		}
+		if it.Stale {
+			tags = append(tags, "[STALE]")
+		}
+		if showSlot {
+			tags = append(tags, "("+it.Slot+")")
+		}
+		prefix := ""
+		if len(tags) > 0 {
+			prefix = strings.Join(tags, " ") + " "
+		}
+		var meta []string
+		if it.FilePath != "" {
+			meta = append(meta, fmt.Sprintf("file=`%s`", it.FilePath))
+		}
+		if it.RefSeq > 0 {
+			meta = append(meta, fmt.Sprintf("[ref: seq %d]", it.RefSeq))
+		}
+		suffix := ""
+		if len(meta) > 0 {
+			suffix = " " + strings.Join(meta, " ")
+		}
+		return fmt.Sprintf("- %s%s%s\n", prefix, strings.TrimSpace(it.Content), suffix)
+	}
+
+	if len(staleItems) > 0 {
+		sb.WriteString(fmt.Sprintf("## Stale Warnings (%d item(s) flagged `[STALE]` below — verify files before relying)\n", len(staleItems)))
+		for _, it := range staleItems {
+			loc := it.FilePath
+			if loc == "" {
+				loc = truncateRunes(strings.TrimSpace(it.Content), 60)
+			}
+			slotLabel := canonicalMemorySlot(it.Slot)
+			if slotLabel == "" {
+				slotLabel = it.Slot
+			}
+			if it.ID != "" {
+				sb.WriteString(fmt.Sprintf("- `%s` [%s] `%s`\n", it.ID, slotLabel, loc))
+			} else {
+				sb.WriteString(fmt.Sprintf("- [%s] `%s`\n", slotLabel, loc))
+			}
+		}
+		sb.WriteString("\n")
+	}
+
+	for _, sp := range slots {
+		list := grouped[sp.key]
+		sb.WriteString("## " + sp.title + "\n")
+		if len(list) == 0 {
+			sb.WriteString("- (none)\n\n")
+			continue
+		}
+		for _, it := range list {
+			sb.WriteString(formatItem(it, false))
+		}
+		sb.WriteString("\n")
+	}
+
+	if len(other) > 0 {
+		sb.WriteString("## Other Memory Items\n")
+		for _, it := range other {
+			sb.WriteString(formatItem(it, true))
+		}
+		sb.WriteString("\n")
+	}
+
+	sb.WriteString(fmt.Sprintf("Use `musedesk_read_turn(threadId=%q, seq=N)` to hydrate exact verbatim turns for any `[ref: seq N]` citation.", threadID))
+	return sb.String(), false
+}
+
+func canonicalMemorySlot(slot string) string {
+	switch storage.CanonicalMemorySlot(slot) {
+	case "constraint", "decision", "dead_end", "working_set", "fact", "cursor":
+		return storage.CanonicalMemorySlot(slot)
+	default:
+		return ""
+	}
+}
+
+func intArgExact(m map[string]any, k string, def int) int {
+	if m == nil {
+		return def
+	}
+	raw, exists := m[k]
+	if !exists || raw == nil {
+		return def
+	}
+	switch v := raw.(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
+	default:
+		return def
+	}
 }
 
 func strArg(m map[string]any, k string) string {

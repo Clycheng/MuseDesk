@@ -280,3 +280,73 @@ export interface RawQuotaPayload {
     estimated?: boolean;
   }>;
 }
+
+export type MemorySlot =
+  | 'constraint'
+  | 'decision'
+  | 'dead_end'
+  | 'fact'
+  | 'working_set'
+  | 'cursor';
+
+export type MemorySource =
+  | 'user_locked'
+  | 'user_explicit'
+  | 'tool_verified'
+  | 'auto_extracted';
+
+export interface MemoryItem {
+  id: string;
+  threadId: string;
+  workspaceId?: string;
+  agentId?: string;
+  slot: MemorySlot;
+  content: string;
+  source: MemorySource;
+  locked: boolean;
+  stale: boolean;
+  filePath?: string;
+  fileHash?: string;
+  refSeq?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SessionEpoch {
+  id: string;
+  threadId: string;
+  agentId?: string;
+  engine: string;
+  epochNum: number;
+  nativeSessionId?: string;
+  reason: string;
+  contextPercent: number;
+  carriedCount: number;
+  summaryText?: string;
+  createdAt: number;
+}
+
+export interface ContextHealth {
+  threadId: string;
+  agentId?: string;
+  engine?: string;
+  contextTokens: number;
+  contextWindow: number;
+  usedPercent: number;
+  estimated: boolean;
+  epochNum: number;
+  autoHandoff: boolean;
+  softThreshold: number;
+  hardThreshold: number;
+  lockedCount: number;
+  totalMemoryCount: number;
+  compactionRescues: number;
+  updatedAt: number;
+}
+
+export interface ThreadMemoryState {
+  threadId: string;
+  items: MemoryItem[];
+  epochs: SessionEpoch[];
+  health: ContextHealth;
+}

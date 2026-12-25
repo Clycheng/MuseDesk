@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -246,7 +247,12 @@ CREATE INDEX IF NOT EXISTS idx_schedules_next ON schedules(enabled, next_run_ms)
 		hasFTS = true
 	}
 
-	return &Store{db: db, hasFTS: hasFTS}, nil
+	s := &Store{db: db, hasFTS: hasFTS}
+	if err := s.initMemoryTables(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 func (s *Store) Close() error {
@@ -348,12 +354,29 @@ func (s *Store) DeleteThread(threadID string) error {
 	if s == nil || threadID == "" {
 		return nil
 	}
-	_, _ = s.db.Exec(`DELETE FROM messages WHERE thread_id = ?`, threadID)
-	if s.hasFTS {
-		_, _ = s.db.Exec(`DELETE FROM memory_fts WHERE kind = 'thread' AND item_id = ?`, threadID)
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM threads WHERE id = ?`, threadID)
-	return err
+	defer func() { _ = tx.Rollback() }()
+
+	for _, q := range []string{
+		`DELETE FROM messages WHERE thread_id = ?`,
+		`DELETE FROM memory_items WHERE thread_id = ?`,
+		`DELETE FROM session_epochs WHERE thread_id = ?`,
+		`DELETE FROM thread_memory_config WHERE thread_id = ?`,
+	} {
+		if _, err := tx.Exec(q, threadID); err != nil {
+			return err
+		}
+	}
+	if s.hasFTS {
+		_, _ = tx.Exec(`DELETE FROM memory_fts WHERE kind = 'thread' AND item_id = ?`, threadID)
+	}
+	if _, err := tx.Exec(`DELETE FROM threads WHERE id = ?`, threadID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) ClearThreadMessages(threadID string) error {

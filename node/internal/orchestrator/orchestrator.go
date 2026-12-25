@@ -111,6 +111,9 @@ type Orchestrator struct {
 	agents           map[string]*AgentRecord
 	threads          map[string]*ThreadRecord
 	sessions         map[string]*activeSession // threadID+":"+agentID -> live EngineSession
+	threadHealth     map[string]*protocol.ContextHealth
+	agentHealth      map[string]*protocol.ContextHealth // threadID+":"+agentID -> latest per-member ContextHealth
+	needsRescue      map[string]bool
 	liveTurns        map[string]*liveTurnSnapshot
 	queues           map[string]*threadQueue
 	threadTurnMu     map[string]*sync.Mutex
@@ -142,6 +145,9 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		agents:           map[string]*AgentRecord{},
 		threads:          map[string]*ThreadRecord{},
 		sessions:         map[string]*activeSession{},
+		threadHealth:     map[string]*protocol.ContextHealth{},
+		agentHealth:      map[string]*protocol.ContextHealth{},
+		needsRescue:      map[string]bool{},
 		liveTurns:        map[string]*liveTurnSnapshot{},
 		queues:           map[string]*threadQueue{},
 		threadTurnMu:     map[string]*sync.Mutex{},
@@ -740,6 +746,56 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 	case "accounts.delete":
 		aid, _ := env.Body["accountId"].(string)
 		go o.handleAccountsDelete(aid)
+
+	// --- Anti-Amnesia Working Memory Engine ---
+	case "memory.get":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		o.handleMemoryGet(tid)
+	case "memory.upsert":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		id, _ := env.Body["id"].(string)
+		slot, _ := env.Body["slot"].(string)
+		content, _ := env.Body["content"].(string)
+		aid, _ := env.Body["agentId"].(string)
+		fp, _ := env.Body["filePath"].(string)
+		locked, hasLocked := env.Body["locked"].(bool)
+		o.handleMemoryUpsert(tid, id, slot, content, aid, fp, hasLocked, locked)
+	case "memory.delete":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		id, _ := env.Body["id"].(string)
+		o.handleMemoryDelete(tid, id)
+	case "memory.toggleLock":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		id, _ := env.Body["id"].(string)
+		locked, _ := env.Body["locked"].(bool)
+		o.handleMemoryToggleLock(tid, id, locked)
+	case "memory.handoff":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		aid, _ := env.Body["agentId"].(string)
+		reason, _ := env.Body["reason"].(string)
+		go o.handleMemoryHandoff(ctx, tid, aid, reason)
+	case "memory.setAutoHandoff":
+		tid := env.ThreadID
+		if tid == "" {
+			tid, _ = env.Body["threadId"].(string)
+		}
+		enabled, _ := env.Body["enabled"].(bool)
+		o.handleMemorySetAutoHandoff(tid, enabled)
 	}
 }
 
@@ -947,6 +1003,7 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 		"threads":        threads,
 		"activeTurns":    activeTurns,
 		"queuedMessages": o.snapshotAllQueues(),
+		"contextHealth":  o.snapshotAllContextHealth(),
 		"skills":         skills,
 		"workspaces":     workspaces,
 		"archiveStats":   stats,
@@ -1124,7 +1181,9 @@ func (o *Orchestrator) UpdateGroup(threadID, action, agentID string) {
 			}
 			if !found {
 				t.Members = append(t.Members, agentID)
-				t.Messages = append(t.Messages, MessageRecord{From: "system", Text: fmt.Sprintf("%s 加入了群聊，已共享之前的上下文与项目文档。", a.Name), TS: time.Now().UnixMilli()})
+				sysMsg := MessageRecord{From: "system", Text: fmt.Sprintf("%s 加入了群聊，已共享之前的上下文与项目文档。", a.Name), TS: time.Now().UnixMilli()}
+				t.Messages = append(t.Messages, sysMsg)
+				_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
 			}
 		}
 	case "remove":
@@ -1136,8 +1195,16 @@ func (o *Orchestrator) UpdateGroup(threadID, action, agentID string) {
 				}
 			}
 			t.Members = filtered
+			if o.agentHealth != nil {
+				delete(o.agentHealth, threadID+":"+agentID)
+			}
+			if o.needsRescue != nil {
+				delete(o.needsRescue, threadID+":"+agentID)
+			}
 			if a, exists := o.agents[agentID]; exists {
-				t.Messages = append(t.Messages, MessageRecord{From: "system", Text: fmt.Sprintf("%s 已移出群聊。", a.Name), TS: time.Now().UnixMilli()})
+				sysMsg := MessageRecord{From: "system", Text: fmt.Sprintf("%s 已移出群聊。", a.Name), TS: time.Now().UnixMilli()}
+				t.Messages = append(t.Messages, sysMsg)
+				_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
 			}
 		}
 	case "setLead":
@@ -1145,7 +1212,9 @@ func (o *Orchestrator) UpdateGroup(threadID, action, agentID string) {
 			if m == agentID {
 				t.LeadAgentID = agentID
 				if a, exists := o.agents[agentID]; exists {
-					t.Messages = append(t.Messages, MessageRecord{From: "system", Text: fmt.Sprintf("%s 成为新组长。", a.Name), TS: time.Now().UnixMilli()})
+					sysMsg := MessageRecord{From: "system", Text: fmt.Sprintf("%s 成为新组长。", a.Name), TS: time.Now().UnixMilli()}
+					t.Messages = append(t.Messages, sysMsg)
+					_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
 				}
 				break
 			}
@@ -1306,6 +1375,12 @@ func (o *Orchestrator) DeleteAgent(ctx context.Context, agentID string) error {
 	}
 	delete(o.agents, agentID)
 	delete(o.threads, dmID)
+	delete(o.threadHealth, dmID)
+	for k := range o.agentHealth {
+		if strings.HasSuffix(k, ":"+agentID) || strings.HasPrefix(k, dmID+":") {
+			delete(o.agentHealth, k)
+		}
+	}
 	_ = o.store.DeleteThread(dmID)
 	_ = o.store.DeleteAgent(agentID)
 	for _, th := range o.threads {
@@ -1367,6 +1442,12 @@ func (o *Orchestrator) DeleteGroup(ctx context.Context, threadID string) error {
 		}
 	}
 	delete(o.threads, threadID)
+	delete(o.threadHealth, threadID)
+	for k := range o.agentHealth {
+		if strings.HasPrefix(k, threadID+":") {
+			delete(o.agentHealth, k)
+		}
+	}
 	_ = o.store.DeleteThread(threadID)
 	o.mu.Unlock()
 	o.sendEnv("group.deleted", threadID, "", map[string]any{"threadId": threadID})
@@ -1396,11 +1477,28 @@ func (o *Orchestrator) ClearThread(ctx context.Context, threadID string) error {
 			delete(o.sessions, k)
 		}
 	}
+	for k := range o.needsRescue {
+		if strings.HasPrefix(k, threadID+":") {
+			delete(o.needsRescue, k)
+		}
+	}
+	for k := range o.agentHealth {
+		if strings.HasPrefix(k, threadID+":") {
+			delete(o.agentHealth, k)
+		}
+	}
+	delete(o.threadHealth, threadID)
 	sysMsg := MessageRecord{From: "system", Text: "对话记录已清空，开启全新话题。", TS: time.Now().UnixMilli()}
 	th.Messages = []MessageRecord{sysMsg}
 	th.NativeRefs = map[string]string{}
 	th.SyncedCounts = map[string]int{}
 	_ = o.store.ClearThreadMessages(threadID)
+	_ = o.store.ClearThreadMemory(threadID, true)
+	if cfg, err := o.store.GetThreadMemoryConfig(threadID); err == nil {
+		cfg.LastHandoffMsgCount = 1
+		cfg.LastHeartbeatMsgCount = 0
+		_ = o.store.SaveThreadMemoryConfig(cfg)
+	}
 	_ = o.store.SaveThread(storage.ThreadRow{
 		ID: th.ID, Type: th.Type, Name: th.Name, AgentID: th.AgentID,
 		Members: th.Members, LeadAgentID: th.LeadAgentID,
@@ -1409,6 +1507,9 @@ func (o *Orchestrator) ClearThread(ctx context.Context, threadID string) error {
 	})
 	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: th.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
 	o.mu.Unlock()
+	defAgent, defEngine, _, _ := o.resolveDefaultThreadAgent(threadID)
+	o.recordContextUsage(threadID, defAgent, defEngine, 0, defaultContextWindowTokens, true)
+	o.broadcastMemoryState(threadID)
 	o.sendEnv("thread.cleared", threadID, "", map[string]any{"threadId": threadID})
 	o.handleSync(ctx)
 	return nil
@@ -1493,9 +1594,13 @@ func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
 			citJSON = string(b)
 		}
 	}
+	var refSeq int
+	var wsID string
 	o.mu.Lock()
 	if t, ok := o.threads[threadID]; ok {
 		t.Messages = append(t.Messages, msg)
+		refSeq = len(t.Messages)
+		wsID = t.WorkspaceID
 	}
 	_ = o.store.AppendMessage(storage.MessageRow{
 		ThreadID: threadID, From: msg.From, Engine: string(msg.Engine), Text: msg.Text, Steps: msg.Steps,
@@ -1508,6 +1613,11 @@ func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
 			_, _ = f.Write(append(b, '\n'))
 		}
 		_ = f.Close()
+	}
+	if msg.From == "user" && o.store != nil {
+		if o.extractMemoryFromUserMessage(threadID, wsID, msg.Text, refSeq) > 0 {
+			o.broadcastMemoryState(threadID)
+		}
 	}
 }
 
@@ -1615,120 +1725,10 @@ func (o *Orchestrator) BuildDeltaSyncContext(threadID string, fromIdx, toIdx int
 	return sb.String()
 }
 
-// BuildBootstrapContext assembles the 4-layer shared memory (L0 Shared Docs + L1 Earlier Summary
-// + L2 Hot Window + L3 Live Git State) when handing off across engines or inviting agents to groups.
+// BuildBootstrapContext assembles the Anti-Amnesia Golden Handoff Bootstrap context
+// when handing off across engines, rotating context epochs, or inviting agents to groups.
 func (o *Orchestrator) BuildBootstrapContext(threadID string) string {
-	o.mu.Lock()
-	t, ok := o.threads[threadID]
-	if !ok {
-		o.mu.Unlock()
-		return ""
-	}
-	msgs := make([]MessageRecord, len(t.Messages))
-	copy(msgs, t.Messages)
-	wsID := t.WorkspaceID
-	wsPath := t.WorkspacePath
-	names := map[string]string{}
-	for id, a := range o.agents {
-		names[id] = a.Name
-	}
-	o.mu.Unlock()
-
-	if wsID == "" && wsPath != "" {
-		wsID = o.lookupWorkspaceID(wsPath)
-	}
-
-	var sb strings.Builder
-
-	if primer := o.buildCapabilityPrimer(); primer != "" {
-		sb.WriteString(primer)
-		sb.WriteString("\n\n")
-	}
-
-	// L0: Shared Project Docs (Pinned inline or referenced by local mirror path)
-	if o.store != nil {
-		docs, _ := o.store.ListSharedDocs(wsID, "")
-		if len(docs) > 0 {
-			sb.WriteString("## L0 Shared Project Documents (readable directly from disk)\n")
-			unpinnedCount := 0
-			for _, d := range docs {
-				path := d.MirrorPath
-				if path == "" {
-					path = d.SourcePath
-				}
-				if d.Pinned {
-					sb.WriteString(fmt.Sprintf("- [PINNED] %s (source: %s, path: %s)\n", d.Title, d.SourceEngine, path))
-					if o.harvester != nil {
-						if body, err := o.harvester.ReadDocContent(&d); err == nil && strings.TrimSpace(body) != "" {
-							sb.WriteString("  ```markdown\n  ")
-							sb.WriteString(strings.ReplaceAll(truncateRunes(strings.TrimSpace(body), 1400), "\n", "\n  "))
-							sb.WriteString("\n  ```\n")
-						}
-					}
-				} else if unpinnedCount < 6 {
-					sb.WriteString(fmt.Sprintf("- %s (source: %s, path: %s) — %s\n", d.Title, d.SourceEngine, path, d.Summary))
-					unpinnedCount++
-				}
-			}
-			sb.WriteString("\n")
-		}
-	}
-
-	// L1: Earlier Conversation Rollup Summary (for long conversations > hotWindowTurns)
-	if len(msgs) > hotWindowTurns {
-		earlier := msgs[:len(msgs)-hotWindowTurns]
-		sb.WriteString(fmt.Sprintf("## L1 Earlier Conversation Summary (%d earlier turns)\n", len(earlier)))
-		budget := 1800
-		written := 0
-		for _, m := range earlier {
-			if m.From == "system" {
-				continue
-			}
-			who := resolveSenderName(m.From, names)
-			line := fmt.Sprintf("- [%s]: %s\n", who, truncateRunes(strings.Join(strings.Fields(m.Text), " "), 160))
-			if written+len(line) > budget {
-				sb.WriteString("- ...(earlier turns condensed; full history preserved in MuseDesk ledger)\n")
-				break
-			}
-			sb.WriteString(line)
-			written += len(line)
-		}
-		sb.WriteString("\n")
-	}
-
-	// L2: Hot Window (last 12 full turns)
-	if len(msgs) > 0 {
-		start := 0
-		if len(msgs) > hotWindowTurns {
-			start = len(msgs) - hotWindowTurns
-		}
-		sb.WriteString("## L2 Recent Shared Thread History (across engines)\n")
-		for _, m := range msgs[start:] {
-			who := resolveSenderName(m.From, names)
-			sb.WriteString(fmt.Sprintf("- [%s]: %s\n", who, m.Text))
-		}
-		sb.WriteString("\n")
-	}
-
-	// L3: Live Git Workspace Snapshot
-	if wsPath != "" {
-		gctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		diff, err := workspace.InspectDiff(gctx, wsPath)
-		cancel()
-		if err == nil && diff != nil && (diff.Branch != "" || len(diff.ChangedFiles) > 0) {
-			sb.WriteString("## L3 Current Workspace Git State\n")
-			sb.WriteString(fmt.Sprintf("- Workspace: %s (branch: %s)\n", wsPath, diff.Branch))
-			if len(diff.ChangedFiles) > 0 {
-				limit := len(diff.ChangedFiles)
-				if limit > 15 {
-					limit = 15
-				}
-				sb.WriteString("- Modified files: " + strings.Join(diff.ChangedFiles[:limit], ", ") + "\n")
-			}
-		}
-	}
-
-	return strings.TrimSpace(sb.String())
+	return o.BuildAntiAmnesiaContext(threadID, "")
 }
 
 func resolveSenderName(from string, names map[string]string) string {
@@ -1888,6 +1888,7 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	}
 	engineID := a.Engine
 	wsPath := t.WorkspacePath
+	wsID := t.WorkspaceID
 	threadType := t.Type
 	curDefaultQuota := o.lastQuotas[engineID]
 	o.mu.Unlock()
@@ -1971,12 +1972,27 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		return ""
 	}
 
-	// Build final prompt: incremental delta sync (for mid-chat engine switching or group relay)
-	// + manually cited sessions + attachment disk paths.
+	// Build final prompt: identity guard (group resumed sessions) + compaction rescue
+	// + constraint heartbeat + incremental delta sync + manually cited sessions + attachments.
 	var prefixParts []string
-	if !freshWithBootstrap && prevSynced > 0 && priorCount > prevSynced {
-		if delta := o.BuildDeltaSyncContext(threadID, prevSynced, priorCount); delta != "" {
-			prefixParts = append(prefixParts, delta)
+	if freshWithBootstrap {
+		o.clearCompactionRescue(threadID, agentID)
+	} else {
+		if threadType == "group" {
+			if idHeader := o.buildAgentIdentityHeader(threadID, agentID); idHeader != "" {
+				prefixParts = append(prefixParts, idHeader)
+			}
+		}
+		if rescue := o.consumeCompactionRescuePrefix(threadID, agentID); rescue != "" {
+			prefixParts = append(prefixParts, rescue)
+		}
+		if hb := o.buildConstraintHeartbeat(threadID); hb != "" {
+			prefixParts = append(prefixParts, hb)
+		}
+		if prevSynced > 0 && priorCount > prevSynced {
+			if delta := o.BuildDeltaSyncContext(threadID, prevSynced, priorCount); delta != "" {
+				prefixParts = append(prefixParts, delta)
+			}
 		}
 	}
 	var turnCitations []protocol.MemoryCitation
@@ -2038,6 +2054,7 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 
 	var reply strings.Builder
 	completedEmitted := false
+	compactedThisTurn := false
 	seenCitKey := map[string]bool{}
 	for _, c := range turnCitations {
 		seenCitKey[c.Kind+":"+c.ID] = true
@@ -2137,6 +2154,7 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	}()
 
 	evCh := sess.Events()
+	sawRealUsage := false
 eventLoop:
 	for {
 		var ev protocol.AgentEvent
@@ -2148,6 +2166,24 @@ eventLoop:
 			if !ok {
 				break eventLoop
 			}
+		}
+		if ev.Kind == "usage.updated" || ev.ContextTokens > 0 {
+			if ev.ContextTokens > 0 {
+				sawRealUsage = true
+				evEng := ev.Engine
+				if evEng == "" {
+					evEng = engineID
+				}
+				o.recordContextUsage(threadID, agentID, evEng, ev.ContextTokens, ev.ContextWindow, false)
+			}
+		}
+		if ev.Kind == "context.compacted" || ev.Compacted {
+			compactedThisTurn = true
+			evEng := ev.Engine
+			if evEng == "" {
+				evEng = engineID
+			}
+			o.handleNativeCompaction(threadID, agentID, evEng)
 		}
 		if ev.Kind == "permission.requested" {
 			o.mu.Lock()
@@ -2175,6 +2211,13 @@ eventLoop:
 					st = "failed"
 				} else {
 					st = "done"
+				}
+				refSeq := o.threadMessageCount(threadID)
+				if refSeq < 1 {
+					refSeq = 1
+				}
+				if o.extractMemoryFromToolEvent(threadID, wsID, agentID, wsPath, ev, refSeq) {
+					o.broadcastMemoryState(threadID)
 				}
 			}
 			recordStep(ev.CallID, ev.Name, ev.Summary, st)
@@ -2297,6 +2340,16 @@ eventLoop:
 			"kind": "files.changed", "changedFiles": n,
 		})
 	}
+
+	// Update estimated context health when driver did not report exact token usage,
+	// broadcast fresh working memory state, and run auto safe-point handoff check.
+	if !sawRealUsage {
+		o.estimateContextUsage(threadID, agentID, engineID)
+	}
+	o.broadcastMemoryState(threadID)
+	if !compactedThisTurn && ctx.Err() == nil {
+		o.maybeAutoHandoffAtSafePoint(ctx, threadID, agentID)
+	}
 	return finalText
 }
 
@@ -2342,7 +2395,7 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 	sess, err := drv.OpenSession(ctx, driver.SessionOptions{
 		WorkspacePath:  wsPath,
 		ResumeID:       resumeID,
-		BootstrapCtx:   o.BuildBootstrapContext(threadID),
+		BootstrapCtx:   o.BuildAntiAmnesiaContext(threadID, agentID),
 		SystemAppend:   o.buildCapabilityPrimer(),
 		SkillsDir:      skillsDir,
 		ExtraDirs:      o.buildExtraDirs(),
@@ -2771,6 +2824,10 @@ func detectMCPCitation(name, summary string) *protocol.MemoryCitation {
 		return &protocol.MemoryCitation{Kind: "session", ID: "auto_session", Title: "已按需查阅跨端历史会话", Summary: summary}
 	case strings.Contains(low, "musedesk_search_sessions"):
 		return &protocol.MemoryCitation{Kind: "session", ID: "auto_search", Title: "已检索全局会话索引", Summary: summary}
+	case strings.Contains(low, "musedesk_read_turn"):
+		return &protocol.MemoryCitation{Kind: "session", ID: "auto_read_turn", Title: "已按需回查原始对话轮次", Summary: summary}
+	case strings.Contains(low, "musedesk_get_working_memory"):
+		return &protocol.MemoryCitation{Kind: "doc", ID: "auto_working_memory", Title: "已查阅结构化工作记忆账本", Summary: summary}
 	case strings.Contains(low, "musedesk_search_docs"):
 		return &protocol.MemoryCitation{Kind: "doc", ID: "auto_doc", Title: "已检索共享文档与附件", Summary: summary}
 	default:

@@ -132,3 +132,248 @@ func TestMemoryMCPServerToolsAndSmartSkills(t *testing.T) {
 		t.Errorf("read_skill missed SKILL.md body: %s", got)
 	}
 }
+
+func TestMemoryMCPReadTurnAndWorkingMemory(t *testing.T) {
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, "data")
+	homeDir := filepath.Join(tmp, "home")
+
+	st, err := storage.Open(dataDir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	_ = st.SaveThread(storage.ThreadRow{
+		ID:            "dm-mem",
+		Type:          "dm",
+		Name:          "Anti-Amnesia Engine",
+		AgentID:       "a1",
+		WorkspaceID:   "ws1",
+		WorkspacePath: tmp,
+	})
+
+	baseTS := time.Now().UnixMilli()
+	messages := []storage.MessageRow{
+		{ThreadID: "dm-mem", From: "user", Text: "Turn 1: initial requirements", TS: baseTS + 1000},
+		{ThreadID: "dm-mem", From: "a1", Engine: "claude", Text: "Turn 2: acknowledged requirements", TS: baseTS + 2000},
+		{ThreadID: "dm-mem", From: "user", Text: "Turn 3: use WAL mode for SQLite", TS: baseTS + 3000},
+		{ThreadID: "dm-mem", From: "a1", Engine: "claude", Text: "Turn 4: tried CGO sqlite3 and hit build failure on darwin/arm64", TS: baseTS + 4000},
+		{ThreadID: "dm-mem", From: "user", Text: "Turn 5: EXACT ERROR constraint - never enable CGO, stick to modernc.org/sqlite", TS: baseTS + 5000},
+		{ThreadID: "dm-mem", From: "a1", Engine: "claude", Text: "Turn 6: switched to modernc.org/sqlite and tests pass", TS: baseTS + 6000},
+		{ThreadID: "dm-mem", From: "user", Text: "Turn 7: implement working memory MCP tools", TS: baseTS + 7000},
+		{ThreadID: "dm-mem", From: "a1", Engine: "claude", Text: "Turn 8: implemented read_turn and get_working_memory", TS: baseTS + 8000},
+	}
+	for _, m := range messages {
+		if err := st.AppendMessage(m); err != nil {
+			t.Fatalf("AppendMessage: %v", err)
+		}
+	}
+
+	// Seed 6-slot working memory + 1 stale item + 1 epoch
+	_, _ = st.UpsertMemoryItem(storage.MemoryItem{
+		ThreadID: "dm-mem", Slot: "constraints", Content: "Never enable CGO; always use modernc.org/sqlite",
+		Source: "user", Locked: true, RefSeq: 5,
+	})
+	_, _ = st.UpsertMemoryItem(storage.MemoryItem{
+		ThreadID: "dm-mem", Slot: "decisions", Content: "Use WAL mode with SetMaxOpenConns(1)",
+		Source: "auto", RefSeq: 3,
+	})
+	_, _ = st.UpsertMemoryItem(storage.MemoryItem{
+		ThreadID: "dm-mem", Slot: "dead_ends", Content: "CGO mattn/go-sqlite3 failed on darwin/arm64",
+		Source: "auto", RefSeq: 4,
+	})
+	_, _ = st.UpsertMemoryItem(storage.MemoryItem{
+		ThreadID: "dm-mem", Slot: "working_set", Content: "Memory persistence layer",
+		Source: "auto", Stale: true, FilePath: "node/internal/storage/memory.go", FileHash: "oldhash", RefSeq: 6,
+	})
+	_, _ = st.UpsertMemoryItem(storage.MemoryItem{
+		ThreadID: "dm-mem", Slot: "facts", Content: "Go binary is installed at /Users/lucno/.local/go/bin/go",
+		Source: "auto",
+	})
+	_, _ = st.UpsertMemoryItem(storage.MemoryItem{
+		ThreadID: "dm-mem", Slot: "cursor", Content: "Add unit tests for MCP working memory tools",
+		Source: "auto", RefSeq: 8,
+	})
+	_, _ = st.AppendSessionEpoch(storage.SessionEpoch{
+		ThreadID: "dm-mem", Engine: "claude", Reason: "soft_threshold", ContextPercent: 72.4, CarriedCount: 6,
+	})
+
+	hub := &skillhub.Hub{HomeDir: homeDir}
+	h := harvester.New(harvester.Config{HomeDir: homeDir, DataDir: dataDir}, st)
+	srv := NewServer(dataDir, st, h, hub)
+
+	reqs := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"musedesk_read_turn","arguments":{"threadId":"dm-mem","seq":5,"window":1}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"musedesk_read_turn","arguments":{"threadId":"dm-mem","seq":5,"window":0}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"musedesk_read_turn","arguments":{"threadId":"dm-mem","seq":99}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"musedesk_get_working_memory","arguments":{"threadId":"dm-mem"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"musedesk_get_working_memory","arguments":{"threadId":"dm-empty"}}}`,
+	}
+
+	var out bytes.Buffer
+	if err := srv.ServeStdio(strings.NewReader(strings.Join(reqs, "\n")+"\n"), &out); err != nil {
+		t.Fatalf("ServeStdio failed: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 6 {
+		t.Fatalf("expected 6 responses, got %d:\n%s", len(lines), out.String())
+	}
+
+	// 1. tools/list contains both new tools
+	if !strings.Contains(lines[0], "musedesk_read_turn") || !strings.Contains(lines[0], "musedesk_get_working_memory") {
+		t.Errorf("tools/list missing new working memory tools: %s", lines[0])
+	}
+
+	extract := func(line string) (string, bool) {
+		var env struct {
+			Result struct {
+				IsError bool `json:"isError"`
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(line), &env); err != nil || len(env.Result.Content) == 0 {
+			return "", true
+		}
+		return env.Result.Content[0].Text, env.Result.IsError
+	}
+
+	// 2. read_turn(seq=5, window=1) returns seq 4, 5 [TARGET], 6 verbatim and excludes seq 3 and 7
+	txt, isErr := extract(lines[1])
+	if isErr {
+		t.Fatalf("read_turn(5,1) returned error: %s", txt)
+	}
+	for _, want := range []string{"[seq 4]", "[seq 5] [TARGET]", "[seq 6]", "EXACT ERROR constraint", "modernc.org/sqlite"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("read_turn(5,1) missing %q in:\n%s", want, txt)
+		}
+	}
+	if strings.Contains(txt, "[seq 3]") || strings.Contains(txt, "[seq 7]") {
+		t.Errorf("read_turn(5,1) leaked turns outside window:\n%s", txt)
+	}
+
+	// 3. read_turn(seq=5, window=0) returns only seq 5
+	txt, isErr = extract(lines[2])
+	if isErr {
+		t.Fatalf("read_turn(5,0) returned error: %s", txt)
+	}
+	if !strings.Contains(txt, "[seq 5] [TARGET]") || strings.Contains(txt, "[seq 4]") || strings.Contains(txt, "[seq 6]") {
+		t.Errorf("read_turn(5,0) should only include seq 5:\n%s", txt)
+	}
+
+	// 4. read_turn(seq=99) out of range -> isError=true
+	txt, isErr = extract(lines[3])
+	if !isErr || !strings.Contains(txt, "out of range") {
+		t.Errorf("expected out-of-range error for seq 99, got isErr=%v text=%s", isErr, txt)
+	}
+
+	// 5. get_working_memory returns structured 6-slot ledger with stale warnings, locked tags, file paths, refs, and epoch info
+	txt, isErr = extract(lines[4])
+	if isErr {
+		t.Fatalf("get_working_memory returned error: %s", txt)
+	}
+	for _, want := range []string{
+		"Latest Epoch: #1",
+		"Stale Warnings",
+		"[STALE]",
+		"[LOCKED]",
+		"Constraints",
+		"Decisions",
+		"Dead Ends",
+		"Working Set",
+		"Facts",
+		"Cursor",
+		"Never enable CGO",
+		"mattn/go-sqlite3",
+		"file=`node/internal/storage/memory.go`",
+		"[ref: seq 5]",
+		"musedesk_read_turn",
+	} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("get_working_memory missing %q in:\n%s", want, txt)
+		}
+	}
+
+	// 6. get_working_memory on empty thread returns non-error notice
+	txt, isErr = extract(lines[5])
+	if isErr || !strings.Contains(txt, "No working memory items") {
+		t.Errorf("expected empty working memory notice, got isErr=%v text=%s", isErr, txt)
+	}
+}
+
+func TestMemoryMCPReadTurnTruncationAndPluralStaleWorkingMemory(t *testing.T) {
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, "data")
+	homeDir := filepath.Join(tmp, "home")
+
+	st, err := storage.Open(dataDir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	_ = st.SaveThread(storage.ThreadRow{
+		ID:            "dm-giant",
+		Type:          "dm",
+		Name:          "Giant Turn & Stale Test",
+		AgentID:       "a1",
+		WorkspaceID:   "ws1",
+		WorkspacePath: tmp,
+	})
+
+	giantText := strings.Repeat("A", 30000)
+	if err := st.AppendMessage(storage.MessageRow{
+		ThreadID: "dm-giant",
+		From:     "a1",
+		Engine:   "claude",
+		Text:     giantText,
+		TS:       time.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatalf("AppendMessage giant: %v", err)
+	}
+
+	uniqueStaleBody := "UNIQUE_STALE_FULL_BODY_SHOULD_APPEAR_ONLY_ONCE_IN_LEDGER_OUTPUT_1234567890_EXTRA_DETAIL"
+	_, _ = st.UpsertMemoryItem(storage.MemoryItem{
+		ThreadID: "dm-giant", Slot: "working_sets", Content: uniqueStaleBody,
+		Source: "auto_extracted", Stale: true, FilePath: "internal/storage/memory.go",
+	})
+	_, _ = st.UpsertMemoryItem(storage.MemoryItem{
+		ThreadID: "dm-giant", Slot: "cursors", Content: "Next step after plural normalization",
+		Source: "auto_extracted",
+	})
+
+	hub := &skillhub.Hub{HomeDir: homeDir}
+	h := harvester.New(harvester.Config{HomeDir: homeDir, DataDir: dataDir}, st)
+	srv := NewServer(dataDir, st, h, hub)
+
+	// 1. read_turn on giant single message (written == 0) must truncate to ~6000 runes, not dump 30KB.
+	txt, isErr := srv.toolReadTurn(map[string]any{"threadId": "dm-giant", "seq": 1, "window": 0})
+	if isErr {
+		t.Fatalf("toolReadTurn giant returned error: %s", txt)
+	}
+	if len(txt) > 8000 {
+		t.Fatalf("expected giant message to be truncated well below 30KB, got %d bytes", len(txt))
+	}
+	if !strings.Contains(txt, "…") {
+		t.Fatalf("expected truncation ellipsis in giant message response")
+	}
+
+	// 2. get_working_memory classifies plural slots (working_sets, cursors) and does NOT duplicate stale body.
+	wm, isErr := srv.toolGetWorkingMemory(map[string]any{"threadId": "dm-giant"})
+	if isErr {
+		t.Fatalf("toolGetWorkingMemory returned error: %s", wm)
+	}
+	if !strings.Contains(wm, "Next step after plural normalization") {
+		t.Fatalf("expected cursors item in working memory:\n%s", wm)
+	}
+	if strings.Contains(wm, "## Other Memory Items") {
+		t.Fatalf("plural slots working_sets/cursors should not fall into Other Memory Items:\n%s", wm)
+	}
+	if cnt := strings.Count(wm, uniqueStaleBody); cnt != 1 {
+		t.Fatalf("expected full stale content to appear exactly once (compact stale header + body), got %d occurrences:\n%s", cnt, wm)
+	}
+}

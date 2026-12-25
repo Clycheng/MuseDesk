@@ -265,13 +265,15 @@ type agySession struct {
 	events       chan protocol.AgentEvent
 	eventsMu     sync.RWMutex
 	eventsClosed bool
-	nextID       atomic.Int64
-	sessionID    string
+	nextID            atomic.Int64
+	lastContextWindow atomic.Int64
+	sessionID         string
 	bootstrap    string
 	usedBoot     bool
-	pendingResp  sync.Map // int64 -> chan json.RawMessage
-	pendingPerm  sync.Map // requestID string -> agyPendingPerm
-	closed       sync.Once
+	pendingResp       sync.Map // int64 -> chan json.RawMessage
+	pendingPerm       sync.Map // requestID string -> agyPendingPerm
+	done              chan struct{}
+	closed            sync.Once
 }
 
 func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions) (EngineSession, error) {
@@ -314,6 +316,7 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 		cmd:       cmd,
 		stdin:     stdin,
 		events:    make(chan protocol.AgentEvent, 128),
+		done:      make(chan struct{}),
 		bootstrap: opts.BootstrapCtx,
 	}
 	go s.readLoop(stdout)
@@ -335,21 +338,7 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 	}
 	mcpList := acpMCPServers(opts.MCPServers)
 	if opts.ResumeID != "" {
-		_, err := s.call(ctx, "session/load", map[string]any{
-			"sessionId":  opts.ResumeID,
-			"cwd":        cwd,
-			"mcpServers": mcpList,
-		})
-		if err != nil && len(mcpList) > 0 {
-			_, err = s.call(ctx, "session/load", map[string]any{
-				"sessionId":  opts.ResumeID,
-				"cwd":        cwd,
-				"mcpServers": []any{},
-			})
-		}
-		if err == nil {
-			s.sessionID = opts.ResumeID
-			s.usedBoot = true
+		if err := s.loadSession(ctx, opts.ResumeID, cwd, mcpList); err == nil {
 			return s, nil
 		}
 	}
@@ -375,7 +364,49 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 		return nil, fmt.Errorf("acp session/new missing sessionId")
 	}
 	s.sessionID = newRes.SessionID
+	s.initContextWindowFromSessionResp(raw)
 	return s, nil
+}
+
+func (s *agySession) loadSession(ctx context.Context, resumeID, cwd string, mcpList []any) error {
+	loadRaw, err := s.call(ctx, "session/load", map[string]any{
+		"sessionId":  resumeID,
+		"cwd":        cwd,
+		"mcpServers": mcpList,
+	})
+	if err != nil && len(mcpList) > 0 {
+		loadRaw, err = s.call(ctx, "session/load", map[string]any{
+			"sessionId":  resumeID,
+			"cwd":        cwd,
+			"mcpServers": []any{},
+		})
+	}
+	if err != nil {
+		return err
+	}
+	s.sessionID = resumeID
+	s.usedBoot = true
+	s.initContextWindowFromSessionResp(loadRaw)
+	return nil
+}
+
+func (s *agySession) initContextWindowFromSessionResp(raw json.RawMessage) {
+	var res struct {
+		Model  string `json:"model"`
+		Models *struct {
+			CurrentModelID string `json:"currentModelId"`
+		} `json:"models"`
+	}
+	if json.Unmarshal(raw, &res) != nil {
+		return
+	}
+	modelID := res.Model
+	if modelID == "" && res.Models != nil {
+		modelID = res.Models.CurrentModelID
+	}
+	if strings.Contains(strings.ToLower(modelID), "gemini") {
+		s.lastContextWindow.Store(1000000)
+	}
 }
 
 func (s *agySession) writeJSON(v any) error {
@@ -463,12 +494,16 @@ func (s *agySession) readLoop(r io.Reader) {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
+			Result json.RawMessage `json:"result"`
 		}
 		if json.Unmarshal([]byte(line), &msg) != nil {
 			continue
 		}
 		// Response to our RPC request
 		if msg.Method == "" && len(msg.ID) > 0 {
+			if len(msg.Result) > 0 {
+				s.initContextWindowFromSessionResp(msg.Result)
+			}
 			var numID int64
 			if json.Unmarshal(msg.ID, &numID) == nil {
 				if chAny, ok := s.pendingResp.Load(numID); ok {
@@ -560,9 +595,23 @@ func (s *agySession) readLoop(r io.Reader) {
 						MimeType string `json:"mimeType"`
 						URI      string `json:"uri"`
 					} `json:"content"`
-					ToolCallID string `json:"toolCallId"`
-					Title      string `json:"title"`
-					Status     string `json:"status"`
+					ToolCallID       string `json:"toolCallId"`
+					Title            string `json:"title"`
+					Status           string `json:"status"`
+					Used             int    `json:"used"`
+					Size             int    `json:"size"`
+					InputTokens      int    `json:"inputTokens"`
+					OutputTokens     int    `json:"outputTokens"`
+					CachedReadTokens int    `json:"cachedReadTokens"`
+					ContextWindow    int    `json:"contextWindow"`
+					Usage            *struct {
+						Used             int `json:"used"`
+						Size             int `json:"size"`
+						InputTokens      int `json:"inputTokens"`
+						OutputTokens     int `json:"outputTokens"`
+						CachedReadTokens int `json:"cachedReadTokens"`
+						ContextWindow    int `json:"contextWindow"`
+					} `json:"usage"`
 				} `json:"update"`
 			}
 			if json.Unmarshal(msg.Params, &p) != nil {
@@ -597,6 +646,64 @@ func (s *agySession) readLoop(r io.Reader) {
 					ok := p.Update.Status == "completed"
 					s.emit(protocol.AgentEvent{Kind: "tool.completed", CallID: p.Update.ToolCallID, OK: &ok, Summary: p.Update.Title})
 				}
+			case "usage_update":
+				ctxTokens := p.Update.Used
+				ctxWindow := p.Update.Size
+				inTok := p.Update.InputTokens
+				outTok := p.Update.OutputTokens
+				cachedTok := p.Update.CachedReadTokens
+				if ctxWindow == 0 {
+					ctxWindow = p.Update.ContextWindow
+				}
+				if p.Update.Usage != nil {
+					if ctxTokens == 0 {
+						ctxTokens = p.Update.Usage.Used
+					}
+					if ctxWindow == 0 {
+						ctxWindow = p.Update.Usage.Size
+					}
+					if ctxWindow == 0 {
+						ctxWindow = p.Update.Usage.ContextWindow
+					}
+					if inTok == 0 {
+						inTok = p.Update.Usage.InputTokens
+					}
+					if outTok == 0 {
+						outTok = p.Update.Usage.OutputTokens
+					}
+					if cachedTok == 0 {
+						cachedTok = p.Update.Usage.CachedReadTokens
+					}
+				}
+				if ctxTokens == 0 {
+					ctxTokens = inTok + cachedTok
+				}
+				if ctxWindow > 0 {
+					s.lastContextWindow.Store(int64(ctxWindow))
+				} else if w := int(s.lastContextWindow.Load()); w > 0 {
+					ctxWindow = w
+				} else {
+					ctxWindow = 200000
+				}
+				if ctxTokens > 0 {
+					s.emit(protocol.AgentEvent{
+						Kind:          "usage.updated",
+						Engine:        protocol.EngineAntigravity,
+						InputTokens:   inTok,
+						OutputTokens:  outTok,
+						ContextTokens: ctxTokens,
+						ContextWindow: ctxWindow,
+					})
+				}
+			default:
+				if strings.Contains(strings.ToLower(p.Update.SessionUpdate), "compact") {
+					s.emit(protocol.AgentEvent{
+						Kind:      "context.compacted",
+						Engine:    protocol.EngineAntigravity,
+						Compacted: true,
+						Summary:   "Antigravity triggered native compaction",
+					})
+				}
 			}
 		}
 	}
@@ -608,9 +715,20 @@ func (s *agySession) emit(ev protocol.AgentEvent) {
 	if s.eventsClosed {
 		return
 	}
-	select {
-	case s.events <- ev:
+	switch ev.Kind {
+	case "context.compacted", "usage.updated", "turn.completed", "permission.requested", "error":
+		t := time.NewTimer(200 * time.Millisecond)
+		defer t.Stop()
+		select {
+		case s.events <- ev:
+		case <-s.done:
+		case <-t.C:
+		}
 	default:
+		select {
+		case s.events <- ev:
+		default:
+		}
 	}
 }
 
@@ -674,22 +792,65 @@ func (s *agySession) SendPrompt(ctx context.Context, text string, attachments ..
 			s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: turnID, Status: "failed"})
 			return
 		}
-		var res struct {
-			Usage struct {
-				InputTokens  int `json:"inputTokens"`
-				OutputTokens int `json:"outputTokens"`
-			} `json:"usage"`
+		inTok, outTok, ctxTokens, ctxWindow := parseAgyPromptUsage(raw, int(s.lastContextWindow.Load()))
+		if ctxWindow > 0 {
+			s.lastContextWindow.Store(int64(ctxWindow))
 		}
-		_ = json.Unmarshal(raw, &res)
+		if ctxTokens > 0 {
+			s.emit(protocol.AgentEvent{
+				Kind:          "usage.updated",
+				TurnID:        turnID,
+				Engine:        protocol.EngineAntigravity,
+				InputTokens:   inTok,
+				OutputTokens:  outTok,
+				ContextTokens: ctxTokens,
+				ContextWindow: ctxWindow,
+			})
+		}
 		s.emit(protocol.AgentEvent{
-			Kind:         "turn.completed",
-			TurnID:       turnID,
-			Status:       "completed",
-			InputTokens:  res.Usage.InputTokens,
-			OutputTokens: res.Usage.OutputTokens,
+			Kind:          "turn.completed",
+			TurnID:        turnID,
+			Engine:        protocol.EngineAntigravity,
+			Status:        "completed",
+			InputTokens:   inTok,
+			OutputTokens:  outTok,
+			ContextTokens: ctxTokens,
+			ContextWindow: ctxWindow,
 		})
 	}()
 	return nil
+}
+
+func parseAgyPromptUsage(raw json.RawMessage, fallbackWindow int) (inTok, outTok, ctxTokens, ctxWindow int) {
+	var res struct {
+		Usage struct {
+			InputTokens      int `json:"inputTokens"`
+			OutputTokens     int `json:"outputTokens"`
+			CachedReadTokens int `json:"cachedReadTokens"`
+			ContextWindow    int `json:"contextWindow"`
+			Used             int `json:"used"`
+			Size             int `json:"size"`
+		} `json:"usage"`
+	}
+	_ = json.Unmarshal(raw, &res)
+	inTok = res.Usage.InputTokens
+	outTok = res.Usage.OutputTokens
+	ctxTokens = res.Usage.Used
+	if ctxTokens == 0 {
+		ctxTokens = res.Usage.InputTokens + res.Usage.CachedReadTokens
+	}
+	ctxWindow = res.Usage.Size
+	if ctxWindow == 0 {
+		ctxWindow = res.Usage.ContextWindow
+	}
+	if ctxWindow == 0 && ctxTokens > 0 {
+		if fallbackWindow > 0 {
+			ctxWindow = fallbackWindow
+		} else {
+			ctxWindow = 200000
+		}
+	}
+	return inTok, outTok, ctxTokens, ctxWindow
 }
 
 func (s *agySession) AnswerPermission(_ context.Context, requestID string, allow bool) error {
@@ -729,7 +890,12 @@ func (s *agySession) Events() <-chan protocol.AgentEvent { return s.events }
 
 func (s *agySession) Close() error {
 	s.closed.Do(func() {
-		_ = s.stdin.Close()
+		if s.done != nil {
+			close(s.done)
+		}
+		if s.stdin != nil {
+			_ = s.stdin.Close()
+		}
 		if s.cmd != nil && s.cmd.Process != nil {
 			_ = s.cmd.Process.Kill()
 		}

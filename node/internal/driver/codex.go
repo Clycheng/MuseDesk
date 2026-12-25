@@ -270,21 +270,23 @@ func (d *CodexDriver) ProbeProfile(ctx context.Context, envOverrides map[string]
 }
 
 type codexSession struct {
-	driver       *CodexDriver
-	cmd          *exec.Cmd
-	stdin        io.WriteCloser
-	stdinMu      sync.Mutex
-	events       chan protocol.AgentEvent
-	eventsMu     sync.RWMutex
-	eventsClosed bool
-	nextID       atomic.Int64
-	threadID     string
-	activeTurn   string
-	bootstrap    string
-	usedBoot     bool
-	pendingResp  sync.Map // int64 -> chan json.RawMessage
-	pendingPerm  sync.Map // requestID -> json.RawMessage (rpc id)
-	closed       sync.Once
+	driver            *CodexDriver
+	cmd               *exec.Cmd
+	stdin             io.WriteCloser
+	stdinMu           sync.Mutex
+	events            chan protocol.AgentEvent
+	eventsMu          sync.RWMutex
+	eventsClosed      bool
+	nextID            atomic.Int64
+	lastContextWindow atomic.Int64
+	threadID          string
+	activeTurn        string
+	bootstrap         string
+	usedBoot          bool
+	pendingResp       sync.Map // int64 -> chan json.RawMessage
+	pendingPerm       sync.Map // requestID -> json.RawMessage (rpc id)
+	done              chan struct{}
+	closed            sync.Once
 }
 
 func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, envOverrides map[string]string, mcpServers ...MCPServerConfig) (*codexSession, error) {
@@ -328,6 +330,7 @@ func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, envOverrid
 		cmd:    cmd,
 		stdin:  stdin,
 		events: make(chan protocol.AgentEvent, 128),
+		done:   make(chan struct{}),
 	}
 	go s.readLoop(stdout)
 
@@ -652,23 +655,164 @@ func (s *codexSession) readLoop(r io.Reader) {
 					},
 				})
 			}
+		case "thread/tokenUsage/updated":
+			var p struct {
+				ThreadID   string `json:"threadId"`
+				TurnID     string `json:"turnId"`
+				TokenUsage *struct {
+					Last               *codexTokenBreakdown `json:"last"`
+					Total              *codexTokenBreakdown `json:"total"`
+					ModelContextWindow int                  `json:"modelContextWindow"`
+				} `json:"tokenUsage"`
+				Last               *codexTokenBreakdown `json:"last"`
+				Total              *codexTokenBreakdown `json:"total"`
+				ModelContextWindow int                  `json:"modelContextWindow"`
+			}
+			if json.Unmarshal(msg.Params, &p) == nil {
+				var last *codexTokenBreakdown
+				win := p.ModelContextWindow
+				if p.TokenUsage != nil {
+					last = p.TokenUsage.Last
+					if p.TokenUsage.ModelContextWindow > 0 {
+						win = p.TokenUsage.ModelContextWindow
+					}
+				}
+				if last == nil {
+					last = p.Last
+				}
+				win = s.rememberCodexWindow(win)
+				if last != nil {
+					ctxTokens := resolveCodexContextTokens(last)
+					if ctxTokens > 0 {
+						s.emit(protocol.AgentEvent{
+							Kind:          "usage.updated",
+							TurnID:        p.TurnID,
+							Engine:        protocol.EngineCodex,
+							InputTokens:   last.InputTokens,
+							OutputTokens:  last.OutputTokens,
+							ContextTokens: ctxTokens,
+							ContextWindow: win,
+						})
+					}
+				}
+			}
 		case "turn/completed":
 			var p struct {
 				Turn struct {
-					ID     string `json:"id"`
-					Status string `json:"status"`
+					ID     string               `json:"id"`
+					Status string               `json:"status"`
+					Usage  *codexTokenBreakdown `json:"usage"`
 				} `json:"turn"`
+				Usage      *codexTokenBreakdown `json:"usage"`
+				TokenUsage *struct {
+					Last               *codexTokenBreakdown `json:"last"`
+					ModelContextWindow int                  `json:"modelContextWindow"`
+				} `json:"tokenUsage"`
+				ModelContextWindow int `json:"modelContextWindow"`
 			}
 			_ = json.Unmarshal(msg.Params, &p)
+			var u *codexTokenBreakdown
+			win := p.ModelContextWindow
+			if p.TokenUsage != nil {
+				u = p.TokenUsage.Last
+				if p.TokenUsage.ModelContextWindow > 0 {
+					win = p.TokenUsage.ModelContextWindow
+				}
+			}
+			if u == nil && p.Turn.Usage != nil {
+				u = p.Turn.Usage
+			}
+			if u == nil {
+				u = p.Usage
+			}
+			win = s.rememberCodexWindow(win)
+			var inTok, outTok, ctxTokens int
+			if u != nil {
+				inTok = u.InputTokens
+				outTok = u.OutputTokens
+				ctxTokens = resolveCodexContextTokens(u)
+			}
+			if ctxTokens > 0 {
+				s.emit(protocol.AgentEvent{
+					Kind:          "usage.updated",
+					TurnID:        p.Turn.ID,
+					Engine:        protocol.EngineCodex,
+					InputTokens:   inTok,
+					OutputTokens:  outTok,
+					ContextTokens: ctxTokens,
+					ContextWindow: win,
+				})
+			}
 			st := "completed"
 			if p.Turn.Status == "failed" {
 				st = "failed"
 			} else if p.Turn.Status == "interrupted" {
 				st = "interrupted"
 			}
-			s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: p.Turn.ID, Status: st})
+			doneEv := protocol.AgentEvent{
+				Kind:   "turn.completed",
+				TurnID: p.Turn.ID,
+				Engine: protocol.EngineCodex,
+				Status: st,
+			}
+			if ctxTokens > 0 {
+				doneEv.InputTokens = inTok
+				doneEv.OutputTokens = outTok
+				doneEv.ContextTokens = ctxTokens
+				doneEv.ContextWindow = win
+			}
+			s.emit(doneEv)
+		default:
+			if strings.Contains(strings.ToLower(msg.Method), "compact") {
+				s.emit(protocol.AgentEvent{
+					Kind:      "context.compacted",
+					Engine:    protocol.EngineCodex,
+					Compacted: true,
+					Summary:   "Codex triggered native compaction",
+				})
+			}
 		}
 	}
+}
+
+func (s *codexSession) rememberCodexWindow(win int) int {
+	if win > 0 {
+		s.lastContextWindow.Store(int64(win))
+		return win
+	}
+	if prev := int(s.lastContextWindow.Load()); prev > 0 {
+		return prev
+	}
+	return 200000
+}
+
+// resolveCodexContextTokens computes single-turn context occupancy without double-counting
+// cachedInputTokens when OpenAI's inputTokens already includes cached prompt tokens.
+func resolveCodexContextTokens(u *codexTokenBreakdown) int {
+	if u == nil {
+		return 0
+	}
+	if u.InputTokens > 0 {
+		if u.CachedInputTokens > 0 {
+			if u.TotalTokens > 0 && u.InputTokens+u.CachedInputTokens > u.TotalTokens {
+				return u.InputTokens
+			}
+			return u.InputTokens + u.CachedInputTokens
+		}
+		return u.InputTokens
+	}
+	if u.TotalTokens > 0 {
+		return u.TotalTokens
+	}
+	return u.CachedInputTokens
+}
+
+type codexTokenBreakdown struct {
+	TotalTokens           int `json:"totalTokens"`
+	InputTokens           int `json:"inputTokens"`
+	CachedInputTokens     int `json:"cachedInputTokens"`
+	OutputTokens          int `json:"outputTokens"`
+	ReasoningOutputTokens int `json:"reasoningOutputTokens"`
 }
 
 func (s *codexSession) emit(ev protocol.AgentEvent) {
@@ -677,9 +821,20 @@ func (s *codexSession) emit(ev protocol.AgentEvent) {
 	if s.eventsClosed {
 		return
 	}
-	select {
-	case s.events <- ev:
+	switch ev.Kind {
+	case "context.compacted", "usage.updated", "turn.completed", "permission.requested", "error":
+		t := time.NewTimer(200 * time.Millisecond)
+		defer t.Stop()
+		select {
+		case s.events <- ev:
+		case <-s.done:
+		case <-t.C:
+		}
 	default:
+		select {
+		case s.events <- ev:
+		default:
+		}
 	}
 }
 
@@ -749,7 +904,12 @@ func (s *codexSession) Events() <-chan protocol.AgentEvent { return s.events }
 
 func (s *codexSession) Close() error {
 	s.closed.Do(func() {
-		_ = s.stdin.Close()
+		if s.done != nil {
+			close(s.done)
+		}
+		if s.stdin != nil {
+			_ = s.stdin.Close()
+		}
 		if s.cmd != nil && s.cmd.Process != nil {
 			_ = s.cmd.Process.Kill()
 		}

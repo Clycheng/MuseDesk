@@ -17,18 +17,23 @@ import type {
   ArchivePreviewState,
   ArchiveStats,
   ChatMessage,
+  ContextHealth,
   DiffState,
   DocReaderState,
   EngineInfo,
   EngineKey,
   Host,
   MemoryCitation,
+  MemoryItem,
+  MemorySlot,
   MessageAttachment,
   PendingAttachment,
   RawQuotaPayload,
+  SessionEpoch,
   SharedDoc,
   Skill,
   Thread,
+  ThreadMemoryState,
   User,
   WorkLogEntry,
   WorkspaceInfo,
@@ -179,6 +184,8 @@ interface WorkspaceStore {
   localImageViewer: LocalImageViewerState;
   localFileViewer: LocalFileViewerState;
   queuedMessages: Record<string, QueuedMessageItem[]>;
+  threadMemories: Record<string, ThreadMemoryState>;
+  handoffLoading: Record<string, boolean>;
 
   boot: () => Promise<void>;
   syncServer: (preferredHostId?: string) => Promise<void>;
@@ -231,6 +238,16 @@ interface WorkspaceStore {
   closeLocalFile: () => void;
   clearLocalImageCache: () => void;
 
+  fetchThreadMemory: (threadId: string) => void;
+  upsertMemoryItem: (
+    threadId: string,
+    payload: { id?: string; slot: MemorySlot; content: string; locked?: boolean },
+  ) => void;
+  deleteMemoryItem: (threadId: string, id: string) => void;
+  toggleMemoryLock: (threadId: string, id: string, locked: boolean) => void;
+  triggerContextHandoff: (threadId: string) => void;
+  setAutoHandoff: (threadId: string, enabled: boolean) => boolean;
+
   installSkill: (source: string) => Promise<boolean>;
   toggleSkill: (name: string, enabled: boolean) => Promise<void>;
   deleteSkill: (name: string) => Promise<void>;
@@ -240,6 +257,97 @@ interface WorkspaceStore {
 
 let flashTimer: number | null = null;
 const streamingMsgId: Record<string, string> = {};
+const handoffTimers: Record<string, number> = {};
+
+function clearHandoffTimer(threadId?: string) {
+  if (!threadId) {
+    for (const key of Object.keys(handoffTimers)) {
+      window.clearTimeout(handoffTimers[key]);
+      delete handoffTimers[key];
+    }
+    return;
+  }
+  if (handoffTimers[threadId] !== undefined) {
+    window.clearTimeout(handoffTimers[threadId]);
+    delete handoffTimers[threadId];
+  }
+}
+
+function makeDefaultContextHealth(threadId: string): ContextHealth {
+  return {
+    threadId,
+    contextTokens: 0,
+    contextWindow: 200_000,
+    usedPercent: 0,
+    estimated: true,
+    epochNum: 1,
+    autoHandoff: true,
+    softThreshold: 70,
+    hardThreshold: 78,
+    lockedCount: 0,
+    totalMemoryCount: 0,
+    compactionRescues: 0,
+    updatedAt: Date.now(),
+  };
+}
+
+function mergeContextHealth(
+  rawTid: string,
+  prevHealth?: ContextHealth,
+  incoming?: Partial<ContextHealth>,
+): ContextHealth {
+  const merged: ContextHealth = {
+    ...makeDefaultContextHealth(rawTid),
+    ...(prevHealth ?? {}),
+    ...(incoming ?? {}),
+    threadId: rawTid,
+  };
+  if (!merged.softThreshold || merged.softThreshold <= 0) {
+    merged.softThreshold =
+      prevHealth?.softThreshold && prevHealth.softThreshold > 0 ? prevHealth.softThreshold : 70;
+  }
+  if (!merged.hardThreshold || merged.hardThreshold <= 0) {
+    merged.hardThreshold =
+      prevHealth?.hardThreshold && prevHealth.hardThreshold > 0 ? prevHealth.hardThreshold : 78;
+  }
+  return merged;
+}
+
+function buildClearedThreadMemory(rawId: string, prevMem?: ThreadMemoryState): ThreadMemoryState {
+  const keptLocked = prevMem ? prevMem.items.filter((it) => it.locked === true) : [];
+  return {
+    threadId: rawId,
+    items: keptLocked,
+    epochs: prevMem?.epochs ?? [],
+    health: {
+      ...makeDefaultContextHealth(rawId),
+      autoHandoff: prevMem?.health.autoHandoff ?? true,
+      softThreshold:
+        prevMem?.health.softThreshold && prevMem.health.softThreshold > 0
+          ? prevMem.health.softThreshold
+          : 70,
+      hardThreshold:
+        prevMem?.health.hardThreshold && prevMem.health.hardThreshold > 0
+          ? prevMem.health.hardThreshold
+          : 78,
+      lockedCount: keptLocked.length,
+      totalMemoryCount: keptLocked.length,
+    },
+  };
+}
+
+function scopedThreadKey(hostId: string, rawTid: string): string {
+  if (!rawTid) return '';
+  if (hostId && rawTid.startsWith(`${hostId}:`)) return rawTid;
+  return hostId ? `${hostId}:${rawTid}` : rawTid;
+}
+
+function resolveRawThreadId(threads: Thread[], threadId: string): string {
+  const t = threads.find((x) => x.id === threadId);
+  if (t) return t.rawId || t.id;
+  const idx = threadId.indexOf(':');
+  return idx >= 0 ? threadId.slice(idx + 1) : threadId;
+}
 
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   initialized: true,
@@ -276,6 +384,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   localImageViewer: emptyLocalImageViewer,
   localFileViewer: emptyLocalFileViewer,
   queuedMessages: {},
+  threadMemories: {},
+  handoffLoading: {},
 
   flash: (text) => {
     set({ flashText: text });
@@ -299,6 +409,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const identity = await api.checkSession();
     if (!identity) {
       hostWS.disconnect();
+      clearHandoffTimer();
       set({
         user: null,
         hosts: [],
@@ -311,6 +422,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         archiveStats: emptyArchiveStats,
         archiveSessions: [],
         sharedDocs: [],
+        threadMemories: {},
+        handoffLoading: {},
       });
       return;
     }
@@ -371,6 +484,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   logout: async () => {
     await api.logout();
     hostWS.disconnect();
+    clearHandoffTimer();
     set({
       user: null,
       hosts: [],
@@ -388,10 +502,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       archiveStats: emptyArchiveStats,
       archiveSessions: [],
       sharedDocs: [],
+      threadMemories: {},
+      handoffLoading: {},
     });
   },
 
   selectHost: (hostId) => {
+    clearHandoffTimer();
     if (!hostId) {
       hostWS.disconnect();
       set({
@@ -403,6 +520,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         archiveStats: emptyArchiveStats,
         archiveSessions: [],
         sharedDocs: [],
+        threadMemories: {},
+        handoffLoading: {},
       });
       return;
     }
@@ -420,6 +539,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       archiveStats: emptyArchiveStats,
       archiveSessions: [],
       sharedDocs: [],
+      threadMemories: {},
+      handoffLoading: {},
     });
     hostWS.connect(
       hostId,
@@ -430,7 +551,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     if (h) get().flash(`已切换到 ${h.name}`);
   },
 
-  selectThread: (threadId) => set({ activeThreadId: threadId }),
+  selectThread: (threadId) => {
+    set({ activeThreadId: threadId });
+    if (threadId && get().wsStatus === 'connected') {
+      get().fetchThreadMemory(threadId);
+    }
+  },
   selectWorkspace: (wsId) => set({ selectedWorkspaceId: wsId || 'all' }),
 
   sendMessage: (text, options) => {
@@ -688,7 +814,17 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   clearThread: (threadId) => {
     const t = get().threads.find((x) => x.id === threadId);
     if (!t) return;
-    hostWS.send('thread.clear', t.rawId || t.id, '', { threadId: t.rawId || t.id });
+    const rawId = t.rawId || t.id;
+    const sent = hostWS.send('thread.clear', rawId, '', { threadId: rawId });
+    if (!sent) {
+      get().flash('主机当前未在线，无法清空对话记录');
+      return;
+    }
+    const prevMem = get().threadMemories[threadId];
+    const nextMemories: Record<string, ThreadMemoryState> = {
+      ...get().threadMemories,
+      [threadId]: buildClearedThreadMemory(rawId, prevMem),
+    };
     set({
       threads: get().threads.map((x) =>
         x.id === threadId
@@ -699,7 +835,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             }
           : x,
       ),
+      threadMemories: nextMemories,
     });
+    get().fetchThreadMemory(threadId);
     get().flash('已清空对话记录');
   },
 
@@ -981,6 +1119,143 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set({ localImageCache: {}, localImageLoading: {} });
   },
 
+  fetchThreadMemory: (threadId) => {
+    if (!threadId) return;
+    const rawId = resolveRawThreadId(get().threads, threadId);
+    if (!rawId) return;
+    hostWS.send('memory.get', rawId, '', { threadId: rawId });
+  },
+
+  upsertMemoryItem: (threadId, payload) => {
+    if (!threadId) return;
+    const content = payload.content.trim();
+    if (!content) return;
+    const rawId = resolveRawThreadId(get().threads, threadId);
+    if (!rawId) return;
+    const sent = hostWS.send('memory.upsert', rawId, '', {
+      threadId: rawId,
+      ...(payload.id ? { id: payload.id } : {}),
+      slot: payload.slot,
+      content,
+      ...(payload.locked !== undefined ? { locked: payload.locked } : {}),
+    });
+    if (!sent) {
+      get().flash('主机当前未在线，无法保存工作记忆');
+    }
+  },
+
+  deleteMemoryItem: (threadId, id) => {
+    if (!threadId || !id) return;
+    const rawId = resolveRawThreadId(get().threads, threadId);
+    if (!rawId) return;
+    const sent = hostWS.send('memory.delete', rawId, '', {
+      threadId: rawId,
+      id,
+    });
+    if (!sent) {
+      get().flash('主机当前未在线，无法删除工作记忆');
+    }
+  },
+
+  toggleMemoryLock: (threadId, id, locked) => {
+    if (!threadId || !id) return;
+    const rawId = resolveRawThreadId(get().threads, threadId);
+    if (!rawId) return;
+    const sent = hostWS.send('memory.toggleLock', rawId, '', {
+      threadId: rawId,
+      id,
+      locked,
+    });
+    if (!sent) {
+      get().flash('主机当前未在线，无法修改锁定状态');
+    }
+  },
+
+  triggerContextHandoff: (threadId) => {
+    if (!threadId) return;
+    const rawId = resolveRawThreadId(get().threads, threadId);
+    if (!rawId) return;
+    clearHandoffTimer(threadId);
+    set({
+      handoffLoading: {
+        ...get().handoffLoading,
+        [threadId]: true,
+      },
+    });
+    const sent = hostWS.send('memory.handoff', rawId, '', {
+      threadId: rawId,
+      reason: 'manual',
+    });
+    if (!sent) {
+      set({
+        handoffLoading: {
+          ...get().handoffLoading,
+          [threadId]: false,
+        },
+      });
+      get().flash('主机当前未在线，无法执行无损换血');
+      return;
+    }
+    handoffTimers[threadId] = window.setTimeout(() => {
+      delete handoffTimers[threadId];
+      if (get().handoffLoading[threadId]) {
+        set({
+          handoffLoading: {
+            ...get().handoffLoading,
+            [threadId]: false,
+          },
+        });
+      }
+    }, 15_000);
+  },
+
+  setAutoHandoff: (threadId, enabled) => {
+    if (!threadId) return false;
+    const rawId = resolveRawThreadId(get().threads, threadId);
+    if (!rawId) return false;
+    const prevMemories = get().threadMemories;
+    const existing = prevMemories[threadId];
+    const nextState: ThreadMemoryState = existing
+      ? {
+          ...existing,
+          health: {
+            ...existing.health,
+            autoHandoff: enabled,
+          },
+        }
+      : {
+          threadId: rawId,
+          items: [],
+          epochs: [],
+          health: {
+            ...makeDefaultContextHealth(rawId),
+            autoHandoff: enabled,
+          },
+        };
+    set({
+      threadMemories: {
+        ...prevMemories,
+        [threadId]: nextState,
+      },
+    });
+    const sent = hostWS.send('memory.setAutoHandoff', rawId, '', {
+      threadId: rawId,
+      enabled,
+    });
+    if (!sent) {
+      const rolledBack = { ...get().threadMemories };
+      if (existing) {
+        rolledBack[threadId] = existing;
+      } else {
+        delete rolledBack[threadId];
+      }
+      set({ threadMemories: rolledBack });
+      get().flash('主机当前未在线，无法更新自动换血设置');
+      return false;
+    }
+    return true;
+  },
+
   installSkill: async (source) => {
     const trimmed = source.trim();
     if (!trimmed) return false;
@@ -1216,8 +1491,111 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         }
         patch.queuedMessages = nextQueues;
       }
+      if (b.contextHealth && typeof b.contextHealth === 'object') {
+        const nextMemories: Record<string, ThreadMemoryState> = { ...get().threadMemories };
+        for (const [rawTid, rawHealth] of Object.entries(b.contextHealth as Record<string, unknown>)) {
+          if (!rawTid || !rawHealth || typeof rawHealth !== 'object') continue;
+          const fullTid = scopedThreadKey(hostId, rawTid);
+          const existing = nextMemories[fullTid];
+          nextMemories[fullTid] = {
+            threadId: rawTid,
+            items: existing?.items ?? [],
+            epochs: existing?.epochs ?? [],
+            health: mergeContextHealth(rawTid, existing?.health, rawHealth as Partial<ContextHealth>),
+          };
+        }
+        patch.threadMemories = nextMemories;
+      }
 
       set(patch);
+      return;
+    }
+
+    if (env.type === 'memory.state') {
+      const stateObj = (b.state && typeof b.state === 'object' ? b.state : b) as Record<string, unknown>;
+      const rawTid = String(b.threadId || stateObj.threadId || env.threadId || '');
+      if (rawTid) {
+        const fullTid = scopedThreadKey(hostId, rawTid);
+        const prev = get().threadMemories[fullTid];
+        const items = Array.isArray(stateObj.items) ? (stateObj.items as MemoryItem[]) : prev?.items ?? [];
+        const epochs = Array.isArray(stateObj.epochs) ? (stateObj.epochs as SessionEpoch[]) : prev?.epochs ?? [];
+        const health =
+          stateObj.health && typeof stateObj.health === 'object'
+            ? mergeContextHealth(rawTid, prev?.health, stateObj.health as Partial<ContextHealth>)
+            : prev?.health ?? makeDefaultContextHealth(rawTid);
+        set({
+          threadMemories: {
+            ...get().threadMemories,
+            [fullTid]: {
+              threadId: rawTid,
+              items,
+              epochs,
+              health,
+            },
+          },
+        });
+      }
+      return;
+    }
+
+    if (env.type === 'context.health') {
+      const healthObj = (b.health && typeof b.health === 'object' ? b.health : b) as Record<string, unknown>;
+      const rawTid = String(b.threadId || healthObj.threadId || env.threadId || '');
+      if (rawTid) {
+        const fullTid = scopedThreadKey(hostId, rawTid);
+        const prev = get().threadMemories[fullTid];
+        set({
+          threadMemories: {
+            ...get().threadMemories,
+            [fullTid]: {
+              threadId: rawTid,
+              items: prev?.items ?? [],
+              epochs: prev?.epochs ?? [],
+              health: mergeContextHealth(rawTid, prev?.health, healthObj as Partial<ContextHealth>),
+            },
+          },
+        });
+      }
+      return;
+    }
+
+    if (env.type === 'memory.handoff.result') {
+      const rawTid = String(b.threadId || env.threadId || '');
+      if (rawTid) {
+        const fullTid = scopedThreadKey(hostId, rawTid);
+        clearHandoffTimer(fullTid);
+        clearHandoffTimer(rawTid);
+        const nextLoading = { ...get().handoffLoading, [fullTid]: false };
+        if (b.state && typeof b.state === 'object') {
+          const st = b.state as Record<string, unknown>;
+          const prev = get().threadMemories[fullTid];
+          set({
+            handoffLoading: nextLoading,
+            threadMemories: {
+              ...get().threadMemories,
+              [fullTid]: {
+                threadId: rawTid,
+                items: Array.isArray(st.items) ? (st.items as MemoryItem[]) : prev?.items ?? [],
+                epochs: Array.isArray(st.epochs) ? (st.epochs as SessionEpoch[]) : prev?.epochs ?? [],
+                health:
+                  st.health && typeof st.health === 'object'
+                    ? mergeContextHealth(rawTid, prev?.health, st.health as Partial<ContextHealth>)
+                    : prev?.health ?? makeDefaultContextHealth(rawTid),
+              },
+            },
+          });
+        } else {
+          set({ handoffLoading: nextLoading });
+        }
+      } else {
+        clearHandoffTimer();
+        set({ handoffLoading: {} });
+      }
+      if (b.ok) {
+        get().flash('⚡ 已完成无损换血，工作记忆已无缝带入新会话');
+      } else {
+        get().flash(`换血失败：${String(b.error || b.message || '未知错误')}`);
+      }
       return;
     }
 
@@ -1502,14 +1880,31 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return;
     }
 
+    if (env.type === 'thread.cleared') {
+      set({ creatingAgent: false, creatingGroup: false });
+      const rawTid = String(b.threadId || env.threadId || '');
+      if (rawTid) {
+        const fullTid = scopedThreadKey(hostId, rawTid);
+        const prevMem = get().threadMemories[fullTid];
+        set({
+          threadMemories: {
+            ...get().threadMemories,
+            [fullTid]: buildClearedThreadMemory(rawTid, prevMem),
+          },
+        });
+        get().fetchThreadMemory(fullTid);
+      }
+      hostWS.send('host.sync', '', '', {});
+      return;
+    }
+
     if (
       env.type === 'agent.created' ||
       env.type === 'group.created' ||
       env.type === 'group.updated' ||
       env.type === 'agent.updated' ||
       env.type === 'agent.deleted' ||
-      env.type === 'group.deleted' ||
-      env.type === 'thread.cleared'
+      env.type === 'group.deleted'
     ) {
       set({ creatingAgent: false, creatingGroup: false });
       hostWS.send('host.sync', '', '', {});

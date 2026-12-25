@@ -21,6 +21,7 @@ import {
   Menu,
   MoreHorizontal,
   Paperclip,
+  Pin,
   Plus,
   Search,
   Server,
@@ -40,7 +41,9 @@ import { DynamicIsland } from '@/components/DynamicIsland';
 import { AccessGateModal, SidebarFooterSlot, WorkspaceOverlaySlot } from '@/plugins/edition';
 import { OnboardingGuide } from '@/components/OnboardingGuide';
 import { ArchiveModal } from '@/components/ArchiveModal';
+import { ContextHealthPill, HandoffDividerCard, isHandoffDividerMessage } from '@/components/ContextHealthPill';
 import { DocsDrawer } from '@/components/DocsDrawer';
+import { MemoryDrawer } from '@/components/MemoryDrawer';
 import {
   AccountModal,
   AddHostWizardModal,
@@ -189,6 +192,8 @@ export function WorkspacePage() {
     localImageViewer,
     localFileViewer,
     queuedMessages,
+    threadMemories,
+    handoffLoading,
     listLocalDir,
     openLocalImage,
     closeLocalImage,
@@ -196,6 +201,12 @@ export function WorkspacePage() {
     openInlineFilePreview,
     closeLocalFile,
     clearLocalImageCache,
+    fetchThreadMemory,
+    upsertMemoryItem,
+    deleteMemoryItem,
+    toggleMemoryLock,
+    triggerContextHandoff,
+    setAutoHandoff,
     installSkill,
     toggleSkill,
     deleteSkill,
@@ -221,6 +232,7 @@ export function WorkspacePage() {
   const [groupModal, setGroupModal] = useState(false);
   const [archiveModal, setArchiveModal] = useState(false);
   const [docsOpen, setDocsOpen] = useState(false);
+  const [showMemory, setShowMemory] = useState(false);
   const [mediaOpen, setMediaOpen] = useState(false);
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
@@ -246,6 +258,22 @@ export function WorkspacePage() {
 
   const activeHost = useMemo(() => hosts.find((h) => h.id === activeHostId) ?? null, [hosts, activeHostId]);
   const activeThread = useMemo(() => threads.find((t) => t.id === activeThreadId) ?? null, [threads, activeThreadId]);
+  const activeMemory = activeThread ? threadMemories[activeThread.id] : undefined;
+  const activeHandoffLoading = activeThread ? handoffLoading[activeThread.id] : false;
+  const activeThreadTitle = useMemo(() => {
+    if (!activeThread) return undefined;
+    if (activeThread.type === 'group') return activeThread.name;
+    const a = agents.find((x) => x.id === activeThread.agentId);
+    return a?.name || activeThread.name || 'Agent';
+  }, [activeThread, agents]);
+
+  const activeHostOnline = activeHost?.status === 'online';
+
+  useEffect(() => {
+    if (showMemory && activeThread && wsStatus === 'connected') {
+      fetchThreadMemory(activeThread.id);
+    }
+  }, [showMemory, activeThread?.id, wsStatus, activeHostOnline, fetchThreadMemory]);
   const activeWorkspace = useMemo(
     () => workspaces.find((w) => w.id === selectedWorkspaceId) ?? null,
     [workspaces, selectedWorkspaceId],
@@ -431,6 +459,19 @@ export function WorkspacePage() {
     setMentionOpen(false);
     setCiteOpen(false);
     requestAnimationFrame(() => scrollToBottom(true));
+  };
+
+  const handlePinConstraint = (rawText: string) => {
+    if (!activeThread) return;
+    const cleaned = rawText.replace(/\s+/g, ' ').trim();
+    if (!cleaned) return;
+    const trimmedSnippet = cleaned.length <= 180 ? cleaned : `${cleaned.slice(0, 179).trimEnd()}…`;
+    upsertMemoryItem(activeThread.id, {
+      slot: 'constraint',
+      content: trimmedSnippet,
+      locked: true,
+    });
+    flash('🔒 已钉入工作记忆硬红线');
   };
 
   const enabledSkillsCount = skills.filter((s) => s.enabled).length;
@@ -1021,6 +1062,18 @@ export function WorkspacePage() {
               </Link>
             )}
 
+            {activeHost && activeThread && (
+              <ContextHealthPill
+                health={activeMemory?.health}
+                onClick={() => {
+                  fetchThreadMemory(activeThread.id);
+                  setShowMemory(true);
+                }}
+                onQuickHandoff={() => triggerContextHandoff(activeThread.id)}
+                handoffLoading={Boolean(activeHandoffLoading)}
+              />
+            )}
+
             {activeHost && (
               <button
                 type="button"
@@ -1246,6 +1299,18 @@ export function WorkspacePage() {
               <>
                 {activeThread.messages.map((m, i) => {
                   if (m.from === 'system') {
+                    if (isHandoffDividerMessage(m.text)) {
+                      return (
+                        <HandoffDividerCard
+                          key={m.id}
+                          text={m.text}
+                          onOpenMemory={() => {
+                            fetchThreadMemory(activeThread.id);
+                            setShowMemory(true);
+                          }}
+                        />
+                      );
+                    }
                     return (
                       <div key={m.id} className="self-center rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs text-[var(--ink-2)]">
                         {m.text}
@@ -1259,32 +1324,47 @@ export function WorkspacePage() {
                         key={m.id}
                         initial={{ opacity: 0, y: 10 }}
                         animate={{ opacity: 1, y: 0 }}
-                        className="flex justify-end"
+                        className="flex justify-end hover:z-10"
                       >
-                        <div
-                          className={`max-w-[min(560px,82%)] overflow-hidden rounded-[20px] rounded-br-md bg-[var(--accent)] text-white shadow-[0_6px_16px_-10px_var(--accent)] ${
-                            hasAtts ? 'p-2' : 'px-3.5 py-2.5'
-                          }`}
-                        >
-                          {hasAtts && (
-                            <AttachmentGallery
-                              attachments={m.attachments!}
-                              variant="user"
-                              cache={attachmentCache}
-                              textCache={attachmentTextCache}
-                              loadingIds={attachmentLoading}
-                              onRequestPreview={requestAttachmentPreview}
-                              onOpenLightbox={(url) => setLightboxUrl(url)}
-                              onOpenFile={openInlineFilePreview}
-                            />
-                          )}
-                          {m.text && (
-                            <div
-                              className={`text-[15px] leading-relaxed whitespace-pre-wrap ${
-                                hasAtts ? 'px-1.5 pt-0.5 pb-1' : ''
-                              }`}
-                            >
-                              {renderMessageText(m.text)}
+                        <div className="group/bubble relative max-w-[min(560px,82%)]">
+                          <div
+                            className={`overflow-hidden rounded-[20px] rounded-br-md bg-[var(--accent)] text-white shadow-[0_6px_16px_-10px_var(--accent)] ${
+                              hasAtts ? 'p-2' : 'px-3.5 py-2.5'
+                            }`}
+                          >
+                            {hasAtts && (
+                              <AttachmentGallery
+                                attachments={m.attachments!}
+                                variant="user"
+                                cache={attachmentCache}
+                                textCache={attachmentTextCache}
+                                loadingIds={attachmentLoading}
+                                onRequestPreview={requestAttachmentPreview}
+                                onOpenLightbox={(url) => setLightboxUrl(url)}
+                                onOpenFile={openInlineFilePreview}
+                              />
+                            )}
+                            {m.text && (
+                              <div
+                                className={`text-[15px] leading-relaxed whitespace-pre-wrap ${
+                                  hasAtts ? 'px-1.5 pt-0.5 pb-1' : ''
+                                }`}
+                              >
+                                {renderMessageText(m.text)}
+                              </div>
+                            )}
+                          </div>
+                          {m.text && m.text.trim() && (
+                            <div className="absolute right-2 -bottom-3 z-10 opacity-75 transition-opacity duration-150 md:pointer-events-none md:opacity-0 md:group-hover/bubble:pointer-events-auto md:group-hover/bubble:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
+                              <button
+                                type="button"
+                                onClick={() => handlePinConstraint(m.text)}
+                                title="将此消息钉入工作记忆红线（换血时永久保留）"
+                                className="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-2 text-[11px] font-medium text-[var(--ink-2)] shadow-xs backdrop-blur-md transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                              >
+                                <Pin size={10.5} />
+                                <span>钉为红线</span>
+                              </button>
                             </div>
                           )}
                         </div>
@@ -1300,7 +1380,7 @@ export function WorkspacePage() {
                       key={m.id}
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
-                      className={`flex w-full min-w-0 flex-col items-start gap-1.5 ${cont ? '-mt-2' : ''}`}
+                      className={`flex w-full min-w-0 flex-col items-start gap-1.5 hover:z-10 ${cont ? '-mt-2' : ''}`}
                     >
                       {!cont && (
                         <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-2)]">
@@ -1359,13 +1439,28 @@ export function WorkspacePage() {
                           />
                         )}
                         {m.text && (
-                          <div className="max-w-full overflow-hidden rounded-[20px] rounded-tl-md bg-[var(--bubble-in)] px-4 py-3 shadow-xs ring-1 ring-black/5 dark:ring-white/8">
-                            <MarkdownBody
-                              text={m.text}
-                              agentNames={hostAgents.map((a) => a.name).filter(Boolean)}
-                              onOpenLocalImage={(p) => openLocalImage(p)}
-                              onOpenLocalFile={(p) => openLocalFile(p)}
-                            />
+                          <div className="group/bubble relative max-w-full">
+                            <div className="max-w-full overflow-hidden rounded-[20px] rounded-tl-md bg-[var(--bubble-in)] px-4 py-3 shadow-xs ring-1 ring-black/5 dark:ring-white/8">
+                              <MarkdownBody
+                                text={m.text}
+                                agentNames={hostAgents.map((a) => a.name).filter(Boolean)}
+                                onOpenLocalImage={(p) => openLocalImage(p)}
+                                onOpenLocalFile={(p) => openLocalFile(p)}
+                              />
+                            </div>
+                            {!m.streaming && m.text.trim() && (
+                              <div className="absolute -bottom-3 left-2 z-10 opacity-75 transition-opacity duration-150 md:pointer-events-none md:opacity-0 md:group-hover/bubble:pointer-events-auto md:group-hover/bubble:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
+                                <button
+                                  type="button"
+                                  onClick={() => handlePinConstraint(m.text)}
+                                  title="将此消息钉入工作记忆红线（换血时永久保留）"
+                                  className="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-2 text-[11px] font-medium text-[var(--ink-2)] shadow-xs backdrop-blur-md transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                                >
+                                  <Pin size={10.5} />
+                                  <span>钉为红线</span>
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )}
                         {m.approval && !m.approval.done && (
@@ -2040,6 +2135,21 @@ export function WorkspacePage() {
         onClearReader={clearDocReader}
         onPin={pinDoc}
         onSave={saveDoc}
+      />
+
+      <MemoryDrawer
+        open={showMemory}
+        onClose={() => setShowMemory(false)}
+        threadId={activeThread?.id ?? null}
+        threadName={activeThreadTitle}
+        memory={activeMemory}
+        handoffLoading={Boolean(activeHandoffLoading)}
+        onRefresh={() => activeThread && fetchThreadMemory(activeThread.id)}
+        onUpsert={(p) => activeThread && upsertMemoryItem(activeThread.id, p)}
+        onDelete={(id) => activeThread && deleteMemoryItem(activeThread.id, id)}
+        onToggleLock={(id, locked) => activeThread && toggleMemoryLock(activeThread.id, id, locked)}
+        onHandoff={() => activeThread && triggerContextHandoff(activeThread.id)}
+        onToggleAutoHandoff={(en) => activeThread && setAutoHandoff(activeThread.id, en)}
       />
 
       <CreateGroupModal

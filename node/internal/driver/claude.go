@@ -169,17 +169,22 @@ func (d *ClaudeDriver) ProbeProfile(ctx context.Context, envOverrides map[string
 }
 
 type claudeSession struct {
-	driver       *ClaudeDriver
-	cmd          *exec.Cmd
-	stdin        io.WriteCloser
-	stdinMu      sync.Mutex
-	events       chan protocol.AgentEvent
-	eventsMu     sync.RWMutex
-	eventsClosed bool
-	sessionID    string
-	bootstrap    string
-	usedBoot     bool
-	closed       sync.Once
+	driver                     *ClaudeDriver
+	cmd                        *exec.Cmd
+	stdin                      io.WriteCloser
+	stdinMu                    sync.Mutex
+	events                     chan protocol.AgentEvent
+	eventsMu                   sync.RWMutex
+	eventsClosed               bool
+	sessionID                  string
+	bootstrap                  string
+	usedBoot                   bool
+	lastContextWindow          atomic.Int64
+	lastAssistantContextTokens atomic.Int64
+	lastAssistantInputTokens   atomic.Int64
+	lastAssistantOutputTokens  atomic.Int64
+	done                       chan struct{}
+	closed                     sync.Once
 }
 
 func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (EngineSession, error) {
@@ -235,6 +240,7 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 		cmd:       cmd,
 		stdin:     stdin,
 		events:    make(chan protocol.AgentEvent, 128),
+		done:      make(chan struct{}),
 		sessionID: opts.ResumeID,
 		bootstrap: opts.BootstrapCtx,
 		usedBoot:  opts.ResumeID != "",
@@ -270,6 +276,53 @@ func (s *claudeSession) Alive() bool {
 	return alive
 }
 
+type claudeUsage struct {
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+}
+
+type claudeModelUsage struct {
+	InputTokens              int `json:"inputTokens"`
+	OutputTokens             int `json:"outputTokens"`
+	CacheReadInputTokens     int `json:"cacheReadInputTokens"`
+	CacheCreationInputTokens int `json:"cacheCreationInputTokens"`
+	ContextWindow            int `json:"contextWindow"`
+	ContextWindowSnake       int `json:"context_window"`
+}
+
+func resolveClaudeContextWindow(modelUsage map[string]claudeModelUsage) int {
+	win := 0
+	for _, mu := range modelUsage {
+		w := mu.ContextWindow
+		if w == 0 {
+			w = mu.ContextWindowSnake
+		}
+		if w > win {
+			win = w
+		}
+	}
+	return win
+}
+
+func (s *claudeSession) rememberContextWindow(modelUsage map[string]claudeModelUsage) int {
+	if w := resolveClaudeContextWindow(modelUsage); w > 0 {
+		s.lastContextWindow.Store(int64(w))
+		return w
+	}
+	if prev := int(s.lastContextWindow.Load()); prev > 0 {
+		return prev
+	}
+	return 200000
+}
+
+func (s *claudeSession) resetTurnAssistantUsage() {
+	s.lastAssistantContextTokens.Store(0)
+	s.lastAssistantInputTokens.Store(0)
+	s.lastAssistantOutputTokens.Store(0)
+}
+
 func (s *claudeSession) readLoop(r io.Reader) {
 	defer s.closeEvents()
 	sc := bufio.NewScanner(r)
@@ -280,13 +333,16 @@ func (s *claudeSession) readLoop(r io.Reader) {
 			continue
 		}
 		var ev struct {
-			Type      string `json:"type"`
-			Subtype   string `json:"subtype"`
-			SessionID string `json:"session_id"`
-			IsError   bool   `json:"is_error"`
-			Result    string `json:"result"`
-			RequestID string `json:"request_id"`
-			Message   *struct {
+			Type       string                      `json:"type"`
+			Subtype    string                      `json:"subtype"`
+			SessionID  string                      `json:"session_id"`
+			IsError    bool                        `json:"is_error"`
+			Result     string                      `json:"result"`
+			RequestID  string                      `json:"request_id"`
+			Usage      *claudeUsage                `json:"usage"`
+			ModelUsage map[string]claudeModelUsage `json:"modelUsage"`
+			Message    *struct {
+				Usage   *claudeUsage `json:"usage"`
 				Content []struct {
 					Type   string         `json:"type"`
 					Text   string         `json:"text"`
@@ -313,6 +369,15 @@ func (s *claudeSession) readLoop(r io.Reader) {
 			s.sessionID = ev.SessionID
 		}
 		switch ev.Type {
+		case "system":
+			if strings.Contains(strings.ToLower(ev.Subtype), "compact") {
+				s.emit(protocol.AgentEvent{
+					Kind:      "context.compacted",
+					Engine:    protocol.EngineClaude,
+					Compacted: true,
+					Summary:   "Claude Code triggered native compaction",
+				})
+			}
 		case "assistant":
 			if ev.Message != nil {
 				for _, blk := range ev.Message.Content {
@@ -341,6 +406,28 @@ func (s *claudeSession) readLoop(r io.Reader) {
 					}
 				}
 			}
+			var u *claudeUsage
+			if ev.Message != nil && ev.Message.Usage != nil {
+				u = ev.Message.Usage
+			} else if ev.Usage != nil {
+				u = ev.Usage
+			}
+			if u != nil {
+				ctxTokens := u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+				if ctxTokens > 0 {
+					s.lastAssistantContextTokens.Store(int64(ctxTokens))
+					s.lastAssistantInputTokens.Store(int64(u.InputTokens))
+					s.lastAssistantOutputTokens.Store(int64(u.OutputTokens))
+					s.emit(protocol.AgentEvent{
+						Kind:          "usage.updated",
+						Engine:        protocol.EngineClaude,
+						InputTokens:   u.InputTokens,
+						OutputTokens:  u.OutputTokens,
+						ContextTokens: ctxTokens,
+						ContextWindow: s.rememberContextWindow(ev.ModelUsage),
+					})
+				}
+			}
 		case "control_request":
 			if ev.Request != nil && ev.Request.Subtype == "can_use_tool" {
 				var cmdPtr *string
@@ -356,12 +443,60 @@ func (s *claudeSession) readLoop(r io.Reader) {
 				})
 			}
 		case "result":
+			// Update cached context window from result.modelUsage, but prefer the latest
+			// single-call assistant.message.usage for ContextTokens because result.usage is
+			// cumulative across all tool calls in a multi-tool turn.
+			ctxWindow := s.rememberContextWindow(ev.ModelUsage)
+			ctxTokens := int(s.lastAssistantContextTokens.Swap(0))
+			inTok := int(s.lastAssistantInputTokens.Swap(0))
+			outTok := int(s.lastAssistantOutputTokens.Swap(0))
+			if ctxTokens == 0 {
+				var u *claudeUsage
+				if ev.Usage != nil {
+					u = ev.Usage
+				} else if ev.Message != nil && ev.Message.Usage != nil {
+					u = ev.Message.Usage
+				}
+				if u != nil {
+					inTok = u.InputTokens
+					outTok = u.OutputTokens
+					ctxTokens = u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+				} else if len(ev.ModelUsage) > 0 {
+					for _, mu := range ev.ModelUsage {
+						inTok += mu.InputTokens
+						outTok += mu.OutputTokens
+						ctxTokens += mu.InputTokens + mu.CacheReadInputTokens + mu.CacheCreationInputTokens
+					}
+				}
+			}
+			if ctxTokens > 0 {
+				s.emit(protocol.AgentEvent{
+					Kind:          "usage.updated",
+					Engine:        protocol.EngineClaude,
+					InputTokens:   inTok,
+					OutputTokens:  outTok,
+					ContextTokens: ctxTokens,
+					ContextWindow: ctxWindow,
+				})
+			}
 			st := "completed"
 			if ev.IsError {
 				st = "failed"
 				s.emit(protocol.AgentEvent{Kind: "error", Code: "claude_error", Message: ev.Result})
 			}
-			s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: fmt.Sprintf("turn_%d", time.Now().UnixNano()), Status: st})
+			doneEv := protocol.AgentEvent{
+				Kind:   "turn.completed",
+				TurnID: fmt.Sprintf("turn_%d", time.Now().UnixNano()),
+				Engine: protocol.EngineClaude,
+				Status: st,
+			}
+			if ctxTokens > 0 {
+				doneEv.InputTokens = inTok
+				doneEv.OutputTokens = outTok
+				doneEv.ContextTokens = ctxTokens
+				doneEv.ContextWindow = ctxWindow
+			}
+			s.emit(doneEv)
 		}
 	}
 }
@@ -372,9 +507,20 @@ func (s *claudeSession) emit(ev protocol.AgentEvent) {
 	if s.eventsClosed {
 		return
 	}
-	select {
-	case s.events <- ev:
+	switch ev.Kind {
+	case "context.compacted", "usage.updated", "turn.completed", "permission.requested", "error":
+		t := time.NewTimer(200 * time.Millisecond)
+		defer t.Stop()
+		select {
+		case s.events <- ev:
+		case <-s.done:
+		case <-t.C:
+		}
 	default:
+		select {
+		case s.events <- ev:
+		default:
+		}
 	}
 }
 
@@ -419,6 +565,7 @@ func writeClaudeMCPConfig(cfgs []MCPServerConfig) string {
 }
 
 func (s *claudeSession) SendPrompt(_ context.Context, text string, attachments ...PromptAttachment) error {
+	s.resetTurnAssistantUsage()
 	if s.bootstrap != "" && !s.usedBoot {
 		text = "<shared_context>\n" + s.bootstrap + "\n</shared_context>\n\n" + text
 		s.usedBoot = true
@@ -491,7 +638,12 @@ func (s *claudeSession) Events() <-chan protocol.AgentEvent { return s.events }
 
 func (s *claudeSession) Close() error {
 	s.closed.Do(func() {
-		_ = s.stdin.Close()
+		if s.done != nil {
+			close(s.done)
+		}
+		if s.stdin != nil {
+			_ = s.stdin.Close()
+		}
 		if s.cmd != nil && s.cmd.Process != nil {
 			_ = s.cmd.Process.Kill()
 		}

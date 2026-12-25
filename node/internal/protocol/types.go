@@ -96,8 +96,30 @@ type AgentEvent struct {
 	Quota        *EngineQuota     `json:"quota,omitempty"`
 	Attachments  []Attachment     `json:"attachments,omitempty"`
 	Citations    []MemoryCitation `json:"citations,omitempty"`
-	InputTokens  int              `json:"inputTokens,omitempty"`
-	OutputTokens int              `json:"outputTokens,omitempty"`
-	Code         string           `json:"code,omitempty"`
-	Message      string           `json:"message,omitempty"`
+	InputTokens   int              `json:"inputTokens,omitempty"`
+	OutputTokens  int              `json:"outputTokens,omitempty"`
+	ContextTokens int              `json:"contextTokens,omitempty"`
+	ContextWindow int              `json:"contextWindow,omitempty"`
+	Compacted     bool             `json:"compacted,omitempty"`
+	Code          string           `json:"code,omitempty"`
+	Message       string           `json:"message,omitempty"`
+}
+
+// ContextHealth reports real-time working-memory context window occupancy and handoff state.
+type ContextHealth struct {
+	ThreadID          string   `json:"threadId"`
+	AgentID           string   `json:"agentId,omitempty"`
+	Engine            EngineID `json:"engine,omitempty"`
+	ContextTokens     int      `json:"contextTokens"`
+	ContextWindow     int      `json:"contextWindow"`
+	UsedPercent       float64  `json:"usedPercent"`
+	Estimated         bool     `json:"estimated"`
+	EpochNum          int      `json:"epochNum"`
+	AutoHandoff       bool     `json:"autoHandoff"`
+	SoftThreshold     int      `json:"softThreshold"`
+	HardThreshold     int      `json:"hardThreshold"`
+	LockedCount       int      `json:"lockedCount"`
+	TotalMemoryCount  int      `json:"totalMemoryCount"`
+	CompactionRescues int      `json:"compactionRescues"`
+	UpdatedAt         int64    `json:"updatedAt"`
 }
