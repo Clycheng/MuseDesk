@@ -478,8 +478,8 @@ export function WorkspacePage() {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex h-full min-h-0 w-[300px] flex-col border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:z-auto md:transform-none ${
-          sbOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
+        className={`fixed inset-y-0 left-0 z-40 flex h-full min-h-0 w-[300px] flex-col border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:z-auto md:translate-none md:transform-none ${
+          sbOpen ? 'translate-x-0 shadow-2xl' : 'max-md:-translate-x-full'
         }`}
       >
         <div className="flex shrink-0 items-center justify-between px-4.5 pt-5 pb-3.5">
