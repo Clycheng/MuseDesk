@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeft, BookOpen, Check, Copy, FileText, Loader2, Pin, Plus, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, Code2, Copy, Eye, FileText, Loader2, Pin, Plus, X } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
 import { AppleSelect } from '@/components/AppleSelect';
+import { MarkdownBody } from '@/components/MarkdownBody';
 import type { DocReaderState, SharedDoc, WorkspaceInfo } from '@/types/musedesk';
 
 function sourceLabel(src: string): string {
@@ -51,6 +52,11 @@ export function DocsDrawer({
   const [wsId, setWsId] = useState(activeWorkspaceId === 'all' ? 'ws_shared' : activeWorkspaceId);
   const [pinned, setPinned] = useState(true);
   const [copiedPath, setCopiedPath] = useState(false);
+  const [rawView, setRawView] = useState(false);
+
+  useEffect(() => {
+    setRawView(false);
+  }, [reader.docId]);
 
   useEffect(() => {
     if (!open) {
@@ -98,7 +104,9 @@ export function DocsDrawer({
             animate={{ x: 0 }}
             exit={{ x: '105%' }}
             transition={APPLE_SPRING}
-            className="absolute top-3 right-3 bottom-3 flex w-[min(480px,calc(100%-24px))] flex-col overflow-hidden rounded-[26px] bg-[var(--surface-solid)] shadow-[0_32px_70px_-16px_rgba(0,0,0,0.3)] ring-1 ring-black/5 dark:ring-white/10"
+            className={`absolute top-3 right-3 bottom-3 flex flex-col overflow-hidden rounded-[26px] bg-[var(--surface-solid)] shadow-[0_32px_70px_-16px_rgba(0,0,0,0.3)] ring-1 ring-black/5 transition-[width] duration-200 dark:ring-white/10 ${
+              reader.docId ? 'w-[min(720px,calc(100%-24px))]' : 'w-[min(480px,calc(100%-24px))]'
+            }`}
           >
             {/* Header */}
             <div className="flex items-center justify-between gap-2 border-b border-[var(--sep)] px-5 py-4">
@@ -230,6 +238,32 @@ export function DocsDrawer({
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5">
+                          <div className="inline-flex rounded-full bg-[var(--fill)] p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setRawView(false)}
+                              className={`inline-flex h-6.5 items-center gap-1 rounded-full px-2 text-[11px] font-semibold transition ${
+                                !rawView
+                                  ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-2xs'
+                                  : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                              }`}
+                            >
+                              <Eye size={11} />
+                              预览
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRawView(true)}
+                              className={`inline-flex h-6.5 items-center gap-1 rounded-full px-2 text-[11px] font-semibold transition ${
+                                rawView
+                                  ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-2xs'
+                                  : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                              }`}
+                            >
+                              <Code2 size={11} />
+                              源码
+                            </button>
+                          </div>
                           <button
                             type="button"
                             onClick={() => {
@@ -258,9 +292,15 @@ export function DocsDrawer({
                         </div>
                       </div>
                     )}
-                    <pre className="overflow-x-auto rounded-2xl bg-[var(--fill-2)] p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[var(--ink)]">
-                      {reader.content}
-                    </pre>
+                    {rawView ? (
+                      <pre className="overflow-x-auto rounded-2xl bg-[var(--fill-2)] p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[var(--ink)]">
+                        {reader.content}
+                      </pre>
+                    ) : (
+                      <div className="rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)] p-4 sm:p-5">
+                        <MarkdownBody text={reader.content} />
+                      </div>
+                    )}
                   </div>
                 )
               ) : (

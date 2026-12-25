@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Check, Copy, FileCode2, Image as ImageIcon } from 'lucide-react';
 import { useT } from '@/lib/i18n';
+import { MermaidBlock } from '@/components/MermaidBlock';
 
 const IMAGE_PATH_RE = /\.(png|jpe?g|webp|gif|svg|avif|bmp|ico)(?:$|[?#])/i;
 
@@ -156,6 +157,71 @@ function renderInline(
   return nodes;
 }
 
+type MarkdownSegment =
+  | { kind: 'text'; raw: string }
+  | { kind: 'code'; lang: string; code: string; streaming?: boolean };
+
+function splitCodeSegments(text: string): MarkdownSegment[] {
+  const out: MarkdownSegment[] = [];
+  const closedRe = /```([a-zA-Z0-9_-]*)[ \t]*\r?\n([\s\S]*?)```/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = closedRe.exec(text)) !== null) {
+    if (match.index > last) {
+      out.push({ kind: 'text', raw: text.slice(last, match.index) });
+    }
+    out.push({
+      kind: 'code',
+      lang: (match[1] || '').trim(),
+      code: match[2].replace(/\r?\n$/, ''),
+    });
+    last = match.index + match[0].length;
+  }
+
+  if (last < text.length) {
+    const tail = text.slice(last);
+    const unclosed = /^([\s\S]*?)```([a-zA-Z0-9_-]*)[ \t]*\r?\n([\s\S]*)$/.exec(tail);
+    if (unclosed) {
+      if (unclosed[1]) {
+        out.push({ kind: 'text', raw: unclosed[1] });
+      }
+      out.push({
+        kind: 'code',
+        lang: (unclosed[2] || '').trim(),
+        code: unclosed[3],
+        streaming: true,
+      });
+    } else {
+      out.push({ kind: 'text', raw: tail });
+    }
+  }
+
+  return out;
+}
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+function isTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|')) return false;
+  const cells = splitTableRow(trimmed);
+  return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
+}
+
+function parseTableAlignments(line: string): Array<'left' | 'center' | 'right'> {
+  return splitTableRow(line).map((c) => {
+    const left = c.startsWith(':');
+    const right = c.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    return 'left';
+  });
+}
+
 export function MarkdownBody({
   text,
   agentNames = [],
@@ -168,19 +234,19 @@ export function MarkdownBody({
   onOpenLocalFile?: (localPath: string) => void;
 }) {
   // Split fenced code blocks first so internal markdown chars are never parsed
-  const segments = text.split(/(```[a-zA-Z0-9_-]*\n[\s\S]*?```)/g);
+  const segments = splitCodeSegments(text);
 
   return (
     <div className="space-y-2 text-[14.5px] leading-[1.68] break-words">
       {segments.map((seg, sIdx) => {
-        if (seg.startsWith('```') && seg.endsWith('```')) {
-          const firstNl = seg.indexOf('\n');
-          const lang = firstNl > 3 ? seg.slice(3, firstNl).trim() : '';
-          const code = firstNl >= 0 ? seg.slice(firstNl + 1, -3).replace(/\n$/, '') : seg.slice(3, -3);
-          return <CodeBlock key={`cb-${sIdx}`} lang={lang} code={code} />;
+        if (seg.kind === 'code') {
+          if (seg.lang.toLowerCase() === 'mermaid') {
+            return <MermaidBlock key={`mmd-${sIdx}`} code={seg.code} streaming={seg.streaming} />;
+          }
+          return <CodeBlock key={`cb-${sIdx}`} lang={seg.lang} code={seg.code} />;
         }
 
-        const lines = seg.split('\n');
+        const lines = seg.raw.split('\n');
         const blocks: ReactNode[] = [];
         let i = 0;
         let bIdx = 0;
@@ -276,6 +342,66 @@ export function MarkdownBody({
             continue;
           }
 
+          // GFM Table (header row + separator row + body rows)
+          if (trimmed.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+            const headers = splitTableRow(trimmed);
+            const aligns = parseTableAlignments(lines[i + 1]);
+            i += 2;
+            const rows: string[][] = [];
+            while (i < lines.length && lines[i].trim() !== '' && lines[i].includes('|')) {
+              rows.push(splitTableRow(lines[i]));
+              i++;
+            }
+            const alignClass = (colIdx: number) =>
+              aligns[colIdx] === 'right'
+                ? 'text-right'
+                : aligns[colIdx] === 'center'
+                  ? 'text-center'
+                  : 'text-left';
+            blocks.push(
+              <div
+                key={`tbl-${sIdx}-${bIdx++}`}
+                className="my-2 overflow-x-auto rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)]"
+              >
+                <table className="w-full border-collapse text-[13px] leading-relaxed">
+                  <thead>
+                    <tr className="border-b border-[var(--sep)] bg-[var(--fill-2)]">
+                      {headers.map((h, colIdx) => (
+                        <th
+                          key={colIdx}
+                          className={`px-3 py-2 font-semibold text-[var(--ink)] ${alignClass(colIdx)}`}
+                        >
+                          {renderInline(h, agentNames, `th-${sIdx}-${bIdx}-${colIdx}`, onOpenLocalImage, onOpenLocalFile)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--sep)]">
+                    {rows.map((row, rIdx) => (
+                      <tr key={rIdx} className="transition-colors hover:bg-[var(--fill-2)]/60">
+                        {headers.map((_, colIdx) => (
+                          <td
+                            key={colIdx}
+                            className={`px-3 py-2 align-top text-[var(--ink)] ${alignClass(colIdx)}`}
+                          >
+                            {renderInline(
+                              row[colIdx] ?? '',
+                              agentNames,
+                              `td-${sIdx}-${bIdx}-${rIdx}-${colIdx}`,
+                              onOpenLocalImage,
+                              onOpenLocalFile,
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>,
+            );
+            continue;
+          }
+
           // Warning line (e.g. transient CLI warning)
           if (trimmed.startsWith('⚠')) {
             blocks.push(
@@ -295,7 +421,8 @@ export function MarkdownBody({
           while (
             i < lines.length &&
             lines[i].trim() !== '' &&
-            !/^(#{1,4}\s+|[-*_]{3,}$|>\s+|\d+\.\s+|[-*•]\s+|⚠)/.test(lines[i].trim())
+            !/^(#{1,4}\s+|[-*_]{3,}$|>\s+|\d+\.\s+|[-*•]\s+|⚠)/.test(lines[i].trim()) &&
+            !(lines[i].includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
           ) {
             pLines.push(lines[i]);
             i++;
