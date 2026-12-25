@@ -42,8 +42,8 @@ export function HeroLiveDemo() {
 
   const tabs: Array<{ key: SceneKey; icon: typeof RefreshCw; label: string }> = [
     { key: 'handoff', icon: RefreshCw, label: pick('中途换 AI', 'Hot-Swap AI') },
-    { key: 'quota', icon: Gauge, label: pick('撞限流秒切', 'Beat Rate Limits') },
-    { key: 'mobile', icon: Smartphone, label: pick('微信/手机遥控', 'Phone & WeChat') },
+    { key: 'quota', icon: Gauge, label: pick('撞限流秒切', 'Beat Limits') },
+    { key: 'mobile', icon: Smartphone, label: pick('手机遥控', 'Mobile') },
   ];
 
   return (
@@ -61,7 +61,7 @@ export function HeroLiveDemo() {
             <span className="radar-ring absolute inset-0 rounded-full bg-[#28c840]" />
             <span className="relative h-1.5 w-1.5 rounded-full bg-[#28c840]" />
           </span>
-          <span>{pick('Mac mini 已连接 · 零云端存储', 'Mac mini Live · 0 Cloud Storage')}</span>
+          <span>{pick('Mac mini 已连接 · 代码留在本机', 'Mac mini Live · Code Stays Local')}</span>
         </div>
       </div>
 
@@ -176,7 +176,7 @@ export function HeroLiveDemo() {
                       </span>
                     </div>
                     <div className="text-[var(--ink)]">
-                      {pick('已接着 Claude 的改动补完后端接口，直接可上线！', 'Picked up right after Claude — backend API & tests passed!')}
+                      {pick('已接着 Claude 的改动补完后端接口，测试已通过。', 'Picked up right after Claude — backend API & tests passed.')}
                     </div>
                   </motion.div>
                 )}
@@ -245,7 +245,7 @@ export function HeroLiveDemo() {
                   >
                     <span>
                       {phase >= 2
-                        ? pick('Antigravity 无缝接手，写完代码并提交 ✓', 'Antigravity resumed seamlessly & shipped ✓')
+                        ? pick('Antigravity 已接手完成改动并提交 ✓', 'Antigravity resumed & shipped cleanly ✓')
                         : pick('无需重讲背景，正在交给 Antigravity 继续…', 'Handing off to Antigravity with full context…')}
                     </span>
                     <Check size={15} strokeWidth={3} className="shrink-0" />

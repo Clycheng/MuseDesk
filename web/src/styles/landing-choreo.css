@@ -1,0 +1,277 @@
+/* MuseDesk scroll-driven narrative choreography styles
+ * Strictly preserves MuseDesk's own cool Apple-glass mood palette (--mood-* from global.css).
+ * Uses overflow-x: clip on the shell so position: sticky works cleanly across all browsers.
+ */
+
+.md-landing {
+  overflow-x: clip;
+}
+
+/* Sticky full-viewport stage inside tall desktop scroll scenes */
+.md-pin {
+  position: relative;
+}
+
+@media (min-width: 1024px) {
+  .md-pin {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .md-scene-core {
+    height: 310vh;
+  }
+
+  .md-scene-device {
+    height: 215vh;
+  }
+
+  .md-scene-memory {
+    height: 295vh;
+  }
+
+  .md-scene-deck {
+    height: 335vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-pin {
+    position: relative !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .md-scene-core,
+  .md-scene-device,
+  .md-scene-memory,
+  .md-scene-deck {
+    height: auto !important;
+  }
+}
+
+/* FlClash-inspired smooth accordion copy list paired beside a live stage */
+.md-views {
+  display: grid;
+  gap: 2px;
+}
+
+.md-view {
+  display: grid;
+  grid-template-rows: auto 0fr;
+  border-left: 2px solid color-mix(in srgb, var(--ink) 10%, transparent);
+  padding-left: 16px;
+  transition:
+    grid-template-rows 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.35s ease;
+}
+
+.md-view.on {
+  grid-template-rows: auto 1fr;
+  border-left-color: var(--mood-accent);
+}
+
+.md-view-btn {
+  width: 100%;
+  padding: 9px 0;
+  text-align: left;
+  font-weight: 650;
+  line-height: 1.32;
+  color: var(--ink);
+  opacity: 0.44;
+  transition: opacity 0.28s ease, color 0.28s ease;
+}
+
+.md-view.on .md-view-btn {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .md-view:not(.on) .md-view-btn:hover {
+    opacity: 0.78;
+  }
+}
+
+.md-view-body {
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.36s ease;
+}
+
+.md-view.on .md-view-body {
+  opacity: 1;
+}
+
+.md-view-body p {
+  padding-bottom: 14px;
+  font-size: 15.5px;
+  line-height: 1.66;
+  color: var(--ink-2);
+}
+
+/* 3D Isometric Exploded Memory Stack (Scene 5) */
+.md-iso-stage {
+  position: relative;
+  perspective: 2200px;
+  min-height: 400px;
+}
+
+.md-iso-stack {
+  position: relative;
+  width: 440px;
+  max-width: 100%;
+  height: 310px;
+  margin: 0 auto;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.md-iso-plane {
+  position: absolute;
+  inset: 0;
+  border-radius: 30px;
+  transition:
+    box-shadow 0.35s ease,
+    border-color 0.35s ease;
+  will-change: transform;
+}
+
+.md-iso-plane.lit {
+  box-shadow:
+    0 0 0 2.5px var(--mood-accent),
+    0 24px 60px -22px color-mix(in srgb, var(--mood-accent) 45%, transparent);
+}
+
+/* 3D Perspective Stacked Card Deck (Scene 6) */
+.md-deck-stage {
+  position: relative;
+  min-height: 440px;
+  perspective: 1400px;
+}
+
+.md-deck-card {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: min(100%, 580px);
+  min-height: 360px;
+  border-radius: 32px;
+  background: var(--mood-surface);
+  box-shadow:
+    0 32px 72px -28px rgba(12, 18, 34, 0.2),
+    0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent);
+  will-change: transform, opacity;
+}
+
+@media (prefers-color-scheme: dark) {
+  .md-deck-card {
+    box-shadow:
+      0 32px 72px -26px rgba(0, 0, 0, 0.58),
+      0 0 0 1px rgba(255, 255, 255, 0.1);
+  }
+}
+
+/* Mobile fallback for deck cards: normal flow card */
+@media (max-width: 1023px) {
+  .md-deck-stage {
+    min-height: auto;
+    perspective: none;
+  }
+  .md-deck-card-mobile {
+    border-radius: 26px;
+    background: var(--mood-surface);
+    box-shadow:
+      0 18px 46px -22px rgba(12, 18, 34, 0.18),
+      0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent);
+  }
+}
+
+/* Floating Bottom Tick-Ruler Scroll Rail */
+.md-rail {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 45;
+  height: 46px;
+  pointer-events: none;
+  transform: translateY(110%);
+  opacity: 0;
+  transition:
+    transform 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.4s ease;
+}
+
+.md-rail.shown {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.md-rail-inner {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--mood-surface) 78%, transparent);
+  backdrop-filter: blur(20px) saturate(160%);
+  border-top: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+}
+
+.md-rail-label {
+  position: absolute;
+  bottom: 5px;
+  left: 0;
+  width: 132px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+  opacity: 0.45;
+  transition: opacity 0.25s ease, color 0.25s ease;
+}
+
+.md-rail-label.near {
+  opacity: 0.72;
+}
+
+.md-rail-label[aria-current="true"],
+.md-rail-label:hover {
+  opacity: 1;
+  color: var(--mood-accent);
+}
+
+/* Segmented controls matching MuseDesk Apple-clean tactile geometry */
+.md-segs {
+  display: inline-flex;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 9999px;
+  background: var(--mood-block);
+}
+
+.md-seg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  transition:
+    background-color 0.25s ease,
+    color 0.25s ease,
+    box-shadow 0.25s ease;
+}
+
+.md-seg[aria-selected="true"] {
+  background: var(--mood-surface);
+  color: var(--ink);
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.16);
+}
