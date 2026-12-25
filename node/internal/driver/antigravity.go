@@ -265,9 +265,10 @@ type agySession struct {
 	events       chan protocol.AgentEvent
 	eventsMu     sync.RWMutex
 	eventsClosed bool
-	nextID            atomic.Int64
-	lastContextWindow atomic.Int64
-	sessionID         string
+	nextID              atomic.Int64
+	lastContextWindow   atomic.Int64
+	suppressReplayRPCID atomic.Int64
+	sessionID           string
 	bootstrap    string
 	usedBoot     bool
 	pendingResp       sync.Map // int64 -> chan json.RawMessage
@@ -369,6 +370,11 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 }
 
 func (s *agySession) loadSession(ctx context.Context, resumeID, cwd string, mcpList []any) error {
+	// ACP session/load replays all historical session/update notifications
+	// before returning the RPC response. s.call arms suppressReplayRPCID for
+	// "session/load" and readLoop clears it synchronously upon receiving the
+	// matching RPC response so replayed history never leaks and live events
+	// immediately following the response are never dropped.
 	loadRaw, err := s.call(ctx, "session/load", map[string]any{
 		"sessionId":  resumeID,
 		"cwd":        cwd,
@@ -425,6 +431,10 @@ func (s *agySession) call(ctx context.Context, method string, params any) (json.
 	ch := make(chan json.RawMessage, 1)
 	s.pendingResp.Store(id, ch)
 	defer s.pendingResp.Delete(id)
+	if method == "session/load" {
+		s.suppressReplayRPCID.Store(id)
+		defer s.suppressReplayRPCID.CompareAndSwap(id, 0)
+	}
 	if err := s.writeJSON(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      id,
@@ -506,6 +516,10 @@ func (s *agySession) readLoop(r io.Reader) {
 			}
 			var numID int64
 			if json.Unmarshal(msg.ID, &numID) == nil {
+				// Clear replay suppression synchronously in readLoop before
+				// scanning the next stdout line so live events immediately
+				// following a session/load RPC response are never dropped.
+				s.suppressReplayRPCID.CompareAndSwap(numID, 0)
 				if chAny, ok := s.pendingResp.Load(numID); ok {
 					chAny.(chan json.RawMessage) <- json.RawMessage(line)
 				}
@@ -615,6 +629,26 @@ func (s *agySession) readLoop(r io.Reader) {
 				} `json:"update"`
 			}
 			if json.Unmarshal(msg.Params, &p) != nil {
+				continue
+			}
+			if s.suppressReplayRPCID.Load() != 0 {
+				if p.Update.SessionUpdate == "usage_update" {
+					ctxWindow := p.Update.Size
+					if ctxWindow == 0 {
+						ctxWindow = p.Update.ContextWindow
+					}
+					if p.Update.Usage != nil {
+						if ctxWindow == 0 {
+							ctxWindow = p.Update.Usage.Size
+						}
+						if ctxWindow == 0 {
+							ctxWindow = p.Update.Usage.ContextWindow
+						}
+					}
+					if ctxWindow > 0 {
+						s.lastContextWindow.Store(int64(ctxWindow))
+					}
+				}
 				continue
 			}
 			switch p.Update.SessionUpdate {

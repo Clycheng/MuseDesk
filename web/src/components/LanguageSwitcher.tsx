@@ -5,7 +5,13 @@ import { LOCALES, useT } from '@/lib/i18n';
 
 const SPRING = { type: 'spring' as const, stiffness: 520, damping: 36, mass: 0.7 };
 
-export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
+export function LanguageSwitcher({
+  compact = false,
+  iconOnly = false,
+}: {
+  compact?: boolean;
+  iconOnly?: boolean;
+}) {
   const { locale, setLocale } = useT();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -29,17 +35,22 @@ export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
   const current = LOCALES.find((l) => l.code === locale) ?? LOCALES[0];
 
   return (
-    <div ref={ref} className="relative" onClick={(e) => e.stopPropagation()}>
+    <div ref={ref} className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        aria-label="Switch Language"
-        className={`inline-flex items-center gap-1.5 rounded-full bg-[var(--fill)] text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] ${
-          compact ? 'h-8 px-2.5' : 'h-8.5 px-3'
+        title={`语言 / Language: ${current.label}`}
+        aria-label={`Switch Language (${current.label})`}
+        className={`inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--fill)] text-xs font-semibold whitespace-nowrap text-[var(--ink)] transition hover:bg-[var(--fill-strong)] ${
+          iconOnly
+            ? 'h-8 w-8 px-0'
+            : compact
+              ? 'h-8 gap-1.5 px-2.5'
+              : 'h-8.5 gap-1.5 px-3'
         }`}
       >
-        <Globe size={13} className="text-[var(--ink-2)]" />
-        <span>{current.short}</span>
+        <Globe size={iconOnly ? 14 : 13} className="shrink-0 text-[var(--ink-2)]" />
+        {!iconOnly && <span>{current.short}</span>}
       </button>
 
       <AnimatePresence>
@@ -49,7 +60,8 @@ export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.96 }}
             transition={SPRING}
-            className="absolute top-[calc(100%+6px)] right-0 z-50 w-36 overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--elevated)] p-1.5 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.28)] backdrop-blur-2xl"
+            data-language-dropdown="true"
+            className="absolute top-[calc(100%+12px)] right-0 z-50 w-36 overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--elevated)] p-1.5 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.28)] backdrop-blur-2xl"
           >
             {LOCALES.map((item) => {
               const active = item.code === locale;

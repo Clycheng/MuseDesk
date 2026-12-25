@@ -28,7 +28,7 @@ const (
 	maxFileHashBytes           = 4 << 20 // 4 MiB
 	handoffMarkerPrefix        = "[[MUSEDESK_HANDOFF]]"
 	rescueMarkerPrefix         = "[[MUSEDESK_RESCUE]]"
-	errHandoffActiveTurn       = "当前回合执行中，请等待完成或先点击停止后再换血"
+	errHandoffActiveTurn       = "当前任务正在执行中，请等它完成或先点击停止后再整理记忆"
 )
 
 var (

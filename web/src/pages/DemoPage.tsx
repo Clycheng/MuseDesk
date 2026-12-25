@@ -258,7 +258,7 @@ export function DemoPage() {
 
   return (
     <div className="relative grid h-screen grid-cols-1 overflow-hidden bg-[var(--bg)] text-[var(--ink)] md:grid-cols-[300px_minmax(0,1fr)]">
-      <aside className="hidden flex-col border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl md:flex">
+      <aside className="hidden flex-col overflow-x-hidden border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl md:flex">
         <div className="flex items-center justify-between px-4.5 pt-5 pb-3.5">
           <div>
             <Link to="/" className="inline-flex items-center gap-2.5" title="返回 MuseDesk 官网">
@@ -347,39 +347,41 @@ export function DemoPage() {
           })}
         </div>
 
-        <div className="flex gap-2 border-t border-[var(--sep)] p-3.5">
+        <div className="flex gap-2 border-t border-[var(--sep)] p-3">
           <button
             type="button"
             onClick={() => setSkillsModal(true)}
-            className="flex h-10.5 flex-1 items-center gap-2 rounded-2xl bg-[var(--fill-2)] px-3 text-sm font-medium hover:bg-[var(--fill)]"
+            className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-xl bg-[var(--fill-2)] px-2.5 text-[13px] font-medium whitespace-nowrap hover:bg-[var(--fill)]"
           >
-            <Layers size={16} className="text-[var(--accent)]" />
-            <span>{t('wb.skills')}</span>
-            <span className="ml-auto rounded-full bg-[var(--fill)] px-2 py-0.5 text-xs">
+            <Layers size={15} className="shrink-0 text-[var(--accent)]" />
+            <span className="min-w-0 truncate">{t('wb.skills')}</span>
+            <span className="ml-auto shrink-0 rounded-full bg-[var(--fill)] px-1.5 py-0.5 text-[11px]">
               {skills.filter((s) => s.enabled).length}
             </span>
           </button>
         </div>
       </aside>
 
-      <main className="relative flex min-h-0 flex-col">
-        <header className="relative z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-[var(--sep)] bg-[var(--surface)] px-5 backdrop-blur-2xl">
-          <div className="flex min-w-0 items-center gap-3">
-            {activeThread.type === 'group' ? (
-              <GroupAvatar
-                members={activeThread.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
-                fallbackName={activeThread.name}
-                size={36}
-              />
-            ) : (
-              <AgentAvatar
-                name={agentById(activeThread.agentId)?.name || 'A'}
-                grad={agentById(activeThread.agentId)?.grad || 0}
-                size={36}
-              />
-            )}
-            <div className="min-w-0">
-              <div className="truncate text-[15.5px] font-semibold">
+      <main className="relative flex min-h-0 min-w-0 flex-col">
+        <header className="relative z-30 flex h-16 shrink-0 items-center gap-2 border-b border-[var(--sep)] bg-[var(--surface)] px-3 backdrop-blur-2xl sm:gap-3 sm:px-5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <span className="shrink-0">
+              {activeThread.type === 'group' ? (
+                <GroupAvatar
+                  members={activeThread.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
+                  fallbackName={activeThread.name}
+                  size={34}
+                />
+              ) : (
+                <AgentAvatar
+                  name={agentById(activeThread.agentId)?.name || 'A'}
+                  grad={agentById(activeThread.agentId)?.grad || 0}
+                  size={34}
+                />
+              )}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[15px] font-semibold">
                 {activeThread.type === 'group' ? activeThread.name : agentById(activeThread.agentId)?.name}
               </div>
               <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
@@ -392,29 +394,31 @@ export function DemoPage() {
 
           <DynamicIsland authenticated host={host} agents={agents} flashText={flashText} onSwapEngine={handleSwapEngine} />
 
-          <div className="flex items-center gap-2">
-            <LanguageSwitcher compact />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div className="hidden shrink-0 sm:block">
+              <LanguageSwitcher iconOnly />
+            </div>
             <Link
               to="/app"
-              className="inline-flex h-8.5 items-center rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white shadow-sm"
+              className="inline-flex h-8 shrink-0 items-center rounded-full bg-[var(--accent)] px-3 text-xs font-semibold whitespace-nowrap text-white shadow-sm"
             >
               {t('nav.openApp')}
             </Link>
             <button
               type="button"
               onClick={() => setDiffOpen(true)}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--fill)] px-2 text-xs font-semibold whitespace-nowrap xl:px-2.5"
             >
-              <FileDiff size={14} className="text-[#34c759]" />
-              <span className="hidden sm:inline">{t('wb.changes')}</span>
-              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[11px] text-white">
+              <FileDiff size={14} className="shrink-0 text-[#34c759]" />
+              <span className="hidden xl:inline">{t('wb.changes')}</span>
+              <span className="inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10.5px] font-semibold text-white">
                 {activeThread.changes}
               </span>
             </button>
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-full bg-[var(--fill)]"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] whitespace-nowrap"
               aria-label="详情"
             >
               <MoreHorizontal size={16} />

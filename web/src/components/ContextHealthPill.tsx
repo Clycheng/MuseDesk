@@ -8,6 +8,7 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
+import { useT } from '@/lib/i18n';
 import type { ContextHealth } from '@/types/musedesk';
 
 export interface ContextHealthPillProps {
@@ -88,6 +89,7 @@ export function ContextHealthPill({
   onQuickHandoff,
   handoffLoading = false,
 }: ContextHealthPillProps) {
+  const { pick } = useT();
   const pct = Math.max(0, Math.min(100, Math.round(health?.usedPercent ?? 0)));
   const softThreshold =
     health?.softThreshold && health.softThreshold > 0 ? Math.round(health.softThreshold) : 70;
@@ -102,10 +104,10 @@ export function ContextHealthPill({
 
   const tooltip =
     tone === 'rose'
-      ? `上下文已达高水位（${estimated ? '~' : ''}${pct}% ≥ ${hardThreshold}%），建议立即一键无损换血`
+      ? `对话容量快满了（${estimated ? '~' : ''}${pct}% ≥ ${hardThreshold}%），建议点击「整理」保留重点、新开一轮`
       : tone === 'amber'
-        ? `上下文接近安全点阈值（${estimated ? '~' : ''}${pct}% / ${softThreshold}%），点击查看工作记忆或一键无损换血`
-        : `工作记忆与上下文健康度（当前 ${estimated ? '~' : ''}${pct}%${lockedCount > 0 ? ` · ${lockedCount} 条红线已锁定` : ''}）`;
+        ? `对话容量偏高（${estimated ? '~' : ''}${pct}% / ${softThreshold}%），可点击查看对话记忆或一键整理`
+        : `对话记忆与容量（已用 ${estimated ? '~' : ''}${pct}%${lockedCount > 0 ? ` · 已锁定 ${lockedCount} 条规则` : ''}）`;
 
   const containerToneClass =
     tone === 'rose'
@@ -116,18 +118,18 @@ export function ContextHealthPill({
 
   return (
     <div
-      className={`inline-flex h-7.5 items-center rounded-full ring-1 transition ${containerToneClass}`}
+      className={`inline-flex h-8 shrink-0 items-center rounded-full whitespace-nowrap ring-1 transition ${containerToneClass}`}
       title={tooltip}
     >
       <button
         type="button"
         onClick={onClick}
-        className={`inline-flex h-full items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-semibold tracking-tight transition active:scale-[0.98] ${
+        className={`inline-flex h-full shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-semibold tracking-tight whitespace-nowrap transition active:scale-[0.98] ${
           showQuickAction ? 'pr-2' : ''
         }`}
         aria-label={tooltip}
       >
-        <span className="relative inline-flex items-center justify-center">
+        <span className="relative inline-flex shrink-0 items-center justify-center">
           {nearThreshold && !handoffLoading && (
             <span
               className={`pointer-events-none absolute -inset-0.5 rounded-full opacity-45 animate-ping ${
@@ -150,10 +152,14 @@ export function ContextHealthPill({
 
         {lockedCount > 0 && (
           <>
-            <span className="h-3 w-px bg-current opacity-15" aria-hidden="true" />
-            <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
-              <Lock size={10} strokeWidth={2.4} />
-              <span className="tabular-nums">{lockedCount} 红线</span>
+            <span className="hidden h-3 w-px bg-current opacity-15 sm:inline-block" aria-hidden="true" />
+            <span
+              className="hidden items-center gap-0.5 text-[11px] font-semibold text-rose-600 sm:inline-flex dark:text-rose-400"
+              title={`已锁定 ${lockedCount} 条必须遵守的规则`}
+              aria-label={`已锁定 ${lockedCount} 条必须遵守的规则`}
+            >
+              <Lock size={10} strokeWidth={2.4} className="shrink-0" />
+              <span className="tabular-nums">{lockedCount}</span>
             </span>
           </>
         )}
@@ -164,20 +170,20 @@ export function ContextHealthPill({
           type="button"
           disabled={handoffLoading}
           onClick={onQuickHandoff}
-          title="一键无损换血：保留全部工作记忆并开启全新上下文"
-          aria-label="一键无损换血"
-          className={`mr-0.5 inline-flex h-6 items-center gap-1 rounded-full px-2 text-[10.5px] font-semibold transition active:scale-95 disabled:opacity-50 ${
+          title={pick('保留重点，新开一轮：带走关键记忆并清空旧对话容量', 'Keep key memory in a fresh conversation')}
+          aria-label={pick('保留重点，新开一轮', 'Keep memory & start fresh')}
+          className={`mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center gap-1 rounded-full px-0 text-[10.5px] font-semibold whitespace-nowrap transition active:scale-95 disabled:opacity-50 xl:w-auto xl:px-2 ${
             tone === 'rose'
               ? 'bg-rose-500 text-white hover:bg-rose-600'
               : 'bg-amber-500 text-white hover:bg-amber-600'
           }`}
         >
           {handoffLoading ? (
-            <Loader2 size={10} className="animate-spin" />
+            <Loader2 size={10} className="shrink-0 animate-spin" />
           ) : (
-            <Zap size={10} className="fill-current" />
+            <Zap size={10} className="shrink-0 fill-current" />
           )}
-          <span className="hidden sm:inline">换血</span>
+          <span className="hidden xl:inline">{pick('整理', 'Refresh')}</span>
         </button>
       )}
     </div>
@@ -367,20 +373,20 @@ export function HandoffDividerCard({ text, onOpenMemory }: HandoffDividerCardPro
   const isRescue = parsed.kind === 'rescue';
 
   const countPills: Array<{ key: string; label: string; count: number; dotClass: string }> = [
-    { key: 'constraint', label: '红线', count: parsed.counts.constraint, dotClass: 'bg-rose-500' },
-    { key: 'decision', label: '决策', count: parsed.counts.decision, dotClass: 'bg-sky-500' },
-    { key: 'dead_end', label: '避坑', count: parsed.counts.dead_end, dotClass: 'bg-amber-500' },
-    { key: 'working_set', label: '热文件', count: parsed.counts.working_set, dotClass: 'bg-indigo-500' },
+    { key: 'constraint', label: '必须遵守', count: parsed.counts.constraint, dotClass: 'bg-rose-500' },
+    { key: 'decision', label: '已定方案', count: parsed.counts.decision, dotClass: 'bg-sky-500' },
+    { key: 'dead_end', label: '踩过的坑', count: parsed.counts.dead_end, dotClass: 'bg-amber-500' },
+    { key: 'working_set', label: '相关文件', count: parsed.counts.working_set, dotClass: 'bg-indigo-500' },
   ].filter((c) => c.count > 0);
 
   const hasEpoch = parsed.toEpoch !== undefined || parsed.fromEpoch !== undefined;
   const epochLabel =
     parsed.fromEpoch !== undefined && parsed.toEpoch !== undefined
-      ? `Epoch #${parsed.fromEpoch} → #${parsed.toEpoch}`
+      ? `第 ${parsed.fromEpoch} 轮 → 第 ${parsed.toEpoch} 轮`
       : parsed.toEpoch !== undefined
-        ? `Epoch #${parsed.toEpoch}`
+        ? `第 ${parsed.toEpoch} 轮`
         : parsed.fromEpoch !== undefined
-          ? `Epoch #${parsed.fromEpoch}`
+          ? `第 ${parsed.fromEpoch} 轮`
           : null;
 
   const contextDropLabel =
@@ -410,7 +416,7 @@ export function HandoffDividerCard({ text, onOpenMemory }: HandoffDividerCardPro
               {isRescue ? <ShieldAlert size={13} /> : <Zap size={13} />}
             </span>
             <span className="text-xs font-semibold tracking-tight text-[var(--ink)]">
-              {isRescue ? '防失忆护盾 · 已抢救工作记忆' : '无损换血 · 上下文已重置'}
+              {isRescue ? '防失忆保护 · 已自动保留重点' : '已整理记忆 · 开启新一轮对话'}
             </span>
           </div>
 
@@ -439,7 +445,7 @@ export function HandoffDividerCard({ text, onOpenMemory }: HandoffDividerCardPro
                 className="inline-flex h-6 items-center gap-1 rounded-full bg-[var(--fill)] px-2 text-[10.5px] font-semibold text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
               >
                 <Sparkles size={10} />
-                <span>账本</span>
+                <span>记忆</span>
               </button>
             )}
             {hasPreview && (
@@ -449,7 +455,7 @@ export function HandoffDividerCard({ text, onOpenMemory }: HandoffDividerCardPro
                 className="inline-flex h-6 items-center gap-1 rounded-full bg-[var(--fill)] px-2 text-[10.5px] font-semibold text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
                 aria-expanded={expanded}
               >
-                <span>{expanded ? '收起摘要' : '交接记忆'}</span>
+                <span>{expanded ? '收起摘要' : '查看摘要'}</span>
                 <ChevronDown
                   size={12}
                   className={`transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`}
@@ -462,7 +468,7 @@ export function HandoffDividerCard({ text, onOpenMemory }: HandoffDividerCardPro
         {/* Carried Counts Strip */}
         {(countPills.length > 0 || (parsed.carriedTotal !== undefined && parsed.carriedTotal > 0)) && (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--sep)]/70 bg-[var(--fill-2)]/55 px-3.5 py-2">
-            <span className="text-[11px] text-[var(--ink-3)]">已无损带入</span>
+            <span className="text-[11px] text-[var(--ink-3)]">已自动保留</span>
             {countPills.length > 0 ? (
               countPills.map((c) => (
                 <span
@@ -477,7 +483,7 @@ export function HandoffDividerCard({ text, onOpenMemory }: HandoffDividerCardPro
               ))
             ) : (
               <span className="inline-flex items-center rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink)] ring-1 ring-black/5 dark:ring-white/8">
-                {parsed.carriedTotal} 条工作记忆
+                {parsed.carriedTotal} 条重点记忆
               </span>
             )}
             {!hasEpoch && parsed.engine && (

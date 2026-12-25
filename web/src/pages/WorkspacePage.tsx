@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -12,6 +13,7 @@ import {
   Copy,
   FileDiff,
   FolderGit2,
+  Globe,
   Hash,
   History,
   Image as ImageIcon,
@@ -26,6 +28,7 @@ import {
   Plus,
   Search,
   Server,
+  Settings,
   Shield,
   Smartphone,
   Sparkles,
@@ -63,7 +66,7 @@ import { SchedulesModal } from '@/components/SchedulesModal';
 import { MemorySyncModal } from '@/components/MemorySyncModal';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { WorkLogCard, parseLegacySteps } from '@/components/WorkLogCard';
-import { useT } from '@/lib/i18n';
+import { LOCALES, useT } from '@/lib/i18n';
 import type { Agent, ArchivedSession, PendingAttachment, Thread } from '@/types/musedesk';
 
 async function readFileAsPendingAttachment(file: File): Promise<PendingAttachment | null> {
@@ -123,7 +126,7 @@ async function readFileAsPendingAttachment(file: File): Promise<PendingAttachmen
 }
 
 export function WorkspacePage() {
-  const { t, pick } = useT();
+  const { t, pick, locale, setLocale } = useT();
   const {
     initialized,
     booted,
@@ -222,10 +225,28 @@ export function WorkspacePage() {
   const [citeOpen, setCiteOpen] = useState(false);
   const [citeQuery, setCiteQuery] = useState('');
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!lightboxUrl) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxUrl(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxUrl]);
   const [dragActive, setDragActive] = useState(false);
   const [sbOpen, setSbOpen] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
   const [hostMenuOpen, setHostMenuOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  useEffect(() => {
+    if (!mobileMoreOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMoreOpen]);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -474,7 +495,7 @@ export function WorkspacePage() {
       content: trimmedSnippet,
       locked: true,
     });
-    flash('🔒 已钉入工作记忆硬红线');
+    flash('🔒 已加入「必须遵守」记忆');
   };
 
   const enabledSkillsCount = skills.filter((s) => s.enabled).length;
@@ -503,6 +524,7 @@ export function WorkspacePage() {
       onClick={() => {
         setPlusOpen(false);
         setHostMenuOpen(false);
+        setMobileMoreOpen(false);
         setMentionOpen(false);
         setCiteOpen(false);
       }}
@@ -522,7 +544,7 @@ export function WorkspacePage() {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex h-full min-h-0 w-[300px] flex-col border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:z-auto md:translate-none md:transform-none ${
+        className={`fixed inset-y-0 left-0 z-40 flex h-full min-h-0 w-[300px] flex-col overflow-x-hidden border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:z-auto md:translate-none md:transform-none ${
           sbOpen ? 'translate-x-0 shadow-2xl' : 'max-md:-translate-x-full'
         }`}
       >
@@ -925,82 +947,95 @@ export function WorkspacePage() {
           )}
         </div>
 
-        {/* Optional edition sidebar footer extension (empty in OSS) */}
-        <SidebarFooterSlot identity={user} />
+        {/* Sidebar Bottom Utility Dock (Edition card + Capabilities Row + Account Row) */}
+        <div className="shrink-0 border-t border-[var(--sep)] bg-[var(--sidebar)]">
+          {/* Optional edition sidebar footer extension (empty in OSS) */}
+          <SidebarFooterSlot identity={user} />
 
-        {/* Sidebar footer */}
-        <div className="flex shrink-0 items-center gap-2 border-t border-[var(--sep)] p-3.5">
-          <button
-            type="button"
-            onClick={() => user && setSkillsModal(true)}
-            className="flex h-10.5 flex-1 items-center gap-2 rounded-2xl bg-[var(--fill-2)] px-3 text-sm font-medium hover:bg-[var(--fill)]"
-          >
-            <Layers size={16} className="text-[var(--accent)]" />
-            <span className="truncate">{t('wb.skills')}</span>
-            <span className="ml-auto rounded-full bg-[var(--fill)] px-2 py-0.5 text-xs text-[var(--ink-2)]">
-              {enabledSkillsCount}
-            </span>
-          </button>
-          {activeHost && (
-            <>
-              <button
-                type="button"
-                onClick={() => setMemorySyncOpen(true)}
-                title={pick('跨电脑工作记忆加密同步 (E2EE)', 'Cross-Host E2EE Memory Sync')}
-                aria-label={pick('跨电脑记忆同步', 'Cross-Host Memory Sync')}
-                className="inline-flex h-10.5 w-10.5 shrink-0 items-center justify-center rounded-2xl bg-sky-500/12 text-sky-600 transition hover:bg-sky-500/20 dark:text-sky-400"
-              >
-                <Cloud size={17} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setSchedulesOpen(true)}
-                title={pick('定时任务 (Cron)', 'Scheduled Tasks (Cron)')}
-                aria-label={pick('定时任务', 'Scheduled Tasks')}
-                className="inline-flex h-10.5 w-10.5 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/12 text-indigo-600 transition hover:bg-indigo-500/20 dark:text-indigo-400"
-              >
-                <CalendarClock size={17} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setChannelsOpen(true)}
-                title={pick('微信 ClawBot & 飞书长连接通道', 'WeChat ClawBot & Feishu Channels')}
-                aria-label={pick('微信与飞书通道', 'Mobile IM Channels')}
-                className="inline-flex h-10.5 w-10.5 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/12 text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400"
-              >
-                <Smartphone size={17} />
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => user && setAccountModal(true)}
-            aria-label="账号与设置"
-            className="inline-flex h-10.5 w-10.5 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 to-blue-600 font-semibold text-white"
-          >
-            {userInitial}
-          </button>
+          {/* Row 1 · Capabilities */}
+          <div className="flex items-center gap-1.5 px-3 pt-2.5">
+            <button
+              type="button"
+              onClick={() => user && setSkillsModal(true)}
+              className="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-xl bg-[var(--fill-2)] px-2.5 text-[13px] font-medium whitespace-nowrap transition hover:bg-[var(--fill)]"
+            >
+              <Layers size={15} className="shrink-0 text-[var(--accent)]" />
+              <span className="min-w-0 truncate">{t('wb.skills')}</span>
+              <span className="ml-auto shrink-0 rounded-full bg-[var(--fill)] px-1.5 py-0.5 text-[11px] text-[var(--ink-2)]">
+                {enabledSkillsCount}
+              </span>
+            </button>
+            {activeHost && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMemorySyncOpen(true)}
+                  title={pick('跨电脑工作记忆加密同步 (E2EE)', 'Cross-Host E2EE Memory Sync')}
+                  aria-label={pick('跨电脑记忆同步', 'Cross-Host Memory Sync')}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 transition hover:bg-sky-500/20 dark:text-sky-400"
+                >
+                  <Cloud size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSchedulesOpen(true)}
+                  title={pick('定时任务 (Cron)', 'Scheduled Tasks (Cron)')}
+                  aria-label={pick('定时任务', 'Scheduled Tasks')}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/12 text-indigo-600 transition hover:bg-indigo-500/20 dark:text-indigo-400"
+                >
+                  <CalendarClock size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChannelsOpen(true)}
+                  title={pick('微信 ClawBot & 飞书长连接通道', 'WeChat ClawBot & Feishu Channels')}
+                  aria-label={pick('微信与飞书通道', 'Mobile IM Channels')}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400"
+                >
+                  <Smartphone size={16} />
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Row 2 · Account Bar */}
+          <div className="px-3 pt-1.5 pb-2.5">
+            <button
+              type="button"
+              onClick={() => user && setAccountModal(true)}
+              aria-label="账号与设置"
+              className="flex h-9 w-full min-w-0 items-center gap-2.5 rounded-xl px-2 text-left transition hover:bg-[var(--fill-2)]"
+            >
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 to-blue-600 text-xs font-semibold text-white">
+                {userInitial}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--ink)]">
+                {user?.displayName || user?.email || pick('账号与设置', 'Account & Settings')}
+              </span>
+              <Settings size={14} className="shrink-0 text-[var(--ink-3)]" />
+            </button>
+          </div>
         </div>
       </aside>
 
       {/* Main Column */}
       <main className="relative z-10 flex min-h-0 min-w-0 flex-col">
-        <header className="safe-pt relative z-30 flex min-h-16 shrink-0 items-center justify-between gap-2 border-b border-[var(--sep)] bg-[var(--surface)] px-3.5 backdrop-blur-2xl sm:gap-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="safe-pt relative z-30 flex min-h-16 shrink-0 items-center gap-2 border-b border-[var(--sep)] bg-[var(--surface)] px-3 backdrop-blur-2xl sm:gap-3 sm:px-5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setSbOpen(true)}
-              className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-full bg-[var(--fill)] md:hidden"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] md:hidden"
               aria-label="打开列表"
             >
               <Menu size={16} />
             </button>
 
             {!user || !activeHost ? (
-              <div className="flex min-w-0 items-center gap-3">
-                <img src="/logo.svg" alt="" width={36} height={36} className="rounded-[10px] shadow-xs" />
-                <div className="min-w-0">
-                  <div className="truncate text-[15.5px] font-semibold">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <img src="/logo.svg" alt="" width={34} height={34} className="shrink-0 rounded-[10px] shadow-xs" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[15px] font-semibold">
                     {user ? '开始使用 MuseDesk' : 'MuseDesk'}
                   </div>
                   <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
@@ -1009,10 +1044,12 @@ export function WorkspacePage() {
                 </div>
               </div>
             ) : !activeThread ? (
-              <div className="flex min-w-0 items-center gap-3">
-                <HostIcon kind={activeHost.kind} size={36} />
-                <div className="min-w-0">
-                  <div className="truncate text-[15.5px] font-semibold">{activeHost.name}</div>
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <span className="shrink-0">
+                  <HostIcon kind={activeHost.kind} size={34} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[15px] font-semibold">{activeHost.name}</div>
                   <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
                     {activeHost.status === 'online' ? '在线' : '离线'} · 已识别{' '}
                     {ENGINES.filter((e) => activeHost.engines[e]?.logged).length} 个已登录终端
@@ -1020,14 +1057,16 @@ export function WorkspacePage() {
                 </div>
               </div>
             ) : activeThread.type === 'group' ? (
-              <div className="flex min-w-0 items-center gap-3">
-                <GroupAvatar
-                  members={activeThread.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
-                  fallbackName={activeThread.name}
-                  size={36}
-                />
-                <div className="min-w-0">
-                  <div className="truncate text-[15.5px] font-semibold">{activeThread.name}</div>
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <span className="shrink-0">
+                  <GroupAvatar
+                    members={activeThread.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
+                    fallbackName={activeThread.name}
+                    size={34}
+                  />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[15px] font-semibold">{activeThread.name}</div>
                   <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
                     {activeThread.members.length} 位成员 · 共用工作目录
                   </div>
@@ -1037,10 +1076,12 @@ export function WorkspacePage() {
               (() => {
                 const a = agentById(activeThread.agentId);
                 return (
-                  <div className="flex min-w-0 items-center gap-3">
-                    <AgentAvatar name={a?.name || 'A'} grad={a?.grad || 0} size={36} />
-                    <div className="min-w-0">
-                      <div className="truncate text-[15.5px] font-semibold">{a?.name || 'Agent'}</div>
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <span className="shrink-0">
+                      <AgentAvatar name={a?.name || 'A'} grad={a?.grad || 0} size={34} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[15px] font-semibold">{a?.name || 'Agent'}</div>
                       <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
                         {a ? `${a.role} · ${a.engine}` : ''}
                       </div>
@@ -1063,12 +1104,15 @@ export function WorkspacePage() {
             onRefreshQuota={refreshQuotas}
           />
 
-          <div className="flex items-center gap-2">
-            <LanguageSwitcher compact />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div className={activeHost ? 'hidden shrink-0 lg:block' : 'shrink-0'}>
+              <LanguageSwitcher iconOnly />
+            </div>
+
             {(!user || !activeHost) && (
               <Link
                 to="/demo"
-                className="inline-flex h-8.5 items-center rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold hover:bg-[var(--fill-strong)]"
+                className="inline-flex h-8 shrink-0 items-center rounded-full bg-[var(--fill)] px-3 text-xs font-semibold whitespace-nowrap hover:bg-[var(--fill-strong)]"
               >
                 体验演示
               </Link>
@@ -1093,11 +1137,12 @@ export function WorkspacePage() {
                   setMediaOpen(true);
                   listLocalDir('', activeThread?.workspace || '', false);
                 }}
-                title={pick('浏览电脑上的图片和文件（云端 0 存储按需直读）', 'Browse local files & images (0 cloud storage)')}
-                className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold hover:bg-[var(--fill-strong)]"
+                title={pick('本机文件：浏览电脑上的图片和文件（云端 0 存储按需直读）', 'Local Files: Browse local files & images (0 cloud storage)')}
+                aria-label={pick('本机文件', 'Local Files')}
+                className="hidden h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-0 text-xs font-semibold whitespace-nowrap transition hover:bg-[var(--fill-strong)] lg:inline-flex xl:w-auto xl:px-2.5"
               >
-                <ImageIcon size={14} className="text-sky-500" />
-                <span className="hidden sm:inline">{pick('本机文件', 'Files')}</span>
+                <ImageIcon size={14} className="shrink-0 text-sky-500" />
+                <span className="hidden xl:inline">{pick('文件', 'Files')}</span>
               </button>
             )}
 
@@ -1105,12 +1150,16 @@ export function WorkspacePage() {
               <button
                 type="button"
                 onClick={() => setDocsOpen(true)}
-                className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold hover:bg-[var(--fill-strong)]"
+                title={t('wb.docs')}
+                aria-label={t('wb.docs')}
+                className={`hidden h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] text-xs font-semibold whitespace-nowrap transition hover:bg-[var(--fill-strong)] lg:inline-flex ${
+                  visibleDocsCount > 0 ? 'px-2 xl:px-2.5' : 'w-8 px-0 xl:w-auto xl:px-2.5'
+                }`}
               >
-                <BookOpen size={14} className="text-[var(--accent)]" />
-                <span className="hidden sm:inline">{t('wb.docs')}</span>
+                <BookOpen size={14} className="shrink-0 text-[var(--accent)]" />
+                <span className="hidden xl:inline">{t('wb.docs')}</span>
                 {visibleDocsCount > 0 && (
-                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--accent-soft)] px-1.5 text-[11px] text-[var(--accent)]">
+                  <span className="inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] px-1 text-[10.5px] font-semibold text-[var(--accent)]">
                     {visibleDocsCount}
                   </span>
                 )}
@@ -1124,12 +1173,16 @@ export function WorkspacePage() {
                   requestDiff(activeThread.id);
                   setDiffOpen(true);
                 }}
-                className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold hover:bg-[var(--fill-strong)]"
+                title={pick('查看代码改动', 'View code changes')}
+                aria-label={pick('改动', 'Changes')}
+                className={`hidden h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] text-xs font-semibold whitespace-nowrap transition hover:bg-[var(--fill-strong)] lg:inline-flex ${
+                  activeThread.changes > 0 ? 'px-2 xl:px-2.5' : 'w-8 px-0 xl:w-auto xl:px-2.5'
+                }`}
               >
-                <FileDiff size={14} className="text-[#34c759]" />
-                <span className="hidden sm:inline">改动</span>
+                <FileDiff size={14} className="shrink-0 text-[#34c759]" />
+                <span className="hidden xl:inline">{pick('改动', 'Diff')}</span>
                 {activeThread.changes > 0 && (
-                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[11px] text-white">
+                  <span className="inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10.5px] font-semibold text-white">
                     {activeThread.changes}
                   </span>
                 )}
@@ -1137,14 +1190,134 @@ export function WorkspacePage() {
             )}
 
             {activeHost && (
-              <button
-                type="button"
-                onClick={() => (activeThread ? setSettingsOpen(true) : setHostModal(true))}
-                aria-label="详情和设置"
-                className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-full bg-[var(--fill)] hover:bg-[var(--fill-strong)]"
-              >
-                <MoreHorizontal size={16} />
-              </button>
+              <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                {/* Desktop (>= lg): direct settings/host detail */}
+                <button
+                  type="button"
+                  onClick={() => (activeThread ? setSettingsOpen(true) : setHostModal(true))}
+                  aria-label="详情和设置"
+                  title="详情和设置"
+                  className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] whitespace-nowrap transition hover:bg-[var(--fill-strong)] lg:inline-flex"
+                >
+                  <MoreHorizontal size={16} />
+                </button>
+
+                {/* Mobile & Tablet (< lg): overflow actions sheet */}
+                <button
+                  type="button"
+                  onClick={() => setMobileMoreOpen((v) => !v)}
+                  aria-label="更多操作"
+                  aria-expanded={mobileMoreOpen}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] whitespace-nowrap transition hover:bg-[var(--fill-strong)] lg:hidden"
+                >
+                  <MoreHorizontal size={16} />
+                </button>
+
+                <AnimatePresence>
+                  {mobileMoreOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -4, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                      transition={APPLE_SPRING}
+                      className="absolute top-[calc(100%+6px)] right-0 z-50 w-48 overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--elevated)] p-1.5 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.28)] backdrop-blur-2xl lg:hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMoreOpen(false);
+                          setMediaOpen(true);
+                          listLocalDir('', activeThread?.workspace || '', false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
+                      >
+                        <ImageIcon size={14} className="shrink-0 text-sky-500" />
+                        <span>{pick('本机文件', 'Local Files')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMoreOpen(false);
+                          setDocsOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
+                      >
+                        <BookOpen size={14} className="shrink-0 text-[var(--accent)]" />
+                        <span className="flex-1">{t('wb.docs')}</span>
+                        {visibleDocsCount > 0 && (
+                          <span className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--accent)]">
+                            {visibleDocsCount}
+                          </span>
+                        )}
+                      </button>
+
+                      {activeThread && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileMoreOpen(false);
+                            requestDiff(activeThread.id);
+                            setDiffOpen(true);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
+                        >
+                          <FileDiff size={14} className="shrink-0 text-[#34c759]" />
+                          <span className="flex-1">{pick('代码改动', 'Changes')}</span>
+                          {activeThread.changes > 0 && (
+                            <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10.5px] font-semibold text-white">
+                              {activeThread.changes}
+                            </span>
+                          )}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMoreOpen(false);
+                          if (activeThread) setSettingsOpen(true);
+                          else setHostModal(true);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
+                      >
+                        <Settings size={14} className="shrink-0 text-[var(--ink-2)]" />
+                        <span>{pick('详情和设置', 'Details & Settings')}</span>
+                      </button>
+
+                      <div className="my-1 h-px bg-[var(--sep)]" />
+
+                      <div className="px-2.5 py-1 text-[10.5px] font-semibold text-[var(--ink-3)]">
+                        <span className="inline-flex items-center gap-1">
+                          <Globe size={11} /> {pick('语言', 'Language')}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 px-1 pb-1">
+                        {LOCALES.map((item) => {
+                          const active = item.code === locale;
+                          return (
+                            <button
+                              key={item.code}
+                              type="button"
+                              onClick={() => {
+                                setLocale(item.code);
+                                setMobileMoreOpen(false);
+                              }}
+                              className={`rounded-lg px-2 py-1 text-center text-[11px] font-medium transition ${
+                                active
+                                  ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                                  : 'text-[var(--ink)] hover:bg-[var(--fill-2)]'
+                              }`}
+                            >
+                              {item.short}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             )}
           </div>
         </header>
@@ -1371,11 +1544,11 @@ export function WorkspacePage() {
                               <button
                                 type="button"
                                 onClick={() => handlePinConstraint(m.text)}
-                                title="将此消息钉入工作记忆红线（换血时永久保留）"
+                                title="固定为「必须遵守」记忆（新开一轮时永久保留）"
                                 className="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-2 text-[11px] font-medium text-[var(--ink-2)] shadow-xs backdrop-blur-md transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                               >
                                 <Pin size={10.5} />
-                                <span>钉为红线</span>
+                                <span>固定记忆</span>
                               </button>
                             </div>
                           )}
@@ -1465,11 +1638,11 @@ export function WorkspacePage() {
                                 <button
                                   type="button"
                                   onClick={() => handlePinConstraint(m.text)}
-                                  title="将此消息钉入工作记忆红线（换血时永久保留）"
+                                  title="固定为「必须遵守」记忆（新开一轮时永久保留）"
                                   className="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-2 text-[11px] font-medium text-[var(--ink-2)] shadow-xs backdrop-blur-md transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                                 >
                                   <Pin size={10.5} />
-                                  <span>钉为红线</span>
+                                  <span>固定记忆</span>
                                 </button>
                               </div>
                             )}
@@ -2071,27 +2244,43 @@ export function WorkspacePage() {
         {/* Image Lightbox */}
       </main>
 
-      <AnimatePresence>
-        {lightboxUrl && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setLightboxUrl(null)}
-            className="fixed inset-0 z-[85] flex items-center justify-center bg-black/75 p-6 backdrop-blur-md"
-          >
-            <motion.img
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.92 }}
-              transition={APPLE_SPRING}
-              src={lightboxUrl}
-              alt="预览"
-              className="max-h-[88vh] max-w-[92vw] rounded-2xl shadow-2xl"
-            />
-          </motion.div>
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {lightboxUrl && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setLightboxUrl(null)}
+                className="fixed inset-0 z-[999] flex cursor-zoom-out items-center justify-center bg-black/78 p-4 backdrop-blur-md sm:p-6"
+              >
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLightboxUrl(null);
+                  }}
+                  aria-label="关闭预览"
+                  className="fixed top-4 right-4 z-10 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/16 text-white backdrop-blur-md transition hover:bg-white/28"
+                >
+                  <X size={18} />
+                </button>
+                <motion.img
+                  initial={{ opacity: 0, scale: 0.92 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.94 }}
+                  transition={APPLE_SPRING}
+                  src={lightboxUrl}
+                  alt="预览"
+                  onClick={(e) => e.stopPropagation()}
+                  className="max-h-[88vh] max-w-[92vw] cursor-default rounded-2xl shadow-2xl"
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body,
         )}
-      </AnimatePresence>
 
       {/* Modals & Drawers */}
       {booted && !user && (

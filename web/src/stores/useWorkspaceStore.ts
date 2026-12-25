@@ -1193,7 +1193,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           [threadId]: false,
         },
       });
-      get().flash('主机当前未在线，无法执行无损换血');
+      get().flash('主机当前未在线，暂时无法整理对话记忆');
       return;
     }
     handoffTimers[threadId] = window.setTimeout(() => {
@@ -1250,7 +1250,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         delete rolledBack[threadId];
       }
       set({ threadMemories: rolledBack });
-      get().flash('主机当前未在线，无法更新自动换血设置');
+      get().flash('主机当前未在线，暂时无法修改自动整理设置');
       return false;
     }
     return true;
@@ -1592,9 +1592,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         set({ handoffLoading: {} });
       }
       if (b.ok) {
-        get().flash('⚡ 已完成无损换血，工作记忆已无缝带入新会话');
+        get().flash('已整理记忆，保留重点并开启新一轮对话');
       } else {
-        get().flash(`换血失败：${String(b.error || b.message || '未知错误')}`);
+        get().flash(`整理失败：${String(b.error || b.message || '未知错误')}`);
       }
       return;
     }

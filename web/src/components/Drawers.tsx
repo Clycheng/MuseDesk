@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ChevronRight, Eraser, FolderOpen, Pencil, Plus, Shield, Trash2, X, Zap } from 'lucide-react';
 import { APPLE_SPRING, ENGINES, ROLES } from '@/lib/constants';
@@ -29,7 +30,9 @@ function DrawerShell({
     return () => document.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
@@ -39,7 +42,7 @@ function DrawerShell({
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-50 bg-black/25 backdrop-blur-md"
+          className="fixed inset-0 z-[70] bg-black/25 backdrop-blur-md"
         >
           <motion.div
             initial={{ x: '105%' }}
@@ -64,7 +67,8 @@ function DrawerShell({
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
 

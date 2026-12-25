@@ -63,49 +63,49 @@ const QUICK_ADD_SLOTS: MemorySlot[] = ['constraint', 'decision', 'dead_end', 'cu
 const SLOT_META: Record<MemorySlot, SlotMeta> = {
   constraint: {
     slot: 'constraint',
-    emoji: '🔴',
-    label: '红线',
-    placeholder: '钉住一条硬性红线（例：严禁修改线上数据库 schema）…',
+    emoji: '📌',
+    label: '必须遵守',
+    placeholder: '写一条 AI 不能违反的规矩（例：别动线上数据库）…',
     badgeClass:
       'bg-rose-500/12 text-rose-700 ring-rose-500/20 dark:bg-rose-500/18 dark:text-rose-300 dark:ring-rose-400/25',
   },
   decision: {
     slot: 'decision',
-    emoji: '🧭',
-    label: '决策',
-    placeholder: '记录关键架构或产品决策（例：鉴权统一走 JWT Cookie）…',
+    emoji: '✅',
+    label: '已定方案',
+    placeholder: '记录敲定的方案（例：登录统一用 Cookie）…',
     badgeClass:
       'bg-sky-500/12 text-sky-700 ring-sky-500/20 dark:bg-sky-500/18 dark:text-sky-300 dark:ring-sky-400/25',
   },
   dead_end: {
     slot: 'dead_end',
-    emoji: '🚧',
-    label: '避坑',
-    placeholder: '记下已证伪方案，防止换血后重踩（例：方案 A 存在死锁）…',
+    emoji: '⚠️',
+    label: '踩过的坑',
+    placeholder: '记下试过行不通的做法，免得 AI 再踩一次（例：方案 A 会死锁）…',
     badgeClass:
       'bg-amber-500/12 text-amber-800 ring-amber-500/20 dark:bg-amber-500/18 dark:text-amber-300 dark:ring-amber-400/25',
   },
   working_set: {
     slot: 'working_set',
-    emoji: '📁',
-    label: '热文件',
-    placeholder: '登记当前核心改动文件路径…',
+    emoji: '📄',
+    label: '相关文件',
+    placeholder: '记录当前正在修改的文件路径…',
     badgeClass:
       'bg-indigo-500/12 text-indigo-700 ring-indigo-500/20 dark:bg-indigo-500/18 dark:text-indigo-300 dark:ring-indigo-400/25',
   },
   fact: {
     slot: 'fact',
-    emoji: '✅',
-    label: '事实',
-    placeholder: '记录已验证的客观事实或接口约束…',
+    emoji: '📝',
+    label: '关键信息',
+    placeholder: '记录项目背景、接口约定等关键信息…',
     badgeClass:
       'bg-emerald-500/12 text-emerald-700 ring-emerald-500/20 dark:bg-emerald-500/18 dark:text-emerald-300 dark:ring-emerald-400/25',
   },
   cursor: {
     slot: 'cursor',
     emoji: '📍',
-    label: '进度',
-    placeholder: '记下当前进度锚点与下一步（例：已完成 Wave 1，待接前端）…',
+    label: '当前进度',
+    placeholder: '记下现在做到哪了、下一步做什么（例：后端已完成，待接前端）…',
     badgeClass:
       'bg-violet-500/12 text-violet-700 ring-violet-500/20 dark:bg-violet-500/18 dark:text-violet-300 dark:ring-violet-400/25',
   },
@@ -162,24 +162,24 @@ function formatEpochReason(reason: string): string {
   const normalized = (reason || '').trim().toLowerCase();
   switch (normalized) {
     case 'manual':
-      return '手动换血';
+      return '手动整理';
     case 'auto_safepoint':
     case 'auto_threshold':
     case 'auto_soft':
     case 'auto_hard':
-      return '安全点自动换血';
+      return '满额自动整理';
     case 'native_compaction_rescue':
-      return '原生压缩紧急抢救';
+      return '防失忆自动保护';
     case 'compaction_rescue':
     case 'rescue':
-      return '压缩护盾抢救';
+      return '防失忆自动保护';
     case 'engine_switch':
-      return '引擎切换交接';
+      return '切换 AI 引擎交接';
     case 'init':
-      return '初始世代';
+      return '初始轮次';
     default:
       if (!reason || /^[a-z0-9_]+$/i.test(reason.trim())) {
-        return '上下文交接';
+        return '对话整理';
       }
       return reason;
   }
@@ -320,7 +320,7 @@ export function MemoryDrawer({
                 </span>
                 <div className="min-w-0">
                   <h2 className="truncate text-[16px] font-semibold tracking-tight text-[var(--ink)]">
-                    工作记忆 · 防失忆账本
+                    对话记忆
                   </h2>
                   <p className="truncate text-[11.5px] text-[var(--ink-2)]">
                     {threadName || (threadId ? `会话 ${threadId}` : '未选择对话')}
@@ -333,8 +333,8 @@ export function MemoryDrawer({
                   type="button"
                   onClick={onRefresh}
                   disabled={!threadId}
-                  title="刷新工作记忆"
-                  aria-label="刷新工作记忆"
+                  title="刷新对话记忆"
+                  aria-label="刷新对话记忆"
                   className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)] disabled:opacity-40"
                 >
                   <RefreshCw size={14} />
@@ -356,14 +356,14 @@ export function MemoryDrawer({
               <div className="rounded-2xl bg-[var(--fill-2)] p-4 ring-1 ring-black/4 dark:ring-white/8">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-[var(--ink)]">上下文窗口</span>
-                    <span className="inline-flex items-center rounded-full bg-[var(--surface-solid)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--ink-2)] ring-1 ring-black/5 dark:ring-white/10">
-                      Epoch #{epochNum}
+                    <span className="text-xs font-semibold text-[var(--ink)]">对话容量</span>
+                    <span className="inline-flex items-center rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ink-2)] ring-1 ring-black/5 dark:ring-white/10">
+                      第 {epochNum} 轮
                     </span>
                     {compactionRescues > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400">
                         <ShieldCheck size={11} />
-                        护盾 {compactionRescues}
+                        已保护 {compactionRescues} 次
                       </span>
                     )}
                   </div>
@@ -399,12 +399,12 @@ export function MemoryDrawer({
                     ) : (
                       <Zap size={13} className="fill-current" />
                     )}
-                    <span>{handoffLoading ? '正在无损换血…' : '⚡ 立即无损换血'}</span>
+                    <span>{handoffLoading ? '正在整理并开启新一轮…' : '保留重点，新开一轮'}</span>
                   </button>
 
                   <label className="inline-flex cursor-pointer items-center gap-2 select-none">
                     <span className="text-[11.5px] font-medium text-[var(--ink-2)]">
-                      安全点自动换血 (≥{hardThreshold}%)
+                      满 {hardThreshold}% 自动整理
                     </span>
                     <button
                       type="button"
@@ -471,7 +471,7 @@ export function MemoryDrawer({
                     className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-white transition hover:brightness-105 active:scale-[0.98] disabled:opacity-40"
                   >
                     <Plus size={14} />
-                    <span>记入</span>
+                    <span>添加</span>
                   </button>
                 </form>
               </div>
@@ -519,10 +519,10 @@ export function MemoryDrawer({
                 <div className="rounded-2xl border border-dashed border-[var(--sep)] px-5 py-10 text-center">
                   <Brain size={24} className="mx-auto text-[var(--ink-3)] opacity-60" />
                   <p className="mt-2.5 text-xs font-semibold text-[var(--ink-2)]">
-                    {items.length === 0 ? '当前对话尚无工作记忆条目' : '该分类下暂无记忆条目'}
+                    {items.length === 0 ? '当前对话还没有记忆条目' : '这个分类下还没有内容'}
                   </p>
                   <p className="mt-1 text-[11px] leading-relaxed text-[var(--ink-3)]">
-                    对话中的关键红线、架构决策与避坑结论会自动沉淀于此，也可在上方 2 秒手动钉选。
+                    对话里定下的规矩、方案和踩过的坑会自动记在这里，也可以在上面随时手动添加。
                   </p>
                 </div>
               ) : (
@@ -549,7 +549,7 @@ export function MemoryDrawer({
               >
                 <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
                   <History size={14} className="text-[var(--ink-2)]" />
-                  <span>换血世代记录 ({sortedEpochs.length})</span>
+                  <span>历史整理记录 ({sortedEpochs.length})</span>
                 </span>
                 <ChevronDown
                   size={14}
@@ -571,7 +571,7 @@ export function MemoryDrawer({
                     <div className="max-h-52 space-y-1.5 overflow-y-auto border-t border-[var(--sep)]/70 px-5 py-3">
                       {sortedEpochs.length === 0 ? (
                         <div className="py-3 text-center text-[11.5px] text-[var(--ink-3)]">
-                          暂无换血记录，当前处于首个世代。
+                          还没有整理记录，当前是第 1 轮对话。
                         </div>
                       ) : (
                         sortedEpochs.map((ep) => <EpochRow key={ep.id} epoch={ep} />)
@@ -639,7 +639,7 @@ function MemoryItemCard({
           <button
             type="button"
             onClick={() => onToggleLock(item.id, !item.locked)}
-            title={item.locked ? '取消锁定' : '锁定（换血时永久保留）'}
+            title={item.locked ? '取消锁定' : '锁定（新开一轮时永久保留）'}
             aria-label={item.locked ? '取消锁定' : '锁定记忆条目'}
             className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition ${
               item.locked
@@ -696,8 +696,8 @@ function EpochRow({ epoch }: { epoch: SessionEpoch }) {
     <div className="rounded-xl bg-[var(--surface-solid)] px-3 py-2 ring-1 ring-black/5 dark:ring-white/8">
       <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11.5px]">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--accent)]">
-            Epoch #{epoch.epochNum}
+          <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--accent)]">
+            第 {epoch.epochNum} 轮
           </span>
           {epoch.engine && (
             <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ink-2)]">
@@ -712,9 +712,9 @@ function EpochRow({ epoch }: { epoch: SessionEpoch }) {
 
       <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[var(--ink-2)]">
         <div className="flex items-center gap-2.5 tabular-nums">
-          <span>上下文 {Math.round(epoch.contextPercent)}%</span>
+          <span>容量 {Math.round(epoch.contextPercent)}%</span>
           <span>·</span>
-          <span>携带 {epoch.carriedCount} 条记忆</span>
+          <span>保留 {epoch.carriedCount} 条重点</span>
         </div>
         {epoch.summaryText && (
           <button

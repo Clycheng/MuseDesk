@@ -1922,6 +1922,8 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		return ""
 	}
 	engineID := a.Engine
+	agentName := a.Name
+	agentRole := a.Role
 	wsPath := t.WorkspacePath
 	wsID := t.WorkspaceID
 	threadType := t.Type
@@ -1978,26 +1980,55 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		return ""
 	}
 
-	waitedForLease := false
-	for {
-		if err := o.leases.Acquire(wsPath, agentID); err == nil {
-			break
+	if needsWorkspaceWriteLease(wsPath, agentName, agentRole) {
+		waitedForLease := false
+		leaseCallID := ""
+		dirBase := filepath.Base(filepath.Clean(wsPath))
+		for {
+			if err := o.leases.Acquire(wsPath, agentID); err == nil {
+				break
+			}
+			if !waitedForLease {
+				waitedForLease = true
+				leaseCallID = fmt.Sprintf("lease_%d", time.Now().UnixNano())
+				holder := o.leaseHolderLabel(wsPath)
+				summary := fmt.Sprintf("等待「%s」释放目录 %s 的写入租约，避免并发改花文件…", holder, dirBase)
+				if holder == "" {
+					summary = fmt.Sprintf("等待目录 %s 的写入租约释放，避免并发改花文件…", dirBase)
+				}
+				o.sendEnv("agent.event", threadID, agentID, map[string]any{
+					"kind":    "tool.started",
+					"callId":  leaseCallID,
+					"name":    "workspace.lease",
+					"summary": summary,
+				})
+			}
+			select {
+			case <-ctx.Done():
+				if waitedForLease {
+					o.sendEnv("agent.event", threadID, agentID, map[string]any{
+						"kind":    "tool.completed",
+						"callId":  leaseCallID,
+						"name":    "workspace.lease",
+						"summary": fmt.Sprintf("已取消等待目录 %s 的写入租约", dirBase),
+						"ok":      false,
+					})
+				}
+				return ""
+			case <-time.After(300 * time.Millisecond):
+			}
 		}
-		if !waitedForLease {
-			waitedForLease = true
+		if waitedForLease {
 			o.sendEnv("agent.event", threadID, agentID, map[string]any{
-				"kind":    "tool.started",
+				"kind":    "tool.completed",
+				"callId":  leaseCallID,
 				"name":    "workspace.lease",
-				"summary": "等待同一工作目录写入租约释放，避免文件冲突…",
+				"summary": fmt.Sprintf("已获取目录 %s 的写入租约", dirBase),
+				"ok":      true,
 			})
 		}
-		select {
-		case <-ctx.Done():
-			return ""
-		case <-time.After(300 * time.Millisecond):
-		}
+		defer o.leases.Release(wsPath, agentID)
 	}
-	defer o.leases.Release(wsPath, agentID)
 
 	sess, freshWithBootstrap, err := o.getOrOpenSession(ctx, threadID, agentID, drv, wsPath, syncKey, activeAcct)
 	if err != nil {
@@ -2895,4 +2926,45 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// needsWorkspaceWriteLease decides whether an agent turn should acquire an
+// exclusive write lease for wsPath. Shared general/pseudo workspaces (such as
+// ~/.musedesk/general or ~/Documents/Codex) and strictly read-only advisory
+// roles (code reviewers, researchers) are exempted so unrelated groups and
+// read-only reviewers can work in parallel without blocking each other.
+func needsWorkspaceWriteLease(wsPath, agentName, agentRole string) bool {
+	trimmed := strings.TrimSpace(wsPath)
+	if trimmed == "" || storage.IsPseudoWorkspace("", trimmed) {
+		return false
+	}
+	combined := strings.ToLower(strings.TrimSpace(agentName + " " + agentRole))
+	for _, kw := range []string{
+		"代码审查", "审查助手", "code review", "reviewer",
+		"调研", "research",
+		"产品经理", "product manager",
+		"ui ux", "ui/ux",
+		"测试验收",
+	} {
+		if strings.Contains(combined, kw) {
+			return false
+		}
+	}
+	return true
+}
+
+func (o *Orchestrator) leaseHolderLabel(wsPath string) string {
+	if o.leases == nil {
+		return ""
+	}
+	holderID := o.leases.Holder(wsPath)
+	if holderID == "" {
+		return ""
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if a, ok := o.agents[holderID]; ok && strings.TrimSpace(a.Name) != "" {
+		return a.Name
+	}
+	return holderID
 }

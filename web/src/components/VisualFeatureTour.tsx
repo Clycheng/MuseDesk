@@ -35,7 +35,7 @@ export function VisualFeatureTour() {
       id: 'antiamnesia',
       icon: Brain,
       title: pick('长对话绝不失忆：不忘规矩、不重踩老坑', 'Never lose rules or repeat dead ends in long chats'),
-      sub: pick('78% 安全点抢先无损换血，红线/避坑/原话 100% 锁定，零额外模型费', 'Proactive 78% safe-point handoff keeps locked rules, dead ends & verbatim prompts · $0 extra LLM cost'),
+      sub: pick('对话容量到 78% 自动整理记忆、新开一轮，规矩/踩坑/原话 100% 保留，零额外模型费', 'Proactive 78% auto-tidy keeps locked rules, dead ends & verbatim prompts · $0 extra LLM cost'),
     },
     {
       id: 'handoff',
@@ -144,7 +144,7 @@ export function VisualFeatureTour() {
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
                   <span className="inline-flex items-center gap-1.5 text-[var(--ink)]">
                     <Zap size={13} className="fill-current text-[var(--mood-accent)]" />
-                    {pick('上下文健康监控 · 安全点无损换血', 'Context Health · Safe-Point Handoff')}
+                    {pick('对话容量监控 · 满 78% 自动整理', 'Context Capacity · Auto-Tidy at 78%')}
                   </span>
                   <motion.span
                     key={tick >= 2 ? 'reset' : 'warn'}
@@ -156,14 +156,14 @@ export function VisualFeatureTour() {
                         : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                     }`}
                   >
-                    {tick >= 2 ? 'Epoch #2 · 78% → 12%' : pick('Epoch #1 · 78% 触发换血', 'Epoch #1 · 78% Handoff')}
+                    {tick >= 2 ? pick('第 2 轮 · 78% → 12%', 'Round #2 · 78% → 12%') : pick('第 1 轮 · 满 78% 自动整理', 'Round #1 · 78% Auto-Tidy')}
                   </motion.span>
                 </div>
 
                 <div className="space-y-2">
                   {[
                     {
-                      tag: pick('🔴 红线已锁定', '🔴 Locked Rule'),
+                      tag: pick('📌 必须遵守已锁定', '📌 Locked Rule'),
                       tagCls: 'bg-rose-500/12 text-rose-600 dark:text-rose-400',
                       text: pick('严禁改动旧表结构，必须 100% 兼容历史数据', 'Never break legacy DB schema — stay 100% backward-compatible'),
                       locked: true,
@@ -175,7 +175,7 @@ export function VisualFeatureTour() {
                       locked: false,
                     },
                     {
-                      tag: pick('📁 热文件 + 原话回溯', '📁 Hot Files + MCP'),
+                      tag: pick('📄 相关文件 + 原话回溯', '📄 Active Files + History'),
                       tagCls: 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-300',
                       text: pick('代码变动自动标黄防过期 · 历史原话按需秒回溯', 'Auto-flags stale files on code change · instant verbatim recall on demand'),
                       locked: false,
