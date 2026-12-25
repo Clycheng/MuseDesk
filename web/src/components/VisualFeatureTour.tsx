@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
+  Brain,
   Check,
   FolderOpen,
   Image as ImageIcon,
   Layers,
+  Lock,
   MessageCircle,
   RefreshCw,
   Search,
@@ -13,6 +15,7 @@ import {
   Smartphone,
   Sparkles,
   Users,
+  Zap,
 } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
@@ -28,6 +31,12 @@ export function VisualFeatureTour() {
   }, [active]);
 
   const items = [
+    {
+      id: 'antiamnesia',
+      icon: Brain,
+      title: pick('长对话绝不失忆：不忘规矩、不重踩老坑', 'Never lose rules or repeat dead ends in long chats'),
+      sub: pick('78% 安全点抢先无损换血，红线/避坑/原话 100% 锁定，零额外模型费', 'Proactive 78% safe-point handoff keeps locked rules, dead ends & verbatim prompts · $0 extra LLM cost'),
+    },
     {
       id: 'handoff',
       icon: RefreshCw,
@@ -110,17 +119,92 @@ export function VisualFeatureTour() {
       >
         <div className="mb-4 flex items-center justify-between gap-2">
           <span
-            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold"
             style={{ background: 'var(--mood-accent-soft)', color: 'var(--mood-accent)' }}
           >
             <Sparkles size={12} />
             {pick(`功能演示 0${active + 1} / 0${items.length}`, `Live Demo 0${active + 1} / 0${items.length}`)}
           </span>
-          <span className="text-xs font-medium text-[var(--ink-2)]">{cur.title}</span>
+          <span className="truncate text-xs font-medium text-[var(--ink-2)]">{cur.title}</span>
         </div>
 
         <div className="flex flex-1 flex-col justify-center">
           <AnimatePresence mode="wait">
+            {/* 0. Anti-Amnesia Working Memory & Proactive Safe-Point Handoff */}
+            {cur.id === 'antiamnesia' && (
+              <motion.div
+                key="demo-antiamnesia"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={APPLE_SPRING}
+                className="space-y-3 rounded-2xl p-4"
+                style={{ background: 'var(--mood-block)' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+                  <span className="inline-flex items-center gap-1.5 text-[var(--ink)]">
+                    <Zap size={13} className="fill-current text-[var(--mood-accent)]" />
+                    {pick('上下文健康监控 · 安全点无损换血', 'Context Health · Safe-Point Handoff')}
+                  </span>
+                  <motion.span
+                    key={tick >= 2 ? 'reset' : 'warn'}
+                    initial={{ opacity: 0, scale: 0.94 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold ${
+                      tick >= 2
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    {tick >= 2 ? 'Epoch #2 · 78% → 12%' : pick('Epoch #1 · 78% 触发换血', 'Epoch #1 · 78% Handoff')}
+                  </motion.span>
+                </div>
+
+                <div className="space-y-2">
+                  {[
+                    {
+                      tag: pick('🔴 红线已锁定', '🔴 Locked Rule'),
+                      tagCls: 'bg-rose-500/12 text-rose-600 dark:text-rose-400',
+                      text: pick('严禁改动旧表结构，必须 100% 兼容历史数据', 'Never break legacy DB schema — stay 100% backward-compatible'),
+                      locked: true,
+                    },
+                    {
+                      tag: pick('🚧 避坑死胡同', '🚧 Dead End'),
+                      tagCls: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
+                      text: pick('方案 A 在并发写入时触发 SQLite 锁冲突（已证伪，勿重试）', 'Approach A deadlocked SQLite under concurrent writes (do not retry)'),
+                      locked: false,
+                    },
+                    {
+                      tag: pick('📁 热文件 + 原话回溯', '📁 Hot Files + MCP'),
+                      tagCls: 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-300',
+                      text: pick('代码变动自动标黄防过期 · 历史原话按需秒回溯', 'Auto-flags stale files on code change · instant verbatim recall on demand'),
+                      locked: false,
+                    },
+                  ].map((row, i) => (
+                    <motion.div
+                      key={row.tag}
+                      animate={{ scale: tick === i ? 1.015 : 1, opacity: i <= tick ? 1 : 0.6 }}
+                      transition={APPLE_SPRING}
+                      className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs shadow-xs"
+                      style={{ background: 'var(--mood-surface)' }}
+                    >
+                      <div className="min-w-0">
+                        <span className={`mr-2 inline-block rounded-full px-2 py-0.5 text-[10.5px] font-bold ${row.tagCls}`}>
+                          {row.tag}
+                        </span>
+                        <span className="font-medium text-[var(--ink)]">{row.text}</span>
+                      </div>
+                      {row.locked ? (
+                        <Lock size={12} className="shrink-0 text-rose-500" />
+                      ) : (
+                        <Check size={13} className="shrink-0 text-emerald-500" />
+                      )}
+                    </motion.div>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+
             {/* 1. Seamless Engine Handoff */}
             {cur.id === 'handoff' && (
               <motion.div

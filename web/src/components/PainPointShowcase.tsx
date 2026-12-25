@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowRight,
+  Brain,
   Check,
   FolderGit2,
   Gauge,
@@ -14,17 +15,19 @@ import {
   Sparkles,
   Terminal,
   X,
+  Zap,
 } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 
 // Ordered strictly by real developer pain intensity & conversion impact:
-// 1. Shared Session Handoff -> 2. Quota Exhausted Switch -> 3. Away-From-Desk Mobile Control
-// -> 4. Cross-Terminal History Recall -> 5. Global Skill Hub -> 6. Clean Single-Repo Workspace
-const SCENE_IDS = ['s1', 's6', 's3', 's2', 's4', 's5'] as const;
+// 1. Compaction Amnesia -> 2. Shared Session Handoff -> 3. Quota Exhausted Switch -> 4. Mobile Control
+// -> 5. Cross-Terminal History Recall -> 6. Global Skill Hub -> 7. Clean Single-Repo Workspace
+const SCENE_IDS = ['s0', 's1', 's6', 's3', 's2', 's4', 's5'] as const;
 type SceneId = (typeof SCENE_IDS)[number];
 
 const SCENE_ICONS: Record<SceneId, typeof RefreshCw> = {
+  s0: Brain,
   s1: RefreshCw,
   s2: Search,
   s3: Smartphone,
@@ -34,7 +37,7 @@ const SCENE_ICONS: Record<SceneId, typeof RefreshCw> = {
 };
 
 export function PainPointShowcase() {
-  const { t } = useT();
+  const { t, pick } = useT();
   const [idx, setIdx] = useState(0);
   const [step, setStep] = useState(0);
 
@@ -117,6 +120,37 @@ export function PainPointShowcase() {
               </div>
 
               <div className="flex flex-1 flex-col justify-center">
+                {scene === 's0' && (
+                  <div className="space-y-2.5">
+                    <div className="rounded-xl border border-red-500/30 bg-[var(--surface-solid)] p-3 shadow-xs">
+                      <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold">
+                        <span className="font-mono text-[var(--ink-2)]">
+                          {pick('上下文窗口', 'Context Window')}
+                        </span>
+                        <span className="rounded-full bg-red-500/12 px-2 py-0.5 font-mono font-bold text-red-500">
+                          {step === 0 ? pick('94% · 被动 /compact!', '94% · /compact!') : pick('上下文失忆', 'Amnesia')}
+                        </span>
+                      </div>
+                      <div className="h-2 overflow-hidden rounded-full bg-red-500/15">
+                        <motion.div
+                          animate={{ width: step === 0 ? '94%' : '32%' }}
+                          transition={{ duration: 0.9 }}
+                          className="h-full rounded-full bg-red-500"
+                        />
+                      </div>
+                      <div className="mt-2 rounded-lg bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-500">
+                        {t('pain.s0.beforeA')}
+                      </div>
+                    </div>
+                    <motion.div
+                      animate={{ opacity: step >= 1 ? 1 : 0.45, x: step >= 1 ? 4 : 0 }}
+                      className="rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] px-3 py-2 text-xs text-[var(--ink-2)]"
+                    >
+                      {t('pain.s0.beforeB')}
+                    </motion.div>
+                  </div>
+                )}
+
                 {scene === 's1' && (
                   <div className="space-y-2.5">
                     <motion.div
@@ -253,6 +287,43 @@ export function PainPointShowcase() {
               </div>
 
               <div className="flex flex-1 flex-col justify-center">
+                {scene === 's0' && (
+                  <div className="space-y-2.5 rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] p-3 shadow-xs">
+                    <div className="flex items-center justify-between gap-2 border-b border-[var(--sep)] pb-2">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px] font-bold text-[var(--accent)]">
+                        <Zap size={12} className="shrink-0 fill-current" />
+                        <span className="truncate">{t('pain.s0.afterA')}</span>
+                      </span>
+                      <motion.span
+                        key={step >= 1 ? 'clean' : 'warn'}
+                        initial={{ opacity: 0, y: -3 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10.5px] font-bold ${
+                          step >= 1
+                            ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        {step >= 1 ? '78% → 12% ✓' : pick('78% 安全点', '78% Safe-Point')}
+                      </motion.span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <span className="rounded-full bg-rose-500/12 px-2 py-0.5 text-[10.5px] font-semibold text-rose-600 dark:text-rose-400">
+                        {pick('🔒 2 条红线', '🔒 2 Hard Rules')}
+                      </span>
+                      <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300">
+                        {pick('🚧 3 条避坑', '🚧 3 Dead Ends')}
+                      </span>
+                      <span className="rounded-full bg-indigo-500/12 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-300">
+                        {pick('📁 4 个热文件', '📁 4 Hot Files')}
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                      {t('pain.s0.afterB')}
+                    </div>
+                  </div>
+                )}
+
                 {scene === 's1' && (
                   <div className="space-y-2.5 rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] p-3 shadow-xs">
                     <div className="flex items-center justify-between border-b border-[var(--sep)] pb-2">
