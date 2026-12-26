@@ -27,6 +27,53 @@ type AgentProfile struct {
 	BoundSkills    []string `json:"boundSkills,omitempty"`
 }
 
+// RelayMode distinguishes lightweight sync notices from formal task handoffs.
+type RelayMode string
+
+const (
+	RelayModeNotify  RelayMode = "notify"
+	RelayModeHandoff RelayMode = "handoff"
+)
+
+// RelayMeta captures immutable provenance attached to cross-thread relayed messages.
+type RelayMeta struct {
+	FromAgentID   string    `json:"fromAgentId"`
+	FromAgentName string    `json:"fromAgentName"`
+	FromThreadID  string    `json:"fromThreadId"`
+	Mode          RelayMode `json:"mode"`
+	HopCount      int       `json:"hopCount"`
+	CorrelationID string    `json:"correlationId"`
+	ArtifactPaths []string  `json:"artifactPaths,omitempty"`
+}
+
+// RelayReceipt is persisted on the sender's message to render jumpable delivery cards.
+type RelayReceipt struct {
+	ID             string    `json:"id"`
+	TargetThreadID string    `json:"targetThreadId"`
+	TargetName     string    `json:"targetName"`
+	TargetType     string    `json:"targetType"` // "dm" | "group"
+	Mode           RelayMode `json:"mode"`
+	HopCount       int       `json:"hopCount"`
+	CorrelationID  string    `json:"correlationId"`
+	Summary        string    `json:"summary"`
+	ArtifactCount  int       `json:"artifactCount,omitempty"`
+	MentionNames   []string  `json:"mentionNames,omitempty"`
+	CreatedAt      int64     `json:"createdAt"`
+}
+
+// RelayApprovalPreview carries structured context for handoff permission prompts.
+type RelayApprovalPreview struct {
+	TargetThreadID      string `json:"targetThreadId"`
+	TargetName          string `json:"targetName"`
+	TargetType          string `json:"targetType"` // "dm" | "group"
+	CrossWorkspace      bool   `json:"crossWorkspace,omitempty"`
+	TargetWorkspaceName string `json:"targetWorkspaceName,omitempty"`
+	Summary             string `json:"summary"`
+	FullContent         string `json:"fullContent,omitempty"`
+	ArtifactCount       int    `json:"artifactCount,omitempty"`
+	SenderReadonly      bool   `json:"senderReadonly,omitempty"`
+}
+
 // Envelope wraps every message exchanged between Web, Cloud Relay, and musedesk-node.
 type Envelope struct {
 	V        int            `json:"v"`
@@ -121,10 +168,14 @@ type AgentEvent struct {
 	Name         string           `json:"name,omitempty"`
 	Summary      string           `json:"summary,omitempty"`
 	OK           *bool            `json:"ok,omitempty"`
-	RequestID    string           `json:"requestId,omitempty"`
-	Action       string           `json:"action,omitempty"`
-	Command      *string          `json:"command,omitempty"`
-	RiskLevel    string           `json:"riskLevel,omitempty"`
+	RequestID      string                `json:"requestId,omitempty"`
+	Action         string                `json:"action,omitempty"`
+	PermissionKind string                `json:"permissionKind,omitempty"`
+	Command        *string               `json:"command,omitempty"`
+	RiskLevel      string                `json:"riskLevel,omitempty"`
+	RelayPreview   *RelayApprovalPreview `json:"relayPreview,omitempty"`
+	RelayReceipt   *RelayReceipt         `json:"relayReceipt,omitempty"`
+	RelayMeta      *RelayMeta            `json:"relayMeta,omitempty"`
 	ChangedFiles *int             `json:"changedFiles,omitempty"`
 	Quota        *EngineQuota     `json:"quota,omitempty"`
 	Attachments  []Attachment     `json:"attachments,omitempty"`

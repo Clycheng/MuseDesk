@@ -29,20 +29,37 @@ type PromptAttachment struct {
 // MemorySearchFunc queries local global sessions and shared docs for API tool-calling.
 type MemorySearchFunc func(ctx context.Context, query string, limit int) (string, error)
 
+// RelaySendRequest describes a cross-thread notification or formal task handoff.
+type RelaySendRequest struct {
+	TargetThreadID  string   `json:"targetThreadId"`
+	Content         string   `json:"content"`
+	Mode            string   `json:"mode,omitempty"`
+	MentionAgentIDs []string `json:"mentionAgentIds,omitempty"`
+	ArtifactPaths   []string `json:"artifactPaths,omitempty"`
+}
+
+// RelayListTargetsFunc lists reachable local threads for cross-thread collaboration.
+type RelayListTargetsFunc func(ctx context.Context, query string, includeGroups bool) (string, error)
+
+// RelaySendMessageFunc sends a cross-thread notification or handoff via Orchestrator guardrails.
+type RelaySendMessageFunc func(ctx context.Context, req RelaySendRequest) (string, error)
+
 // SessionOptions configures a new or resumed engine session on a host workspace.
 type SessionOptions struct {
-	WorkspacePath  string
-	ResumeID       string
-	BootstrapCtx   string
-	SystemAppend   string
-	SkillsDir      string
-	AttachmentsDir string
-	ExtraDirs      []string
-	MCPServers     []MCPServerConfig
-	Permission     protocol.PermissionMode
-	EnvOverrides   map[string]string
-	IsolatedServer bool
-	MemorySearch   MemorySearchFunc
+	WorkspacePath    string
+	ResumeID         string
+	BootstrapCtx     string
+	SystemAppend     string
+	SkillsDir        string
+	AttachmentsDir   string
+	ExtraDirs        []string
+	MCPServers       []MCPServerConfig
+	Permission       protocol.PermissionMode
+	EnvOverrides     map[string]string
+	IsolatedServer   bool
+	MemorySearch     MemorySearchFunc
+	RelayListTargets RelayListTargetsFunc
+	RelaySendMessage RelaySendMessageFunc
 }
 
 // EngineSession represents one live engine conversation (backed by ACP, JSON-RPC, or stream-json).

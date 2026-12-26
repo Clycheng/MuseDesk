@@ -39,6 +39,7 @@ func IsSensitiveFilename(base string) bool {
 	}
 	switch low {
 	case "engines.json", "node.json", "channels.json", "credentials.json",
+		"node-ipc.json", "node-ipc.sock",
 		"node.db", "node.db-wal", "node.db-shm",
 		".netrc", ".npmrc", ".pypirc",
 		"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",

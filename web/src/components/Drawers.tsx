@@ -1,7 +1,23 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronRight, Eraser, FolderOpen, Lock, Pencil, Plus, Shield, Sparkles, Trash2, X, Zap } from 'lucide-react';
+import {
+  Check,
+  ChevronRight,
+  Eraser,
+  FolderOpen,
+  Forward,
+  Info,
+  Lock,
+  Pencil,
+  Plus,
+  Search,
+  Shield,
+  Sparkles,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react';
 import {
   APPLE_SPRING,
   getEngineInfo,
@@ -133,6 +149,8 @@ export function SettingsDrawer({
     role: string,
     profile?: AgentProfile | null,
     includeProfile?: boolean,
+    trustedRelayTargets?: string[],
+    includeTrustedRelayTargets?: boolean,
   ) => void;
   onClearThread?: (threadId: string) => void;
   onDeleteAgent?: (agentId: string) => void;
@@ -158,12 +176,15 @@ export function SettingsDrawer({
   const [engineInput, setEngineInput] = useState<EngineKey>(dmAgent?.engine || 'Antigravity');
   const [permInput, setPermInput] = useState<'auto' | 'ask' | 'readonly'>(dmAgent?.permissionMode ?? 'auto');
   const [profileDraft, setProfileDraft] = useState<AgentProfile>(() => cloneDraftProfile(dmAgent?.profile));
+  const [trustedDraft, setTrustedDraft] = useState<string[]>(() => [...(dmAgent?.trustedRelayTargets ?? [])]);
+  const [partnerSearch, setPartnerSearch] = useState('');
   const [editingProfile, setEditingProfile] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState(thread?.name || '');
   const [editingGroupName, setEditingGroupName] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const profileEditorAnchorRef = useRef<HTMLDivElement>(null);
+  const trustedPartnersAnchorRef = useRef<HTMLDivElement>(null);
   const initSessionKeyRef = useRef<string | null>(null);
 
   const syncDraftFromAgent = (agent: Agent) => {
@@ -173,6 +194,8 @@ export function SettingsDrawer({
     setEngineInput(agent.engine);
     setPermInput(agent.permissionMode ?? 'auto');
     setProfileDraft(cloneDraftProfile(agent.profile));
+    setTrustedDraft([...(agent.trustedRelayTargets ?? [])]);
+    setPartnerSearch('');
   };
 
   useEffect(() => {
@@ -209,6 +232,22 @@ export function SettingsDrawer({
   if (!thread || !host) return null;
 
   const hostAgents = agents.filter((a) => a.hostId === host.id);
+  const hostPartnerCandidates = threads.filter((t) => t.hostId === host.id && t.id !== thread.id);
+  const candidateThreadMap = new Map(hostPartnerCandidates.map((t) => [t.id, t]));
+  const normalizedSavedTrusted = Array.from(
+    new Set((dmAgent?.trustedRelayTargets ?? []).filter((tid) => tid !== thread.id)),
+  ).sort();
+  const normalizedDraftTrusted = Array.from(
+    new Set(trustedDraft.filter((tid) => tid !== thread.id)),
+  ).sort();
+  const trustedChanged = Boolean(
+    dmAgent &&
+      (normalizedSavedTrusted.length !== normalizedDraftTrusted.length ||
+        normalizedSavedTrusted.some((tid, idx) => tid !== normalizedDraftTrusted[idx])),
+  );
+  const activeTrustedThreads = (dmAgent?.trustedRelayTargets ?? [])
+    .map((tid) => candidateThreadMap.get(tid))
+    .filter((t): t is Thread => Boolean(t));
   const realWorkspaces = workspaces.filter(
     (w) => w.id !== 'ws_shared' && w.rootPath && w.name !== 'Codex 任务区' && w.name !== 'Claude 临时工作区',
   );
@@ -220,6 +259,7 @@ export function SettingsDrawer({
       (nameInput.trim() !== dmAgent.name ||
         roleInput.trim() !== dmAgent.role ||
         profileChanged ||
+        trustedChanged ||
         (!isSimple &&
           (engineInput !== dmAgent.engine ||
             permInput !== currentPerm ||
@@ -234,27 +274,33 @@ export function SettingsDrawer({
     setEditingProfile(false);
   };
 
-  const enterProfileEdit = (scrollToEditor = false) => {
+  const enterProfileEdit = (scrollTarget: false | 'profile' | 'partners' = false) => {
     if (dmAgent) {
       syncDraftFromAgent(dmAgent);
     }
     setEditingProfile(true);
-    if (scrollToEditor) {
+    if (scrollTarget === 'profile') {
       window.setTimeout(() => {
         profileEditorAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    } else if (scrollTarget === 'partners') {
+      window.setTimeout(() => {
+        trustedPartnersAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 60);
     }
   };
 
   const handleSaveProfile = () => {
     if (!dmAgent || !nameInput.trim() || !hasProfileChanges) return;
-    if (nameInput.trim() !== dmAgent.name || roleInput.trim() !== dmAgent.role || profileChanged) {
+    if (nameInput.trim() !== dmAgent.name || roleInput.trim() !== dmAgent.role || profileChanged || trustedChanged) {
       onUpdateProfile?.(
         dmAgent.id,
         nameInput.trim(),
         roleInput.trim() || dmAgent.role,
         profileChanged ? (normalizeAgentProfile(profileDraft) ?? null) : undefined,
         profileChanged,
+        trustedChanged ? normalizedDraftTrusted : undefined,
+        trustedChanged,
       );
     }
     if (!isSimple) {
@@ -561,6 +607,138 @@ export function SettingsDrawer({
                     }
                   />
                 </div>
+
+                {/* Trusted Collaboration Partners Editor (visible in both Geek & Simple modes) */}
+                <div
+                  ref={trustedPartnersAnchorRef}
+                  data-testid="trusted-partners-editor"
+                  className="border-t border-[var(--sep)] pt-3.5"
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Forward size={13} className="text-indigo-600 dark:text-indigo-300" />
+                      <span className="text-xs font-semibold text-[var(--ink)]">
+                        {pick(
+                          `常用搭档（已选 ${normalizedDraftTrusted.length} 项）`,
+                          `Trusted partners (${normalizedDraftTrusted.length} selected)`,
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="mb-2 text-[11px] leading-relaxed text-[var(--ink-3)]">
+                    {pick(
+                      '勾选后，向这些搭档正式转交任务时将跳过确认弹窗直接发送。',
+                      'Selected partners receive formal task handoffs without a confirmation prompt.',
+                    )}
+                  </p>
+                  {currentPerm === 'readonly' && (
+                    <div className="mb-2 flex items-start gap-1.5 rounded-xl bg-amber-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                      <Info size={12.5} className="mt-0.5 shrink-0" />
+                      <span>
+                        {isSimple
+                          ? pick(
+                              '当前助手受限于只读权限，正式转交前仍会先请你确认。',
+                              'This assistant is in read-only mode, so task handoffs will still ask for your confirmation.',
+                            )
+                          : pick(
+                              '当前处于只读模式：即使设置了常用搭档，发起正式转交（handoff）仍需每次手动确认。',
+                              'Read-only mode is active: formal handoffs still ask for confirmation even for trusted partners.',
+                            )}
+                      </span>
+                    </div>
+                  )}
+                  {hostPartnerCandidates.length === 0 ? (
+                    <div className="rounded-xl bg-[var(--surface-solid)] px-3 py-2.5 text-xs text-[var(--ink-3)]">
+                      {pick('当前主机还没有其他可协作的助手或群聊。', 'No other assistants or groups on this host yet.')}
+                    </div>
+                  ) : (
+                    <>
+                      {hostPartnerCandidates.length > 6 && (
+                        <div className="relative mb-2">
+                          <Search
+                            size={13}
+                            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[var(--ink-3)]"
+                          />
+                          <input
+                            value={partnerSearch}
+                            onChange={(e) => setPartnerSearch(e.target.value)}
+                            placeholder={pick('搜索助手或群聊名称…', 'Search assistants or groups…')}
+                            className="h-8.5 w-full rounded-xl bg-[var(--surface-solid)] pr-3 pl-8 text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                          />
+                        </div>
+                      )}
+                      <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl bg-[var(--surface-solid)] p-1.5">
+                        {hostPartnerCandidates
+                          .filter((cand) => {
+                            const q = partnerSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            const candAgent = cand.type === 'dm' ? agents.find((a) => a.id === cand.agentId) : undefined;
+                            const label = `${cand.name} ${candAgent?.name ?? ''} ${candAgent?.role ?? ''}`.toLowerCase();
+                            return label.includes(q);
+                          })
+                          .map((cand) => {
+                            const checked = trustedDraft.includes(cand.id);
+                            const candAgent = cand.type === 'dm' ? agents.find((a) => a.id === cand.agentId) : undefined;
+                            const displayName = cand.type === 'dm' ? candAgent?.name || cand.name : cand.name;
+                            const subLabel =
+                              cand.type === 'group'
+                                ? pick(`${cand.members.length} 位成员 · 群聊`, `${cand.members.length} members · Group`)
+                                : candAgent?.role || pick('助手', 'Assistant');
+                            return (
+                              <button
+                                key={cand.id}
+                                type="button"
+                                role="checkbox"
+                                aria-checked={checked}
+                                data-testid="trusted-partner-option"
+                                onClick={() =>
+                                  setTrustedDraft((prev) =>
+                                    prev.includes(cand.id)
+                                      ? prev.filter((id) => id !== cand.id)
+                                      : [...prev, cand.id],
+                                  )
+                                }
+                                className={`flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition ${
+                                  checked ? 'bg-[var(--accent-soft)]/70' : 'hover:bg-[var(--fill-2)]'
+                                }`}
+                              >
+                                {cand.type === 'group' ? (
+                                  <GroupAvatar
+                                    members={
+                                      cand.members
+                                        .map((id) => agents.find((x) => x.id === id))
+                                        .filter(Boolean) as Agent[]
+                                    }
+                                    fallbackName={displayName}
+                                    size={26}
+                                  />
+                                ) : (
+                                  <AgentAvatar
+                                    name={displayName}
+                                    grad={candAgent?.grad ?? 0}
+                                    size={26}
+                                  />
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-xs font-semibold text-[var(--ink)]">{displayName}</div>
+                                  <div className="truncate text-[11px] text-[var(--ink-3)]">{subLabel}</div>
+                                </div>
+                                <span
+                                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition ${
+                                    checked
+                                      ? 'bg-[var(--accent)] text-white'
+                                      : 'border border-[var(--sep)] bg-transparent'
+                                  }`}
+                                >
+                                  {checked && <Check size={11} strokeWidth={3} />}
+                                </span>
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -573,7 +751,7 @@ export function SettingsDrawer({
                 </span>
                 <button
                   type="button"
-                  onClick={() => enterProfileEdit(true)}
+                  onClick={() => enterProfileEdit('profile')}
                   className="inline-flex items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
                 >
                   <Pencil size={11} />
@@ -591,7 +769,7 @@ export function SettingsDrawer({
                   onClose();
                   onRunExamplePrompt?.(prompt, mode);
                 }}
-                onEditProfile={() => enterProfileEdit(true)}
+                onEditProfile={() => enterProfileEdit('profile')}
               />
             </div>
           )}
@@ -667,6 +845,94 @@ export function SettingsDrawer({
                     </span>
                   </div>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {!editingProfile && (
+            <div data-testid="trusted-partners-view">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-semibold text-[var(--ink-2)]">
+                  {isSimple
+                    ? pick('常用协作搭档', 'Trusted Collaboration Partners')
+                    : pick('跨会话协作 · 常用搭档', 'Cross-Thread Relay · Trusted Partners')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => enterProfileEdit('partners')}
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
+                >
+                  <Pencil size={11} />
+                  {pick('编辑', 'Edit')}
+                </button>
+              </div>
+              <div className="space-y-2.5 rounded-2xl bg-[var(--fill-2)] px-4 py-3">
+                {currentPerm === 'readonly' && (
+                  <div className="flex items-start gap-1.5 rounded-xl bg-amber-500/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                    <Info size={13} className="mt-0.5 shrink-0" />
+                    <span>
+                      {isSimple
+                        ? pick(
+                            '当前助手受限于只读权限，正式转交前仍会先请你确认。',
+                            'This assistant is in read-only mode, so task handoffs will still ask for your confirmation.',
+                          )
+                        : pick(
+                            '当前处于只读模式：即使设置了常用搭档，发起正式转交（handoff）仍需每次手动确认。',
+                            'Read-only mode is active: formal handoffs still ask for confirmation even for trusted partners.',
+                          )}
+                    </span>
+                  </div>
+                )}
+                <p className="text-xs leading-relaxed text-[var(--ink-2)]">
+                  {activeTrustedThreads.length === 0
+                    ? pick(
+                        '未设置常用搭档，正式转交前将先请你确认。',
+                        'No trusted partners yet. You will be asked before formal task handoffs.',
+                      )
+                    : isSimple
+                      ? pick(
+                          '向以下常用搭档正式转交任务时，无需每次弹窗确认；普通通知默认直接发送。',
+                          'Task handoffs to these partners send without asking each time. Regular notices send directly.',
+                        )
+                      : pick(
+                          '向以下搭档正式转交（handoff）时免确认直接发出；同步通知默认直接发出。',
+                          'Formal handoffs to these partners send without asking. Sync notices send directly by default.',
+                        )}
+                </p>
+                {activeTrustedThreads.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeTrustedThreads.map((pt) => {
+                      const ptAgent = pt.type === 'dm' ? agents.find((a) => a.id === pt.agentId) : undefined;
+                      const ptName = pt.type === 'dm' ? ptAgent?.name || pt.name : pt.name;
+                      return (
+                        <span
+                          key={pt.id}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[var(--surface-solid)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] ring-1 ring-black/6 dark:ring-white/10"
+                        >
+                          {pt.type === 'group' ? (
+                            <GroupAvatar
+                              members={
+                                pt.members
+                                  .map((id) => agents.find((x) => x.id === id))
+                                  .filter(Boolean) as Agent[]
+                              }
+                              fallbackName={ptName}
+                              size={18}
+                            />
+                          ) : (
+                            <AgentAvatar name={ptName} grad={ptAgent?.grad ?? 0} size={18} />
+                          )}
+                          <span className="truncate">{ptName}</span>
+                          {pt.type === 'group' && (
+                            <span className="shrink-0 text-[10.5px] text-[var(--ink-3)]">
+                              · {pick('群聊', 'Group')}
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}

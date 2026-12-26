@@ -60,7 +60,7 @@ export function saveUIMode(mode: UIMode): void {
   }
 }
 
-export type WorkLogStageKey = 'read' | 'edit' | 'automate' | 'web' | 'skill' | 'general';
+export type WorkLogStageKey = 'read' | 'edit' | 'automate' | 'web' | 'skill' | 'relay' | 'general';
 
 export interface WorkLogSimpleStage {
   key: WorkLogStageKey;
@@ -76,6 +76,7 @@ export interface AggregatedWorkLogStage {
 }
 
 const STAGES: Record<WorkLogStageKey, WorkLogSimpleStage> = {
+  relay: { key: 'relay', labelZh: '与其他助手同步协作', labelEn: 'Coordinating with other assistants' },
   skill: { key: 'skill', labelZh: '调用专业技能与上下文', labelEn: 'Using skills & context' },
   web: { key: 'web', labelZh: '检索在线信息', labelEn: 'Searching online' },
   automate: { key: 'automate', labelZh: '执行自动化处理', labelEn: 'Running automated steps' },
@@ -84,8 +85,30 @@ const STAGES: Record<WorkLogStageKey, WorkLogSimpleStage> = {
   general: { key: 'general', labelZh: '处理任务步骤', labelEn: 'Working on task' },
 };
 
+// Normalize MCP/namespace prefixes (e.g. "mcp__musedesk__musedesk_send_message",
+// "musedesk:musedesk_list_targets", "default_api:musedesk_send_message") before exact lookup.
+export function normalizeToolNameForStage(name: string): string {
+  const trimmed = (name || '').trim().toLowerCase();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('mcp__')) {
+    const idx = trimmed.lastIndexOf('__');
+    if (idx >= 5 && idx + 2 < trimmed.length) {
+      return trimmed.slice(idx + 2);
+    }
+  }
+  const colonIdx = trimmed.lastIndexOf(':');
+  if (colonIdx >= 0 && colonIdx + 1 < trimmed.length) {
+    return trimmed.slice(colonIdx + 1);
+  }
+  const slashIdx = trimmed.lastIndexOf('/');
+  if (slashIdx >= 0 && slashIdx + 1 < trimmed.length) {
+    return trimmed.slice(slashIdx + 1);
+  }
+  return trimmed;
+}
+
 // Exact tool-name map runs first so filenames in summaries (e.g. "fs_read · run_notes.txt"
-// or "fs_read · skill_doc.md") never hijack the stage classification.
+// or "fs_read · skill_doc.md") and MCP prefixes never hijack the stage classification.
 const EXACT_TOOL_STAGES: Record<string, Exclude<WorkLogStageKey, 'general'>> = {
   fs_list: 'read',
   fs_read: 'read',
@@ -94,11 +117,17 @@ const EXACT_TOOL_STAGES: Record<string, Exclude<WorkLogStageKey, 'general'>> = {
   run_command: 'automate',
   skill_read: 'skill',
   memory_search: 'skill',
+  musedesk_list_targets: 'relay',
+  musedesk_send_message: 'relay',
 };
 
 // Strict delimiter-bounded matching prevents substring false positives (e.g. details->ls, target->rg, category->cat).
-// Priority order: skill > web > automate > edit > read > general.
+// Priority order: relay > skill > web > automate > edit > read > general.
 const STAGE_RULES: Array<{ key: Exclude<WorkLogStageKey, 'general'>; pattern: RegExp }> = [
+  {
+    key: 'relay',
+    pattern: /(?:^|[^a-z0-9])(musedesk_list_targets|musedesk_send_message)(?:[^a-z0-9]|$)/i,
+  },
   {
     key: 'skill',
     pattern: /(?:^|[^a-z0-9])(skill|memory|session|mcp|agent|subagent)(?:[^a-z0-9]|$)/i,
@@ -122,7 +151,7 @@ const STAGE_RULES: Array<{ key: Exclude<WorkLogStageKey, 'general'>; pattern: Re
 ];
 
 export function translateWorkLogStep(entry: Pick<WorkLogEntry, 'name' | 'summary'>): WorkLogSimpleStage {
-  const normName = (entry.name || '').trim().toLowerCase();
+  const normName = normalizeToolNameForStage(entry.name || '');
   if (normName && EXACT_TOOL_STAGES[normName]) {
     return STAGES[EXACT_TOOL_STAGES[normName]];
   }

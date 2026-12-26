@@ -404,7 +404,8 @@ func (s *apiSession) runTurnLoop(ctx context.Context, turnID string, snapshot []
 		if perm == "" {
 			perm = protocol.PermissionAuto
 		}
-		toolDefs = builtinAPIToolDefs(perm)
+		hasRelay := s.opts.RelayListTargets != nil && s.opts.RelaySendMessage != nil
+		toolDefs = builtinAPIToolDefs(perm, hasRelay)
 	}
 
 	var openAITools, anthropicTools []map[string]any

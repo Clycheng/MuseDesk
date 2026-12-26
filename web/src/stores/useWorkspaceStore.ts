@@ -20,6 +20,7 @@ import {
   UPLOAD_SINGLE_FRAME_MAX,
 } from '@/lib/workspaceFiles';
 import { hostWS, type WsConnectionStatus } from '@/lib/ws';
+import { useI18nStore } from '@/lib/i18n';
 import type {
   Agent,
   AgentProfile,
@@ -41,6 +42,9 @@ import type {
   PendingAttachment,
   RawQuotaPayload,
   ReferencedLocalFile,
+  RelayApprovalPreview,
+  RelayMeta,
+  RelayReceipt,
   SessionEpoch,
   SharedDoc,
   Skill,
@@ -261,7 +265,7 @@ interface WorkspaceStore {
   removeQueuedMessage: (threadId: string, messageId: string) => void;
   clearThreadQueue: (threadId: string) => void;
   steerThreadNow: (threadId: string) => void;
-  answerPermission: (threadId: string, msgIndex: number, allow: boolean) => void;
+  answerPermission: (threadId: string, msgIndex: number, allow: boolean, trustTarget?: boolean) => void;
   createAgent: (name: string, role: string, engine: EngineKey, workspacePath?: string, profile?: AgentProfile) => boolean;
   switchAgentEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
   setAgentPermission: (agentId: string, mode: 'auto' | 'ask' | 'readonly') => void;
@@ -272,6 +276,8 @@ interface WorkspaceStore {
     role: string,
     profile?: AgentProfile | null,
     includeProfile?: boolean,
+    trustedRelayTargets?: string[],
+    includeTrustedRelayTargets?: boolean,
   ) => void;
   deleteAgent: (agentId: string) => void;
   createGroup: (name: string, memberRawIds: string[], leadRawId: string, workspacePath?: string) => boolean;
@@ -409,6 +415,84 @@ function scopedThreadKey(hostId: string, rawTid: string): string {
   if (!rawTid) return '';
   if (hostId && rawTid.startsWith(`${hostId}:`)) return rawTid;
   return hostId ? `${hostId}:${rawTid}` : rawTid;
+}
+
+function stripHostScope(hostId: string, scopedOrRaw: string): string {
+  const s = String(scopedOrRaw || '').trim();
+  if (!s) return '';
+  const prefix = `${hostId}:`;
+  return hostId && s.startsWith(prefix) ? s.slice(prefix.length) : s;
+}
+
+function mapRelayMetaFromWire(hostId: string, raw: unknown): RelayMeta | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const fromAgentId = String(r.fromAgentId || '').trim();
+  const fromAgentName = String(r.fromAgentName || '').trim();
+  const fromThreadRaw = String(r.fromThreadId || '').trim();
+  if (!fromAgentId && !fromAgentName) return undefined;
+  const mode = r.mode === 'handoff' ? 'handoff' : 'notify';
+  const artifactPaths = Array.isArray(r.artifactPaths)
+    ? r.artifactPaths.map((x) => String(x || '').trim()).filter(Boolean)
+    : undefined;
+  return {
+    fromAgentId: fromAgentId ? `${hostId}:${stripHostScope(hostId, fromAgentId)}` : '',
+    fromAgentName: fromAgentName || 'Agent',
+    fromThreadId: fromThreadRaw ? scopedThreadKey(hostId, fromThreadRaw) : '',
+    mode,
+    hopCount: Number(r.hopCount || 1),
+    correlationId: String(r.correlationId || ''),
+    ...(artifactPaths && artifactPaths.length > 0 ? { artifactPaths } : {}),
+  };
+}
+
+function mapRelayReceiptFromWire(hostId: string, raw: unknown): RelayReceipt | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const targetThreadRaw = String(r.targetThreadId || '').trim();
+  if (!targetThreadRaw) return null;
+  const mentionNames = Array.isArray(r.mentionNames)
+    ? r.mentionNames.map((x) => String(x || '').trim()).filter(Boolean)
+    : undefined;
+  return {
+    id: String(r.id || `rcpt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
+    targetThreadId: scopedThreadKey(hostId, targetThreadRaw),
+    targetName: String(r.targetName || targetThreadRaw),
+    targetType: r.targetType === 'group' ? 'group' : 'dm',
+    mode: r.mode === 'handoff' ? 'handoff' : 'notify',
+    hopCount: Number(r.hopCount || 1),
+    correlationId: String(r.correlationId || ''),
+    summary: String(r.summary || ''),
+    ...(typeof r.artifactCount === 'number' && r.artifactCount > 0 ? { artifactCount: r.artifactCount } : {}),
+    ...(mentionNames && mentionNames.length > 0 ? { mentionNames } : {}),
+    createdAt: Number(r.createdAt || Date.now()),
+  };
+}
+
+function mapRelayReceiptsFromWire(hostId: string, raw: unknown): RelayReceipt[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const list = raw
+    .map((item) => mapRelayReceiptFromWire(hostId, item))
+    .filter((item): item is RelayReceipt => item !== null);
+  return list.length > 0 ? list : undefined;
+}
+
+function mapRelayPreviewFromWire(hostId: string, raw: unknown): RelayApprovalPreview | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const targetThreadRaw = String(r.targetThreadId || '').trim();
+  if (!targetThreadRaw) return undefined;
+  return {
+    targetThreadId: scopedThreadKey(hostId, targetThreadRaw),
+    targetName: String(r.targetName || targetThreadRaw),
+    targetType: r.targetType === 'group' ? 'group' : 'dm',
+    ...(r.crossWorkspace ? { crossWorkspace: true } : {}),
+    ...(r.targetWorkspaceName ? { targetWorkspaceName: String(r.targetWorkspaceName) } : {}),
+    summary: String(r.summary || ''),
+    ...(r.fullContent ? { fullContent: String(r.fullContent) } : {}),
+    ...(typeof r.artifactCount === 'number' && r.artifactCount > 0 ? { artifactCount: r.artifactCount } : {}),
+    ...(r.senderReadonly ? { senderReadonly: true } : {}),
+  };
 }
 
 function resolveRawThreadId(threads: Thread[], threadId: string): string {
@@ -759,19 +843,32 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     get().flash('已中断当前轮，正在合并执行排队消息…');
   },
 
-  answerPermission: (threadId, msgIndex, allow) => {
+  answerPermission: (threadId, msgIndex, allow, trustTarget = false) => {
     const t = get().threads.find((x) => x.id === threadId);
     const msg = t?.messages[msgIndex];
     if (!t || !msg?.approval) return;
+    const isRelayHandoff = msg.approval.kind === 'relay_handoff';
+    const preview = msg.approval.relayPreview;
+    const effectiveTrust = Boolean(allow && trustTarget && isRelayHandoff && !preview?.senderReadonly);
     hostWS.send('permission.answer', t.rawId || t.id, '', {
       requestId: msg.approval.reqId,
       allow,
+      ...(effectiveTrust ? { trustTarget: true } : {}),
     });
-    const targetAgentId = msg.from !== 'user' && msg.from !== 'system' ? msg.from : t.agentId;
+    const targetAgentId = msg.from !== 'user' && msg.from !== 'system' && msg.from !== 'relay' ? msg.from : t.agentId;
     set({
-      agents: get().agents.map((a) =>
-        a.id === targetAgentId && a.status === 'waiting' ? { ...a, status: 'working' } : a,
-      ),
+      agents: get().agents.map((a) => {
+        if (a.id !== targetAgentId) return a;
+        const nextStatus = a.status === 'waiting' ? 'working' : a.status;
+        if (effectiveTrust && preview?.targetThreadId && a.permissionMode !== 'readonly') {
+          const prevTrusted = a.trustedRelayTargets ?? [];
+          const nextTrusted = prevTrusted.includes(preview.targetThreadId)
+            ? prevTrusted
+            : [...prevTrusted, preview.targetThreadId];
+          return { ...a, status: nextStatus, trustedRelayTargets: nextTrusted };
+        }
+        return nextStatus !== a.status ? { ...a, status: nextStatus } : a;
+      }),
       threads: get().threads.map((x) =>
         x.id === threadId
           ? {
@@ -783,6 +880,22 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           : x,
       ),
     });
+    const isZh = useI18nStore.getState().locale === 'zh-CN';
+    if (isRelayHandoff) {
+      const tName = preview?.targetName || msg.approval.cmd;
+      if (allow && effectiveTrust) {
+        get().flash(
+          isZh
+            ? `已确认转交，并将「${tName}」加入常用搭档`
+            : `Approved handoff and added "${tName}" to trusted partners`,
+        );
+      } else if (allow) {
+        get().flash(isZh ? `已确认转交至「${tName}」` : `Approved handoff to "${tName}"`);
+      } else {
+        get().flash(isZh ? '已拒绝本次转交' : 'Declined task handoff');
+      }
+      return;
+    }
     get().flash(allow ? `已允许执行 ${msg.approval.cmd}` : '已拒绝执行');
   },
 
@@ -862,12 +975,33 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     get().flash(`已将 ${a.name} 的工作目录切换到 ${trimmed}`);
   },
 
-  updateAgentProfile: (agentId, name, role, profile, includeProfile = false) => {
+  updateAgentProfile: (
+    agentId,
+    name,
+    role,
+    profile,
+    includeProfile = false,
+    trustedRelayTargets,
+    includeTrustedRelayTargets = false,
+  ) => {
     const a = get().agents.find((x) => x.id === agentId);
     const cleanName = name.trim();
     const cleanRole = role.trim();
-    if (!a || (!cleanName && !cleanRole && !includeProfile)) return;
+    if (!a || (!cleanName && !cleanRole && !includeProfile && !includeTrustedRelayTargets)) return;
     const normalizedProfile = includeProfile ? normalizeAgentProfile(profile) : undefined;
+    const selfRawDM = `dm-${a.rawId}`;
+    const nextRawTrusted = includeTrustedRelayTargets
+      ? Array.from(
+          new Set(
+            (trustedRelayTargets ?? [])
+              .map((tid) => stripHostScope(a.hostId, tid))
+              .filter((tid) => tid !== '' && tid !== selfRawDM),
+          ),
+        )
+      : undefined;
+    const nextScopedTrusted = nextRawTrusted
+      ? nextRawTrusted.map((rawTid) => scopedThreadKey(a.hostId, rawTid))
+      : undefined;
     const payload: Record<string, unknown> = {
       agentId: a.rawId,
       name: cleanName || a.name,
@@ -875,6 +1009,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     };
     if (includeProfile) {
       payload.profile = normalizedProfile ?? null;
+    }
+    if (includeTrustedRelayTargets && nextRawTrusted) {
+      payload.trustedRelayTargets = nextRawTrusted;
     }
     hostWS.send('agent.update', '', a.rawId, payload);
     set({
@@ -885,6 +1022,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
               name: cleanName || x.name,
               role: cleanRole || x.role,
               ...(includeProfile ? { profile: normalizedProfile } : {}),
+              ...(includeTrustedRelayTargets ? { trustedRelayTargets: nextScopedTrusted } : {}),
             }
           : x,
       ),
@@ -1636,6 +1774,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
       const newAgents: Agent[] = rawAgents.map((a, idx) => {
         const parsedProfile = normalizeAgentProfile(a.profile as AgentProfile | undefined);
+        const rawTrusted = Array.isArray(a.trustedRelayTargets)
+          ? (a.trustedRelayTargets as unknown[])
+              .map((tid) => String(tid || '').trim())
+              .filter(Boolean)
+              .map((tid) => scopedThreadKey(hostId, tid))
+          : [];
         return {
           id: `${hostId}:${String(a.id)}`,
           rawId: String(a.id),
@@ -1653,25 +1797,33 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
                 : 'auto',
           status: (a.status as Agent['status']) || 'idle',
           ...(parsedProfile ? { profile: parsedProfile } : {}),
+          ...(rawTrusted.length > 0 ? { trustedRelayTargets: rawTrusted } : {}),
         };
       });
 
       const prevThreadsById = new Map(get().threads.map((th) => [th.id, th]));
 
       const newThreads: Thread[] = rawThreads.map((t) => {
-        const mapFrom = (f: string) => (f === 'user' || f === 'system' ? f : `${hostId}:${f}`);
+        const mapFrom = (f: string) =>
+          f === 'user' || f === 'system' || f === 'relay' ? f : `${hostId}:${f}`;
         const rawTid = String(t.id);
         const fullTid = `${hostId}:${rawTid}`;
         const rawMsgs = (t.messages as Array<Record<string, unknown>>) || [];
-        const messages: ChatMessage[] = rawMsgs.map((m, idx) => ({
-          id: `${rawTid}_m_${idx}`,
-          from: mapFrom(String(m.from || 'system')),
-          engine: m.engine ? toUIEngineKey(String(m.engine)) : undefined,
-          text: String(m.text || ''),
-          steps: m.steps ? String(m.steps) : undefined,
-          attachments: Array.isArray(m.attachments) ? (m.attachments as MessageAttachment[]) : undefined,
-          citations: Array.isArray(m.citations) ? (m.citations as MemoryCitation[]) : undefined,
-        }));
+        const messages: ChatMessage[] = rawMsgs.map((m, idx) => {
+          const relayMeta = mapRelayMetaFromWire(hostId, m.relayMeta);
+          const relayReceipts = mapRelayReceiptsFromWire(hostId, m.relayReceipts);
+          return {
+            id: `${rawTid}_m_${idx}`,
+            from: mapFrom(String(m.from || 'system')),
+            engine: m.engine ? toUIEngineKey(String(m.engine)) : undefined,
+            text: String(m.text || ''),
+            steps: m.steps ? String(m.steps) : undefined,
+            attachments: Array.isArray(m.attachments) ? (m.attachments as MessageAttachment[]) : undefined,
+            citations: Array.isArray(m.citations) ? (m.citations as MemoryCitation[]) : undefined,
+            ...(relayMeta ? { relayMeta } : {}),
+            ...(relayReceipts ? { relayReceipts } : {}),
+          };
+        });
 
         const typing: string[] = [];
         const liveTurn = activeByThread.get(rawTid);
@@ -1698,6 +1850,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
               // ignore malformed steps JSON
             }
           }
+          const liveReceipts = mapRelayReceiptsFromWire(hostId, liveTurn.relayReceipts);
           messages.push({
             id: liveMsgId,
             from: fullAid,
@@ -1705,6 +1858,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             text: String(liveTurn.text || ''),
             workLog: parsedWorkLog,
             citations: Array.isArray(liveTurn.citations) ? (liveTurn.citations as MemoryCitation[]) : undefined,
+            ...(liveReceipts ? { relayReceipts: liveReceipts } : {}),
             streaming: true,
           });
         } else {
@@ -2234,6 +2388,41 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return;
     }
 
+    if (env.type === 'agent.updated' && b.agent && typeof b.agent === 'object') {
+      const a = b.agent as Record<string, unknown>;
+      const rawAid = String(a.id || env.agentId || '');
+      if (rawAid) {
+        const fullAid = `${hostId}:${rawAid}`;
+        const nextTrusted = Array.isArray(a.trustedRelayTargets)
+          ? (a.trustedRelayTargets as unknown[])
+              .map((tid) => String(tid || '').trim())
+              .filter(Boolean)
+              .map((tid) => scopedThreadKey(hostId, tid))
+          : undefined;
+        const parsedProfile = a.profile !== undefined ? normalizeAgentProfile(a.profile as AgentProfile | undefined) : undefined;
+        set({
+          creatingAgent: false,
+          creatingGroup: false,
+          agents: get().agents.map((x) =>
+            x.id === fullAid
+              ? {
+                  ...x,
+                  ...(a.name ? { name: String(a.name) } : {}),
+                  ...(a.role ? { role: String(a.role) } : {}),
+                  ...(a.permissionMode === 'ask' || a.permissionMode === 'readonly' || a.permissionMode === 'auto'
+                    ? { permissionMode: a.permissionMode }
+                    : {}),
+                  ...(a.profile !== undefined ? { profile: parsedProfile } : {}),
+                  ...(nextTrusted !== undefined ? { trustedRelayTargets: nextTrusted } : {}),
+                }
+              : x,
+          ),
+        });
+      }
+      hostWS.send('host.sync', '', '', {});
+      return;
+    }
+
     if (
       env.type === 'group.created' ||
       env.type === 'group.updated' ||
@@ -2511,6 +2700,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         }),
       });
     } else if (b.kind === 'permission.requested') {
+      const permKind =
+        b.permissionKind === 'relay_handoff' || b.action === 'relay_handoff'
+          ? 'relay_handoff'
+          : b.permissionKind === 'file_write'
+            ? 'file_write'
+            : b.permissionKind === 'command'
+              ? 'command'
+              : undefined;
+      const relayPreview = mapRelayPreviewFromWire(hostId, b.relayPreview);
       set({
         agents: get().agents.map((a) => (a.id === aid ? { ...a, status: 'waiting' } : a)),
         threads: get().threads.map((t) =>
@@ -2521,14 +2719,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
                 messages: [
                   ...t.messages,
                   {
-                    id: `perm_${Date.now()}`,
+                    id: `perm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                     from: aid || t.agentId,
                     engine: agent?.engine || 'Antigravity',
-                    text: String(b.action || '需要你确认执行操作'),
+                    text: permKind === 'relay_handoff' ? '' : String(b.action || '需要你确认执行操作'),
                     approval: {
                       reqId: String(b.requestId || ''),
+                      ...(permKind ? { kind: permKind } : {}),
                       cmd: String(b.command || b.action || ''),
                       done: false,
+                      ...(relayPreview ? { relayPreview } : {}),
                     },
                   },
                 ],
@@ -2536,6 +2736,80 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             : t,
         ),
       });
+    } else if (b.kind === 'relay.receipt' && b.receipt) {
+      const receipt = mapRelayReceiptFromWire(hostId, b.receipt);
+      if (receipt) {
+        const existingId = streamingMsgId[streamKey];
+        set({
+          threads: get().threads.map((t) => {
+            if (t.id !== tid) return t;
+            const appendUnique = (prev?: RelayReceipt[]) => {
+              const list = prev ?? [];
+              if (list.some((r) => r.id === receipt.id)) return list;
+              return [...list, receipt];
+            };
+            if (existingId && t.messages.some((m) => m.id === existingId)) {
+              return {
+                ...t,
+                messages: t.messages.map((m) =>
+                  m.id === existingId ? { ...m, relayReceipts: appendUnique(m.relayReceipts) } : m,
+                ),
+              };
+            }
+            const newId = `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            streamingMsgId[streamKey] = newId;
+            return {
+              ...t,
+              typing: t.typing.filter((x) => x !== aid),
+              messages: [
+                ...t.messages,
+                {
+                  id: newId,
+                  from: aid || t.agentId,
+                  engine: agent?.engine || 'Antigravity',
+                  text: '',
+                  relayReceipts: [receipt],
+                  streaming: true,
+                },
+              ],
+            };
+          }),
+        });
+      }
+    } else if (b.kind === 'relay.message' && b.message && typeof b.message === 'object') {
+      const rawMsg = b.message as Record<string, unknown>;
+      const relayMeta = mapRelayMetaFromWire(hostId, rawMsg.relayMeta);
+      const msgId = String(rawMsg.id || `rmsg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+      const msgText = String(rawMsg.text || '');
+      if (relayMeta) {
+        set({
+          threads: get().threads.map((t) => {
+            if (t.id !== tid) return t;
+            const dup = t.messages.some(
+              (m) =>
+                m.id === msgId ||
+                (m.relayMeta &&
+                  relayMeta.correlationId &&
+                  m.relayMeta.correlationId === relayMeta.correlationId &&
+                  m.relayMeta.fromAgentId === relayMeta.fromAgentId &&
+                  m.text === msgText),
+            );
+            if (dup) return t;
+            return {
+              ...t,
+              messages: [
+                ...t.messages,
+                {
+                  id: msgId,
+                  from: 'relay',
+                  text: msgText,
+                  relayMeta,
+                },
+              ],
+            };
+          }),
+        });
+      }
     } else if (b.kind === 'files.changed') {
       set({
         threads: get().threads.map((t) => (t.id === tid ? { ...t, changes: Number(b.changedFiles || 0) } : t)),

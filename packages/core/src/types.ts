@@ -153,12 +153,53 @@ export interface Agent {
   permissionMode?: 'auto' | 'ask' | 'readonly';
   status: 'idle' | 'working' | 'waiting';
   profile?: AgentProfile;
+  trustedRelayTargets?: string[];
+}
+
+export type RelayMode = 'notify' | 'handoff';
+
+export interface RelayMeta {
+  fromAgentId: string;
+  fromAgentName: string;
+  fromThreadId: string;
+  mode: RelayMode;
+  hopCount: number;
+  correlationId: string;
+  artifactPaths?: string[];
+}
+
+export interface RelayReceipt {
+  id: string;
+  targetThreadId: string;
+  targetName: string;
+  targetType: 'dm' | 'group';
+  mode: RelayMode;
+  hopCount: number;
+  correlationId: string;
+  summary: string;
+  artifactCount?: number;
+  mentionNames?: string[];
+  createdAt: number;
+}
+
+export interface RelayApprovalPreview {
+  targetThreadId: string;
+  targetName: string;
+  targetType: 'dm' | 'group';
+  crossWorkspace?: boolean;
+  targetWorkspaceName?: string;
+  summary: string;
+  fullContent?: string;
+  artifactCount?: number;
+  senderReadonly?: boolean;
 }
 
 export interface ApprovalRequest {
   reqId?: string;
+  kind?: 'command' | 'file_write' | 'relay_handoff';
   cmd: string;
   done: boolean;
+  relayPreview?: RelayApprovalPreview;
 }
 
 export interface MessageAttachment {
@@ -197,7 +238,7 @@ export interface WorkLogEntry {
 
 export interface ChatMessage {
   id: string;
-  from: 'user' | 'system' | string;
+  from: 'user' | 'system' | 'relay' | string;
   engine?: EngineKey;
   text: string;
   steps?: string;
@@ -207,6 +248,8 @@ export interface ChatMessage {
   attachments?: MessageAttachment[];
   citations?: MemoryCitation[];
   approval?: ApprovalRequest;
+  relayMeta?: RelayMeta;
+  relayReceipts?: RelayReceipt[];
 }
 
 export interface Thread {

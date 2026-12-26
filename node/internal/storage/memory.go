@@ -605,7 +605,8 @@ func (s *Store) GetThreadMessagesRange(threadID string, centerSeq int, window in
 	limit := endSeq - startSeq + 1
 	rows, err := s.db.Query(`
 SELECT thread_id, sender, engine, text, steps,
-       COALESCE(attachments_json, '[]'), COALESCE(citations_json, '[]'), ts
+       COALESCE(attachments_json, '[]'), COALESCE(citations_json, '[]'),
+       COALESCE(relay_meta_json, ''), COALESCE(relay_receipts_json, '[]'), ts
 FROM messages
 WHERE thread_id = ?
 ORDER BY id ASC
@@ -616,7 +617,7 @@ LIMIT ? OFFSET ?`, threadID, limit, offset)
 	defer rows.Close()
 	for rows.Next() {
 		var m MessageRow
-		if err := rows.Scan(&m.ThreadID, &m.From, &m.Engine, &m.Text, &m.Steps, &m.AttachmentsJSON, &m.CitationsJSON, &m.TS); err == nil {
+		if err := rows.Scan(&m.ThreadID, &m.From, &m.Engine, &m.Text, &m.Steps, &m.AttachmentsJSON, &m.CitationsJSON, &m.RelayMetaJSON, &m.RelayReceiptsJSON, &m.TS); err == nil {
 			out = append(out, m)
 		}
 	}

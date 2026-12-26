@@ -3,6 +3,8 @@ package memorymcp
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -375,5 +377,89 @@ func TestMemoryMCPReadTurnTruncationAndPluralStaleWorkingMemory(t *testing.T) {
 	}
 	if cnt := strings.Count(wm, uniqueStaleBody); cnt != 1 {
 		t.Fatalf("expected full stale content to appear exactly once (compact stale header + body), got %d occurrences:\n%s", cnt, wm)
+	}
+}
+
+func TestMemoryMCPA2AToolsViaNodeIPCFileFallback(t *testing.T) {
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, "data")
+	_ = os.MkdirAll(dataDir, 0o700)
+
+	const wantToken = "test-secret-ipc-token-123456"
+	var sawCallerAgent, sawCallerThread string
+	ipcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+wantToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+			return
+		}
+		switch r.URL.Path {
+		case "/internal/a2a/targets":
+			sawCallerAgent = r.URL.Query().Get("callerAgentId")
+			sawCallerThread = r.URL.Query().Get("callerThreadId")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"targets":[{"threadId":"dm-a2","type":"dm","name":"负责人","isTrustedPartner":true}]}`))
+		case "/internal/a2a/send":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			w.Header().Set("Content-Type", "application/json")
+			if body["targetThreadId"] == "dm-blocked" {
+				_, _ = w.Write([]byte(`{"ok":false,"status":"blocked_hop_limit","hopCount":2,"message":"hop limit reached"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"status":"delivered","targetThreadId":"dm-a2","targetName":"负责人","mode":"notify","hopCount":1}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ipcSrv.Close()
+
+	// Write node-ipc.json so memorymcp resolves endpoint via file fallback (Codex-compatible path)
+	addr := strings.TrimPrefix(ipcSrv.URL, "http://")
+	metaBytes, _ := json.Marshal(map[string]string{
+		"network": "tcp",
+		"addr":    addr,
+		"token":   wantToken,
+	})
+	if err := os.WriteFile(filepath.Join(dataDir, "node-ipc.json"), metaBytes, 0o600); err != nil {
+		t.Fatalf("write node-ipc.json: %v", err)
+	}
+
+	srv := NewServer(dataDir, nil, nil, nil)
+	srv.SetA2AConfig(A2AConfig{
+		DataDir:        dataDir,
+		CallerAgentID:  "a_research",
+		CallerThreadID: "dm-a_research",
+	})
+
+	reqs := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"musedesk_list_targets","arguments":{"query":"负责"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"musedesk_send_message","arguments":{"targetThreadId":"dm-a2","content":"同步结论"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"musedesk_send_message","arguments":{"targetThreadId":"dm-blocked","content":"超跳数"}}}`,
+	}
+	var out bytes.Buffer
+	if err := srv.ServeStdio(strings.NewReader(strings.Join(reqs, "\n")+"\n"), &out); err != nil {
+		t.Fatalf("ServeStdio: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 responses, got %d: %s", len(lines), out.String())
+	}
+	if !strings.Contains(lines[0], "musedesk_list_targets") || !strings.Contains(lines[0], "musedesk_send_message") {
+		t.Fatalf("tools/list missing A2A tools: %s", lines[0])
+	}
+	if sawCallerAgent != "a_research" || sawCallerThread != "dm-a_research" {
+		t.Fatalf("caller identity not forwarded: agent=%q thread=%q", sawCallerAgent, sawCallerThread)
+	}
+	if !strings.Contains(lines[1], "负责人") || !strings.Contains(lines[1], `"isError":false`) {
+		t.Fatalf("list_targets failed: %s", lines[1])
+	}
+	if !strings.Contains(lines[2], "delivered") || !strings.Contains(lines[2], `"isError":false`) {
+		t.Fatalf("send_message delivered failed: %s", lines[2])
+	}
+	// Guardrail block must return structured JSON with isError=false so LLM converges cleanly
+	if !strings.Contains(lines[3], "blocked_hop_limit") || !strings.Contains(lines[3], `"isError":false`) {
+		t.Fatalf("send_message guardrail block should return isError=false JSON: %s", lines[3])
 	}
 }

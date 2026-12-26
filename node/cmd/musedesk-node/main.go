@@ -114,7 +114,7 @@ func newHarvestCmd() *cobra.Command {
 }
 
 func newMCPMemoryCmd() *cobra.Command {
-	var dataDir, homeDir string
+	var dataDir, homeDir, callerAgentID, callerThreadID string
 	cmd := &cobra.Command{
 		Use:    "mcp-memory",
 		Short:  "Run the local MuseDesk Global Session & Smart Skill MCP stdio server",
@@ -130,6 +130,12 @@ func newMCPMemoryCmd() *cobra.Command {
 			if strings.TrimSpace(homeDir) == "" {
 				homeDir, _ = os.UserHomeDir()
 			}
+			if strings.TrimSpace(callerAgentID) == "" {
+				callerAgentID = strings.TrimSpace(os.Getenv("MUSEDESK_CALLER_AGENT_ID"))
+			}
+			if strings.TrimSpace(callerThreadID) == "" {
+				callerThreadID = strings.TrimSpace(os.Getenv("MUSEDESK_CALLER_THREAD_ID"))
+			}
 			st, err := storage.Open(dataDir)
 			if err != nil {
 				return err
@@ -139,11 +145,18 @@ func newMCPMemoryCmd() *cobra.Command {
 			h := harvester.New(harvester.Config{HomeDir: homeDir, DataDir: dataDir}, st)
 			hub := &skillhub.Hub{HomeDir: homeDir}
 			srv := memorymcp.NewServer(dataDir, st, h, hub)
+			srv.SetA2AConfig(memorymcp.A2AConfig{
+				DataDir:        dataDir,
+				CallerAgentID:  callerAgentID,
+				CallerThreadID: callerThreadID,
+			})
 			return srv.ServeStdio(os.Stdin, os.Stdout)
 		},
 	}
 	cmd.Flags().StringVar(&dataDir, "data-dir", "", "Path to MuseDesk data directory containing node.db")
 	cmd.Flags().StringVar(&homeDir, "home-dir", "", "User home directory for local skills & transcripts")
+	cmd.Flags().StringVar(&callerAgentID, "caller-agent", "", "Immutable caller agent ID for cross-thread A2A IPC")
+	cmd.Flags().StringVar(&callerThreadID, "caller-thread", "", "Immutable caller thread ID for cross-thread A2A IPC")
 	return cmd
 }
 
@@ -387,6 +400,9 @@ func startDaemon(cfg *config.NodeConfig) error {
 		},
 	)
 	defer orch.Close()
+	if err := orch.StartIPC(); err != nil {
+		slog.Warn("failed to start local a2a ipc bridge", "err", err)
+	}
 
 	// Start local mobile IM Channel Bridge (WeChat ClawBot & Feishu WebSocket)
 	bridge := channel.NewBridge(baseDir, orch, func(snapshot map[string]any) {

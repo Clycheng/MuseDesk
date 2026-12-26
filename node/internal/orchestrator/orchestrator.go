@@ -43,24 +43,27 @@ const (
 var fencedCodeBlockRe = regexp.MustCompile("(?s)```[^\\n]*\\n.*?```")
 
 type AgentRecord struct {
-	ID             string                  `json:"id"`
-	Name           string                  `json:"name"`
-	Role           string                  `json:"role"`
-	Engine         protocol.EngineID       `json:"engine"`
-	WorkspacePath  string                  `json:"workspacePath"`
-	PermissionMode protocol.PermissionMode `json:"permissionMode"`
-	Status         string                  `json:"status"`
-	Profile        *protocol.AgentProfile  `json:"profile,omitempty"`
+	ID                  string                  `json:"id"`
+	Name                string                  `json:"name"`
+	Role                string                  `json:"role"`
+	Engine              protocol.EngineID       `json:"engine"`
+	WorkspacePath       string                  `json:"workspacePath"`
+	PermissionMode      protocol.PermissionMode `json:"permissionMode"`
+	Status              string                  `json:"status"`
+	Profile             *protocol.AgentProfile  `json:"profile,omitempty"`
+	TrustedRelayTargets []string                `json:"trustedRelayTargets,omitempty"`
 }
 
 type MessageRecord struct {
-	From        string                    `json:"from"` // "user" | agentID | "system"
-	Engine      protocol.EngineID         `json:"engine,omitempty"`
-	Text        string                    `json:"text"`
-	Steps       string                    `json:"steps,omitempty"`
-	Attachments []protocol.Attachment     `json:"attachments,omitempty"`
-	Citations   []protocol.MemoryCitation `json:"citations,omitempty"`
-	TS          int64                     `json:"ts"`
+	From          string                    `json:"from"` // "user" | "relay" | agentID | "system"
+	Engine        protocol.EngineID         `json:"engine,omitempty"`
+	Text          string                    `json:"text"`
+	Steps         string                    `json:"steps,omitempty"`
+	Attachments   []protocol.Attachment     `json:"attachments,omitempty"`
+	Citations     []protocol.MemoryCitation `json:"citations,omitempty"`
+	RelayMeta     *protocol.RelayMeta       `json:"relayMeta,omitempty"`
+	RelayReceipts []protocol.RelayReceipt   `json:"relayReceipts,omitempty"`
+	TS            int64                     `json:"ts"`
 }
 
 type ThreadRecord struct {
@@ -91,13 +94,14 @@ type SendOptions struct {
 }
 
 type liveTurnSnapshot struct {
-	ThreadID  string                    `json:"threadId"`
-	AgentID   string                    `json:"agentId"`
-	Engine    protocol.EngineID         `json:"engine"`
-	Text      string                    `json:"text"`
-	Steps     string                    `json:"steps,omitempty"`
-	Citations []protocol.MemoryCitation `json:"citations,omitempty"`
-	StartedAt int64                     `json:"startedAt"`
+	ThreadID      string                    `json:"threadId"`
+	AgentID       string                    `json:"agentId"`
+	Engine        protocol.EngineID         `json:"engine"`
+	Text          string                    `json:"text"`
+	Steps         string                    `json:"steps,omitempty"`
+	Citations     []protocol.MemoryCitation `json:"citations,omitempty"`
+	RelayReceipts []protocol.RelayReceipt   `json:"relayReceipts,omitempty"`
+	StartedAt     int64                     `json:"startedAt"`
 }
 
 type activeSession struct {
@@ -131,10 +135,16 @@ type Orchestrator struct {
 	liveTurns        map[string]*liveTurnSnapshot
 	queues           map[string]*threadQueue
 	threadTurnMu     map[string]*sync.Mutex
-	turnCancels      map[string]context.CancelFunc
-	permIndex        map[string]driver.EngineSession
-	permAgentIndex   map[string]string
-	lastQuotas       map[protocol.EngineID]*protocol.EngineQuota
+	turnCancels       map[string]context.CancelFunc
+	permIndex         map[string]driver.EngineSession
+	permAgentIndex    map[string]string
+	activeTurns       map[string]*activeTurnState      // threadID+":"+agentID -> current turn A2A state
+	relayPendingPerms map[string]*pendingRelayApproval // requestID -> pending A2A handoff approval
+	ipcSrv            *localIPCServer
+	baseCtx           context.Context
+	baseCancel        context.CancelFunc
+	closed            bool
+	lastQuotas        map[protocol.EngineID]*protocol.EngineQuota
 	lastQuotaAt      time.Time
 	lastEngines      []protocol.EngineStatus
 	runningSchedules map[string]bool
@@ -157,33 +167,38 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 	if drivers == nil {
 		drivers = map[protocol.EngineID]driver.EngineDriver{}
 	}
+	baseCtx, baseCancel := context.WithCancel(context.Background())
 	o := &Orchestrator{
-		hostID:           hostID,
-		dataDir:          dataDir,
-		defaultWorkspace: defaultWorkspace,
-		drivers:          drivers,
-		engineStore:      config.NewEngineConfigStore(filepath.Dir(dataDir)),
-		customOrder:      []protocol.EngineID{},
-		skills:           skills,
-		leases:           workspace.NewLeaseManager(),
-		store:            st,
-		harvester:        h,
-		accounts:         newAccountPool(dataDir),
-		agents:           map[string]*AgentRecord{},
-		threads:          map[string]*ThreadRecord{},
-		sessions:         map[string]*activeSession{},
-		threadHealth:     map[string]*protocol.ContextHealth{},
-		agentHealth:      map[string]*protocol.ContextHealth{},
-		needsRescue:      map[string]bool{},
-		liveTurns:        map[string]*liveTurnSnapshot{},
-		queues:           map[string]*threadQueue{},
-		threadTurnMu:     map[string]*sync.Mutex{},
-		turnCancels:      map[string]context.CancelFunc{},
-		permIndex:        map[string]driver.EngineSession{},
-		permAgentIndex:   map[string]string{},
-		lastQuotas:       map[protocol.EngineID]*protocol.EngineQuota{},
-		fsUploads:        map[string]*pendingFSUpload{},
-		emit:             emit,
+		hostID:            hostID,
+		dataDir:           dataDir,
+		defaultWorkspace:  defaultWorkspace,
+		drivers:           drivers,
+		engineStore:       config.NewEngineConfigStore(filepath.Dir(dataDir)),
+		customOrder:       []protocol.EngineID{},
+		skills:            skills,
+		leases:            workspace.NewLeaseManager(),
+		store:             st,
+		harvester:         h,
+		accounts:          newAccountPool(dataDir),
+		agents:            map[string]*AgentRecord{},
+		threads:           map[string]*ThreadRecord{},
+		sessions:          map[string]*activeSession{},
+		threadHealth:      map[string]*protocol.ContextHealth{},
+		agentHealth:       map[string]*protocol.ContextHealth{},
+		needsRescue:       map[string]bool{},
+		liveTurns:         map[string]*liveTurnSnapshot{},
+		queues:            map[string]*threadQueue{},
+		threadTurnMu:      map[string]*sync.Mutex{},
+		turnCancels:       map[string]context.CancelFunc{},
+		permIndex:         map[string]driver.EngineSession{},
+		permAgentIndex:    map[string]string{},
+		activeTurns:       map[string]*activeTurnState{},
+		relayPendingPerms: map[string]*pendingRelayApproval{},
+		baseCtx:           baseCtx,
+		baseCancel:        baseCancel,
+		lastQuotas:        map[protocol.EngineID]*protocol.EngineQuota{},
+		fsUploads:         map[string]*pendingFSUpload{},
+		emit:              emit,
 	}
 	o.mu.Lock()
 	o.loadCustomEnginesLocked()
@@ -204,6 +219,25 @@ func (o *Orchestrator) Store() *storage.Store {
 }
 
 func (o *Orchestrator) Close() error {
+	o.mu.Lock()
+	o.closed = true
+	cancel := o.baseCancel
+	pending := make([]*pendingRelayApproval, 0, len(o.relayPendingPerms))
+	for k, p := range o.relayPendingPerms {
+		pending = append(pending, p)
+		delete(o.relayPendingPerms, k)
+	}
+	o.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	for _, p := range pending {
+		select {
+		case p.Ch <- relayApprovalDecision{Allow: false, Interrupted: true}:
+		default:
+		}
+	}
+	o.StopIPC()
 	if o.store != nil {
 		return o.store.Close()
 	}
@@ -223,10 +257,16 @@ func (o *Orchestrator) restoreFromDB() {
 		if pm == "" {
 			pm = protocol.PermissionAuto
 		}
+		var trusted []string
+		if a.TrustedRelayTargetsJSON != "" && a.TrustedRelayTargetsJSON != "[]" {
+			_ = json.Unmarshal([]byte(a.TrustedRelayTargetsJSON), &trusted)
+		}
+		trusted = normalizeTrustedRelayTargets(a.ID, trusted)
 		o.agents[a.ID] = &AgentRecord{
 			ID: a.ID, Name: a.Name, Role: a.Role, Engine: protocol.EngineID(a.Engine),
 			WorkspacePath: a.WorkspacePath, PermissionMode: pm, Status: "idle",
-			Profile: protocol.UnmarshalAgentProfile(a.ProfileJSON),
+			Profile:             protocol.UnmarshalAgentProfile(a.ProfileJSON),
+			TrustedRelayTargets: trusted,
 		}
 	}
 	for _, t := range threads {
@@ -247,15 +287,26 @@ func (o *Orchestrator) restoreFromDB() {
 		for _, m := range msgs[t.ID] {
 			var atts []protocol.Attachment
 			var cits []protocol.MemoryCitation
+			var rMeta *protocol.RelayMeta
+			var rReceipts []protocol.RelayReceipt
 			if m.AttachmentsJSON != "" && m.AttachmentsJSON != "[]" {
 				_ = json.Unmarshal([]byte(m.AttachmentsJSON), &atts)
 			}
 			if m.CitationsJSON != "" && m.CitationsJSON != "[]" {
 				_ = json.Unmarshal([]byte(m.CitationsJSON), &cits)
 			}
+			if strings.TrimSpace(m.RelayMetaJSON) != "" {
+				var parsed protocol.RelayMeta
+				if json.Unmarshal([]byte(m.RelayMetaJSON), &parsed) == nil && parsed.FromAgentID != "" {
+					rMeta = &parsed
+				}
+			}
+			if m.RelayReceiptsJSON != "" && m.RelayReceiptsJSON != "[]" {
+				_ = json.Unmarshal([]byte(m.RelayReceiptsJSON), &rReceipts)
+			}
 			rec.Messages = append(rec.Messages, MessageRecord{
 				From: m.From, Engine: protocol.EngineID(m.Engine), Text: m.Text, Steps: m.Steps,
-				Attachments: atts, Citations: cits, TS: m.TS,
+				Attachments: atts, Citations: cits, RelayMeta: rMeta, RelayReceipts: rReceipts, TS: m.TS,
 			})
 		}
 		o.threads[t.ID] = rec
@@ -525,7 +576,8 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 	case "permission.answer":
 		reqID, _ := env.Body["requestId"].(string)
 		allow, _ := env.Body["allow"].(bool)
-		_ = o.AnswerPermission(ctx, reqID, allow)
+		trustTarget, _ := env.Body["trustTarget"].(bool)
+		_ = o.AnswerPermissionWithOptions(ctx, reqID, allow, trustTarget)
 	case "agent.switchEngine":
 		aid, _ := env.Body["agentId"].(string)
 		eng, _ := env.Body["engine"].(string)
@@ -551,7 +603,22 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 				profilePresent = true
 			}
 		}
-		_ = o.UpdateAgentProfile(aid, name, role, parsedProfile, profilePresent)
+		rawTrusted, hasTrustedKey := env.Body["trustedRelayTargets"]
+		var parsedTrusted []string
+		trustedPresent := false
+		if hasTrustedKey {
+			trustedPresent = true
+			if arr, ok := rawTrusted.([]any); ok {
+				for _, item := range arr {
+					if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+						parsedTrusted = append(parsedTrusted, strings.TrimSpace(s))
+					}
+				}
+			} else if arr, ok := rawTrusted.([]string); ok {
+				parsedTrusted = append(parsedTrusted, arr...)
+			}
+		}
+		_ = o.UpdateAgentProfileWithOptions(aid, name, role, parsedProfile, profilePresent, parsedTrusted, trustedPresent)
 	case "agent.delete":
 		aid, _ := env.Body["agentId"].(string)
 		_ = o.DeleteAgent(ctx, aid)
@@ -1216,15 +1283,22 @@ func (o *Orchestrator) persistAgentLocked(a *AgentRecord) {
 	if o.store == nil || a == nil {
 		return
 	}
+	trustedJSON := "[]"
+	if len(a.TrustedRelayTargets) > 0 {
+		if b, err := json.Marshal(normalizeTrustedRelayTargets(a.ID, a.TrustedRelayTargets)); err == nil {
+			trustedJSON = string(b)
+		}
+	}
 	_ = o.store.SaveAgent(storage.AgentRow{
-		ID:             a.ID,
-		Name:           a.Name,
-		Role:           a.Role,
-		Engine:         string(a.Engine),
-		WorkspacePath:  a.WorkspacePath,
-		PermissionMode: string(a.PermissionMode),
-		Status:         a.Status,
-		ProfileJSON:    protocol.MarshalAgentProfile(a.Profile),
+		ID:                      a.ID,
+		Name:                    a.Name,
+		Role:                    a.Role,
+		Engine:                  string(a.Engine),
+		WorkspacePath:           a.WorkspacePath,
+		PermissionMode:          string(a.PermissionMode),
+		Status:                  a.Status,
+		ProfileJSON:             protocol.MarshalAgentProfile(a.Profile),
+		TrustedRelayTargetsJSON: trustedJSON,
 	})
 }
 
@@ -1505,9 +1579,15 @@ func (o *Orchestrator) SetAgentWorkspace(agentID, wsPath string) error {
 
 // UpdateAgentProfile updates an agent's display name, role, and optional structured capability profile without resetting its history.
 func (o *Orchestrator) UpdateAgentProfile(agentID, name, role string, profile *protocol.AgentProfile, profilePresent bool) error {
+	return o.UpdateAgentProfileWithOptions(agentID, name, role, profile, profilePresent, nil, false)
+}
+
+// UpdateAgentProfileWithOptions updates an agent's display name, role, structured capability profile,
+// and optional trusted relay partner whitelist without resetting its history.
+func (o *Orchestrator) UpdateAgentProfileWithOptions(agentID, name, role string, profile *protocol.AgentProfile, profilePresent bool, trustedRelayTargets []string, trustedPresent bool) error {
 	name = strings.TrimSpace(name)
 	role = strings.TrimSpace(role)
-	if name == "" && role == "" && !profilePresent {
+	if name == "" && role == "" && !profilePresent && !trustedPresent {
 		return nil
 	}
 	o.mu.Lock()
@@ -1530,6 +1610,9 @@ func (o *Orchestrator) UpdateAgentProfile(agentID, name, role string, profile *p
 			profileChanged = true
 		}
 	}
+	if trustedPresent {
+		a.TrustedRelayTargets = normalizeTrustedRelayTargets(agentID, trustedRelayTargets)
+	}
 	o.persistAgentLocked(a)
 	if th, ok := o.threads["dm-"+agentID]; ok && name != "" {
 		th.Name = name
@@ -1550,6 +1633,7 @@ func (o *Orchestrator) UpdateAgentProfile(agentID, name, role string, profile *p
 	}
 	agentSnap := *a
 	agentSnap.Profile = protocol.CloneAgentProfile(a.Profile)
+	agentSnap.TrustedRelayTargets = append([]string(nil), a.TrustedRelayTargets...)
 	o.mu.Unlock()
 	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": &agentSnap})
 	return nil
@@ -1782,7 +1866,28 @@ func (o *Orchestrator) InterruptThread(ctx context.Context, threadID string) {
 			delete(o.permAgentIndex, reqID)
 		}
 	}
+	var canceledRelays []*pendingRelayApproval
+	for reqID, pending := range o.relayPendingPerms {
+		if pending.CallerThreadID == threadID {
+			canceledRelays = append(canceledRelays, pending)
+			delete(o.relayPendingPerms, reqID)
+			if a, ok := o.agents[pending.CallerAgentID]; ok && a != nil {
+				a.Status = "idle"
+			}
+			if _, seen := affectedSet[pending.CallerAgentID]; !seen && pending.CallerAgentID != "" {
+				affectedSet[pending.CallerAgentID] = struct{}{}
+				affectedAgents = append(affectedAgents, pending.CallerAgentID)
+			}
+		}
+	}
 	o.mu.Unlock()
+
+	for _, pending := range canceledRelays {
+		select {
+		case pending.Ch <- relayApprovalDecision{Allow: false, Interrupted: true}:
+		default:
+		}
+	}
 
 	ic, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -1798,7 +1903,26 @@ func (o *Orchestrator) InterruptThread(ctx context.Context, threadID string) {
 }
 
 func (o *Orchestrator) AnswerPermission(ctx context.Context, requestID string, allow bool) error {
+	return o.AnswerPermissionWithOptions(ctx, requestID, allow, false)
+}
+
+func (o *Orchestrator) AnswerPermissionWithOptions(ctx context.Context, requestID string, allow bool, trustTarget bool) error {
 	o.mu.Lock()
+	if pending, isRelay := o.relayPendingPerms[requestID]; isRelay && pending != nil {
+		delete(o.relayPendingPerms, requestID)
+		if pending.CallerAgentID != "" {
+			if a, aok := o.agents[pending.CallerAgentID]; aok && a.Status == "waiting" {
+				a.Status = "working"
+			}
+		}
+		effectiveTrust := trustTarget && !pending.SenderReadonly
+		o.mu.Unlock()
+		select {
+		case pending.Ch <- relayApprovalDecision{Allow: allow, TrustTarget: effectiveTrust}:
+		default:
+		}
+		return nil
+	}
 	sess, ok := o.permIndex[requestID]
 	aid := o.permAgentIndex[requestID]
 	if ok {
@@ -1830,6 +1954,18 @@ func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
 			citJSON = string(b)
 		}
 	}
+	relayMetaJSON := ""
+	if msg.RelayMeta != nil {
+		if b, err := json.Marshal(msg.RelayMeta); err == nil {
+			relayMetaJSON = string(b)
+		}
+	}
+	relayReceiptsJSON := "[]"
+	if len(msg.RelayReceipts) > 0 {
+		if b, err := json.Marshal(msg.RelayReceipts); err == nil {
+			relayReceiptsJSON = string(b)
+		}
+	}
 	var refSeq int
 	var wsID string
 	o.mu.Lock()
@@ -1840,7 +1976,8 @@ func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
 	}
 	_ = o.store.AppendMessage(storage.MessageRow{
 		ThreadID: threadID, From: msg.From, Engine: string(msg.Engine), Text: msg.Text, Steps: msg.Steps,
-		AttachmentsJSON: attJSON, CitationsJSON: citJSON, TS: msg.TS,
+		AttachmentsJSON: attJSON, CitationsJSON: citJSON,
+		RelayMetaJSON: relayMetaJSON, RelayReceiptsJSON: relayReceiptsJSON, TS: msg.TS,
 	})
 	o.mu.Unlock()
 	o.MarkSyncDirty()
@@ -1869,6 +2006,7 @@ func (o *Orchestrator) buildCapabilityPrimer() string {
 		}
 	}
 	sb.WriteString("Rules: Do NOT load unrelated history. Only when the user refers to earlier work, another engine's conversation, or cross-session context, call `musedesk_search_sessions` first and read only the 1-3 most relevant sessions via `musedesk_read_session`.\n")
+	sb.WriteString("Cross-Thread Collaboration: You also have `musedesk_list_targets` and `musedesk_send_message` to notify or hand off work to other local assistants/groups when requested. Default to `mode: \"notify\"`; use `mode: \"handoff\"` only for formal task delegation, and never send courtesy ping-pong replies back to a `notify` message.\n")
 	if o.skills != nil {
 		if cat := o.skills.BuildSmartSkillCatalog(); cat != "" {
 			sb.WriteString("\n")
@@ -1879,7 +2017,7 @@ func (o *Orchestrator) buildCapabilityPrimer() string {
 	return strings.TrimSpace(sb.String())
 }
 
-func (o *Orchestrator) buildMCPServers() []driver.MCPServerConfig {
+func (o *Orchestrator) buildMCPServers(threadID, agentID string) []driver.MCPServerConfig {
 	exe, err := os.Executable()
 	if err != nil || exe == "" {
 		return nil
@@ -1892,10 +2030,29 @@ func (o *Orchestrator) buildMCPServers() []driver.MCPServerConfig {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		args = append(args, "--home-dir", home)
 	}
+	if strings.TrimSpace(agentID) != "" {
+		args = append(args, "--caller-agent", agentID)
+	}
+	if strings.TrimSpace(threadID) != "" {
+		args = append(args, "--caller-thread", threadID)
+	}
+	env := map[string]string{}
+	if strings.TrimSpace(agentID) != "" {
+		env["MUSEDESK_CALLER_AGENT_ID"] = agentID
+	}
+	if strings.TrimSpace(threadID) != "" {
+		env["MUSEDESK_CALLER_THREAD_ID"] = threadID
+	}
+	if netType, addr, token, ok := o.IPCInfo(); ok {
+		env["MUSEDESK_IPC_NETWORK"] = netType
+		env["MUSEDESK_IPC_ADDR"] = addr
+		env["MUSEDESK_IPC_TOKEN"] = token
+	}
 	return []driver.MCPServerConfig{{
 		Name:    "musedesk",
 		Command: exe,
 		Args:    args,
+		Env:     env,
 	}}
 }
 
@@ -1934,7 +2091,13 @@ func (o *Orchestrator) BuildDeltaSyncContext(threadID string, fromIdx, toIdx int
 			continue
 		}
 		who := resolveSenderName(m.From, names)
-		if m.From != "user" && m.Engine != "" {
+		if m.From == "relay" && m.RelayMeta != nil {
+			kindLabel := "同步通知"
+			if m.RelayMeta.Mode == protocol.RelayModeHandoff {
+				kindLabel = "正式转交"
+			}
+			who = fmt.Sprintf("来自「%s」的%s（受用户委托）", m.RelayMeta.FromAgentName, kindLabel)
+		} else if m.From != "user" && m.Engine != "" {
 			who = fmt.Sprintf("%s (%s)", who, engineDisplayCN(string(m.Engine)))
 		}
 		lines = append(lines, fmt.Sprintf("- [%s]: %s", who, truncateRunes(strings.TrimSpace(m.Text), 1400)))
@@ -2122,6 +2285,10 @@ func extractMentionedGroupMembers(replyText, senderID string, members []string, 
 }
 
 func (o *Orchestrator) dispatchChain(ctx context.Context, threadID, prompt string, agentIDs []string, hop int, attachments []driver.PromptAttachment, citedSessionIDs []string) {
+	o.dispatchChainWithMeta(ctx, threadID, prompt, agentIDs, hop, attachments, citedSessionIDs, a2aTurnMeta{TriggerMode: "user"})
+}
+
+func (o *Orchestrator) dispatchChainWithMeta(ctx context.Context, threadID, prompt string, agentIDs []string, hop int, attachments []driver.PromptAttachment, citedSessionIDs []string, meta a2aTurnMeta) {
 	queue := make([]relayStep, 0, len(agentIDs))
 	for _, aid := range agentIDs {
 		queue = append(queue, relayStep{
@@ -2147,7 +2314,7 @@ func (o *Orchestrator) dispatchChain(ctx context.Context, threadID, prompt strin
 			})
 			return
 		}
-		replyText := o.runAgentTurn(ctx, threadID, step.agentID, step.prompt, step.attachments, step.citedSessionIDs)
+		replyText := o.runAgentTurnWithMeta(ctx, threadID, step.agentID, step.prompt, step.attachments, step.citedSessionIDs, meta)
 		if replyText == "" || ctx.Err() != nil {
 			continue
 		}
@@ -2185,6 +2352,10 @@ func threadSyncKey(threadType, agentID string, engineID protocol.EngineID, accou
 }
 
 func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prompt string, attachments []driver.PromptAttachment, citedSessionIDs []string) string {
+	return o.runAgentTurnWithMeta(ctx, threadID, agentID, prompt, attachments, citedSessionIDs, a2aTurnMeta{TriggerMode: "user"})
+}
+
+func (o *Orchestrator) runAgentTurnWithMeta(ctx context.Context, threadID, agentID, prompt string, attachments []driver.PromptAttachment, citedSessionIDs []string, meta a2aTurnMeta) string {
 	o.mu.Lock()
 	a, ok := o.agents[agentID]
 	t := o.threads[threadID]
@@ -2370,6 +2541,33 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	}
 
 	turnStartedAt := time.Now()
+	triggerMode := strings.TrimSpace(meta.TriggerMode)
+	if triggerMode == "" {
+		triggerMode = "user"
+	}
+	turnState := &activeTurnState{
+		TurnID:        fmt.Sprintf("aturn_%d_%s", turnStartedAt.UnixNano(), randomHexToken(4)),
+		ThreadID:      threadID,
+		AgentID:       agentID,
+		HopCount:      meta.HopCount,
+		CorrelationID: meta.CorrelationID,
+		TriggerMode:   triggerMode,
+	}
+	sKey := sessionKey(threadID, agentID)
+	o.mu.Lock()
+	if o.activeTurns == nil {
+		o.activeTurns = map[string]*activeTurnState{}
+	}
+	o.activeTurns[sKey] = turnState
+	o.mu.Unlock()
+	defer func() {
+		o.mu.Lock()
+		if o.activeTurns[sKey] == turnState {
+			delete(o.activeTurns, sKey)
+		}
+		o.mu.Unlock()
+	}()
+
 	if err := sess.SendPrompt(ctx, finalPrompt, attachments...); err != nil {
 		// If a cached subprocess exited right before sending, evict and retry once on a fresh resumed session.
 		o.evictSession(threadID, agentID)
@@ -2673,18 +2871,26 @@ eventLoop:
 			stepsJSON = string(rawSteps)
 		}
 	}
-	if finalText != "" || len(turnAttachments) > 0 {
+	o.mu.Lock()
+	var turnReceipts []protocol.RelayReceipt
+	if len(turnState.Receipts) > 0 {
+		turnReceipts = append([]protocol.RelayReceipt(nil), turnState.Receipts...)
+	}
+	o.mu.Unlock()
+
+	if finalText != "" || len(turnAttachments) > 0 || len(turnReceipts) > 0 {
 		o.appendMessage(threadID, MessageRecord{
-			From:        agentID,
-			Engine:      engineID,
-			Text:        finalText,
-			Steps:       stepsJSON,
-			Attachments: turnAttachments,
-			Citations:   turnCitations,
-			TS:          time.Now().UnixMilli(),
+			From:          agentID,
+			Engine:        engineID,
+			Text:          finalText,
+			Steps:         stepsJSON,
+			Attachments:   turnAttachments,
+			Citations:     turnCitations,
+			RelayReceipts: turnReceipts,
+			TS:            time.Now().UnixMilli(),
 		})
 		o.emitCachedQuotas()
-	o.broadcastAccountsState()
+		o.broadcastAccountsState()
 	}
 
 	// Persist native session ID AND updated per-engine sync watermark
@@ -2769,18 +2975,20 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 	}
 	envOv, isolatedSrv := envOverridesForProfile(acct)
 	sess, err := drv.OpenSession(ctx, driver.SessionOptions{
-		WorkspacePath:  wsPath,
-		ResumeID:       resumeID,
-		BootstrapCtx:   o.BuildAntiAmnesiaContext(threadID, agentID),
-		SystemAppend:   o.buildCapabilityPrimer(),
-		SkillsDir:      skillsDir,
-		AttachmentsDir: o.attachmentsDir(),
-		ExtraDirs:      o.buildExtraDirs(),
-		MCPServers:     o.buildMCPServers(),
-		Permission:     permMode,
-		EnvOverrides:   envOv,
-		IsolatedServer: isolatedSrv,
-		MemorySearch:   o.apiMemorySearch,
+		WorkspacePath:    wsPath,
+		ResumeID:         resumeID,
+		BootstrapCtx:     o.BuildAntiAmnesiaContext(threadID, agentID),
+		SystemAppend:     o.buildCapabilityPrimer(),
+		SkillsDir:        skillsDir,
+		AttachmentsDir:   o.attachmentsDir(),
+		ExtraDirs:        o.buildExtraDirs(),
+		MCPServers:       o.buildMCPServers(threadID, agentID),
+		Permission:       permMode,
+		EnvOverrides:     envOv,
+		IsolatedServer:   isolatedSrv,
+		MemorySearch:     o.apiMemorySearch,
+		RelayListTargets: o.apiRelayListTargets(threadID, agentID),
+		RelaySendMessage: o.apiRelaySendMessage(threadID, agentID),
 	})
 	if err != nil {
 		return nil, false, err

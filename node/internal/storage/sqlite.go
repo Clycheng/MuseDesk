@@ -14,14 +14,15 @@ import (
 )
 
 type AgentRow struct {
-	ID             string
-	Name           string
-	Role           string
-	Engine         string
-	WorkspacePath  string
-	PermissionMode string
-	Status         string
-	ProfileJSON    string
+	ID                      string
+	Name                    string
+	Role                    string
+	Engine                  string
+	WorkspacePath           string
+	PermissionMode          string
+	Status                  string
+	ProfileJSON             string
+	TrustedRelayTargetsJSON string
 }
 
 type ThreadRow struct {
@@ -39,14 +40,16 @@ type ThreadRow struct {
 }
 
 type MessageRow struct {
-	ThreadID        string
-	From            string
-	Engine          string
-	Text            string
-	Steps           string
-	AttachmentsJSON string
-	CitationsJSON   string
-	TS              int64
+	ThreadID          string
+	From              string
+	Engine            string
+	Text              string
+	Steps             string
+	AttachmentsJSON   string
+	CitationsJSON     string
+	RelayMetaJSON     string
+	RelayReceiptsJSON string
+	TS                int64
 }
 
 // GlobalSessionHit is a compact search card returned by the Global Session Engine across
@@ -234,12 +237,15 @@ CREATE INDEX IF NOT EXISTS idx_schedules_next ON schedules(enabled, next_run_ms)
 	for _, ddl := range []string{
 		`ALTER TABLE agents ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'auto'`,
 		`ALTER TABLE agents ADD COLUMN profile_json TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE agents ADD COLUMN trusted_relay_targets_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE threads ADD COLUMN workspace_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE threads ADD COLUMN native_refs_json TEXT NOT NULL DEFAULT '{}'`,
 		`ALTER TABLE threads ADD COLUMN synced_counts_json TEXT NOT NULL DEFAULT '{}'`,
 		`ALTER TABLE threads ADD COLUMN source_session_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE messages ADD COLUMN citations_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE messages ADD COLUMN relay_meta_json TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE messages ADD COLUMN relay_receipts_json TEXT NOT NULL DEFAULT '[]'`,
 	} {
 		_, _ = db.Exec(ddl)
 	}
@@ -272,9 +278,13 @@ func (s *Store) SaveAgent(a AgentRow) error {
 	if pm == "" {
 		pm = "auto"
 	}
+	trustedJSON := strings.TrimSpace(a.TrustedRelayTargetsJSON)
+	if trustedJSON == "" {
+		trustedJSON = "[]"
+	}
 	_, err := s.db.Exec(`
-INSERT INTO agents(id, name, role, engine, workspace_path, permission_mode, status, profile_json, created_at)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO agents(id, name, role, engine, workspace_path, permission_mode, status, profile_json, trusted_relay_targets_json, created_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   name=excluded.name,
   role=excluded.role,
@@ -282,8 +292,9 @@ ON CONFLICT(id) DO UPDATE SET
   workspace_path=excluded.workspace_path,
   permission_mode=excluded.permission_mode,
   status=excluded.status,
-  profile_json=excluded.profile_json`,
-		a.ID, a.Name, a.Role, a.Engine, a.WorkspacePath, pm, a.Status, a.ProfileJSON, time.Now().UnixMilli(),
+  profile_json=excluded.profile_json,
+  trusted_relay_targets_json=excluded.trusted_relay_targets_json`,
+		a.ID, a.Name, a.Role, a.Engine, a.WorkspacePath, pm, a.Status, a.ProfileJSON, trustedJSON, time.Now().UnixMilli(),
 	)
 	return err
 }
@@ -335,9 +346,13 @@ func (s *Store) AppendMessage(m MessageRow) error {
 	if citJSON == "" {
 		citJSON = "[]"
 	}
+	receiptsJSON := m.RelayReceiptsJSON
+	if receiptsJSON == "" {
+		receiptsJSON = "[]"
+	}
 	_, err := s.db.Exec(
-		`INSERT INTO messages(thread_id, sender, engine, text, steps, attachments_json, citations_json, ts) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ThreadID, m.From, m.Engine, m.Text, m.Steps, attJSON, citJSON, m.TS,
+		`INSERT INTO messages(thread_id, sender, engine, text, steps, attachments_json, citations_json, relay_meta_json, relay_receipts_json, ts) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ThreadID, m.From, m.Engine, m.Text, m.Steps, attJSON, citJSON, m.RelayMetaJSON, receiptsJSON, m.TS,
 	)
 	if err == nil && s.hasFTS && m.From != "system" && strings.TrimSpace(m.Text) != "" {
 		s.refreshThreadFTS(m.ThreadID)
@@ -430,13 +445,13 @@ func (s *Store) LoadAll() ([]AgentRow, []ThreadRow, map[string][]MessageRow, err
 		return nil, nil, nil, nil
 	}
 	var agents []AgentRow
-	rows, err := s.db.Query(`SELECT id, name, role, engine, workspace_path, COALESCE(permission_mode, 'auto'), status, COALESCE(profile_json, '') FROM agents ORDER BY created_at ASC`)
+	rows, err := s.db.Query(`SELECT id, name, role, engine, workspace_path, COALESCE(permission_mode, 'auto'), status, COALESCE(profile_json, ''), COALESCE(trusted_relay_targets_json, '[]') FROM agents ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	for rows.Next() {
 		var a AgentRow
-		if err := rows.Scan(&a.ID, &a.Name, &a.Role, &a.Engine, &a.WorkspacePath, &a.PermissionMode, &a.Status, &a.ProfileJSON); err == nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Role, &a.Engine, &a.WorkspacePath, &a.PermissionMode, &a.Status, &a.ProfileJSON, &a.TrustedRelayTargetsJSON); err == nil {
 			a.Status = "idle"
 			if a.PermissionMode == "" {
 				a.PermissionMode = "auto"
@@ -466,13 +481,13 @@ func (s *Store) LoadAll() ([]AgentRow, []ThreadRow, map[string][]MessageRow, err
 	_ = trows.Close()
 
 	msgs := map[string][]MessageRow{}
-	mrows, err := s.db.Query(`SELECT thread_id, sender, engine, text, steps, COALESCE(attachments_json, '[]'), COALESCE(citations_json, '[]'), ts FROM messages ORDER BY id ASC`)
+	mrows, err := s.db.Query(`SELECT thread_id, sender, engine, text, steps, COALESCE(attachments_json, '[]'), COALESCE(citations_json, '[]'), COALESCE(relay_meta_json, ''), COALESCE(relay_receipts_json, '[]'), ts FROM messages ORDER BY id ASC`)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	for mrows.Next() {
 		var m MessageRow
-		if err := mrows.Scan(&m.ThreadID, &m.From, &m.Engine, &m.Text, &m.Steps, &m.AttachmentsJSON, &m.CitationsJSON, &m.TS); err == nil {
+		if err := mrows.Scan(&m.ThreadID, &m.From, &m.Engine, &m.Text, &m.Steps, &m.AttachmentsJSON, &m.CitationsJSON, &m.RelayMetaJSON, &m.RelayReceiptsJSON, &m.TS); err == nil {
 			msgs[m.ThreadID] = append(msgs[m.ThreadID], m)
 		}
 	}
@@ -882,7 +897,7 @@ FROM threads WHERE id = ?`, threadID).Scan(
 	_ = json.Unmarshal([]byte(syncedJSON), &t.SyncedCounts)
 
 	rows, err := s.db.Query(`
-SELECT thread_id, sender, engine, text, steps, COALESCE(attachments_json, '[]'), COALESCE(citations_json, '[]'), ts
+SELECT thread_id, sender, engine, text, steps, COALESCE(attachments_json, '[]'), COALESCE(citations_json, '[]'), COALESCE(relay_meta_json, ''), COALESCE(relay_receipts_json, '[]'), ts
 FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?`, threadID, limit)
 	if err != nil {
 		return &t, nil, err
@@ -891,7 +906,7 @@ FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?`, threadID, limit)
 	var rev []MessageRow
 	for rows.Next() {
 		var m MessageRow
-		if rows.Scan(&m.ThreadID, &m.From, &m.Engine, &m.Text, &m.Steps, &m.AttachmentsJSON, &m.CitationsJSON, &m.TS) == nil {
+		if rows.Scan(&m.ThreadID, &m.From, &m.Engine, &m.Text, &m.Steps, &m.AttachmentsJSON, &m.CitationsJSON, &m.RelayMetaJSON, &m.RelayReceiptsJSON, &m.TS) == nil {
 			rev = append(rev, m)
 		}
 	}

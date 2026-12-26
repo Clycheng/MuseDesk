@@ -179,6 +179,7 @@ type claudeSession struct {
 	sessionID                  string
 	bootstrap                  string
 	usedBoot                   bool
+	mcpConfigPath              string
 	lastContextWindow          atomic.Int64
 	lastAssistantContextTokens atomic.Int64
 	lastAssistantInputTokens   atomic.Int64
@@ -214,8 +215,14 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 			args = append(args, "--add-dir", dir)
 		}
 	}
-	if cfgPath := writeClaudeMCPConfig(opts.MCPServers); cfgPath != "" {
-		args = append(args, "--mcp-config", cfgPath)
+	mcpCfgPath := writeClaudeMCPConfig(opts.MCPServers)
+	if mcpCfgPath != "" {
+		args = append(args, "--mcp-config", mcpCfgPath)
+	}
+	cleanupMCP := func() {
+		if mcpCfgPath != "" {
+			_ = os.Remove(mcpCfgPath)
+		}
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Env = BuildEngineEnvWithOverrides(opts.EnvOverrides)
@@ -224,26 +231,30 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		cleanupMCP()
 		return nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		cleanupMCP()
 		return nil, err
 	}
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
+		cleanupMCP()
 		return nil, err
 	}
 
 	s := &claudeSession{
-		driver:    d,
-		cmd:       cmd,
-		stdin:     stdin,
-		events:    make(chan protocol.AgentEvent, 128),
-		done:      make(chan struct{}),
-		sessionID: opts.ResumeID,
-		bootstrap: opts.BootstrapCtx,
-		usedBoot:  opts.ResumeID != "",
+		driver:        d,
+		cmd:           cmd,
+		stdin:         stdin,
+		events:        make(chan protocol.AgentEvent, 128),
+		done:          make(chan struct{}),
+		sessionID:     opts.ResumeID,
+		bootstrap:     opts.BootstrapCtx,
+		usedBoot:      opts.ResumeID != "",
+		mcpConfigPath: mcpCfgPath,
 	}
 	go s.readLoop(stdout)
 	return s, nil
@@ -557,8 +568,23 @@ func writeClaudeMCPConfig(cfgs []MCPServerConfig) string {
 	}
 	dir := filepath.Join(home, ".musedesk", "data")
 	_ = os.MkdirAll(dir, 0o700)
-	p := filepath.Join(dir, "claude-mcp.json")
-	if err := os.WriteFile(p, raw, 0o600); err != nil {
+	f, err := os.CreateTemp(dir, "claude-mcp-*.json")
+	if err != nil {
+		return ""
+	}
+	p := f.Name()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(p)
+		return ""
+	}
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		_ = os.Remove(p)
+		return ""
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(p)
 		return ""
 	}
 	return p
@@ -646,6 +672,9 @@ func (s *claudeSession) Close() error {
 		}
 		if s.cmd != nil && s.cmd.Process != nil {
 			_ = s.cmd.Process.Kill()
+		}
+		if s.mcpConfigPath != "" {
+			_ = os.Remove(s.mcpConfigPath)
 		}
 	})
 	return nil

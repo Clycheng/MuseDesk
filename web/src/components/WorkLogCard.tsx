@@ -11,6 +11,7 @@ import {
   Globe,
   Layers,
   Loader2,
+  Send,
   Sparkles,
   Terminal,
 } from 'lucide-react';
@@ -44,6 +45,8 @@ function StageIcon({ stageKey }: { stageKey: WorkLogStageKey }) {
       return <Globe size={12} className="shrink-0 text-[var(--ink-3)]" />;
     case 'skill':
       return <Sparkles size={12} className="shrink-0 text-[var(--ink-3)]" />;
+    case 'relay':
+      return <Send size={12} className="shrink-0 text-[var(--ink-3)]" />;
     default:
       return <Layers size={12} className="shrink-0 text-[var(--ink-3)]" />;
   }

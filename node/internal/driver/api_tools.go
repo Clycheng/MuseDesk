@@ -59,7 +59,7 @@ type apiStepResult struct {
 	Err          error
 }
 
-func builtinAPIToolDefs(perm protocol.PermissionMode) []apiToolDef {
+func builtinAPIToolDefs(perm protocol.PermissionMode, hasRelay bool) []apiToolDef {
 	defs := []apiToolDef{
 		{
 			Name:        "fs_list",
@@ -208,6 +208,61 @@ func builtinAPIToolDefs(perm protocol.PermissionMode) []apiToolDef {
 			},
 		)
 	}
+	if hasRelay {
+		defs = append(defs,
+			apiToolDef{
+				Name:        "musedesk_list_targets",
+				Description: "List reachable MuseDesk DM assistants and group threads on this local host so you can notify or hand off work to another thread.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"query": map[string]any{
+							"type":        "string",
+							"description": "Optional keyword filter across target name, role, capability summary, group members, or project name.",
+						},
+						"includeGroups": map[string]any{
+							"type":        "boolean",
+							"description": "Whether to include group threads (default true).",
+						},
+					},
+				},
+			},
+			apiToolDef{
+				Name:        "musedesk_send_message",
+				Description: "Deliver a cross-thread notification (mode='notify', default) or formal task handoff (mode='handoff') to another MuseDesk DM or group thread. Server guardrails enforce hop limits, transparent relayed identity, handoff approval/trusted-partner policy, and per-turn rate limits.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"targetThreadId": map[string]any{
+							"type":        "string",
+							"description": "Target DM or group thread ID returned by musedesk_list_targets.",
+						},
+						"content": map[string]any{
+							"type":        "string",
+							"description": "Concise summary or handoff instructions (non-empty, max 8000 characters).",
+						},
+						"mode": map[string]any{
+							"type":        "string",
+							"enum":        []string{"notify", "handoff"},
+							"description": "'notify' (default) shares an update without further auto-propagation; 'handoff' delegates a formal task (may ask the user for approval unless target is a trusted partner and sender is not read-only).",
+						},
+						"mentionAgentIds": map[string]any{
+							"type":        "array",
+							"items":       map[string]any{"type": "string"},
+							"description": "Optional member agentIds to mention in a target group thread. When omitted for a group, only the group lead/first member is notified.",
+						},
+						"artifactPaths": map[string]any{
+							"type":        "array",
+							"maxItems":    5,
+							"items":       map[string]any{"type": "string"},
+							"description": "Optional list of up to 5 non-sensitive workspace file/document paths produced for the target thread.",
+						},
+					},
+					"required": []string{"targetThreadId", "content"},
+				},
+			},
+		)
+	}
 	return defs
 }
 
@@ -262,6 +317,9 @@ func buildAPIToolsSystemInstruction(opts SessionOptions) string {
 		sb.WriteString("- Current mode is read-only: do not attempt to modify files or execute commands.\n")
 	} else {
 		sb.WriteString("- Use `fs_write` to save reports, notes, or code edits inside the workspace, and `run_command` for bounded workspace commands.\n")
+	}
+	if opts.RelayListTargets != nil && opts.RelaySendMessage != nil {
+		sb.WriteString("- Use `musedesk_list_targets` and `musedesk_send_message` when the user asks you to notify or hand off work to another assistant or group on this machine. Default to `mode: \"notify\"`; use `mode: \"handoff\"` only for formal task delegation, and never auto-reply back and forth on sync notices.\n")
 	}
 	return strings.TrimSpace(sb.String())
 }
@@ -759,6 +817,23 @@ func formatToolEventSummary(name string, args map[string]any) string {
 	case "run_command":
 		c := strings.TrimSpace(argString(args, "command"))
 		return "run_command · " + compactToolSummary(c, 100)
+	case "musedesk_list_targets":
+		q := strings.TrimSpace(argString(args, "query"))
+		if q != "" {
+			return fmt.Sprintf(`musedesk_list_targets · "%s"`, compactToolSummary(q, 80))
+		}
+		return "musedesk_list_targets · 查询本机协作通讯录"
+	case "musedesk_send_message":
+		mode := strings.ToLower(strings.TrimSpace(argString(args, "mode")))
+		tid := strings.TrimSpace(argString(args, "targetThreadId"))
+		verb := "通知"
+		if mode == "handoff" {
+			verb = "转交"
+		}
+		if tid != "" {
+			return fmt.Sprintf("musedesk_send_message · %s %s", verb, compactToolSummary(tid, 60))
+		}
+		return "musedesk_send_message · " + verb
 	default:
 		return name
 	}
@@ -798,13 +873,25 @@ func (s *apiSession) executeToolCall(ctx context.Context, turnID string, call ap
 		out, err = s.toolFSWrite(ctx, turnID, args)
 	case "run_command":
 		out, err = s.toolRunCommand(ctx, turnID, args)
+	case "musedesk_list_targets":
+		out, err = s.toolRelayListTargets(ctx, args)
+	case "musedesk_send_message":
+		out, err = s.toolRelaySendMessage(ctx, args)
 	default:
 		err = fmt.Errorf("unknown tool %q", call.Name)
 	}
 
 	ok := err == nil
+	completedSummary := summary
 	if err != nil {
 		out = "Error: " + err.Error()
+	} else if call.Name == "musedesk_send_message" {
+		if refined, resOK, matched := refineRelaySendToolSummary(out, args); matched {
+			completedSummary = refined
+			if !resOK {
+				ok = false
+			}
+		}
 	}
 	safeOut := sanitizeAndTruncateToolOutput(out, s.secret, s.cfg.APIKey)
 
@@ -815,7 +902,7 @@ func (s *apiSession) executeToolCall(ctx context.Context, turnID string, call ap
 		Engine:  protocol.EngineID(s.cfg.ID),
 		CallID:  callID,
 		Name:    call.Name,
-		Summary: summary,
+		Summary: completedSummary,
 		OK:      &okFlag,
 	})
 	return safeOut, ok
@@ -1252,6 +1339,119 @@ func (s *apiSession) toolMemorySearch(ctx context.Context, args map[string]any) 
 		return fmt.Sprintf("No matching historical sessions or shared docs found for %q.", query), nil
 	}
 	return res, nil
+}
+
+func argBoolDefault(m map[string]any, key string, def bool) bool {
+	if m == nil {
+		return def
+	}
+	raw, exists := m[key]
+	if !exists || raw == nil {
+		return def
+	}
+	if v, ok := raw.(bool); ok {
+		return v
+	}
+	return def
+}
+
+func argStringSlice(m map[string]any, key string) []string {
+	if m == nil {
+		return nil
+	}
+	raw, exists := m[key]
+	if !exists || raw == nil {
+		return nil
+	}
+	switch arr := raw.(type) {
+	case []string:
+		out := make([]string, 0, len(arr))
+		for _, item := range arr {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(arr))
+		for _, item := range arr {
+			if s, ok := item.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					out = append(out, trimmed)
+				}
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func refineRelaySendToolSummary(rawOut string, args map[string]any) (string, bool, bool) {
+	var parsed struct {
+		OK         bool   `json:"ok"`
+		Status     string `json:"status"`
+		TargetName string `json:"targetName"`
+		Mode       string `json:"mode"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(rawOut)), &parsed); err != nil {
+		return "", true, false
+	}
+	mode := strings.ToLower(strings.TrimSpace(parsed.Mode))
+	if mode == "" {
+		mode = strings.ToLower(strings.TrimSpace(argString(args, "mode")))
+	}
+	verb := "通知"
+	if mode == "handoff" {
+		verb = "转交"
+	}
+	if parsed.OK {
+		if name := strings.TrimSpace(parsed.TargetName); name != "" {
+			return fmt.Sprintf("musedesk_send_message · %s %s", verb, compactToolSummary(name, 60)), true, true
+		}
+		return "musedesk_send_message · 已" + verb, true, true
+	}
+	switch parsed.Status {
+	case "blocked_hop_limit":
+		return "musedesk_send_message · 已拦截（达到跳数上限 2/2）", false, true
+	case "blocked_notify_terminal":
+		return "musedesk_send_message · 已拦截（同步通知终点禁止继续外发）", false, true
+	case "blocked_rate_limit":
+		return "musedesk_send_message · 已拦截（达到单轮 3 次上限）", false, true
+	case "rejected_by_user":
+		return "musedesk_send_message · 用户已暂不转交", false, true
+	default:
+		return "musedesk_send_message · 发送未完成", false, true
+	}
+}
+
+func (s *apiSession) toolRelayListTargets(ctx context.Context, args map[string]any) (string, error) {
+	if s.opts.RelayListTargets == nil {
+		return "", fmt.Errorf("cross-thread collaboration is unavailable in this session")
+	}
+	query := strings.TrimSpace(argString(args, "query"))
+	includeGroups := argBoolDefault(args, "includeGroups", true)
+	return s.opts.RelayListTargets(ctx, query, includeGroups)
+}
+
+func (s *apiSession) toolRelaySendMessage(ctx context.Context, args map[string]any) (string, error) {
+	if s.opts.RelaySendMessage == nil {
+		return "", fmt.Errorf("cross-thread collaboration is unavailable in this session")
+	}
+	req := RelaySendRequest{
+		TargetThreadID:  strings.TrimSpace(argString(args, "targetThreadId")),
+		Content:         argString(args, "content"),
+		Mode:            strings.TrimSpace(argString(args, "mode")),
+		MentionAgentIDs: argStringSlice(args, "mentionAgentIds"),
+		ArtifactPaths:   argStringSlice(args, "artifactPaths"),
+	}
+	if req.TargetThreadID == "" {
+		return "", fmt.Errorf("targetThreadId is required")
+	}
+	if strings.TrimSpace(req.Content) == "" {
+		return "", fmt.Errorf("content is required")
+	}
+	return s.opts.RelaySendMessage(ctx, req)
 }
 
 func (s *apiSession) toolFSWrite(ctx context.Context, turnID string, args map[string]any) (string, error) {

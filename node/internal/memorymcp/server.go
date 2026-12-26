@@ -2,9 +2,11 @@ package memorymcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +27,7 @@ type Server struct {
 	store     *storage.Store
 	harvester *harvester.Harvester
 	skills    *skillhub.Hub
+	a2aCfg    A2AConfig
 }
 
 func NewServer(dataDir string, store *storage.Store, h *harvester.Harvester, skills *skillhub.Hub) *Server {
@@ -33,7 +36,18 @@ func NewServer(dataDir string, store *storage.Store, h *harvester.Harvester, ski
 		store:     store,
 		harvester: h,
 		skills:    skills,
+		a2aCfg: A2AConfig{
+			DataDir: dataDir,
+		},
 	}
+}
+
+// SetA2AConfig configures the immutable caller session identity and optional IPC overrides.
+func (s *Server) SetA2AConfig(cfg A2AConfig) {
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		cfg.DataDir = s.dataDir
+	}
+	s.a2aCfg = cfg
 }
 
 // ServeStdio runs a line-delimited JSON-RPC 2.0 MCP loop on r/w until EOF.
@@ -230,6 +244,41 @@ func toolDefinitions() []map[string]any {
 				},
 			},
 		},
+		{
+			"name":        "musedesk_list_targets",
+			"description": "List reachable MuseDesk DM assistants and group threads on this local host so you can notify or hand off work to another thread.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query":         map[string]any{"type": "string", "description": "Optional keyword filter across target name, role, capability summary, group members, or project name."},
+					"includeGroups": map[string]any{"type": "boolean", "description": "Whether to include group threads (default true)."},
+				},
+			},
+		},
+		{
+			"name":        "musedesk_send_message",
+			"description": "Deliver a cross-thread notification (mode='notify', default) or formal task handoff (mode='handoff') to another MuseDesk DM or group thread. Server guardrails enforce hop limits, transparent relayed identity, handoff approval/trusted-partner policy, and per-turn rate limits.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"targetThreadId", "content"},
+				"properties": map[string]any{
+					"targetThreadId": map[string]any{"type": "string", "description": "Target DM or group thread ID returned by musedesk_list_targets."},
+					"content":        map[string]any{"type": "string", "description": "Concise summary or handoff instructions (non-empty, max 8000 characters)."},
+					"mode":           map[string]any{"type": "string", "enum": []string{"notify", "handoff"}, "description": "'notify' (default) shares an update without further auto-propagation; 'handoff' delegates a formal task (may ask the user for approval unless target is a trusted partner and sender is not read-only)."},
+					"mentionAgentIds": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Optional member agentIds to mention in a target group thread. When omitted for a group, only the group lead/first member is notified.",
+					},
+					"artifactPaths": map[string]any{
+						"type":        "array",
+						"maxItems":    5,
+						"items":       map[string]any{"type": "string"},
+						"description": "Optional list of up to 5 non-sensitive workspace file/document paths produced for the target thread.",
+					},
+				},
+			},
+		},
 	}
 }
 
@@ -249,6 +298,10 @@ func (s *Server) callTool(name string, args map[string]any) (string, bool) {
 		return s.toolReadTurn(args)
 	case "musedesk_get_working_memory":
 		return s.toolGetWorkingMemory(args)
+	case "musedesk_list_targets":
+		return s.toolListTargets(args)
+	case "musedesk_send_message":
+		return s.toolSendMessage(args)
 	default:
 		return "unknown tool: " + name, true
 	}
@@ -714,6 +767,91 @@ func (s *Server) toolGetWorkingMemory(args map[string]any) (string, bool) {
 
 	sb.WriteString(fmt.Sprintf("Use `musedesk_read_turn(threadId=%q, seq=N)` to hydrate exact verbatim turns for any `[ref: seq N]` citation.", threadID))
 	return sb.String(), false
+}
+
+func (s *Server) toolListTargets(args map[string]any) (string, bool) {
+	query := strArg(args, "query")
+	includeGroups := boolArgDefault(args, "includeGroups", true)
+	client := newA2AClient(s.a2aCfg)
+	raw, err := client.listTargets(context.Background(), query, includeGroups)
+	if err != nil {
+		return fmt.Sprintf("musedesk_list_targets failed: %v", err), true
+	}
+	return raw, false
+}
+
+func (s *Server) toolSendMessage(args map[string]any) (string, bool) {
+	targetThreadID := strArg(args, "targetThreadId")
+	content := strArg(args, "content")
+	mode := strArg(args, "mode")
+	mentionAgentIDs := strSliceArg(args, "mentionAgentIds")
+	artifactPaths := strSliceArg(args, "artifactPaths")
+	if targetThreadID == "" {
+		return "targetThreadId is required", true
+	}
+	if content == "" {
+		return "content is required", true
+	}
+	client := newA2AClient(s.a2aCfg)
+	raw, statusCode, err := client.sendMessage(context.Background(), targetThreadID, content, mode, mentionAgentIDs, artifactPaths)
+	if err != nil {
+		return fmt.Sprintf("musedesk_send_message failed: %v", err), true
+	}
+	if statusCode == http.StatusUnauthorized || statusCode >= 500 {
+		return fmt.Sprintf("musedesk_send_message failed (HTTP %d): %s", statusCode, raw), true
+	}
+	// Return structured guardrail/delivery JSON directly with isError=false so the LLM
+	// can read status (delivered | blocked_hop_limit | blocked_notify_terminal | blocked_rate_limit | rejected_by_user) cleanly.
+	if statusCode >= 400 && !strings.HasPrefix(raw, "{") {
+		return fmt.Sprintf("musedesk_send_message error (HTTP %d): %s", statusCode, raw), true
+	}
+	return raw, false
+}
+
+func boolArgDefault(m map[string]any, k string, def bool) bool {
+	if m == nil {
+		return def
+	}
+	raw, exists := m[k]
+	if !exists || raw == nil {
+		return def
+	}
+	if v, ok := raw.(bool); ok {
+		return v
+	}
+	return def
+}
+
+func strSliceArg(m map[string]any, k string) []string {
+	if m == nil {
+		return nil
+	}
+	raw, ok := m[k]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch arr := raw.(type) {
+	case []string:
+		out := make([]string, 0, len(arr))
+		for _, item := range arr {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(arr))
+		for _, item := range arr {
+			if s, ok := item.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					out = append(out, trimmed)
+				}
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func canonicalMemorySlot(slot string) string {

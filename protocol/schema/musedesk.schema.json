@@ -143,7 +143,70 @@
         "engine": { "$ref": "#/definitions/EngineId" },
         "workspacePath": { "type": "string" },
         "status": { "type": "string", "enum": ["idle", "working", "waiting", "offline"] },
-        "profile": { "$ref": "#/definitions/AgentProfile" }
+        "profile": { "$ref": "#/definitions/AgentProfile" },
+        "trustedRelayTargets": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "RelayMode": {
+      "type": "string",
+      "enum": ["notify", "handoff"]
+    },
+    "RelayMeta": {
+      "type": "object",
+      "required": ["fromAgentId", "fromAgentName", "fromThreadId", "mode", "hopCount", "correlationId"],
+      "additionalProperties": false,
+      "properties": {
+        "fromAgentId": { "type": "string" },
+        "fromAgentName": { "type": "string" },
+        "fromThreadId": { "type": "string" },
+        "mode": { "$ref": "#/definitions/RelayMode" },
+        "hopCount": { "type": "integer", "minimum": 1, "maximum": 2 },
+        "correlationId": { "type": "string" },
+        "artifactPaths": {
+          "type": "array",
+          "maxItems": 5,
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "RelayReceipt": {
+      "type": "object",
+      "required": ["id", "targetThreadId", "targetName", "targetType", "mode", "hopCount", "correlationId", "summary", "createdAt"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "targetThreadId": { "type": "string" },
+        "targetName": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["dm", "group"] },
+        "mode": { "$ref": "#/definitions/RelayMode" },
+        "hopCount": { "type": "integer", "minimum": 1, "maximum": 2 },
+        "correlationId": { "type": "string" },
+        "summary": { "type": "string" },
+        "artifactCount": { "type": "integer", "minimum": 0 },
+        "mentionNames": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "createdAt": { "type": "integer" }
+      }
+    },
+    "RelayApprovalPreview": {
+      "type": "object",
+      "required": ["targetThreadId", "targetName", "targetType", "summary"],
+      "additionalProperties": false,
+      "properties": {
+        "targetThreadId": { "type": "string" },
+        "targetName": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["dm", "group"] },
+        "crossWorkspace": { "type": "boolean" },
+        "targetWorkspaceName": { "type": "string" },
+        "summary": { "type": "string" },
+        "fullContent": { "type": "string" },
+        "artifactCount": { "type": "integer", "minimum": 0 },
+        "senderReadonly": { "type": "boolean" }
       }
     },
     "Thread": {
@@ -243,8 +306,26 @@
             "kind": { "const": "permission.requested" },
             "requestId": { "type": "string" },
             "action": { "type": "string" },
+            "permissionKind": { "type": "string", "enum": ["command", "file_write", "relay_handoff"] },
             "command": { "type": ["string", "null"] },
-            "riskLevel": { "type": "string", "enum": ["low", "medium", "high"] }
+            "riskLevel": { "type": "string", "enum": ["low", "medium", "high"] },
+            "relayPreview": { "$ref": "#/definitions/RelayApprovalPreview" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "receipt"],
+          "properties": {
+            "kind": { "const": "relay.receipt" },
+            "receipt": { "$ref": "#/definitions/RelayReceipt" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "message"],
+          "properties": {
+            "kind": { "const": "relay.message" },
+            "message": { "type": "object" }
           }
         },
         {
@@ -291,7 +372,8 @@
           "properties": {
             "command": { "const": "permission.answer" },
             "requestId": { "type": "string" },
-            "allow": { "type": "boolean" }
+            "allow": { "type": "boolean" },
+            "trustTarget": { "type": "boolean" }
           }
         },
         {
