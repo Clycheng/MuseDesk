@@ -327,6 +327,10 @@ func (o *Orchestrator) ImportVaultPayload(ctx context.Context, payload *syncvaul
 		if pm == "" {
 			pm = "auto"
 		}
+		prevProfileJSON := ""
+		if prev, ok := existingAgentMap[sa.ID]; ok {
+			prevProfileJSON = prev.ProfileJSON
+		}
 		if err := o.store.SaveAgent(storage.AgentRow{
 			ID:             sa.ID,
 			Name:           sa.Name,
@@ -335,6 +339,7 @@ func (o *Orchestrator) ImportVaultPayload(ctx context.Context, payload *syncvaul
 			WorkspacePath:  wsPath,
 			PermissionMode: pm,
 			Status:         "idle",
+			ProfileJSON:    prevProfileJSON,
 		}); err == nil {
 			rep.AgentsMerged++
 		}

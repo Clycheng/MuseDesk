@@ -49,6 +49,7 @@ type AgentRecord struct {
 	WorkspacePath  string                  `json:"workspacePath"`
 	PermissionMode protocol.PermissionMode `json:"permissionMode"`
 	Status         string                  `json:"status"`
+	Profile        *protocol.AgentProfile  `json:"profile,omitempty"`
 }
 
 type MessageRecord struct {
@@ -208,6 +209,7 @@ func (o *Orchestrator) restoreFromDB() {
 		o.agents[a.ID] = &AgentRecord{
 			ID: a.ID, Name: a.Name, Role: a.Role, Engine: protocol.EngineID(a.Engine),
 			WorkspacePath: a.WorkspacePath, PermissionMode: pm, Status: "idle",
+			Profile: protocol.UnmarshalAgentProfile(a.ProfileJSON),
 		}
 	}
 	for _, t := range threads {
@@ -496,7 +498,16 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		aid, _ := env.Body["agentId"].(string)
 		name, _ := env.Body["name"].(string)
 		role, _ := env.Body["role"].(string)
-		_ = o.UpdateAgentProfile(aid, name, role)
+		rawProfile, hasProfileKey := env.Body["profile"]
+		var parsedProfile *protocol.AgentProfile
+		profilePresent := false
+		if hasProfileKey {
+			if p, ok := protocol.ParseAgentProfile(rawProfile); ok {
+				parsedProfile = p
+				profilePresent = true
+			}
+		}
+		_ = o.UpdateAgentProfile(aid, name, role, parsedProfile, profilePresent)
 	case "agent.delete":
 		aid, _ := env.Body["agentId"].(string)
 		_ = o.DeleteAgent(ctx, aid)
@@ -525,7 +536,13 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		role, _ := env.Body["role"].(string)
 		eng, _ := env.Body["engine"].(string)
 		wsPath, _ := env.Body["workspacePath"].(string)
-		o.CreateAgent(name, role, protocol.EngineID(eng), wsPath)
+		var parsedProfile *protocol.AgentProfile
+		if rawProfile, hasProfileKey := env.Body["profile"]; hasProfileKey {
+			if p, ok := protocol.ParseAgentProfile(rawProfile); ok {
+				parsedProfile = p
+			}
+		}
+		o.CreateAgentWithProfile(name, role, protocol.EngineID(eng), wsPath, parsedProfile)
 	case "group.create":
 		name, _ := env.Body["name"].(string)
 		leadID, _ := env.Body["leadAgentId"].(string)
@@ -991,9 +1008,7 @@ func (o *Orchestrator) AdoptSession(sessionID string, targetEngine protocol.Engi
 	}
 	o.threads[tid] = t
 
-	_ = o.store.SaveAgent(storage.AgentRow{
-		ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status,
-	})
+	o.persistAgentLocked(a)
 	_ = o.store.SaveThread(storage.ThreadRow{
 		ID: t.ID, Type: t.Type, Name: t.Name, AgentID: t.AgentID,
 		WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath,
@@ -1016,6 +1031,7 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 	agents := make([]*AgentRecord, 0, len(o.agents))
 	for _, a := range o.agents {
 		cp := *a
+		cp.Profile = protocol.CloneAgentProfile(a.Profile)
 		agents = append(agents, &cp)
 	}
 	threads := make([]*ThreadRecord, 0, len(o.threads))
@@ -1113,13 +1129,36 @@ func (o *Orchestrator) resolveWorkspacePath(requested string) string {
 	return o.generalWorkspaceDir()
 }
 
+// persistAgentLocked writes the full AgentRecord (including normalized ProfileJSON) to SQLite.
+// Caller must hold o.mu.
+func (o *Orchestrator) persistAgentLocked(a *AgentRecord) {
+	if o.store == nil || a == nil {
+		return
+	}
+	_ = o.store.SaveAgent(storage.AgentRow{
+		ID:             a.ID,
+		Name:           a.Name,
+		Role:           a.Role,
+		Engine:         string(a.Engine),
+		WorkspacePath:  a.WorkspacePath,
+		PermissionMode: string(a.PermissionMode),
+		Status:         a.Status,
+		ProfileJSON:    protocol.MarshalAgentProfile(a.Profile),
+	})
+}
+
 func (o *Orchestrator) CreateAgent(name, role string, engine protocol.EngineID, workspacePath ...string) *AgentRecord {
 	reqWS := ""
 	if len(workspacePath) > 0 {
 		reqWS = workspacePath[0]
 	}
-	ws := o.resolveWorkspacePath(reqWS)
+	return o.CreateAgentWithProfile(name, role, engine, reqWS, nil)
+}
+
+func (o *Orchestrator) CreateAgentWithProfile(name, role string, engine protocol.EngineID, workspacePath string, profile *protocol.AgentProfile) *AgentRecord {
+	ws := o.resolveWorkspacePath(workspacePath)
 	wsID := o.lookupWorkspaceID(ws)
+	normProfile := protocol.NormalizeAgentProfile(profile)
 
 	o.mu.Lock()
 	id := fmt.Sprintf("a_%d", time.Now().UnixNano())
@@ -1129,7 +1168,16 @@ func (o *Orchestrator) CreateAgent(name, role string, engine protocol.EngineID, 
 	if engine == "" {
 		engine = protocol.EngineAntigravity
 	}
-	a := &AgentRecord{ID: id, Name: name, Role: role, Engine: engine, WorkspacePath: ws, PermissionMode: protocol.PermissionAuto, Status: "idle"}
+	a := &AgentRecord{
+		ID:             id,
+		Name:           name,
+		Role:           role,
+		Engine:         engine,
+		WorkspacePath:  ws,
+		PermissionMode: protocol.PermissionAuto,
+		Status:         "idle",
+		Profile:        normProfile,
+	}
 	o.agents[id] = a
 	wsLabel := ws
 	if storage.IsPseudoWorkspace("", ws) {
@@ -1142,11 +1190,13 @@ func (o *Orchestrator) CreateAgent(name, role string, engine protocol.EngineID, 
 		Messages: []MessageRecord{welcome},
 	}
 	o.threads[t.ID] = t
-	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status})
+	o.persistAgentLocked(a)
 	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, Name: t.Name, AgentID: t.AgentID, WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath, NativeRefs: t.NativeRefs, SyncedCounts: t.SyncedCounts})
 	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: welcome.From, Engine: string(welcome.Engine), Text: welcome.Text, TS: welcome.TS})
+	agentSnap := *a
+	agentSnap.Profile = protocol.CloneAgentProfile(a.Profile)
 	o.mu.Unlock()
-	o.sendEnv("agent.created", t.ID, a.ID, map[string]any{"agent": a, "thread": t})
+	o.sendEnv("agent.created", t.ID, a.ID, map[string]any{"agent": &agentSnap, "thread": t})
 	return a
 }
 
@@ -1283,15 +1333,17 @@ func (o *Orchestrator) SwitchAgentEngine(agentID string, newEngine protocol.Engi
 		return fmt.Errorf("agent %s not found", agentID)
 	}
 	a.Engine = newEngine
-	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status})
+	o.persistAgentLocked(a)
 	for k, as := range o.sessions {
 		if strings.HasSuffix(k, ":"+agentID) {
 			_ = as.sess.Close()
 			delete(o.sessions, k)
 		}
 	}
+	agentSnap := *a
+	agentSnap.Profile = protocol.CloneAgentProfile(a.Profile)
 	o.mu.Unlock()
-	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": a})
+	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": &agentSnap})
 	return nil
 }
 
@@ -1307,15 +1359,17 @@ func (o *Orchestrator) SetAgentPermission(agentID string, mode protocol.Permissi
 		return fmt.Errorf("agent %s not found", agentID)
 	}
 	a.PermissionMode = mode
-	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status})
+	o.persistAgentLocked(a)
 	for k, as := range o.sessions {
 		if strings.HasSuffix(k, ":"+agentID) {
 			_ = as.sess.Close()
 			delete(o.sessions, k)
 		}
 	}
+	agentSnap := *a
+	agentSnap.Profile = protocol.CloneAgentProfile(a.Profile)
 	o.mu.Unlock()
-	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": a})
+	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": &agentSnap})
 	return nil
 }
 
@@ -1336,7 +1390,7 @@ func (o *Orchestrator) SetAgentWorkspace(agentID, wsPath string) error {
 		return fmt.Errorf("agent %s not found", agentID)
 	}
 	a.WorkspacePath = wsPath
-	_ = o.store.SaveAgent(storage.AgentRow{ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine), WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status})
+	o.persistAgentLocked(a)
 	if th, ok := o.threads["dm-"+agentID]; ok {
 		th.WorkspacePath = wsPath
 		th.WorkspaceID = wsID
@@ -1353,16 +1407,18 @@ func (o *Orchestrator) SetAgentWorkspace(agentID, wsPath string) error {
 			delete(o.sessions, k)
 		}
 	}
+	agentSnap := *a
+	agentSnap.Profile = protocol.CloneAgentProfile(a.Profile)
 	o.mu.Unlock()
-	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": a})
+	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": &agentSnap})
 	return nil
 }
 
-// UpdateAgentProfile updates an agent's display name and role/responsibility without resetting its history.
-func (o *Orchestrator) UpdateAgentProfile(agentID, name, role string) error {
+// UpdateAgentProfile updates an agent's display name, role, and optional structured capability profile without resetting its history.
+func (o *Orchestrator) UpdateAgentProfile(agentID, name, role string, profile *protocol.AgentProfile, profilePresent bool) error {
 	name = strings.TrimSpace(name)
 	role = strings.TrimSpace(role)
-	if name == "" && role == "" {
+	if name == "" && role == "" && !profilePresent {
 		return nil
 	}
 	o.mu.Lock()
@@ -1377,10 +1433,15 @@ func (o *Orchestrator) UpdateAgentProfile(agentID, name, role string) error {
 	if role != "" {
 		a.Role = role
 	}
-	_ = o.store.SaveAgent(storage.AgentRow{
-		ID: a.ID, Name: a.Name, Role: a.Role, Engine: string(a.Engine),
-		WorkspacePath: a.WorkspacePath, PermissionMode: string(a.PermissionMode), Status: a.Status,
-	})
+	profileChanged := false
+	if profilePresent {
+		nextProfile := protocol.NormalizeAgentProfile(profile)
+		if !protocol.AgentProfilesEqual(a.Profile, nextProfile) {
+			a.Profile = nextProfile
+			profileChanged = true
+		}
+	}
+	o.persistAgentLocked(a)
 	if th, ok := o.threads["dm-"+agentID]; ok && name != "" {
 		th.Name = name
 		_ = o.store.SaveThread(storage.ThreadRow{
@@ -1390,8 +1451,18 @@ func (o *Orchestrator) UpdateAgentProfile(agentID, name, role string) error {
 			NativeRefs: th.NativeRefs, SyncedCounts: th.SyncedCounts, SourceSessionID: th.SourceSessionID,
 		})
 	}
+	if profileChanged && a.Status != "working" && a.Status != "waiting" {
+		for k, as := range o.sessions {
+			if strings.HasSuffix(k, ":"+agentID) {
+				_ = as.sess.Close()
+				delete(o.sessions, k)
+			}
+		}
+	}
+	agentSnap := *a
+	agentSnap.Profile = protocol.CloneAgentProfile(a.Profile)
 	o.mu.Unlock()
-	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": a})
+	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": &agentSnap})
 	return nil
 }
 

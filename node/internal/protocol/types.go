@@ -19,6 +19,14 @@ const (
 	PermissionAuto     PermissionMode = "auto"
 )
 
+// AgentProfile holds an agent's structured capability card shared across Web, Node storage, and prompt context.
+type AgentProfile struct {
+	Summary        string   `json:"summary,omitempty"`
+	Strengths      []string `json:"strengths,omitempty"`
+	ExamplePrompts []string `json:"examplePrompts,omitempty"`
+	BoundSkills    []string `json:"boundSkills,omitempty"`
+}
+
 // Envelope wraps every message exchanged between Web, Cloud Relay, and musedesk-node.
 type Envelope struct {
 	V        int            `json:"v"`

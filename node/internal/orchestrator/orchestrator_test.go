@@ -372,7 +372,7 @@ func TestUpdateClearInterruptAndDeleteLifecycle(t *testing.T) {
 	dm1 := "dm-" + a1.ID
 
 	// 1. Update Agent profile
-	if err := orch.UpdateAgentProfile(a1.ID, "高级测试A", "测试架构师"); err != nil {
+	if err := orch.UpdateAgentProfile(a1.ID, "高级测试A", "测试架构师", nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if orch.agents[a1.ID].Name != "高级测试A" || orch.agents[a1.ID].Role != "测试架构师" {
@@ -530,5 +530,127 @@ func TestGroupRelayRespectsExplicitEnvCapAndSkipsFencedMentions(t *testing.T) {
 	}
 	if len(order) != 3 || order[0] != "A" || order[1] != "B" || order[2] != "A" {
 		t.Fatalf("expected exact sequence [A B A] with fenced @审查C ignored, got %v", order)
+	}
+}
+
+func TestAgentProfilePersistenceAndContextInjection(t *testing.T) {
+	dataDir := t.TempDir()
+	wsDir := t.TempDir()
+	wsDir2 := t.TempDir()
+	dAgy := &fakeDriver{id: protocol.EngineAntigravity, reply: "收到。"}
+	dCodex := &fakeDriver{id: protocol.EngineCodex, reply: "已接力。"}
+
+	orch := New("hst_prof", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineAntigravity: dAgy,
+		protocol.EngineCodex:       dCodex,
+	}, nil, nil)
+
+	// 1. Legacy agent without profile must NOT inject <agent_profile>
+	legacy := orch.CreateAgent("老前端", "前端工程师", protocol.EngineAntigravity, wsDir)
+	if got := BuildAgentProfileBlock(legacy); got != "" {
+		t.Fatalf("expected empty profile block for legacy agent, got %q", got)
+	}
+	legacyBoot := orch.BuildAntiAmnesiaContext("dm-"+legacy.ID, legacy.ID)
+	if strings.Contains(legacyBoot, "<agent_profile>") {
+		t.Fatalf("legacy agent bootstrap must not include <agent_profile>, got:\n%s", legacyBoot)
+	}
+
+	// 2. Agent with only examplePrompts must NOT inject <agent_profile>
+	promptOnly := orch.CreateAgentWithProfile("仅示例", "自定义", protocol.EngineAntigravity, wsDir, &protocol.AgentProfile{
+		ExamplePrompts: []string{"帮我写日报"},
+	})
+	if got := BuildAgentProfileBlock(promptOnly); got != "" {
+		t.Fatalf("expected empty runtime block when only examplePrompts set, got %q", got)
+	}
+
+	// 3. Agent with full profile
+	a := orch.CreateAgentWithProfile("日常总管", "日常总管", protocol.EngineAntigravity, wsDir, &protocol.AgentProfile{
+		Summary:        "帮你拆分待办、整理会议纪要、梳理日报周报。",
+		Strengths:      []string{"任务拆解", "任务拆解", "会议纪要"},
+		ExamplePrompts: []string{"整理今日日报"},
+		BoundSkills:    []string{"oil-tone", "dbs-plain-writing"},
+	})
+	dmID := "dm-" + a.ID
+
+	// Verify BuildAgentProfileBlock, BuildAntiAmnesiaContext, and buildAgentIdentityHeader
+	block := BuildAgentProfileBlock(a)
+	for _, want := range []string{
+		"<agent_profile>",
+		"Summary: 帮你拆分待办、整理会议纪要、梳理日报周报。",
+		"Strengths: 任务拆解, 会议纪要",
+		"Preferred Skills: oil-tone, dbs-plain-writing",
+		"</agent_profile>",
+	} {
+		if !strings.Contains(block, want) {
+			t.Fatalf("BuildAgentProfileBlock missing %q:\n%s", want, block)
+		}
+	}
+	if strings.Contains(block, "整理今日日报") {
+		t.Fatalf("BuildAgentProfileBlock must NOT inject examplePrompts:\n%s", block)
+	}
+	boot := orch.BuildAntiAmnesiaContext(dmID, a.ID)
+	if strings.Count(boot, "<agent_profile>") != 1 {
+		t.Fatalf("expected exactly one <agent_profile> in bootstrap, got %d:\n%s", strings.Count(boot, "<agent_profile>"), boot)
+	}
+	idHdr := orch.buildAgentIdentityHeader(dmID, a.ID)
+	if !strings.Contains(idHdr, "<agent_profile>") {
+		t.Fatalf("expected <agent_profile> in buildAgentIdentityHeader, got:\n%s", idHdr)
+	}
+
+	// 4. Switching engine, permission, workspace, and renaming WITHOUT profile key must preserve profile
+	if err := orch.SwitchAgentEngine(a.ID, protocol.EngineCodex); err != nil {
+		t.Fatal(err)
+	}
+	if err := orch.SetAgentPermission(a.ID, protocol.PermissionAsk); err != nil {
+		t.Fatal(err)
+	}
+	if err := orch.SetAgentWorkspace(a.ID, wsDir2); err != nil {
+		t.Fatal(err)
+	}
+	if err := orch.UpdateAgentProfile(a.ID, "总管Pro", "", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if a.Profile == nil || a.Profile.Summary != "帮你拆分待办、整理会议纪要、梳理日报周报。" || len(a.Profile.BoundSkills) != 2 {
+		t.Fatalf("profile lost after engine/permission/workspace/name updates: %+v", a.Profile)
+	}
+
+	// Verify persistence across orchestrator restart
+	_ = orch.Close()
+	orch2 := New("hst_prof", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineAntigravity: dAgy,
+		protocol.EngineCodex:       dCodex,
+	}, nil, nil)
+	defer orch2.Close()
+
+	reloaded := orch2.agents[a.ID]
+	if reloaded == nil || reloaded.Profile == nil || reloaded.Profile.Summary != "帮你拆分待办、整理会议纪要、梳理日报周报。" {
+		t.Fatalf("expected profile restored after restart, got %+v", reloaded)
+	}
+
+	// 5. Update ONLY profile (empty name & role), then explicitly clear profile via WS envelope
+	if err := orch2.UpdateAgentProfile(a.ID, "", "", &protocol.AgentProfile{
+		Summary:   "更新后的简介",
+		Strengths: []string{"周报"},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	if orch2.agents[a.ID].Profile == nil || orch2.agents[a.ID].Profile.Summary != "更新后的简介" {
+		t.Fatalf("expected profile-only update to succeed, got %+v", orch2.agents[a.ID].Profile)
+	}
+
+	clearRaw, _ := json.Marshal(protocol.Envelope{
+		V:    1,
+		ID:   "upd_clear",
+		Type: "agent.update",
+		Body: map[string]any{
+			"agentId": a.ID,
+			"name":    "总管Pro",
+			"role":    "日常总管",
+			"profile": nil,
+		},
+	})
+	orch2.HandleIncoming(context.Background(), clearRaw)
+	if orch2.agents[a.ID].Profile != nil {
+		t.Fatalf("expected explicit null profile to clear profile, got %+v", orch2.agents[a.ID].Profile)
 	}
 }

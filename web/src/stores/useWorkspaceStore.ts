@@ -6,12 +6,14 @@ import {
   ENG_TO_UI,
   GRADS,
   mapEngineList,
+  normalizeAgentProfile,
   parseQuotaToUsage,
   UI_TO_ENG,
 } from '@/lib/constants';
 import { hostWS, type WsConnectionStatus } from '@/lib/ws';
 import type {
   Agent,
+  AgentProfile,
   ArchivedSession,
   ArchivePreviewMessage,
   ArchivePreviewState,
@@ -158,6 +160,7 @@ interface WorkspaceStore {
   agents: Agent[];
   threads: Thread[];
   activeThreadId: string | null;
+  pendingSelectThreadId: string | null;
   skills: Skill[];
   flashText: string | null;
   diff: DiffState;
@@ -204,11 +207,17 @@ interface WorkspaceStore {
   clearThreadQueue: (threadId: string) => void;
   steerThreadNow: (threadId: string) => void;
   answerPermission: (threadId: string, msgIndex: number, allow: boolean) => void;
-  createAgent: (name: string, role: string, engine: EngineKey, workspacePath?: string) => boolean;
+  createAgent: (name: string, role: string, engine: EngineKey, workspacePath?: string, profile?: AgentProfile) => boolean;
   switchAgentEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
   setAgentPermission: (agentId: string, mode: 'auto' | 'ask') => void;
   setAgentWorkspace: (agentId: string, workspacePath: string) => void;
-  updateAgentProfile: (agentId: string, name: string, role: string) => void;
+  updateAgentProfile: (
+    agentId: string,
+    name: string,
+    role: string,
+    profile?: AgentProfile | null,
+    includeProfile?: boolean,
+  ) => void;
   deleteAgent: (agentId: string) => void;
   createGroup: (name: string, memberRawIds: string[], leadRawId: string, workspacePath?: string) => boolean;
   updateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead' | 'rename', agentRawId: string) => void;
@@ -358,6 +367,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   agents: [],
   threads: [],
   activeThreadId: null,
+  pendingSelectThreadId: null,
   skills: [],
   flashText: null,
   diff: { loading: false, branch: '', changedFiles: [], diffText: '' },
@@ -417,6 +427,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         agents: [],
         threads: [],
         activeThreadId: null,
+        pendingSelectThreadId: null,
         skills: [],
         workspaces: [],
         archiveStats: emptyArchiveStats,
@@ -492,6 +503,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       agents: [],
       threads: [],
       activeThreadId: null,
+      pendingSelectThreadId: null,
       skills: [],
       wsStatus: 'idle',
       probingEngines: false,
@@ -533,6 +545,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set({
       activeHostId: hostId,
       activeThreadId: first ? first.id : null,
+      pendingSelectThreadId: null,
       probingEngines: true,
       selectedWorkspaceId: 'all',
       workspaces: [],
@@ -692,12 +705,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     get().flash(allow ? `已允许执行 ${msg.approval.cmd}` : '已拒绝执行');
   },
 
-  createAgent: (name, role, engine, workspacePath) => {
+  createAgent: (name, role, engine, workspacePath, profile) => {
+    const normalizedProfile = normalizeAgentProfile(profile);
     const ok = hostWS.send('agent.create', '', '', {
       name,
       role,
       engine: UI_TO_ENG[engine] || 'antigravity',
       ...(workspacePath ? { workspacePath } : {}),
+      ...(normalizedProfile ? { profile: normalizedProfile } : {}),
     });
     if (!ok) {
       get().flash('主机当前未在线，无法创建 Agent');
@@ -758,20 +773,30 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     get().flash(`已将 ${a.name} 的工作目录切换到 ${trimmed}`);
   },
 
-  updateAgentProfile: (agentId, name, role) => {
+  updateAgentProfile: (agentId, name, role, profile, includeProfile = false) => {
     const a = get().agents.find((x) => x.id === agentId);
     const cleanName = name.trim();
     const cleanRole = role.trim();
-    if (!a || (!cleanName && !cleanRole)) return;
-    hostWS.send('agent.update', '', a.rawId, {
+    if (!a || (!cleanName && !cleanRole && !includeProfile)) return;
+    const normalizedProfile = includeProfile ? normalizeAgentProfile(profile) : undefined;
+    const payload: Record<string, unknown> = {
       agentId: a.rawId,
       name: cleanName || a.name,
       role: cleanRole || a.role,
-    });
+    };
+    if (includeProfile) {
+      payload.profile = normalizedProfile ?? null;
+    }
+    hostWS.send('agent.update', '', a.rawId, payload);
     set({
       agents: get().agents.map((x) =>
         x.id === agentId
-          ? { ...x, name: cleanName || x.name, role: cleanRole || x.role }
+          ? {
+              ...x,
+              name: cleanName || x.name,
+              role: cleanRole || x.role,
+              ...(includeProfile ? { profile: normalizedProfile } : {}),
+            }
           : x,
       ),
     });
@@ -1365,18 +1390,22 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         if (tRawId) activeByThread.set(tRawId, turn);
       }
 
-      const newAgents: Agent[] = rawAgents.map((a, idx) => ({
-        id: `${hostId}:${String(a.id)}`,
-        rawId: String(a.id),
-        hostId,
-        name: String(a.name || 'Agent'),
-        role: String(a.role || '开发助手'),
-        engine: ENG_TO_UI[String(a.engine)] || 'Antigravity',
-        grad: idx % GRADS.length,
-        workspace: String(a.workspacePath || wsDefault),
-        permissionMode: a.permissionMode === 'ask' ? 'ask' : 'auto',
-        status: (a.status as Agent['status']) || 'idle',
-      }));
+      const newAgents: Agent[] = rawAgents.map((a, idx) => {
+        const parsedProfile = normalizeAgentProfile(a.profile as AgentProfile | undefined);
+        return {
+          id: `${hostId}:${String(a.id)}`,
+          rawId: String(a.id),
+          hostId,
+          name: String(a.name || 'Agent'),
+          role: String(a.role || '开发助手'),
+          engine: ENG_TO_UI[String(a.engine)] || 'Antigravity',
+          grad: idx % GRADS.length,
+          workspace: String(a.workspacePath || wsDefault),
+          permissionMode: a.permissionMode === 'ask' ? 'ask' : 'auto',
+          status: (a.status as Agent['status']) || 'idle',
+          ...(parsedProfile ? { profile: parsedProfile } : {}),
+        };
+      });
 
       const prevThreadsById = new Map(get().threads.map((th) => [th.id, th]));
 
@@ -1463,6 +1492,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       const mergedAgents = [...get().agents.filter((a) => a.hostId !== hostId), ...newAgents];
       const mergedThreads = [...get().threads.filter((t) => t.hostId !== hostId), ...newThreads];
       const curActive = get().activeThreadId;
+      const pendingTid = get().pendingSelectThreadId;
+      const pendingHit =
+        pendingTid && get().activeHostId === hostId && mergedThreads.some((t) => t.id === pendingTid);
       const stillValid = curActive && mergedThreads.some((t) => t.id === curActive && t.hostId === get().activeHostId);
       const first =
         mergedThreads.find((t) => t.type === 'group' && t.hostId === hostId) ??
@@ -1474,7 +1506,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         threads: mergedThreads,
         creatingAgent: false,
         creatingGroup: false,
-        activeThreadId: get().activeHostId === hostId && !stillValid ? (first ? first.id : null) : curActive,
+        activeThreadId: pendingHit
+          ? pendingTid
+          : get().activeHostId === hostId && !stillValid
+            ? first
+              ? first.id
+              : null
+            : curActive,
+        ...(pendingHit ? { pendingSelectThreadId: null } : {}),
       };
       if (Array.isArray(b.workspaces)) patch.workspaces = b.workspaces as WorkspaceInfo[];
       if (b.archiveStats && typeof b.archiveStats === 'object') patch.archiveStats = b.archiveStats as ArchiveStats;
@@ -1898,8 +1937,19 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return;
     }
 
+    if (env.type === 'agent.created') {
+      const rawThread = b.thread as Record<string, unknown> | undefined;
+      const rawTid = String(env.threadId || rawThread?.id || '');
+      set({
+        creatingAgent: false,
+        creatingGroup: false,
+        ...(rawTid ? { pendingSelectThreadId: `${hostId}:${rawTid}` } : {}),
+      });
+      hostWS.send('host.sync', '', '', {});
+      return;
+    }
+
     if (
-      env.type === 'agent.created' ||
       env.type === 'group.created' ||
       env.type === 'group.updated' ||
       env.type === 'agent.updated' ||

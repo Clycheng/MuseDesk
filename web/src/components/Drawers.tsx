@@ -1,12 +1,22 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronRight, Eraser, FolderOpen, Pencil, Plus, Shield, Trash2, X, Zap } from 'lucide-react';
-import { APPLE_SPRING, ENGINES, ROLES } from '@/lib/constants';
+import { Check, ChevronRight, Eraser, FolderOpen, Pencil, Plus, Shield, Sparkles, Trash2, X, Zap } from 'lucide-react';
+import {
+  APPLE_SPRING,
+  ENGINES,
+  getRolePreset,
+  isProfileEmpty,
+  normalizeAgentProfile,
+  profilesEqual,
+  ROLE_PRESETS,
+} from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import { AgentAvatar, EnginePill, GroupAvatar } from '@/components/Avatar';
+import { AgentProfileCard } from '@/components/AgentProfileCard';
+import { AgentProfileEditor } from '@/components/AgentProfileEditor';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import type { Agent, DiffState, EngineKey, Host, Thread, WorkspaceInfo } from '@/types/musedesk';
+import type { Agent, AgentProfile, DiffState, EngineKey, Host, Skill, Thread, WorkspaceInfo } from '@/types/musedesk';
 
 function DrawerShell({
   open,
@@ -80,6 +90,11 @@ export function SettingsDrawer({
   agents,
   threads,
   workspaces = [],
+  skills = [],
+  initialEditProfile = false,
+  canDirectSendExample = true,
+  exampleDisabledReason = null,
+  onRunExamplePrompt,
   onSwitchEngine,
   onSetPermission,
   onSetWorkspace,
@@ -97,10 +112,21 @@ export function SettingsDrawer({
   agents: Agent[];
   threads: Thread[];
   workspaces?: WorkspaceInfo[];
+  skills?: Skill[];
+  initialEditProfile?: boolean;
+  canDirectSendExample?: boolean;
+  exampleDisabledReason?: 'offline' | 'busy' | null;
+  onRunExamplePrompt?: (prompt: string, mode: 'send' | 'fill') => void;
   onSwitchEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
   onSetPermission?: (agentId: string, mode: 'auto' | 'ask') => void;
   onSetWorkspace?: (agentId: string, workspacePath: string) => void;
-  onUpdateProfile?: (agentId: string, name: string, role: string) => void;
+  onUpdateProfile?: (
+    agentId: string,
+    name: string,
+    role: string,
+    profile?: AgentProfile | null,
+    includeProfile?: boolean,
+  ) => void;
   onClearThread?: (threadId: string) => void;
   onDeleteAgent?: (agentId: string) => void;
   onDeleteGroup?: (threadId: string) => void;
@@ -108,18 +134,28 @@ export function SettingsDrawer({
   onUpdateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead' | 'rename', agentRawId: string) => void;
 }) {
   const isDm = thread?.type === 'dm';
-  const { pick } = useT();
+  const { pick, locale } = useT();
+  const langKey = locale === 'en' ? 'en' : 'zh';
   const dmAgent = isDm && thread ? agents.find((a) => a.id === thread.agentId) : undefined;
+  const cloneDraftProfile = (p?: AgentProfile): AgentProfile => ({
+    summary: p?.summary ?? '',
+    strengths: [...(p?.strengths ?? [])],
+    examplePrompts: [...(p?.examplePrompts ?? [])],
+    boundSkills: [...(p?.boundSkills ?? [])],
+  });
+
   const [wsInput, setWsInput] = useState(dmAgent?.workspace || '');
   const [nameInput, setNameInput] = useState(dmAgent?.name || '');
   const [roleInput, setRoleInput] = useState(dmAgent?.role || '');
   const [engineInput, setEngineInput] = useState<EngineKey>(dmAgent?.engine || 'Antigravity');
   const [permInput, setPermInput] = useState<'auto' | 'ask'>(dmAgent?.permissionMode ?? 'auto');
+  const [profileDraft, setProfileDraft] = useState<AgentProfile>(() => cloneDraftProfile(dmAgent?.profile));
   const [editingProfile, setEditingProfile] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState(thread?.name || '');
   const [editingGroupName, setEditingGroupName] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const profileEditorAnchorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -132,13 +168,14 @@ export function SettingsDrawer({
       setRoleInput(dmAgent.role);
       setEngineInput(dmAgent.engine);
       setPermInput(dmAgent.permissionMode ?? 'auto');
-      setEditingProfile(false);
+      setProfileDraft(cloneDraftProfile(dmAgent.profile));
+      setEditingProfile(Boolean(initialEditProfile));
     }
     if (open && thread && !isDm) {
       setGroupNameInput(thread.name);
       setEditingGroupName(false);
     }
-  }, [open, dmAgent, thread, isDm]);
+  }, [open, dmAgent, thread, isDm, initialEditProfile]);
 
   if (!thread || !host) return null;
 
@@ -148,12 +185,14 @@ export function SettingsDrawer({
   );
   const isGeneralWs = (p: string) => p === '__general__' || p.includes('/.musedesk/general');
   const currentPerm = dmAgent?.permissionMode ?? 'auto';
+  const profileChanged = Boolean(dmAgent && !profilesEqual(profileDraft, dmAgent.profile));
   const hasProfileChanges = Boolean(
     dmAgent &&
       (nameInput.trim() !== dmAgent.name ||
         roleInput.trim() !== dmAgent.role ||
         engineInput !== dmAgent.engine ||
         permInput !== currentPerm ||
+        profileChanged ||
         (wsInput.trim() !== '' &&
           wsInput.trim() !== dmAgent.workspace &&
           !(wsInput.trim() === '__general__' && isGeneralWs(dmAgent.workspace)))),
@@ -166,11 +205,80 @@ export function SettingsDrawer({
     setEngineInput(dmAgent.engine);
     setPermInput(dmAgent.permissionMode ?? 'auto');
     setWsInput(dmAgent.workspace);
+    setProfileDraft(cloneDraftProfile(dmAgent.profile));
     setEditingProfile(false);
   };
 
+  const enterProfileEdit = (scrollToEditor = false) => {
+    setEditingProfile(true);
+    if (scrollToEditor) {
+      window.setTimeout(() => {
+        profileEditorAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+  };
+
+  const handleSaveProfile = () => {
+    if (!dmAgent || !nameInput.trim() || !hasProfileChanges) return;
+    if (nameInput.trim() !== dmAgent.name || roleInput.trim() !== dmAgent.role || profileChanged) {
+      onUpdateProfile?.(
+        dmAgent.id,
+        nameInput.trim(),
+        roleInput.trim() || dmAgent.role,
+        profileChanged ? (normalizeAgentProfile(profileDraft) ?? null) : undefined,
+        profileChanged,
+      );
+    }
+    if (engineInput !== dmAgent.engine) {
+      onSwitchEngine(thread.id, dmAgent.id, engineInput);
+    }
+    if (onSetPermission && permInput !== currentPerm) {
+      onSetPermission(dmAgent.id, permInput);
+    }
+    const nextWs = wsInput.trim() || '__general__';
+    if (
+      onSetWorkspace &&
+      nextWs !== dmAgent.workspace &&
+      !(nextWs === '__general__' && isGeneralWs(dmAgent.workspace))
+    ) {
+      onSetWorkspace(dmAgent.id, nextWs);
+    }
+    setEditingProfile(false);
+  };
+
+  const matchedRolePreset = getRolePreset(roleInput);
+  const canFillRoleTemplate =
+    isProfileEmpty(profileDraft) && Boolean(matchedRolePreset && matchedRolePreset.key !== 'custom');
+
+  const editFooter =
+    isDm && dmAgent && editingProfile ? (
+      <>
+        <button
+          type="button"
+          onClick={resetProfileDraft}
+          className="h-9.5 rounded-full bg-[var(--fill)] px-4 text-xs font-semibold text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          {pick('取消', 'Cancel')}
+        </button>
+        <button
+          type="button"
+          disabled={!nameInput.trim() || !hasProfileChanges}
+          onClick={handleSaveProfile}
+          className="inline-flex h-9.5 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4.5 text-xs font-semibold text-white transition focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-40"
+        >
+          <Check size={13} strokeWidth={2.8} />
+          {pick('保存修改', 'Save Changes')}
+        </button>
+      </>
+    ) : undefined;
+
   return (
-    <DrawerShell open={open} onClose={onClose} title={isDm ? pick('Agent 详情', 'Agent Details') : pick('群聊详情', 'Group Details')}>
+    <DrawerShell
+      open={open}
+      onClose={onClose}
+      title={isDm ? pick('Agent 详情', 'Agent Details') : pick('群聊详情', 'Group Details')}
+      footer={editFooter}
+    >
       {isDm && dmAgent ? (
         <div className="space-y-4">
           <div className="flex flex-col items-center py-2 text-center">
@@ -181,7 +289,7 @@ export function SettingsDrawer({
                   <span className="text-xl font-bold">{dmAgent.name}</span>
                   <button
                     type="button"
-                    onClick={() => setEditingProfile(true)}
+                    onClick={() => enterProfileEdit(false)}
                     title={pick('编辑 Agent 信息', 'Edit Agent settings')}
                     className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
                   >
@@ -214,20 +322,24 @@ export function SettingsDrawer({
                     className="h-9 w-full rounded-xl bg-[var(--surface-solid)] px-3 text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                   <div className="mt-1.5 flex flex-wrap gap-1">
-                    {ROLES.filter((r) => r.name !== '自定义').map((r) => (
-                      <button
-                        key={r.name}
-                        type="button"
-                        onClick={() => setRoleInput(r.name)}
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
-                          roleInput === r.name
-                            ? 'bg-[var(--accent)] text-white'
-                            : 'bg-[var(--surface-solid)] text-[var(--ink-2)] hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        {r.name}
-                      </button>
-                    ))}
+                    {ROLE_PRESETS.filter((r) => r.key !== 'custom').map((r) => {
+                      const lbl = langKey === 'en' ? r.labelEn : r.labelZh;
+                      const activeChip = roleInput === r.labelZh || roleInput === r.labelEn;
+                      return (
+                        <button
+                          key={r.key}
+                          type="button"
+                          onClick={() => setRoleInput(lbl)}
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
+                            activeChip
+                              ? 'bg-[var(--accent)] text-white'
+                              : 'bg-[var(--surface-solid)] text-[var(--ink-2)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
                 <div>
@@ -320,46 +432,78 @@ export function SettingsDrawer({
                     />
                   </div>
                 )}
-                <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={resetProfileDraft}
-                    className="h-8 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold text-[var(--ink-2)]"
-                  >
-                    {pick('取消', 'Cancel')}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!nameInput.trim() || !hasProfileChanges}
-                    onClick={() => {
-                      if (nameInput.trim() !== dmAgent.name || roleInput.trim() !== dmAgent.role) {
-                        onUpdateProfile?.(dmAgent.id, nameInput.trim(), roleInput.trim() || dmAgent.role);
-                      }
-                      if (engineInput !== dmAgent.engine) {
-                        onSwitchEngine(thread.id, dmAgent.id, engineInput);
-                      }
-                      if (onSetPermission && permInput !== currentPerm) {
-                        onSetPermission(dmAgent.id, permInput);
-                      }
-                      const nextWs = wsInput.trim() || '__general__';
-                      if (
-                        onSetWorkspace &&
-                        nextWs !== dmAgent.workspace &&
-                        !(nextWs === '__general__' && isGeneralWs(dmAgent.workspace))
-                      ) {
-                        onSetWorkspace(dmAgent.id, nextWs);
-                      }
-                      setEditingProfile(false);
-                    }}
-                    className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white disabled:opacity-40"
-                  >
-                    <Check size={12} strokeWidth={2.8} />
-                    {pick('保存修改', 'Save')}
-                  </button>
+
+                {/* Ability Profile Editor */}
+                <div ref={profileEditorAnchorRef} className="border-t border-[var(--sep)] pt-3.5">
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Sparkles size={13} className="text-[var(--accent)] dark:text-[#60a5fa]" />
+                      <span className="text-xs font-semibold text-[var(--ink)]">
+                        {pick('能力名片', 'Ability Profile')}
+                      </span>
+                    </div>
+                  </div>
+                  <AgentProfileEditor
+                    value={profileDraft}
+                    onChange={setProfileDraft}
+                    skills={skills}
+                    surfaceTone="drawer"
+                    onResetPreset={
+                      canFillRoleTemplate && matchedRolePreset
+                        ? () => {
+                            const seed = matchedRolePreset.defaultProfile[langKey];
+                            setProfileDraft({
+                              summary: seed.summary ?? '',
+                              strengths: [...(seed.strengths ?? [])],
+                              examplePrompts: [...(seed.examplePrompts ?? [])],
+                              boundSkills: [],
+                            });
+                          }
+                        : undefined
+                    }
+                    resetPresetLabel={
+                      canFillRoleTemplate && matchedRolePreset
+                        ? pick(
+                            `按「${matchedRolePreset.labelZh}」填入参考名片`,
+                            `Fill "${matchedRolePreset.labelEn}" template`,
+                          )
+                        : undefined
+                    }
+                  />
                 </div>
               </div>
             )}
           </div>
+
+          {!editingProfile && (
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-semibold text-[var(--ink-2)]">
+                  {pick('能力名片', 'Ability Profile')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => enterProfileEdit(true)}
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
+                >
+                  <Pencil size={11} />
+                  {pick('编辑', 'Edit')}
+                </button>
+              </div>
+              <AgentProfileCard
+                agent={dmAgent}
+                variant="drawer"
+                skills={skills}
+                canDirectSend={canDirectSendExample}
+                disabledReason={exampleDisabledReason}
+                onRunPrompt={(prompt, mode) => {
+                  onClose();
+                  onRunExamplePrompt?.(prompt, mode);
+                }}
+                onEditProfile={() => enterProfileEdit(true)}
+              />
+            </div>
+          )}
 
           {!editingProfile && (
             <div>
@@ -569,48 +713,79 @@ export function SettingsDrawer({
           </div>
 
           <div>
-            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">成员</div>
+            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{pick('成员', 'Members')}</div>
             <div className="divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)]">
               {thread.members.map((id) => {
                 const a = agents.find((x) => x.id === id);
                 if (!a) return null;
                 const isLead = thread.lead === id;
+                const strengths = a.profile?.strengths ?? [];
                 return (
-                  <div key={id} className="flex items-center gap-3 px-3.5 py-2.5">
-                    <AgentAvatar name={a.name} grad={a.grad} size={34} />
+                  <div key={id} className="flex items-start gap-3 px-3.5 py-2.5">
+                    <span className="shrink-0 pt-0.5">
+                      <AgentAvatar name={a.name} grad={a.grad} size={34} />
+                    </span>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-sm font-medium">
-                        <span className="truncate">{a.name}</span>
-                        {isLead && <span className="rounded-full bg-[var(--fill-strong)] px-2 py-0.5 text-[10.5px]">组长</span>}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+                          <span className="truncate">{a.name}</span>
+                          {isLead && (
+                            <span className="shrink-0 rounded-full bg-[var(--fill-strong)] px-2 py-0.5 text-[10.5px]">
+                              {pick('组长', 'Lead')}
+                            </span>
+                          )}
+                        </div>
+                        {!isLead && (
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateGroup(thread.id, 'setLead', a.rawId);
+                                onClose();
+                              }}
+                              className="rounded-md px-2 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] dark:text-[#60a5fa]"
+                            >
+                              {pick('设为组长', 'Set lead')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateGroup(thread.id, 'remove', a.rawId);
+                                onClose();
+                              }}
+                              className="rounded-md px-2 py-1 text-xs font-medium text-red-500 hover:bg-red-500/10"
+                            >
+                              {pick('移出', 'Remove')}
+                            </button>
+                          </div>
+                        )}
                       </div>
-                      <div className="text-xs text-[var(--ink-2)]">
+                      <div className="text-[11.5px] text-[var(--ink-3)]">
                         {a.role} · {a.engine}
                       </div>
+                      {a.profile?.summary && (
+                        <div className="mt-0.5 line-clamp-1 text-xs text-[var(--ink-2)]" title={a.profile.summary}>
+                          {a.profile.summary}
+                        </div>
+                      )}
+                      {strengths.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {strengths.slice(0, 3).map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-2)] ring-1 ring-black/5 dark:ring-white/10"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                          {strengths.length > 3 && (
+                            <span className="rounded-full bg-[var(--fill)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--ink-3)]">
+                              +{strengths.length - 3}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    {!isLead && (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onUpdateGroup(thread.id, 'setLead', a.rawId);
-                            onClose();
-                          }}
-                          className="rounded-md px-2 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
-                        >
-                          设为组长
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onUpdateGroup(thread.id, 'remove', a.rawId);
-                            onClose();
-                          }}
-                          className="rounded-md px-2 py-1 text-xs font-medium text-red-500 hover:bg-red-500/10"
-                        >
-                          移出
-                        </button>
-                      </div>
-                    )}
                   </div>
                 );
               })}
@@ -618,38 +793,72 @@ export function SettingsDrawer({
           </div>
 
           <div>
-            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">拉人进群</div>
+            <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{pick('拉人进群', 'Add Members')}</div>
             <div className="divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)]">
               {hostAgents.filter((a) => !thread.members.includes(a.id)).length === 0 ? (
-                <div className="px-4 py-3 text-xs text-[var(--ink-3)]">当前主机的所有 Agent 都在群里了</div>
+                <div className="px-4 py-3 text-xs text-[var(--ink-3)]">
+                  {pick('当前主机的所有 Agent 都在群里了', 'All Agents on this host are already in the group')}
+                </div>
               ) : (
                 hostAgents
                   .filter((a) => !thread.members.includes(a.id))
-                  .map((a) => (
-                    <div key={a.id} className="flex items-center gap-3 px-3.5 py-2.5">
-                      <AgentAvatar name={a.name} grad={a.grad} size={34} />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-medium">{a.name}</div>
-                        <div className="text-xs text-[var(--ink-2)]">
-                          {a.role} · {a.engine}
+                  .map((a) => {
+                    const strengths = a.profile?.strengths ?? [];
+                    return (
+                      <div key={a.id} className="flex items-start gap-3 px-3.5 py-2.5">
+                        <span className="shrink-0 pt-0.5">
+                          <AgentAvatar name={a.name} grad={a.grad} size={34} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-medium">{a.name}</div>
+                          <div className="text-[11.5px] text-[var(--ink-3)]">
+                            {a.role} · {a.engine}
+                          </div>
+                          {a.profile?.summary && (
+                            <div className="mt-0.5 line-clamp-1 text-xs text-[var(--ink-2)]" title={a.profile.summary}>
+                              {a.profile.summary}
+                            </div>
+                          )}
+                          {strengths.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {strengths.slice(0, 3).map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-2)] ring-1 ring-black/5 dark:ring-white/10"
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                              {strengths.length > 3 && (
+                                <span className="rounded-full bg-[var(--fill)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--ink-3)]">
+                                  +{strengths.length - 3}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateGroup(thread.id, 'add', a.rawId);
+                            onClose();
+                          }}
+                          className="mt-0.5 inline-flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white"
+                          aria-label={pick(`拉 ${a.name} 进群`, `Add ${a.name} to group`)}
+                        >
+                          <Plus size={15} />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onUpdateGroup(thread.id, 'add', a.rawId);
-                          onClose();
-                        }}
-                        className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-full bg-[var(--accent)] text-white"
-                        aria-label={`拉 ${a.name} 进群`}
-                      >
-                        <Plus size={15} />
-                      </button>
-                    </div>
-                  ))
+                    );
+                  })
               )}
             </div>
-            <p className="mt-2 text-xs text-[var(--ink-2)]">全群共用一份代码，写入租约保证同一时刻只有一位成员改文件。</p>
+            <p className="mt-2 text-xs text-[var(--ink-2)]">
+              {pick(
+                '全群共用一份代码，写入租约保证同一时刻只有一位成员改文件。',
+                'Members share one workspace; a write lease ensures only one member edits files at a time.',
+              )}
+            </p>
           </div>
 
           {(onClearThread || onDeleteGroup) && (

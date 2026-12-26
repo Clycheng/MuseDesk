@@ -817,8 +817,37 @@ func (o *Orchestrator) refreshMemoryStaleness(threadID, wsPath string) {
 	}
 }
 
-// buildAgentIdentityHeader creates a crisp `<agent_identity>` block so an agent in a group
-// or multi-engine session never loses its persona or impersonates another member.
+// BuildAgentProfileBlock renders a compact `<agent_profile>` context block from an agent's
+// structured profile (Summary, Strengths, and Preferred Skills; ExamplePrompts are UI-only).
+// Returns "" when the agent has no profile or all runtime-relevant fields are empty.
+func BuildAgentProfileBlock(a *AgentRecord) string {
+	if a == nil || a.Profile == nil {
+		return ""
+	}
+	norm := protocol.NormalizeAgentProfile(a.Profile)
+	if norm == nil {
+		return ""
+	}
+	if norm.Summary == "" && len(norm.Strengths) == 0 && len(norm.BoundSkills) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("<agent_profile>\n")
+	if norm.Summary != "" {
+		sb.WriteString("Summary: " + norm.Summary + "\n")
+	}
+	if len(norm.Strengths) > 0 {
+		sb.WriteString("Strengths: " + strings.Join(norm.Strengths, ", ") + "\n")
+	}
+	if len(norm.BoundSkills) > 0 {
+		sb.WriteString("Preferred Skills: " + strings.Join(norm.BoundSkills, ", ") + " (Prioritize invoking these installed skills when relevant; other global skills remain available on demand.)\n")
+	}
+	sb.WriteString("</agent_profile>")
+	return sb.String()
+}
+
+// buildAgentIdentityHeader creates a crisp `<agent_identity>` block (followed by `<agent_profile>`
+// when configured) so an agent in a group or multi-engine session never loses its persona or capabilities.
 func (o *Orchestrator) buildAgentIdentityHeader(threadID, agentID string) string {
 	o.mu.Lock()
 	a := o.agents[agentID]
@@ -828,6 +857,7 @@ func (o *Orchestrator) buildAgentIdentityHeader(threadID, agentID string) string
 		return ""
 	}
 	agentCopy := *a
+	agentCopy.Profile = protocol.CloneAgentProfile(a.Profile)
 	var isGroup bool
 	var groupName string
 	var leadLabel string
@@ -874,6 +904,10 @@ func (o *Orchestrator) buildAgentIdentityHeader(threadID, agentID string) string
 		sb.WriteString(fmt.Sprintf("Rule: Answer strictly in your role as %s (%s).\n", agentCopy.Name, role))
 	}
 	sb.WriteString("</agent_identity>")
+	if profileBlock := BuildAgentProfileBlock(&agentCopy); profileBlock != "" {
+		sb.WriteString("\n\n")
+		sb.WriteString(profileBlock)
+	}
 	return sb.String()
 }
 

@@ -86,6 +86,28 @@
         }
       }
     },
+    "AgentProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "summary": { "type": "string", "maxLength": 120 },
+        "strengths": {
+          "type": "array",
+          "maxItems": 6,
+          "items": { "type": "string", "maxLength": 24 }
+        },
+        "examplePrompts": {
+          "type": "array",
+          "maxItems": 4,
+          "items": { "type": "string", "maxLength": 140 }
+        },
+        "boundSkills": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "type": "string", "maxLength": 80 }
+        }
+      }
+    },
     "Agent": {
       "type": "object",
       "required": ["id", "hostId", "name", "role", "engine", "workspacePath", "status"],
@@ -97,7 +119,8 @@
         "role": { "type": "string" },
         "engine": { "$ref": "#/definitions/EngineId" },
         "workspacePath": { "type": "string" },
-        "status": { "type": "string", "enum": ["idle", "working", "waiting", "offline"] }
+        "status": { "type": "string", "enum": ["idle", "working", "waiting", "offline"] },
+        "profile": { "$ref": "#/definitions/AgentProfile" }
       }
     },
     "Thread": {

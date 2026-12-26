@@ -1,9 +1,11 @@
 import type {
+  AgentProfile,
   ArchiveStats,
   BackendEngineID,
   EngineInfo,
   EngineKey,
   RawQuotaPayload,
+  RolePreset,
   UIEngineState,
   UIEngineUsage,
 } from './types';
@@ -43,14 +45,403 @@ export const GRADS: [string, string][] = [
   ['#a2e36b', '#28a745'],
 ];
 
-export const ROLES = [
-  { name: '前端工程师', def: '前端助手' },
-  { name: '后端工程师', def: '后端助手' },
-  { name: '全栈开发', def: '全栈助手' },
-  { name: '代码审查', def: '审查助手' },
-  { name: '测试验收', def: '测试助手' },
-  { name: '自定义', def: '' },
+export const PROFILE_LIMITS = {
+  summaryMaxLength: 120,
+  strengthsMaxItems: 6,
+  strengthMaxLength: 24,
+  examplePromptsMaxItems: 4,
+  examplePromptMaxLength: 140,
+  boundSkillsMaxItems: 12,
+  skillNameMaxLength: 80,
+} as const;
+
+export const ROLE_PRESETS: RolePreset[] = [
+  {
+    key: 'daily-organizer',
+    group: 'office',
+    name: '日常总管',
+    labelZh: '日常总管',
+    labelEn: 'Daily Organizer',
+    defZh: '日常总管',
+    defEn: 'Daily Organizer',
+    defaultProfile: {
+      zh: {
+        summary: '帮你拆分待办、整理会议纪要、梳理日报周报，推进日常事务落地。',
+        strengths: ['任务拆解', '会议纪要', '日报周报', '日程跟进'],
+        examplePrompts: [
+          '帮我把今天的零散工作记录整理成一份条理清晰的日报，分已完成、进行中和明日计划。',
+          '把下面这段会议记录提炼成结论、待办清单、负责人和截止时间。',
+          '我本周有三件重要任务，帮我按轻重缓急排个执行顺序和里程碑。',
+        ],
+      },
+      en: {
+        summary: 'Breaks down tasks, organizes meeting notes, and drafts daily or weekly updates.',
+        strengths: ['Task Breakdown', 'Meeting Notes', 'Status Updates', 'Follow-ups'],
+        examplePrompts: [
+          'Turn my rough notes from today into a clear daily update with Done, In Progress, and Next.',
+          'Summarize these meeting notes into key decisions, action items, owners, and due dates.',
+          'Help me prioritize three tasks for this week with a clear execution order and milestones.',
+        ],
+      },
+    },
+  },
+  {
+    key: 'product-docs',
+    group: 'office',
+    name: '产品与文档',
+    labelZh: '产品与文档',
+    labelEn: 'Product & Docs',
+    defZh: '文档助手',
+    defEn: 'Docs Assistant',
+    defaultProfile: {
+      zh: {
+        summary: '负责梳理需求文档、功能方案、用户流程与版本更新说明，把想法写清楚。',
+        strengths: ['需求拆解', 'PRD 撰写', '流程梳理', '版本说明'],
+        examplePrompts: [
+          '帮我把下面的功能想法整理成一份精简 PRD，包含背景、目标、核心流程和验收标准。',
+          '按事实与功能顺序，帮我把这次版本改动写成面向用户的更新说明。',
+          '对比这两个交互方案的优缺点，列出用户最容易卡住的地方。',
+        ],
+      },
+      en: {
+        summary: 'Turns product ideas into structured PRDs, user flows, specs, and release notes.',
+        strengths: ['PRD Writing', 'User Flows', 'Feature Specs', 'Release Notes'],
+        examplePrompts: [
+          'Draft a lean PRD from this feature idea with background, goals, core flow, and acceptance criteria.',
+          'Write clear, user-facing release notes based on this list of changes.',
+          'Compare these two UX approaches and call out where users are most likely to get stuck.',
+        ],
+      },
+    },
+  },
+  {
+    key: 'research-analysis',
+    group: 'office',
+    name: '调研分析',
+    labelZh: '调研分析',
+    labelEn: 'Research & Analysis',
+    defZh: '调研助手',
+    defEn: 'Research Assistant',
+    defaultProfile: {
+      zh: {
+        summary: '协助做资料收集、竞品对比、表格数据整理与结论归纳，提供有依据的分析。',
+        strengths: ['竞品对比', '资料归纳', '数据解读', '结论提炼'],
+        examplePrompts: [
+          '帮我从定位、目标用户、核心功能和定价四个维度对比以下竞品，输出表格。',
+          '阅读我提供的资料，先给核心结论，再列出关键依据和待核实的问题。',
+          '把这份表格里的核心指标提炼成 5 条可执行的业务发现。',
+        ],
+      },
+      en: {
+        summary: 'Synthesizes sources, compares competitors, analyzes tables, and summarizes evidence-backed findings.',
+        strengths: ['Competitor Analysis', 'Research Synthesis', 'Data Summary', 'Decision Memos'],
+        examplePrompts: [
+          'Compare these competitors across positioning, audience, core features, and pricing in a table.',
+          'Review these materials and return key takeaways first, followed by supporting evidence and open questions.',
+          'Analyze this dataset and highlight 5 concrete findings we can act on.',
+        ],
+      },
+    },
+  },
+  {
+    key: 'ops-writing',
+    group: 'office',
+    name: '运营与写作',
+    labelZh: '运营与写作',
+    labelEn: 'Ops & Writing',
+    defZh: '写作助手',
+    defEn: 'Writing Assistant',
+    defaultProfile: {
+      zh: {
+        summary: '擅长产品文案、对外邮件、公众号与社媒内容撰写及润色，保持表达自然清楚。',
+        strengths: ['产品文案', '内容润色', '邮件沟通', '社媒发布'],
+        examplePrompts: [
+          '帮我润色下面这段产品介绍，去掉空话和模板腔，让表达更直接清楚。',
+          '根据这些功能亮点，起草一封面向潜在合作客户的简短邮件。',
+          '把这篇长文改写成适合社交平台发布的短帖，保留核心事实。',
+        ],
+      },
+      en: {
+        summary: 'Writes and edits product copy, emails, posts, and announcements in a clear, natural tone.',
+        strengths: ['Product Copy', 'Copy Editing', 'Email Drafting', 'Social Posts'],
+        examplePrompts: [
+          'Tighten this product copy to remove filler and make the value clear and direct.',
+          'Draft a concise outreach email to a prospective partner based on these highlights.',
+          'Adapt this article into a short social post while keeping the key facts accurate.',
+        ],
+      },
+    },
+  },
+  {
+    key: 'frontend',
+    group: 'engineering',
+    name: '前端工程师',
+    labelZh: '前端工程师',
+    labelEn: 'Frontend Engineer',
+    defZh: '前端助手',
+    defEn: 'Frontend Assistant',
+    defaultProfile: {
+      zh: {
+        summary: '负责页面组件开发、交互细节、响应式布局、双语与浅深色样式适配。',
+        strengths: ['React / TS', '页面与交互', '响应式布局', '样式排查'],
+        examplePrompts: [
+          '检查当前项目的页面结构，帮我梳理这个组件的状态流和改动点。',
+          '排查这个页面在移动端 390px 宽度下的排版溢出和点击区域问题。',
+          '帮我实现一个支持浅深色模式与中英文切换的弹窗组件。',
+        ],
+      },
+      en: {
+        summary: 'Builds UI components, interactive flows, responsive layouts, and light/dark styling.',
+        strengths: ['React / TypeScript', 'UI & Interactions', 'Responsive Layout', 'CSS Debugging'],
+        examplePrompts: [
+          "Inspect this component's state flow and outline the exact UI changes needed.",
+          'Audit this page at 390px mobile width for horizontal overflow and tap target issues.',
+          'Build a modal component that supports both light/dark themes and bilingual copy.',
+        ],
+      },
+    },
+  },
+  {
+    key: 'backend',
+    group: 'engineering',
+    name: '后端工程师',
+    labelZh: '后端工程师',
+    labelEn: 'Backend Engineer',
+    defZh: '后端助手',
+    defEn: 'Backend Assistant',
+    defaultProfile: {
+      zh: {
+        summary: '负责接口设计、数据模型、数据库迁移、并发安全与服务端性能排查。',
+        strengths: ['接口与协议', '数据迁移', '并发与安全', '服务端排障'],
+        examplePrompts: [
+          '帮我设计这个功能的接口协议、错误码和向后兼容的数据库迁移方案。',
+          '检查这段服务端代码的边界校验、并发锁和潜在资源泄漏问题。',
+          '根据这段报错日志定位根因，并给出最小化修复方案与单元测试。',
+        ],
+      },
+      en: {
+        summary: 'Designs APIs, data schemas, migrations, concurrency logic, and backend diagnostics.',
+        strengths: ['API & Protocols', 'Schema Migrations', 'Security & Concurrency', 'Server Debugging'],
+        examplePrompts: [
+          'Design the API schema, error handling, and backward-compatible migration for this feature.',
+          'Review this backend handler for input validation, concurrency safety, and resource leaks.',
+          'Trace the root cause from these error logs and propose a minimal fix with unit tests.',
+        ],
+      },
+    },
+  },
+  {
+    key: 'fullstack',
+    group: 'engineering',
+    name: '全栈开发',
+    labelZh: '全栈开发',
+    labelEn: 'Full-Stack Engineer',
+    defZh: '全栈助手',
+    defEn: 'Full-Stack Assistant',
+    defaultProfile: {
+      zh: {
+        summary: '端到端推进前后端功能开发、联调排障、架构评估与完整自测交付。',
+        strengths: ['端到端交付', '前后端联调', '方案拆解', '构建与测试'],
+        examplePrompts: [
+          '梳理这个需求的完整改动范围，列出涉及的前后端文件与验证步骤。',
+          '排查这条端到端链路卡在哪一层，并确认前后端字段是否对齐。',
+          '跑一遍编译和测试，汇总当前阻断项和下一步修复顺序。',
+        ],
+      },
+      en: {
+        summary: 'Delivers end-to-end features across frontend, backend, integration debugging, and testing.',
+        strengths: ['End-to-End Delivery', 'API Integration', 'Technical Specs', 'Build & Testing'],
+        examplePrompts: [
+          'Map out the full scope of this feature across frontend and backend files plus test steps.',
+          'Trace where this end-to-end flow breaks and verify frontend/backend payload alignment.',
+          'Run the build and test suite, then summarize any blockers and the fix order.',
+        ],
+      },
+    },
+  },
+  {
+    key: 'reviewer',
+    group: 'engineering',
+    name: '代码审查',
+    labelZh: '代码审查',
+    labelEn: 'Code Reviewer',
+    defZh: '审查助手',
+    defEn: 'Review Assistant',
+    defaultProfile: {
+      zh: {
+        summary: '聚焦代码改动审查，识别逻辑缺陷、边界漏洞、安全隐患与回归风险。',
+        strengths: ['Diff 审查', '边界与安全', '回归风险', '可维护性'],
+        examplePrompts: [
+          '审查当前工作区改动，按严重程度列出潜在 Bug、安全问题和遗漏测试。',
+          '核对这次提交是否完全覆盖需求验收标准，有没有越界修改。',
+          '检查这段核心逻辑在空值、并发和异常断网场景下会不会出问题。',
+        ],
+      },
+      en: {
+        summary: 'Reviews diffs to catch logic bugs, edge cases, security risks, and regressions.',
+        strengths: ['Diff Review', 'Edge Cases', 'Security Checks', 'Maintainability'],
+        examplePrompts: [
+          'Review the current diff and list bugs, security risks, and missing tests by severity.',
+          'Verify whether these changes satisfy every acceptance criterion without out-of-scope edits.',
+          'Check this core logic for null handling, race conditions, and offline failure modes.',
+        ],
+      },
+    },
+  },
+  {
+    key: 'qa',
+    group: 'engineering',
+    name: '测试验收',
+    labelZh: '测试验收',
+    labelEn: 'QA Engineer',
+    defZh: '测试助手',
+    defEn: 'QA Assistant',
+    defaultProfile: {
+      zh: {
+        summary: '负责编写测试清单、自动化验收、复现缺陷与多端兼容性核查。',
+        strengths: ['验收用例', '缺陷复现', '自动化测试', '多端兼容'],
+        examplePrompts: [
+          '根据需求验收标准，列出一份覆盖主路径与异常边界的测试清单。',
+          '帮我复现这个交互问题，整理复现步骤、实际结果和预期结果。',
+          '按桌面端 1440px 与移动端 390px 检查浅深色模式下的 UI 回归。',
+        ],
+      },
+      en: {
+        summary: 'Builds test checklists, runs verification flows, reproduces bugs, and checks cross-viewport compatibility.',
+        strengths: ['Test Plans', 'Bug Repro', 'E2E Verification', 'Cross-Device QA'],
+        examplePrompts: [
+          'Turn these acceptance criteria into a test checklist covering happy paths and edge cases.',
+          'Reproduce this issue and document steps, actual behavior, and expected behavior.',
+          'Verify light and dark mode UI at both 1440px desktop and 390px mobile viewports.',
+        ],
+      },
+    },
+  },
+  {
+    key: 'custom',
+    group: 'engineering',
+    name: '自定义',
+    labelZh: '自定义',
+    labelEn: 'Custom',
+    defZh: '',
+    defEn: '',
+    defaultProfile: {
+      zh: { summary: '', strengths: [], examplePrompts: [] },
+      en: { summary: '', strengths: [], examplePrompts: [] },
+    },
+  },
 ];
+
+export const ROLES = ROLE_PRESETS.map((p) => ({
+  key: p.key,
+  group: p.group,
+  name: p.name,
+  labelZh: p.labelZh,
+  labelEn: p.labelEn,
+  def: p.defZh,
+  defEn: p.defEn,
+}));
+
+function sliceCodePoints(s: string, maxLen: number): string {
+  const trimmed = s.trim();
+  if (!trimmed) return '';
+  const chars = Array.from(trimmed);
+  if (chars.length <= maxLen) return trimmed;
+  return chars.slice(0, maxLen).join('').trim();
+}
+
+function normalizeList(
+  items: unknown,
+  maxItems: number,
+  maxLen: number,
+  caseInsensitive: boolean,
+): string[] | undefined {
+  if (!Array.isArray(items) || items.length === 0) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of items) {
+    if (typeof raw !== 'string') continue;
+    const item = sliceCodePoints(raw, maxLen);
+    if (!item) continue;
+    const key = caseInsensitive ? item.toLowerCase() : item;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+    if (out.length >= maxItems) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function normalizeAgentProfile(p?: AgentProfile | null): AgentProfile | undefined {
+  if (!p || typeof p !== 'object') return undefined;
+  const summary = typeof p.summary === 'string' ? sliceCodePoints(p.summary, PROFILE_LIMITS.summaryMaxLength) : '';
+  const strengths = normalizeList(
+    p.strengths,
+    PROFILE_LIMITS.strengthsMaxItems,
+    PROFILE_LIMITS.strengthMaxLength,
+    true,
+  );
+  const examplePrompts = normalizeList(
+    p.examplePrompts,
+    PROFILE_LIMITS.examplePromptsMaxItems,
+    PROFILE_LIMITS.examplePromptMaxLength,
+    false,
+  );
+  const boundSkills = normalizeList(
+    p.boundSkills,
+    PROFILE_LIMITS.boundSkillsMaxItems,
+    PROFILE_LIMITS.skillNameMaxLength,
+    false,
+  );
+  if (!summary && !strengths && !examplePrompts && !boundSkills) {
+    return undefined;
+  }
+  const out: AgentProfile = {};
+  if (summary) out.summary = summary;
+  if (strengths) out.strengths = strengths;
+  if (examplePrompts) out.examplePrompts = examplePrompts;
+  if (boundSkills) out.boundSkills = boundSkills;
+  return out;
+}
+
+export function isProfileEmpty(p?: AgentProfile | null): boolean {
+  return normalizeAgentProfile(p) === undefined;
+}
+
+function arrayEqual(a?: string[], b?: string[]): boolean {
+  const la = a?.length ?? 0;
+  const lb = b?.length ?? 0;
+  if (la !== lb) return false;
+  for (let i = 0; i < la; i++) {
+    if (a![i] !== b![i]) return false;
+  }
+  return true;
+}
+
+export function profilesEqual(a?: AgentProfile | null, b?: AgentProfile | null): boolean {
+  const na = normalizeAgentProfile(a);
+  const nb = normalizeAgentProfile(b);
+  if (!na && !nb) return true;
+  if (!na || !nb) return false;
+  return (
+    (na.summary ?? '') === (nb.summary ?? '') &&
+    arrayEqual(na.strengths, nb.strengths) &&
+    arrayEqual(na.examplePrompts, nb.examplePrompts) &&
+    arrayEqual(na.boundSkills, nb.boundSkills)
+  );
+}
+
+export function getRolePreset(roleOrKey: string): RolePreset | undefined {
+  const q = roleOrKey.trim().toLowerCase();
+  if (!q) return undefined;
+  return ROLE_PRESETS.find(
+    (p) =>
+      p.key.toLowerCase() === q ||
+      p.name.toLowerCase() === q ||
+      p.labelZh.toLowerCase() === q ||
+      p.labelEn.toLowerCase() === q,
+  );
+}
 
 export const EMPTY_ARCHIVE_STATS: ArchiveStats = {
   workspaceCount: 0,

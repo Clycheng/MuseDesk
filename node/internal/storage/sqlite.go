@@ -21,6 +21,7 @@ type AgentRow struct {
 	WorkspacePath  string
 	PermissionMode string
 	Status         string
+	ProfileJSON    string
 }
 
 type ThreadRow struct {
@@ -232,6 +233,7 @@ CREATE INDEX IF NOT EXISTS idx_schedules_next ON schedules(enabled, next_run_ms)
 	// Backward-compatible column migrations on existing tables
 	for _, ddl := range []string{
 		`ALTER TABLE agents ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'auto'`,
+		`ALTER TABLE agents ADD COLUMN profile_json TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE threads ADD COLUMN workspace_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE threads ADD COLUMN native_refs_json TEXT NOT NULL DEFAULT '{}'`,
 		`ALTER TABLE threads ADD COLUMN synced_counts_json TEXT NOT NULL DEFAULT '{}'`,
@@ -271,16 +273,17 @@ func (s *Store) SaveAgent(a AgentRow) error {
 		pm = "auto"
 	}
 	_, err := s.db.Exec(`
-INSERT INTO agents(id, name, role, engine, workspace_path, permission_mode, status, created_at)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO agents(id, name, role, engine, workspace_path, permission_mode, status, profile_json, created_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   name=excluded.name,
   role=excluded.role,
   engine=excluded.engine,
   workspace_path=excluded.workspace_path,
   permission_mode=excluded.permission_mode,
-  status=excluded.status`,
-		a.ID, a.Name, a.Role, a.Engine, a.WorkspacePath, pm, a.Status, time.Now().UnixMilli(),
+  status=excluded.status,
+  profile_json=excluded.profile_json`,
+		a.ID, a.Name, a.Role, a.Engine, a.WorkspacePath, pm, a.Status, a.ProfileJSON, time.Now().UnixMilli(),
 	)
 	return err
 }
@@ -427,13 +430,13 @@ func (s *Store) LoadAll() ([]AgentRow, []ThreadRow, map[string][]MessageRow, err
 		return nil, nil, nil, nil
 	}
 	var agents []AgentRow
-	rows, err := s.db.Query(`SELECT id, name, role, engine, workspace_path, COALESCE(permission_mode, 'auto'), status FROM agents ORDER BY created_at ASC`)
+	rows, err := s.db.Query(`SELECT id, name, role, engine, workspace_path, COALESCE(permission_mode, 'auto'), status, COALESCE(profile_json, '') FROM agents ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	for rows.Next() {
 		var a AgentRow
-		if err := rows.Scan(&a.ID, &a.Name, &a.Role, &a.Engine, &a.WorkspacePath, &a.PermissionMode, &a.Status); err == nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Role, &a.Engine, &a.WorkspacePath, &a.PermissionMode, &a.Status, &a.ProfileJSON); err == nil {
 			a.Status = "idle"
 			if a.PermissionMode == "" {
 				a.PermissionMode = "auto"

@@ -2,16 +2,26 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronRight, Copy, FolderGit2, Layers, Loader2, RefreshCw, Server, Terminal, Trash2, Users } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, FolderGit2, Layers, Loader2, RefreshCw, Server, Sparkles, Terminal, Trash2, Users } from 'lucide-react';
 import { getMuseDeskPlugins } from '@musedesk/core';
 import { api } from '@/lib/api';
-import { APPLE_SPRING, ENGINE_FULL, ENGINES, fmtCountdown, ROLES } from '@/lib/constants';
+import {
+  APPLE_SPRING,
+  ENGINE_FULL,
+  ENGINES,
+  fmtCountdown,
+  getRolePreset,
+  isProfileEmpty,
+  normalizeAgentProfile,
+  ROLE_PRESETS,
+} from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import { BillingSlot } from '@/plugins/edition';
 import type { WsConnectionStatus } from '@/lib/ws';
 import { AgentAvatar, EngineLogo, HostIcon } from '@/components/Avatar';
+import { AgentProfileEditor } from '@/components/AgentProfileEditor';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import type { Agent, EngineKey, Host, PairCodeResponse, Skill, User, WorkspaceInfo } from '@/types/musedesk';
+import type { Agent, AgentProfile, EngineKey, Host, PairCodeResponse, Skill, User, WorkspaceInfo } from '@/types/musedesk';
 
 function ModalShell({ open, onClose, wide, children }: { open: boolean; onClose: () => void; wide?: boolean; children: ReactNode }) {
   useEffect(() => {
@@ -35,14 +45,14 @@ function ModalShell({ open, onClose, wide, children }: { open: boolean; onClose:
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/25 p-5 backdrop-blur-md"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/25 p-4 backdrop-blur-md sm:p-5"
         >
           <motion.div
             initial={{ opacity: 0, y: 24, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.96 }}
             transition={APPLE_SPRING}
-            className={`max-h-[calc(100vh-40px)] w-full overflow-y-auto rounded-[28px] bg-[var(--surface-solid)] p-6 shadow-[0_32px_70px_-16px_rgba(0,0,0,0.3)] ring-1 ring-black/5 dark:ring-white/10 ${
+            className={`max-h-[calc(100vh-32px)] w-full overflow-y-auto rounded-[28px] bg-[var(--surface-solid)] p-5 shadow-[0_32px_70px_-16px_rgba(0,0,0,0.3)] ring-1 ring-black/5 sm:max-h-[calc(100vh-40px)] sm:p-6 dark:ring-white/10 ${
               wide ? 'max-w-[540px]' : 'max-w-[450px]'
             }`}
           >
@@ -61,6 +71,7 @@ export function CreateAgentModal({
   host,
   existingCount,
   workspaces = [],
+  skills = [],
   defaultWorkspacePath = '',
   wsStatus = 'connected',
   probingEngines = false,
@@ -73,17 +84,36 @@ export function CreateAgentModal({
   host: Host | null;
   existingCount: number;
   workspaces?: WorkspaceInfo[];
+  skills?: Skill[];
   defaultWorkspacePath?: string;
   wsStatus?: WsConnectionStatus;
   probingEngines?: boolean;
   creating?: boolean;
   onRefreshEngines?: () => void;
-  onCreate: (name: string, role: string, engine: EngineKey, workspacePath?: string) => boolean | void;
+  onCreate: (name: string, role: string, engine: EngineKey, workspacePath?: string, profile?: AgentProfile) => boolean | void;
 }) {
-  const { pick } = useT();
+  const { pick, locale } = useT();
+  const langKey = locale === 'en' ? 'en' : 'zh';
+  const defaultPreset = getRolePreset('frontend') ?? ROLE_PRESETS[0];
+  const presetSeed = (presetKey: string): AgentProfile => {
+    const p = getRolePreset(presetKey);
+    if (!p || p.key === 'custom') return { summary: '', strengths: [], examplePrompts: [], boundSkills: [] };
+    const seed = p.defaultProfile[langKey];
+    return {
+      summary: seed.summary ?? '',
+      strengths: [...(seed.strengths ?? [])],
+      examplePrompts: [...(seed.examplePrompts ?? [])],
+      boundSkills: [],
+    };
+  };
+
   const preferred = (host && ENGINES.find((e) => host.engines[e]?.logged)) || 'Antigravity';
   const [name, setName] = useState('');
-  const [role, setRole] = useState('前端工程师');
+  const [nameTouched, setNameTouched] = useState(false);
+  const [presetKey, setPresetKey] = useState(defaultPreset.key);
+  const [profile, setProfile] = useState<AgentProfile>(() => presetSeed(defaultPreset.key));
+  const [profileTouched, setProfileTouched] = useState(false);
+  const [profileExpanded, setProfileExpanded] = useState(false);
   const [engine, setEngine] = useState<EngineKey>(preferred);
   const [workspacePath, setWorkspacePath] = useState(defaultWorkspacePath);
   const [submitted, setSubmitted] = useState(false);
@@ -92,17 +122,33 @@ export function CreateAgentModal({
   const realWorkspaces = workspaces.filter(
     (w) => w.id !== 'ws_shared' && w.rootPath && w.name !== 'Codex 任务区' && w.name !== 'Claude 临时工作区',
   );
+  const officePresets = ROLE_PRESETS.filter((p) => p.group === 'office');
+  const engineeringPresets = ROLE_PRESETS.filter((p) => p.group === 'engineering');
+  const activePreset = getRolePreset(presetKey) ?? defaultPreset;
+  const activeRoleLabel = langKey === 'en' ? activePreset.labelEn : activePreset.labelZh;
+  const activeDefaultName = langKey === 'en' ? activePreset.defEn : activePreset.defZh;
 
   useEffect(() => {
     if (open) {
       setName('');
-      setRole('前端工程师');
+      setNameTouched(false);
+      setPresetKey(defaultPreset.key);
+      setProfile(presetSeed(defaultPreset.key));
+      setProfileTouched(false);
+      setProfileExpanded(false);
       setEngine((host && ENGINES.find((e) => host.engines[e]?.logged)) || 'Antigravity');
       setWorkspacePath(defaultWorkspacePath || '__general__');
       setSubmitted(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // If user switches locale while modal is open and hasn't customized profile, refresh preset seed language
+  useEffect(() => {
+    if (!open || profileTouched) return;
+    setProfile(presetSeed(presetKey));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [langKey]);
 
   useEffect(() => {
     if (submitted && !creating && open) {
@@ -111,71 +157,231 @@ export function CreateAgentModal({
     }
   }, [submitted, creating, open, onClose]);
 
+  const handleSelectPreset = (nextKey: string) => {
+    const nextPreset = getRolePreset(nextKey);
+    if (!nextPreset) return;
+    setPresetKey(nextPreset.key);
+    const nextDefName = langKey === 'en' ? nextPreset.defEn : nextPreset.defZh;
+    if (!nameTouched) {
+      setName(nextDefName);
+    }
+    if (!profileTouched) {
+      setProfile(presetSeed(nextPreset.key));
+    }
+  };
+
   const logged = host ? Boolean(host.engines[engine]?.logged) : false;
   const isConnecting = wsStatus === 'connecting' || wsStatus === 'reconnecting';
   const hostOnline = Boolean(host && host.status === 'online' && wsStatus === 'connected');
   const canCreate = hostOnline && !probingEngines && logged && !creating;
 
   const buttonLabel = creating
-    ? '创建中…'
+    ? pick('创建中…', 'Creating…')
     : isConnecting
-      ? '连接主机中…'
+      ? pick('连接主机中…', 'Connecting host…')
       : probingEngines
-        ? '检测终端中…'
+        ? pick('检测终端中…', 'Checking CLIs…')
         : !hostOnline
-          ? '主机未在线'
+          ? pick('主机未在线', 'Host offline')
           : !logged
-            ? '该引擎未登录'
-            : '创建';
+            ? pick('该引擎未登录', 'Engine not logged in')
+            : pick('创建', 'Create');
+
+  const normalizedPreview = normalizeAgentProfile(profile);
+  const profileIsEmpty = isProfileEmpty(profile);
+  const previewStrengths = normalizedPreview?.strengths ?? [];
+  const previewPromptCount = normalizedPreview?.examplePrompts?.length ?? 0;
+  const previewSkillCount = normalizedPreview?.boundSkills?.length ?? 0;
 
   return (
-    <ModalShell open={open} onClose={creating ? () => {} : onClose}>
+    <ModalShell open={open} wide onClose={creating ? () => {} : onClose}>
       <div className="flex flex-col items-center text-center">
-        <AgentAvatar name={name.trim() || '?'} grad={existingCount} size={72} />
-        <h2 className="mt-3 text-[21px] font-bold tracking-tight">创建 Agent</h2>
-        <p className="mt-1 text-sm text-[var(--ink-2)]">一个 Agent 就是一个长期对话，之后随时可以拉它进群或切换引擎。</p>
+        <AgentAvatar name={name.trim() || activeDefaultName || '?'} grad={existingCount} size={72} />
+        <h2 className="mt-3 text-[21px] font-bold tracking-tight">{pick('创建 Agent', 'Create Agent')}</h2>
+        <p className="mt-1 text-sm text-[var(--ink-2)]">
+          {pick(
+            '一个 Agent 就是一个长期对话，随时可拉进群或切引擎。',
+            'Each Agent is a persistent conversation you can invite into groups or switch engines anytime.',
+          )}
+        </p>
       </div>
 
       <div className="mt-5 space-y-4">
         <div>
-          <label className="mb-1.5 block text-xs font-semibold text-[var(--ink-2)]">名字</label>
+          <label className="mb-1.5 block text-xs font-semibold text-[var(--ink-2)]">{pick('名字', 'Name')}</label>
           <input
             value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="例如：前端助手"
+            onChange={(e) => {
+              setName(e.target.value);
+              setNameTouched(e.target.value.trim().length > 0);
+            }}
+            placeholder={
+              activeDefaultName
+                ? pick(`例如：${activeDefaultName}`, `e.g. ${activeDefaultName}`)
+                : pick('输入 Agent 名字', 'Enter Agent name')
+            }
             className="h-11 w-full rounded-xl bg-[var(--fill-2)] px-3.5 text-[15px] outline-none focus:bg-[var(--surface-solid)] focus:ring-2 focus:ring-[var(--accent)]"
           />
         </div>
 
-        <div>
-          <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">擅长</div>
-          <div className="flex flex-wrap gap-2">
-            {ROLES.map((r) => (
-              <button
-                key={r.name}
-                type="button"
-                onClick={() => {
-                  setRole(r.name);
-                  if (!name.trim() && r.def) setName(r.def);
-                }}
-                className={`h-8.5 rounded-full px-3.5 text-[13px] font-medium transition ${
-                  role === r.name
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]'
-                    : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
-                }`}
-              >
-                {r.name}
-              </button>
-            ))}
+        <div className="space-y-2.5">
+          <div className="text-xs font-semibold text-[var(--ink-2)]">{pick('角色预设', 'Role Preset')}</div>
+          <div>
+            <div className="mb-1.5 text-[11px] font-medium text-[var(--ink-3)]">
+              {pick('泛办公', 'Office & General')}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {officePresets.map((p) => {
+                const selected = presetKey === p.key;
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() => handleSelectPreset(p.key)}
+                    className={`h-9 rounded-full px-3.5 text-[13px] font-medium transition focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      selected
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)] dark:text-[#60a5fa]'
+                        : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
+                    }`}
+                  >
+                    {langKey === 'en' ? p.labelEn : p.labelZh}
+                  </button>
+                );
+              })}
+            </div>
           </div>
+          <div>
+            <div className="mb-1.5 text-[11px] font-medium text-[var(--ink-3)]">
+              {pick('研发与自定义', 'Engineering & Custom')}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {engineeringPresets.map((p) => {
+                const selected = presetKey === p.key;
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() => handleSelectPreset(p.key)}
+                    className={`h-9 rounded-full px-3.5 text-[13px] font-medium transition focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      selected
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)] dark:text-[#60a5fa]'
+                        : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
+                    }`}
+                  >
+                    {langKey === 'en' ? p.labelEn : p.labelZh}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Collapsible Ability Profile Card */}
+        <div className="rounded-2xl border border-[var(--sep)] bg-[var(--fill-2)]/55 p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Sparkles size={13.5} className="shrink-0 text-[var(--accent)] dark:text-[#60a5fa]" />
+              <span className="text-xs font-semibold text-[var(--ink)]">{pick('能力名片', 'Ability Profile')}</span>
+              {!profileIsEmpty && (
+                <span className="truncate rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-2)] ring-1 ring-black/6 dark:ring-white/10">
+                  {profileTouched ? pick('已自定义', 'Customized') : pick('已按角色预填', 'Preset filled')}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setProfileExpanded((v) => !v)}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-[var(--surface-solid)] px-2.5 text-[11.5px] font-semibold text-[var(--accent)] ring-1 ring-black/6 transition hover:bg-[var(--fill)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] dark:text-[#60a5fa] dark:ring-white/10"
+            >
+              <span>
+                {profileExpanded
+                  ? pick('收起', 'Collapse')
+                  : profileIsEmpty
+                    ? pick('填写名片', 'Add profile')
+                    : pick('展开编辑', 'Customize')}
+              </span>
+              <ChevronDown size={13} className={`transition-transform ${profileExpanded ? 'rotate-180' : ''}`} />
+            </button>
+          </div>
+
+          {!profileExpanded ? (
+            profileIsEmpty ? (
+              <p className="mt-2 text-xs leading-relaxed text-[var(--ink-3)]">
+                {pick(
+                  '选填：补充简介、擅长标签与示例指令，方便区分职责并一键开聊。',
+                  'Optional: add a summary, strengths, and starter prompts to clarify responsibilities.',
+                )}
+              </p>
+            ) : (
+              <div className="mt-2 space-y-2">
+                {normalizedPreview?.summary && (
+                  <p className="line-clamp-2 text-xs leading-relaxed text-[var(--ink-2)]">
+                    {normalizedPreview.summary}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--ink-3)]">
+                  {previewStrengths.slice(0, 3).map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink)] ring-1 ring-black/6 dark:ring-white/10"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                  {previewStrengths.length > 3 && (
+                    <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-2)]">
+                      +{previewStrengths.length - 3}
+                    </span>
+                  )}
+                  {previewPromptCount > 0 && (
+                    <span>
+                      · {pick(`${previewPromptCount} 条示例指令`, `${previewPromptCount} starter prompts`)}
+                    </span>
+                  )}
+                  {previewSkillCount > 0 && (
+                    <span>
+                      · {pick(`${previewSkillCount} 个 Skill`, `${previewSkillCount} skills`)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )
+          ) : (
+            <div className="mt-3 border-t border-[var(--sep)] pt-3">
+              <AgentProfileEditor
+                value={profile}
+                onChange={(next) => {
+                  setProfile(next);
+                  setProfileTouched(true);
+                }}
+                skills={skills}
+                surfaceTone="modal"
+                onResetPreset={
+                  profileTouched && activePreset.key !== 'custom'
+                    ? () => {
+                        setProfile(presetSeed(activePreset.key));
+                        setProfileTouched(false);
+                      }
+                    : undefined
+                }
+                resetPresetLabel={
+                  profileTouched && activePreset.key !== 'custom'
+                    ? pick(`按「${activeRoleLabel}」恢复默认`, `Reset to "${activeRoleLabel}" preset`)
+                    : undefined
+                }
+              />
+            </div>
+          )}
         </div>
 
         <div>
           <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
             <span className="inline-flex items-center gap-1">
-              <FolderGit2 size={12} /> 项目工作目录（可选）
+              <FolderGit2 size={12} /> {pick('项目工作目录（可选）', 'Workspace Folder (optional)')}
             </span>
-            <span className="font-normal text-[var(--ink-3)]">纯聊/写方案可不绑定</span>
+            <span className="font-normal text-[var(--ink-3)]">
+              {pick('纯聊/写方案可不绑定', 'Optional for general chat')}
+            </span>
           </div>
           <div className="mb-2 flex flex-wrap gap-1.5">
             <button
@@ -183,11 +389,11 @@ export function CreateAgentModal({
               onClick={() => setWorkspacePath('__general__')}
               className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
                 workspacePath === '__general__' || !workspacePath
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)] dark:text-[#60a5fa]'
                   : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
               }`}
             >
-              不绑定项目（通用）
+              {pick('不绑定项目（通用）', 'General (Unbound)')}
             </button>
             {realWorkspaces.slice(0, 6).map((w) => (
               <button
@@ -196,7 +402,7 @@ export function CreateAgentModal({
                 onClick={() => setWorkspacePath(w.rootPath)}
                 className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
                   workspacePath === w.rootPath
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)] dark:text-[#60a5fa]'
                     : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
                 }`}
               >
@@ -207,18 +413,23 @@ export function CreateAgentModal({
           <input
             value={workspacePath === '__general__' ? '' : workspacePath}
             onChange={(e) => setWorkspacePath(e.target.value)}
-            placeholder="留空则使用干净通用目录（~/.musedesk/general），或填写任意本机项目路径"
+            placeholder={pick(
+              '留空则使用干净通用目录（~/.musedesk/general），或填写任意本机项目路径',
+              'Leave blank for general folder (~/.musedesk/general), or enter any local path',
+            )}
             className="h-10 w-full rounded-xl bg-[var(--fill-2)] px-3.5 font-mono text-xs outline-none focus:bg-[var(--surface-solid)] focus:ring-2 focus:ring-[var(--accent)]"
           />
         </div>
 
         <div>
           <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
-            <span>AI 引擎</span>
+            <span>{pick('AI 引擎', 'AI Engine')}</span>
             {(isConnecting || probingEngines) && (
               <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
                 <Loader2 size={12} className="animate-spin" />
-                {isConnecting ? '正在连接主机…' : '正在检测三个终端…'}
+                {isConnecting
+                  ? pick('正在连接主机…', 'Connecting to host…')
+                  : pick('正在检测三个终端…', 'Detecting CLI logins…')}
               </span>
             )}
           </div>
@@ -349,22 +560,25 @@ export function CreateAgentModal({
           type="button"
           disabled={creating}
           onClick={onClose}
-          className="h-10.5 flex-1 rounded-full bg-[var(--fill)] text-sm font-semibold disabled:opacity-45"
+          className="h-10.5 flex-1 rounded-full bg-[var(--fill)] text-sm font-semibold transition hover:bg-[var(--fill-strong)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-45"
         >
-          取消
+          {pick('取消', 'Cancel')}
         </button>
         <button
           type="button"
           disabled={!canCreate}
           onClick={() => {
-            const ok = onCreate(name.trim() || `${role}${existingCount + 1}`, role, engine, workspacePath.trim() || undefined);
+            const finalRole = langKey === 'en' ? activePreset.labelEn : activePreset.labelZh;
+            const finalName = name.trim() || activeDefaultName || `${finalRole}${existingCount + 1}`;
+            const finalProfile = normalizeAgentProfile(profile);
+            const ok = onCreate(finalName, finalRole, engine, workspacePath.trim() || undefined, finalProfile);
             if (ok === true) {
               setSubmitted(true);
             } else if (ok === undefined) {
               onClose();
             }
           }}
-          className="inline-flex h-10.5 flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] text-sm font-semibold text-white shadow-[0_8px_18px_-8px_var(--accent)] transition disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
+          className="inline-flex h-10.5 flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] text-sm font-semibold text-white shadow-[0_8px_18px_-8px_var(--accent)] transition focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
         >
           {(creating || isConnecting || probingEngines) && <Loader2 size={15} className="animate-spin" />}
           {buttonLabel}

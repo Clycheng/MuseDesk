@@ -57,6 +57,29 @@ export interface Host {
   usage: Record<EngineKey, UIEngineUsage>;
 }
 
+export interface AgentProfile {
+  summary?: string;
+  strengths?: string[];
+  examplePrompts?: string[];
+  boundSkills?: string[];
+}
+
+export type RolePresetGroup = 'office' | 'engineering';
+
+export interface RolePreset {
+  key: string;
+  group: RolePresetGroup;
+  name: string;
+  labelZh: string;
+  labelEn: string;
+  defZh: string;
+  defEn: string;
+  defaultProfile: {
+    zh: AgentProfile;
+    en: AgentProfile;
+  };
+}
+
 export interface Agent {
   id: string;
   rawId: string;
@@ -68,6 +91,7 @@ export interface Agent {
   workspace: string;
   permissionMode?: 'auto' | 'ask';
   status: 'idle' | 'working' | 'waiting';
+  profile?: AgentProfile;
 }
 
 export interface ApprovalRequest {

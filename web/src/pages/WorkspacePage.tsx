@@ -9,6 +9,7 @@ import {
   CalendarClock,
   Check,
   ChevronDown,
+  ChevronRight,
   Cloud,
   Copy,
   FileDiff,
@@ -41,6 +42,7 @@ import {
 import { APPLE_SPRING, ENGINE_FULL, ENGINES } from '@/lib/constants';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { AgentAvatar, EnginePill, GroupAvatar, HostIcon } from '@/components/Avatar';
+import { AgentProfileCard } from '@/components/AgentProfileCard';
 import { DynamicIsland } from '@/components/DynamicIsland';
 import { AccessGateModal, SidebarFooterSlot, WorkspaceOverlaySlot } from '@/plugins/edition';
 import { OnboardingGuide } from '@/components/OnboardingGuide';
@@ -67,7 +69,24 @@ import { MemorySyncModal } from '@/components/MemorySyncModal';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { WorkLogCard, parseLegacySteps } from '@/components/WorkLogCard';
 import { LOCALES, useT } from '@/lib/i18n';
-import type { Agent, ArchivedSession, PendingAttachment, Thread } from '@/types/musedesk';
+import type { Agent, ArchivedSession, ChatMessage, PendingAttachment, Thread } from '@/types/musedesk';
+
+function isAutoWelcomeMessage(thread: Thread, m: ChatMessage): boolean {
+  if (thread.type !== 'dm' || m.from !== thread.agentId) return false;
+  if (m.streaming || m.approval || m.steps || (m.workLog && m.workLog.length > 0) || (m.attachments && m.attachments.length > 0)) {
+    return false;
+  }
+  return /^你好，我是/.test(m.text.trim());
+}
+
+export function isEmptyDmConversation(thread?: Thread | null): boolean {
+  if (!thread || thread.type !== 'dm') return false;
+  if (thread.typing.length > 0) return false;
+  const nonSystem = thread.messages.filter((m) => m.from !== 'system');
+  if (nonSystem.length === 0) return true;
+  if (nonSystem.length === 1 && isAutoWelcomeMessage(thread, nonSystem[0])) return true;
+  return false;
+}
 
 async function readFileAsPendingAttachment(file: File): Promise<PendingAttachment | null> {
   const isImage = file.type.startsWith('image/');
@@ -265,6 +284,7 @@ export function WorkspacePage() {
   const [hostModal, setHostModal] = useState(false);
   const [accountModal, setAccountModal] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsEditOnOpen, setSettingsEditOnOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
   const [copiedStart, setCopiedStart] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
@@ -323,16 +343,19 @@ export function WorkspacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [threads, activeHost, activeWorkspace, search],
   );
-  const filteredAgents = useMemo(
-    () =>
-      hostAgents.filter(
-        (a) =>
-          matchesWorkspace(a.workspace) &&
-          (!search.trim() || a.name.includes(search.trim()) || a.role.includes(search.trim())),
-      ),
+  const filteredAgents = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return hostAgents.filter(
+      (a) =>
+        matchesWorkspace(a.workspace) &&
+        (!q ||
+          a.name.toLowerCase().includes(q) ||
+          a.role.toLowerCase().includes(q) ||
+          (a.profile?.summary || '').toLowerCase().includes(q) ||
+          (a.profile?.strengths || []).some((s) => s.toLowerCase().includes(q))),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hostAgents, activeWorkspace, search],
-  );
+  }, [hostAgents, activeWorkspace, search]);
   const activeDocsWorkspaceId = activeThread?.workspaceId || selectedWorkspaceId || 'all';
   const visibleDocsCount = useMemo(() => {
     if (!activeDocsWorkspaceId || activeDocsWorkspaceId === 'all') return sharedDocs.length;
@@ -443,7 +466,9 @@ export function WorkspacePage() {
           !q ||
           a.name.toLowerCase().includes(q) ||
           a.role.toLowerCase().includes(q) ||
-          a.engine.toLowerCase().includes(q),
+          a.engine.toLowerCase().includes(q) ||
+          (a.profile?.summary || '').toLowerCase().includes(q) ||
+          (a.profile?.strengths || []).some((s) => s.toLowerCase().includes(q)),
       );
   }, [activeThread, agents, mentionQuery]);
 
@@ -464,9 +489,69 @@ export function WorkspacePage() {
   const lastText = (t?: Thread) => {
     if (!t) return '';
     const m = [...t.messages].reverse().find((x) => x.from !== 'system');
-    if (!m) return '暂无消息';
-    const who = m.from === 'user' ? '我' : agentById(m.from)?.name || 'Agent';
+    if (!m) return pick('暂无消息', 'No messages yet');
+    const who = m.from === 'user' ? pick('我', 'You') : agentById(m.from)?.name || 'Agent';
     return t.type === 'group' ? `${who}：${m.text}` : m.text;
+  };
+
+  const dmPreviewText = (t?: Thread) => {
+    if (!t || isEmptyDmConversation(t)) return '';
+    const m = [...t.messages].reverse().find((x) => x.from !== 'system');
+    if (!m) return '';
+    return m.from === 'user' ? `${pick('我', 'You')}：${m.text}` : m.text;
+  };
+
+  const activeDmAgent = activeThread?.type === 'dm' ? agentById(activeThread.agentId) : undefined;
+  const activeDmOnline = Boolean(activeHost && activeHost.status === 'online' && wsStatus === 'connected');
+  const activeDmBusy = Boolean(
+    activeThread &&
+      (activeThread.typing.length > 0 ||
+        activeThread.messages.some((m) => m.streaming) ||
+        (activeDmAgent && (activeDmAgent.status === 'working' || activeDmAgent.status === 'waiting'))),
+  );
+  const canDirectSendExample = activeDmOnline && !activeDmBusy;
+  const exampleDisabledReason: 'offline' | 'busy' | null = !activeDmOnline
+    ? 'offline'
+    : activeDmBusy
+      ? 'busy'
+      : null;
+
+  const focusInputEnd = (text: string) => {
+    setInput(text);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const len = text.length;
+      el.setSelectionRange(len, len);
+    });
+  };
+
+  const handleExamplePrompt = (prompt: string, mode: 'send' | 'fill') => {
+    const clean = prompt.trim();
+    if (!clean) return;
+    if (mode === 'fill') {
+      focusInputEnd(clean);
+      return;
+    }
+    if (canDirectSendExample) {
+      autoFollowRef.current = true;
+      setShowScrollBottom(false);
+      sendMessage(clean);
+      requestAnimationFrame(() => scrollToBottom(true));
+      return;
+    }
+    focusInputEnd(clean);
+    if (!activeDmOnline) {
+      flash(pick('主机当前离线，已将示例指令填入输入框', 'Host is offline — prompt filled into the input box.'));
+    } else {
+      flash(pick('Agent 正在忙碌，已将示例指令填入输入框', 'Agent is busy — prompt filled into the input box.'));
+    }
+  };
+
+  const openSettingsDrawer = (editProfile = false) => {
+    setSettingsEditOnOpen(editProfile);
+    setSettingsOpen(true);
   };
 
   const handleSend = () => {
@@ -906,6 +991,9 @@ export function WorkspacePage() {
                   const dm = dmOf(a.id);
                   if (!dm) return null;
                   const active = dm.id === activeThreadId;
+                  const roleLine = a.profile?.summary || a.role;
+                  const previewLine = dmPreviewText(dm);
+                  const showStatusOrPreview = a.status === 'working' || a.status === 'waiting' || Boolean(previewLine);
                   return (
                     <button
                       key={a.id}
@@ -914,7 +1002,7 @@ export function WorkspacePage() {
                         selectThread(dm.id);
                         setSbOpen(false);
                       }}
-                      className={`relative flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition ${
+                      className={`relative flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition ${
                         active ? 'text-white' : 'hover:bg-[var(--fill-2)]'
                       }`}
                     >
@@ -925,19 +1013,47 @@ export function WorkspacePage() {
                           className="absolute inset-0 rounded-2xl bg-[var(--accent)] shadow-[0_8px_18px_-10px_var(--accent)]"
                         />
                       )}
-                      <span className="relative z-10">
+                      <span className="relative z-10 shrink-0">
                         <AgentAvatar name={a.name} grad={a.grad} size={42} status={a.status} />
                       </span>
                       <span className="relative z-10 min-w-0 flex-1">
                         <span className="flex items-baseline justify-between gap-2">
-                          <span className="truncate text-[14.5px] font-semibold">{a.name}</span>
-                          <span className={`shrink-0 text-xs ${active ? 'text-white/80' : 'text-[var(--ink-3)]'}`}>
+                          <span className="truncate text-[14px] font-semibold">{a.name}</span>
+                          <span className={`shrink-0 text-[11px] ${active ? 'text-white/80' : 'text-[var(--ink-3)]'}`}>
                             {a.engine}
                           </span>
                         </span>
-                        <span className={`block truncate text-xs ${active ? 'text-white/80' : 'text-[var(--ink-2)]'}`}>
-                          {a.status === 'working' ? '正在工作…' : a.status === 'waiting' ? '等你确认' : lastText(dm)}
+                        <span
+                          title={roleLine}
+                          className={`block truncate text-[11.5px] ${active ? 'text-white/90' : 'text-[var(--ink-2)]'}`}
+                        >
+                          {roleLine}
                         </span>
+                        {showStatusOrPreview && (
+                          <span
+                            className={`mt-0.5 flex items-center gap-1.5 truncate text-[11px] ${
+                              active ? 'text-white/70' : 'text-[var(--ink-3)]'
+                            }`}
+                          >
+                            {a.status === 'working' ? (
+                              <>
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${
+                                    active ? 'bg-white' : 'bg-[var(--accent)]'
+                                  }`}
+                                />
+                                <span className="truncate">{pick('正在工作…', 'Working…')}</span>
+                              </>
+                            ) : a.status === 'waiting' ? (
+                              <>
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+                                <span className="truncate">{pick('等你确认', 'Waiting for approval')}</span>
+                              </>
+                            ) : (
+                              <span className="truncate">{previewLine}</span>
+                            )}
+                          </span>
+                        )}
                       </span>
                     </button>
                   );
@@ -1075,18 +1191,46 @@ export function WorkspacePage() {
             ) : (
               (() => {
                 const a = agentById(activeThread.agentId);
+                const summary = a?.profile?.summary?.trim();
+                const desktopSub = summary || (a ? `${a.role} · ${a.engine}` : '');
+                const mobileSub = summary || a?.role || '';
                 return (
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => openSettingsDrawer(false)}
+                    title={summary || (a ? `${a.name} · ${a.role}` : '')}
+                    className="group -ml-1.5 flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition hover:bg-[var(--fill-2)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  >
                     <span className="shrink-0">
                       <AgentAvatar name={a?.name || 'A'} grad={a?.grad || 0} size={34} />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[15px] font-semibold">{a?.name || 'Agent'}</div>
-                      <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
-                        {a ? `${a.role} · ${a.engine}` : ''}
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-[14.5px] font-semibold sm:text-[15px]">
+                          {a?.name || 'Agent'}
+                        </span>
+                        {a?.role && (
+                          <span className="hidden shrink-0 rounded-full bg-[var(--fill-2)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-2)] sm:inline-flex">
+                            {a.role}
+                          </span>
+                        )}
+                        <ChevronRight
+                          size={13}
+                          className="hidden shrink-0 text-[var(--ink-3)] transition group-hover:translate-x-0.5 group-hover:text-[var(--ink-2)] sm:inline-flex"
+                        />
                       </div>
+                      {mobileSub && (
+                        <div className="block truncate text-[11.5px] text-[var(--ink-2)] sm:hidden">
+                          {mobileSub}
+                        </div>
+                      )}
+                      {desktopSub && (
+                        <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
+                          {desktopSub}
+                        </div>
+                      )}
                     </div>
-                  </div>
+                  </button>
                 );
               })()
             )}
@@ -1194,7 +1338,7 @@ export function WorkspacePage() {
                 {/* Desktop (>= lg): direct settings/host detail */}
                 <button
                   type="button"
-                  onClick={() => (activeThread ? setSettingsOpen(true) : setHostModal(true))}
+                  onClick={() => (activeThread ? openSettingsDrawer(false) : setHostModal(true))}
                   aria-label="详情和设置"
                   title="详情和设置"
                   className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] whitespace-nowrap transition hover:bg-[var(--fill-strong)] lg:inline-flex"
@@ -1276,7 +1420,7 @@ export function WorkspacePage() {
                         type="button"
                         onClick={() => {
                           setMobileMoreOpen(false);
-                          if (activeThread) setSettingsOpen(true);
+                          if (activeThread) openSettingsDrawer(false);
                           else setHostModal(true);
                         }}
                         className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
@@ -1480,6 +1624,36 @@ export function WorkspacePage() {
                   </div>
                 </div>
               )
+            ) : isEmptyDmConversation(activeThread) && activeDmAgent ? (
+              <>
+                {activeThread.messages
+                  .filter((m) => m.from === 'system')
+                  .map((m) =>
+                    isHandoffDividerMessage(m.text) ? (
+                      <HandoffDividerCard
+                        key={m.id}
+                        text={m.text}
+                        onOpenMemory={() => {
+                          fetchThreadMemory(activeThread.id);
+                          setShowMemory(true);
+                        }}
+                      />
+                    ) : (
+                      <div key={m.id} className="self-center rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs text-[var(--ink-2)]">
+                        {m.text}
+                      </div>
+                    ),
+                  )}
+                <AgentProfileCard
+                  agent={activeDmAgent}
+                  variant="welcome"
+                  skills={skills}
+                  canDirectSend={canDirectSendExample}
+                  disabledReason={exampleDisabledReason}
+                  onRunPrompt={handleExamplePrompt}
+                  onEditProfile={() => openSettingsDrawer(true)}
+                />
+              </>
             ) : (
               <>
                 {activeThread.messages.map((m, i) => {
@@ -1799,7 +1973,9 @@ export function WorkspacePage() {
                                   </span>
                                 )}
                               </div>
-                              <div className="truncate text-[11.5px] text-[var(--ink-2)]">{a.role}</div>
+                              <div className="truncate text-[11.5px] text-[var(--ink-2)]">
+                                {a.profile?.summary ? `${a.role} · ${a.profile.summary}` : a.role}
+                              </div>
                             </div>
                             <EnginePill engine={a.engine} />
                           </button>
@@ -2300,12 +2476,13 @@ export function WorkspacePage() {
         host={activeHost}
         existingCount={hostAgents.length}
         workspaces={workspaces}
+        skills={skills}
         defaultWorkspacePath={activeWorkspace?.rootPath || ''}
         wsStatus={wsStatus}
         probingEngines={probingEngines}
         creating={creatingAgent}
         onRefreshEngines={refreshQuotas}
-        onCreate={(n, r, e, wsPath) => createAgent(n, r, e, wsPath)}
+        onCreate={(n, r, e, wsPath, profile) => createAgent(n, r, e, wsPath, profile)}
       />
 
       <ArchiveModal
@@ -2406,12 +2583,20 @@ export function WorkspacePage() {
 
       <SettingsDrawer
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsEditOnOpen(false);
+        }}
         host={activeHost}
         thread={activeThread}
         agents={agents}
         threads={threads}
         workspaces={workspaces}
+        skills={skills}
+        initialEditProfile={settingsEditOnOpen}
+        canDirectSendExample={canDirectSendExample}
+        exampleDisabledReason={exampleDisabledReason}
+        onRunExamplePrompt={handleExamplePrompt}
         onSwitchEngine={switchAgentEngine}
         onSetPermission={setAgentPermission}
         onSetWorkspace={setAgentWorkspace}
