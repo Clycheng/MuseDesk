@@ -93,7 +93,7 @@ export function CreateAgentModal({
   onCreate: (name: string, role: string, engine: EngineKey, workspacePath?: string, profile?: AgentProfile) => boolean | void;
 }) {
   const { pick, locale } = useT();
-  const langKey = locale === 'en' ? 'en' : 'zh';
+  const langKey = locale === 'zh-CN' ? 'zh' : 'en';
   const defaultPreset = getRolePreset('frontend') ?? ROLE_PRESETS[0];
   const presetSeed = (presetKey: string): AgentProfile => {
     const p = getRolePreset(presetKey);

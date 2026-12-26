@@ -135,7 +135,7 @@ export function SettingsDrawer({
 }) {
   const isDm = thread?.type === 'dm';
   const { pick, locale } = useT();
-  const langKey = locale === 'en' ? 'en' : 'zh';
+  const langKey = locale === 'zh-CN' ? 'zh' : 'en';
   const dmAgent = isDm && thread ? agents.find((a) => a.id === thread.agentId) : undefined;
   const cloneDraftProfile = (p?: AgentProfile): AgentProfile => ({
     summary: p?.summary ?? '',
@@ -156,26 +156,47 @@ export function SettingsDrawer({
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const profileEditorAnchorRef = useRef<HTMLDivElement>(null);
+  const initSessionKeyRef = useRef<string | null>(null);
+
+  const syncDraftFromAgent = (agent: Agent) => {
+    setWsInput(agent.workspace);
+    setNameInput(agent.name);
+    setRoleInput(agent.role);
+    setEngineInput(agent.engine);
+    setPermInput(agent.permissionMode ?? 'auto');
+    setProfileDraft(cloneDraftProfile(agent.profile));
+  };
 
   useEffect(() => {
-    if (open) {
-      setConfirmClear(false);
-      setConfirmDelete(false);
+    if (!open) {
+      initSessionKeyRef.current = null;
+      return;
     }
-    if (open && dmAgent) {
-      setWsInput(dmAgent.workspace);
-      setNameInput(dmAgent.name);
-      setRoleInput(dmAgent.role);
-      setEngineInput(dmAgent.engine);
-      setPermInput(dmAgent.permissionMode ?? 'auto');
-      setProfileDraft(cloneDraftProfile(dmAgent.profile));
-      setEditingProfile(Boolean(initialEditProfile));
+    const sessionKey = `${thread?.id ?? ''}:${dmAgent?.id ?? ''}`;
+    if (initSessionKeyRef.current === sessionKey) {
+      return;
     }
-    if (open && thread && !isDm) {
+    initSessionKeyRef.current = sessionKey;
+    setConfirmClear(false);
+    setConfirmDelete(false);
+    if (dmAgent) {
+      syncDraftFromAgent(dmAgent);
+      const startEditing = Boolean(initialEditProfile);
+      setEditingProfile(startEditing);
+      if (startEditing) {
+        const timer = window.setTimeout(() => {
+          profileEditorAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+        return () => window.clearTimeout(timer);
+      }
+    } else if (thread && !isDm) {
       setGroupNameInput(thread.name);
       setEditingGroupName(false);
     }
-  }, [open, dmAgent, thread, isDm, initialEditProfile]);
+    // Initialize only when opening the drawer or switching target thread/agent,
+    // so background host.sync/status updates never wipe unsaved drafts or snap back into edit mode after saving.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, thread?.id, dmAgent?.id, isDm, initialEditProfile]);
 
   if (!thread || !host) return null;
 
@@ -200,16 +221,14 @@ export function SettingsDrawer({
 
   const resetProfileDraft = () => {
     if (!dmAgent) return;
-    setNameInput(dmAgent.name);
-    setRoleInput(dmAgent.role);
-    setEngineInput(dmAgent.engine);
-    setPermInput(dmAgent.permissionMode ?? 'auto');
-    setWsInput(dmAgent.workspace);
-    setProfileDraft(cloneDraftProfile(dmAgent.profile));
+    syncDraftFromAgent(dmAgent);
     setEditingProfile(false);
   };
 
   const enterProfileEdit = (scrollToEditor = false) => {
+    if (dmAgent) {
+      syncDraftFromAgent(dmAgent);
+    }
     setEditingProfile(true);
     if (scrollToEditor) {
       window.setTimeout(() => {
@@ -282,7 +301,7 @@ export function SettingsDrawer({
       {isDm && dmAgent ? (
         <div className="space-y-4">
           <div className="flex flex-col items-center py-2 text-center">
-            <AgentAvatar name={nameInput.trim() || dmAgent.name} grad={dmAgent.grad} size={74} />
+            <AgentAvatar name={(editingProfile ? nameInput.trim() : '') || dmAgent.name} grad={dmAgent.grad} size={74} />
             {!editingProfile ? (
               <>
                 <div className="mt-2.5 flex items-center gap-1.5">
@@ -511,7 +530,7 @@ export function SettingsDrawer({
                 <span className="text-xs font-semibold text-[var(--ink-2)]">{pick('Agent 配置', 'Agent Configuration')}</span>
                 <button
                   type="button"
-                  onClick={() => setEditingProfile(true)}
+                  onClick={() => enterProfileEdit(false)}
                   className="inline-flex items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
                 >
                   <Pencil size={11} />
@@ -672,7 +691,10 @@ export function SettingsDrawer({
                 <span className="text-xl font-bold">{thread.name}</span>
                 <button
                   type="button"
-                  onClick={() => setEditingGroupName(true)}
+                  onClick={() => {
+                    setGroupNameInput(thread.name);
+                    setEditingGroupName(true);
+                  }}
                   title="修改群聊名称"
                   className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
                 >
