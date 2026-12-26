@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronDown, ChevronRight, Copy, FolderGit2, Layers, Loader2, RefreshCw, Server, Sparkles, Terminal, Trash2, Users } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, ChevronRight, Copy, Folder, FolderGit2, Layers, Loader2, RefreshCw, Server, Sparkles, Terminal, Trash2, Users } from 'lucide-react';
 import { getMuseDeskPlugins } from '@musedesk/core';
 import { api } from '@/lib/api';
 import {
@@ -21,6 +21,8 @@ import type { WsConnectionStatus } from '@/lib/ws';
 import { AgentAvatar, EngineLogo, HostIcon } from '@/components/Avatar';
 import { AgentProfileEditor } from '@/components/AgentProfileEditor';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { UIModeSwitcher } from '@/components/UIModeSwitcher';
+import type { UIMode } from '@/lib/uiMode';
 import type { Agent, AgentProfile, EngineKey, Host, PairCodeResponse, Skill, User, WorkspaceInfo } from '@/types/musedesk';
 
 function ModalShell({ open, onClose, wide, children }: { open: boolean; onClose: () => void; wide?: boolean; children: ReactNode }) {
@@ -76,6 +78,8 @@ export function CreateAgentModal({
   wsStatus = 'connected',
   probingEngines = false,
   creating = false,
+  uiMode = 'geek',
+  onSwitchToGeek,
   onRefreshEngines,
   onCreate,
 }: {
@@ -89,12 +93,15 @@ export function CreateAgentModal({
   wsStatus?: WsConnectionStatus;
   probingEngines?: boolean;
   creating?: boolean;
+  uiMode?: UIMode;
+  onSwitchToGeek?: () => void;
   onRefreshEngines?: () => void;
   onCreate: (name: string, role: string, engine: EngineKey, workspacePath?: string, profile?: AgentProfile) => boolean | void;
 }) {
   const { pick, locale } = useT();
+  const isSimple = uiMode === 'simple';
   const langKey = locale === 'zh-CN' ? 'zh' : 'en';
-  const defaultPreset = getRolePreset('frontend') ?? ROLE_PRESETS[0];
+  const defaultPreset = getRolePreset(isSimple ? 'daily-organizer' : 'frontend') ?? ROLE_PRESETS[0];
   const presetSeed = (presetKey: string): AgentProfile => {
     const p = getRolePreset(presetKey);
     if (!p || p.key === 'custom') return { summary: '', strengths: [], examplePrompts: [], boundSkills: [] };
@@ -130,16 +137,18 @@ export function CreateAgentModal({
 
   useEffect(() => {
     if (open) {
+      const initialPreset = getRolePreset(uiMode === 'simple' ? 'daily-organizer' : 'frontend') ?? ROLE_PRESETS[0];
       setName('');
       setNameTouched(false);
-      setPresetKey(defaultPreset.key);
-      setProfile(presetSeed(defaultPreset.key));
+      setPresetKey(initialPreset.key);
+      setProfile(presetSeed(initialPreset.key));
       setProfileTouched(false);
       setProfileExpanded(false);
       setEngine((host && ENGINES.find((e) => host.engines[e]?.logged)) || 'Antigravity');
       setWorkspacePath(defaultWorkspacePath || '__general__');
       setSubmitted(false);
     }
+    // Intentionally omit uiMode so switching Simple -> Geek in-place never wipes draft inputs
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -170,7 +179,12 @@ export function CreateAgentModal({
     }
   };
 
-  const logged = host ? Boolean(host.engines[engine]?.logged) : false;
+  const resolvedEngine: EngineKey = isSimple
+    ? host?.engines[engine]?.logged
+      ? engine
+      : (host && ENGINES.find((e) => host.engines[e]?.logged)) || engine
+    : engine;
+  const logged = host ? Boolean(host.engines[resolvedEngine]?.logged) : false;
   const isConnecting = wsStatus === 'connecting' || wsStatus === 'reconnecting';
   const hostOnline = Boolean(host && host.status === 'online' && wsStatus === 'connected');
   const canCreate = hostOnline && !probingEngines && logged && !creating;
@@ -178,13 +192,19 @@ export function CreateAgentModal({
   const buttonLabel = creating
     ? pick('创建中…', 'Creating…')
     : isConnecting
-      ? pick('连接主机中…', 'Connecting host…')
+      ? pick('连接中…', 'Connecting…')
       : probingEngines
-        ? pick('检测终端中…', 'Checking CLIs…')
+        ? isSimple
+          ? pick('准备中…', 'Checking…')
+          : pick('检测终端中…', 'Checking CLIs…')
         : !hostOnline
-          ? pick('主机未在线', 'Host offline')
+          ? isSimple
+            ? pick('电脑未在线', 'Computer offline')
+            : pick('主机未在线', 'Host offline')
           : !logged
-            ? pick('该引擎未登录', 'Engine not logged in')
+            ? isSimple
+              ? pick('AI 服务未就绪', 'AI service unavailable')
+              : pick('该引擎未登录', 'Engine not logged in')
             : pick('创建', 'Create');
 
   const normalizedPreview = normalizeAgentProfile(profile);
@@ -199,10 +219,15 @@ export function CreateAgentModal({
         <AgentAvatar name={name.trim() || activeDefaultName || '?'} grad={existingCount} size={72} />
         <h2 className="mt-3 text-[21px] font-bold tracking-tight">{pick('创建 Agent', 'Create Agent')}</h2>
         <p className="mt-1 text-sm text-[var(--ink-2)]">
-          {pick(
-            '一个 Agent 就是一个长期对话，随时可拉进群或切引擎。',
-            'Each Agent is a persistent conversation you can invite into groups or switch engines anytime.',
-          )}
+          {isSimple
+            ? pick(
+                '创建一个长期记住分工的助手，之后随时可以拉它进群协作。',
+                'Create an assistant that remembers its role and can join group chats anytime.',
+              )
+            : pick(
+                '一个 Agent 就是一个长期对话，随时可拉进群或切引擎。',
+                'Each Agent is a persistent conversation you can invite into groups or switch engines anytime.',
+              )}
         </p>
       </div>
 
@@ -374,53 +399,92 @@ export function CreateAgentModal({
           )}
         </div>
 
-        <div>
-          <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
-            <span className="inline-flex items-center gap-1">
-              <FolderGit2 size={12} /> {pick('项目工作目录（可选）', 'Workspace Folder (optional)')}
-            </span>
-            <span className="font-normal text-[var(--ink-3)]">
-              {pick('纯聊/写方案可不绑定', 'Optional for general chat')}
-            </span>
-          </div>
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => setWorkspacePath('__general__')}
-              className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                workspacePath === '__general__' || !workspacePath
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)] dark:text-[#60a5fa]'
-                  : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
-              }`}
-            >
-              {pick('不绑定项目（通用）', 'General (Unbound)')}
-            </button>
-            {realWorkspaces.slice(0, 6).map((w) => (
+        {(!isSimple || realWorkspaces.length > 0) && (
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
+              <span className="inline-flex items-center gap-1">
+                {isSimple ? <Folder size={12} /> : <FolderGit2 size={12} />}
+                {isSimple
+                  ? pick('关联文件夹（可选）', 'Folder (optional)')
+                  : pick('项目工作目录（可选）', 'Workspace Folder (optional)')}
+              </span>
+              <span className="font-normal text-[var(--ink-3)]">
+                {pick('纯聊/写方案可不绑定', 'Optional for general chat')}
+              </span>
+            </div>
+            <div className="mb-2 flex flex-wrap gap-1.5">
               <button
-                key={w.id}
                 type="button"
-                onClick={() => setWorkspacePath(w.rootPath)}
+                onClick={() => setWorkspacePath('__general__')}
                 className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                  workspacePath === w.rootPath
+                  workspacePath === '__general__' || !workspacePath
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)] dark:text-[#60a5fa]'
                     : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
                 }`}
               >
-                {w.name}
+                {pick('不绑定项目（通用）', 'General (Unbound)')}
               </button>
-            ))}
-          </div>
-          <input
-            value={workspacePath === '__general__' ? '' : workspacePath}
-            onChange={(e) => setWorkspacePath(e.target.value)}
-            placeholder={pick(
-              '留空则使用干净通用目录（~/.musedesk/general），或填写任意本机项目路径',
-              'Leave blank for general folder (~/.musedesk/general), or enter any local path',
+              {realWorkspaces.slice(0, 6).map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => setWorkspacePath(w.rootPath)}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                    workspacePath === w.rootPath
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)] dark:text-[#60a5fa]'
+                      : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
+                  }`}
+                >
+                  {w.name}
+                </button>
+              ))}
+            </div>
+            {!isSimple && (
+              <input
+                value={workspacePath === '__general__' ? '' : workspacePath}
+                onChange={(e) => setWorkspacePath(e.target.value)}
+                placeholder={pick(
+                  '留空则使用干净通用目录（~/.musedesk/general），或填写任意本机项目路径',
+                  'Leave blank for general folder (~/.musedesk/general), or enter any local path',
+                )}
+                className="h-10 w-full rounded-xl bg-[var(--fill-2)] px-3.5 font-mono text-xs outline-none focus:bg-[var(--surface-solid)] focus:ring-2 focus:ring-[var(--accent)]"
+              />
             )}
-            className="h-10 w-full rounded-xl bg-[var(--fill-2)] px-3.5 font-mono text-xs outline-none focus:bg-[var(--surface-solid)] focus:ring-2 focus:ring-[var(--accent)]"
-          />
-        </div>
+          </div>
+        )}
 
+        {isSimple ? (
+          (!host || (!isConnecting && !probingEngines && (!hostOnline || !logged))) && (
+            <div className="space-y-2.5 rounded-2xl border border-amber-500/25 bg-amber-500/[0.07] p-3.5 text-left">
+              <div className="flex items-start gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                <AlertCircle size={14} className="mt-0.5 shrink-0" />
+                <span>
+                  {!host
+                    ? pick('请先接入你的电脑后再创建助手。', 'Connect your computer before creating an assistant.')
+                    : !hostOnline
+                      ? pick(
+                          '你的电脑当前未在线，请先在电脑端启动连接后再创建助手。',
+                          'Your computer is offline. Start MuseDesk on that machine before creating an assistant.',
+                        )
+                      : pick(
+                          '这台电脑尚未就绪可用的 AI 服务，需要先完成本机终端登录。',
+                          'No AI service is signed in on this computer yet. Complete local sign-in first.',
+                        )}
+                </span>
+              </div>
+              {onSwitchToGeek && (
+                <button
+                  type="button"
+                  onClick={onSwitchToGeek}
+                  className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-solid)] px-3 text-xs font-semibold text-[var(--accent)] ring-1 ring-black/6 transition hover:bg-[var(--fill)] dark:text-[#60a5fa] dark:ring-white/10"
+                >
+                  <Terminal size={12} />
+                  <span>{pick('切换到极客模式查看配置指引', 'Switch to Geek mode for setup guide')}</span>
+                </button>
+              )}
+            </div>
+          )
+        ) : (
         <div>
           <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
             <span>{pick('AI 引擎', 'AI Engine')}</span>
@@ -553,6 +617,7 @@ export function CreateAgentModal({
             })()
           )}
         </div>
+        )}
       </div>
 
       <div className="mt-6 flex gap-2.5">
@@ -571,7 +636,7 @@ export function CreateAgentModal({
             const finalRole = langKey === 'en' ? activePreset.labelEn : activePreset.labelZh;
             const finalName = name.trim() || activeDefaultName || `${finalRole}${existingCount + 1}`;
             const finalProfile = normalizeAgentProfile(profile);
-            const ok = onCreate(finalName, finalRole, engine, workspacePath.trim() || undefined, finalProfile);
+            const ok = onCreate(finalName, finalRole, resolvedEngine, workspacePath.trim() || undefined, finalProfile);
             if (ok === true) {
               setSubmitted(true);
             } else if (ok === undefined) {
@@ -1140,6 +1205,8 @@ export function AccountModal({
   agentCount,
   skillCount,
   activeHost,
+  uiMode = 'geek',
+  onChangeUIMode,
   onOpenHost,
   onOpenSkills,
   onLogout,
@@ -1151,11 +1218,15 @@ export function AccountModal({
   agentCount: number;
   skillCount: number;
   activeHost: Host | null;
+  uiMode?: UIMode;
+  onChangeUIMode?: (mode: UIMode) => void;
   onOpenHost: () => void;
   onOpenSkills: () => void;
   onLogout: () => Promise<void>;
 }) {
+  const { pick } = useT();
   if (!user) return null;
+  const isSimple = uiMode === 'simple';
   const initial = (user.displayName || user.email || 'U').slice(0, 1).toUpperCase();
 
   const billing = getMuseDeskPlugins().billing;
@@ -1176,37 +1247,58 @@ export function AccountModal({
         <div className="mt-4 flex gap-6">
           <div>
             <div className="text-xl font-bold tabular-nums">{hostCount}</div>
-            <div className="text-xs opacity-80">台主机</div>
+            <div className="text-xs opacity-80">{pick('台主机', 'Hosts')}</div>
           </div>
           <div>
             <div className="text-xl font-bold tabular-nums">{agentCount}</div>
-            <div className="text-xs opacity-80">个 Agent</div>
+            <div className="text-xs opacity-80">{pick('个 Agent', 'Agents')}</div>
           </div>
           <div>
             <div className="text-xl font-bold tabular-nums">{skillCount}</div>
-            <div className="text-xs opacity-80">个技能</div>
+            <div className="text-xs opacity-80">{pick('个技能', 'Skills')}</div>
           </div>
         </div>
         <BillingSlot identity={user} />
       </div>
 
       <div className="mt-4 divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)] text-sm">
-        <button
-          type="button"
-          onClick={() => {
-            onClose();
-            onOpenHost();
-          }}
-          className="flex w-full items-center justify-between px-4 py-3 text-left hover:bg-[var(--fill)]"
-        >
-          <div>
-            <div className="font-medium">{activeHost ? '主机和终端' : '接入第一台主机'}</div>
-            <div className="text-xs text-[var(--ink-2)]">
-              {activeHost ? `${activeHost.name} · ${activeHost.status === 'online' ? '在线' : '离线'}` : '生成配对码连接你的电脑'}
+        {onChangeUIMode && (
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">{pick('界面模式', 'Interface Mode')}</div>
+              <div className="text-xs text-[var(--ink-2)]">
+                {pick(
+                  '简洁模式聚焦日常对话与文件；极客模式开放终端、代码改动与记忆工具',
+                  'Simple focuses on chat and files; Geek unlocks CLI, diffs, and memory tools',
+                )}
+              </div>
             </div>
+            <UIModeSwitcher size="sm" compactLabels value={uiMode} onChange={onChangeUIMode} className="shrink-0" />
           </div>
-          <ChevronRight size={16} className="text-[var(--ink-3)]" />
-        </button>
+        )}
+
+        {(!isSimple || !activeHost) && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenHost();
+            }}
+            className="flex w-full items-center justify-between px-4 py-3 text-left hover:bg-[var(--fill)]"
+          >
+            <div>
+              <div className="font-medium">
+                {activeHost ? pick('主机和终端', 'Hosts & Terminals') : pick('接入第一台电脑', 'Connect Your First Computer')}
+              </div>
+              <div className="text-xs text-[var(--ink-2)]">
+                {activeHost
+                  ? `${activeHost.name} · ${activeHost.status === 'online' ? pick('在线', 'Online') : pick('离线', 'Offline')}`
+                  : pick('生成配对码连接你的电脑', 'Generate a pair code to connect your computer')}
+              </div>
+            </div>
+            <ChevronRight size={16} className="text-[var(--ink-3)]" />
+          </button>
+        )}
 
         <button
           type="button"
@@ -1217,16 +1309,18 @@ export function AccountModal({
           className="flex w-full items-center justify-between px-4 py-3 text-left hover:bg-[var(--fill)]"
         >
           <div>
-            <div className="font-medium">全局技能</div>
-            <div className="text-xs text-[var(--ink-2)]">装一次，所有在线主机自动同步</div>
+            <div className="font-medium">{pick('全局技能', 'Global Skills')}</div>
+            <div className="text-xs text-[var(--ink-2)]">
+              {pick('装一次，所有在线主机自动同步', 'Install once, synced automatically across online hosts')}
+            </div>
           </div>
           <ChevronRight size={16} className="text-[var(--ink-3)]" />
         </button>
 
         <Link to="/" onClick={onClose} className="flex w-full items-center justify-between px-4 py-3 hover:bg-[var(--fill)]">
           <div>
-            <div className="font-medium">官网与开源架构</div>
-            <div className="text-xs text-[var(--ink-2)]">返回 MuseDesk 首页</div>
+            <div className="font-medium">{pick('官网首页', 'MuseDesk Homepage')}</div>
+            <div className="text-xs text-[var(--ink-2)]">{pick('返回 MuseDesk 首页', 'Return to MuseDesk landing page')}</div>
           </div>
           <ChevronRight size={16} className="text-[var(--ink-3)]" />
         </Link>
@@ -1240,12 +1334,12 @@ export function AccountModal({
         }}
         className="mt-3 w-full rounded-2xl bg-[var(--fill-2)] px-4 py-3 text-left text-sm font-semibold text-red-500 hover:bg-red-500/10"
       >
-        退出登录
+        {pick('退出登录', 'Sign Out')}
       </button>
 
       <div className="mt-5">
         <button type="button" onClick={onClose} className="h-10.5 w-full rounded-full bg-[var(--fill)] text-sm font-semibold">
-          完成
+          {pick('完成', 'Done')}
         </button>
       </div>
     </ModalShell>

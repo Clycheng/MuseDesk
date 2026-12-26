@@ -12,6 +12,7 @@ import {
   ROLE_PRESETS,
 } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
+import type { UIMode } from '@/lib/uiMode';
 import { AgentAvatar, EnginePill, GroupAvatar } from '@/components/Avatar';
 import { AgentProfileCard } from '@/components/AgentProfileCard';
 import { AgentProfileEditor } from '@/components/AgentProfileEditor';
@@ -92,6 +93,7 @@ export function SettingsDrawer({
   workspaces = [],
   skills = [],
   initialEditProfile = false,
+  uiMode = 'geek',
   canDirectSendExample = true,
   exampleDisabledReason = null,
   onRunExamplePrompt,
@@ -114,6 +116,7 @@ export function SettingsDrawer({
   workspaces?: WorkspaceInfo[];
   skills?: Skill[];
   initialEditProfile?: boolean;
+  uiMode?: UIMode;
   canDirectSendExample?: boolean;
   exampleDisabledReason?: 'offline' | 'busy' | null;
   onRunExamplePrompt?: (prompt: string, mode: 'send' | 'fill') => void;
@@ -134,6 +137,7 @@ export function SettingsDrawer({
   onUpdateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead' | 'rename', agentRawId: string) => void;
 }) {
   const isDm = thread?.type === 'dm';
+  const isSimple = uiMode === 'simple';
   const { pick, locale } = useT();
   const langKey = locale === 'zh-CN' ? 'zh' : 'en';
   const dmAgent = isDm && thread ? agents.find((a) => a.id === thread.agentId) : undefined;
@@ -211,12 +215,13 @@ export function SettingsDrawer({
     dmAgent &&
       (nameInput.trim() !== dmAgent.name ||
         roleInput.trim() !== dmAgent.role ||
-        engineInput !== dmAgent.engine ||
-        permInput !== currentPerm ||
         profileChanged ||
-        (wsInput.trim() !== '' &&
-          wsInput.trim() !== dmAgent.workspace &&
-          !(wsInput.trim() === '__general__' && isGeneralWs(dmAgent.workspace)))),
+        (!isSimple &&
+          (engineInput !== dmAgent.engine ||
+            permInput !== currentPerm ||
+            (wsInput.trim() !== '' &&
+              wsInput.trim() !== dmAgent.workspace &&
+              !(wsInput.trim() === '__general__' && isGeneralWs(dmAgent.workspace)))))),
   );
 
   const resetProfileDraft = () => {
@@ -248,19 +253,21 @@ export function SettingsDrawer({
         profileChanged,
       );
     }
-    if (engineInput !== dmAgent.engine) {
-      onSwitchEngine(thread.id, dmAgent.id, engineInput);
-    }
-    if (onSetPermission && permInput !== currentPerm) {
-      onSetPermission(dmAgent.id, permInput);
-    }
-    const nextWs = wsInput.trim() || '__general__';
-    if (
-      onSetWorkspace &&
-      nextWs !== dmAgent.workspace &&
-      !(nextWs === '__general__' && isGeneralWs(dmAgent.workspace))
-    ) {
-      onSetWorkspace(dmAgent.id, nextWs);
+    if (!isSimple) {
+      if (engineInput !== dmAgent.engine) {
+        onSwitchEngine(thread.id, dmAgent.id, engineInput);
+      }
+      if (onSetPermission && permInput !== currentPerm) {
+        onSetPermission(dmAgent.id, permInput);
+      }
+      const nextWs = wsInput.trim() || '__general__';
+      if (
+        onSetWorkspace &&
+        nextWs !== dmAgent.workspace &&
+        !(nextWs === '__general__' && isGeneralWs(dmAgent.workspace))
+      ) {
+        onSetWorkspace(dmAgent.id, nextWs);
+      }
     }
     setEditingProfile(false);
   };
@@ -317,8 +324,12 @@ export function SettingsDrawer({
                 </div>
                 <div className="mt-1 flex items-center gap-2 text-xs text-[var(--ink-2)]">
                   <span>{dmAgent.role}</span>
-                  <span>·</span>
-                  <EnginePill engine={dmAgent.engine} />
+                  {!isSimple && (
+                    <>
+                      <span>·</span>
+                      <EnginePill engine={dmAgent.engine} />
+                    </>
+                  )}
                 </div>
               </>
             ) : (
@@ -361,27 +372,29 @@ export function SettingsDrawer({
                     })}
                   </div>
                 </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('AI 引擎', 'AI Engine')}</label>
-                  <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-solid)] p-1">
-                    {ENGINES.map((e) => (
-                      <button
-                        key={e}
-                        type="button"
-                        onClick={() => setEngineInput(e)}
-                        className={`h-8 rounded-lg text-xs font-semibold transition ${
-                          engineInput === e ? 'bg-[var(--accent)] text-white shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        {e}
-                      </button>
-                    ))}
+                {!isSimple && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('AI 引擎', 'AI Engine')}</label>
+                    <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-solid)] p-1">
+                      {ENGINES.map((e) => (
+                        <button
+                          key={e}
+                          type="button"
+                          onClick={() => setEngineInput(e)}
+                          className={`h-8 rounded-lg text-xs font-semibold transition ${
+                            engineInput === e ? 'bg-[var(--accent)] text-white shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {e}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="mt-1 text-[11px] text-[var(--ink-3)]">
+                      {pick('切换引擎后，之前的上下文和当前代码目录都会完整保留。', 'Switching engines preserves all conversation context and workspace.')}
+                    </p>
                   </div>
-                  <p className="mt-1 text-[11px] text-[var(--ink-3)]">
-                    {pick('切换引擎后，之前的上下文和当前代码目录都会完整保留。', 'Switching engines preserves all conversation context and workspace.')}
-                  </p>
-                </div>
-                {onSetPermission && (
+                )}
+                {!isSimple && onSetPermission && (
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('执行权限', 'Execution Mode')}</label>
                     <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-solid)] p-1">
@@ -413,7 +426,7 @@ export function SettingsDrawer({
                     </p>
                   </div>
                 )}
-                {onSetWorkspace && (
+                {!isSimple && onSetWorkspace && (
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('工作目录', 'Workspace Directory')}</label>
                     <div className="mb-1.5 flex flex-wrap gap-1">
@@ -524,7 +537,7 @@ export function SettingsDrawer({
             </div>
           )}
 
-          {!editingProfile && (
+          {!editingProfile && !isSimple && (
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-xs font-semibold text-[var(--ink-2)]">{pick('Agent 配置', 'Agent Configuration')}</span>
@@ -625,7 +638,9 @@ export function SettingsDrawer({
                       {pick('清空对话记录', 'Clear Conversation')}
                     </div>
                     <div className="text-xs text-[var(--ink-2)]">
-                      {pick('重置上下文开启新话题，保留 Agent 与工作目录', 'Start a fresh topic while keeping this Agent and workspace')}
+                      {isSimple
+                        ? pick('重置上下文开启新话题，保留当前助手', 'Start a fresh topic while keeping this assistant')
+                        : pick('重置上下文开启新话题，保留 Agent 与工作目录', 'Start a fresh topic while keeping this Agent and workspace')}
                     </div>
                   </div>
                 </button>
@@ -642,7 +657,9 @@ export function SettingsDrawer({
                       {pick('删除此 Agent', 'Delete Agent')}
                     </div>
                     <div className="text-xs text-[var(--ink-2)]">
-                      {pick('只移除这个联系人和单聊记录，不会动本地代码和原终端的历史记录', 'Removes only this contact and chat; your local code and terminal history stay intact')}
+                      {isSimple
+                        ? pick('只移除这个助手和单聊记录，你的本地文件不受影响', 'Removes only this assistant and chat; your local files stay untouched')
+                        : pick('只移除这个联系人和单聊记录，不会动本地代码和原终端的历史记录', 'Removes only this contact and chat; your local code and terminal history stay intact')}
                     </div>
                   </div>
                 </button>
@@ -654,7 +671,11 @@ export function SettingsDrawer({
             open={confirmClear}
             tone="warning"
             title={pick('确认清空当前对话？', 'Clear this conversation?')}
-            description={pick('会清空这段对话重新开始，Agent 设置和本地代码都不会受影响。', 'Clears this conversation to start fresh; your Agent settings and local code stay intact.')}
+            description={
+              isSimple
+                ? pick('会清空这段对话重新开始，助手设置和你的本地文件不受影响。', 'Clears this conversation to start fresh; your assistant settings and local files stay untouched.')
+                : pick('会清空这段对话重新开始，Agent 设置和本地代码都不会受影响。', 'Clears this conversation to start fresh; your Agent settings and local code stay intact.')
+            }
             confirmLabel={pick('确认清空', 'Clear')}
             onCancel={() => setConfirmClear(false)}
             onConfirm={() => {
@@ -668,7 +689,11 @@ export function SettingsDrawer({
             open={confirmDelete}
             tone="danger"
             title={pick(`确认删除「${dmAgent.name}」？`, `Delete "${dmAgent.name}"?`)}
-            description={pick('只移除这个联系人和单聊记录，不会删除本地代码仓库和原终端的历史记录。', 'Removes only this Agent contact and thread. Your local code and terminal history stay intact.')}
+            description={
+              isSimple
+                ? pick('只移除这个助手和单聊记录，你的本地文件不受影响。', 'Removes only this assistant and chat. Your local files stay untouched.')
+                : pick('只移除这个联系人和单聊记录，不会删除本地代码仓库和原终端的历史记录。', 'Removes only this Agent contact and thread. Your local code and terminal history stay intact.')
+            }
             confirmLabel={pick('确认删除', 'Delete')}
             onCancel={() => setConfirmDelete(false)}
             onConfirm={() => {
@@ -731,7 +756,11 @@ export function SettingsDrawer({
                 </button>
               </div>
             )}
-            <div className="mt-0.5 text-xs text-[var(--ink-2)]">{thread.members.length} 位成员 · 共用工作目录</div>
+            <div className="mt-0.5 text-xs text-[var(--ink-2)]">
+              {isSimple
+                ? pick(`${thread.members.length} 位成员`, `${thread.members.length} members`)
+                : pick(`${thread.members.length} 位成员 · 共用工作目录`, `${thread.members.length} members · Shared workspace`)}
+            </div>
           </div>
 
           <div>
@@ -783,7 +812,7 @@ export function SettingsDrawer({
                         )}
                       </div>
                       <div className="text-[11.5px] text-[var(--ink-3)]">
-                        {a.role} · {a.engine}
+                        {isSimple ? a.role : `${a.role} · ${a.engine}`}
                       </div>
                       {a.profile?.summary && (
                         <div className="mt-0.5 line-clamp-1 text-xs text-[var(--ink-2)]" title={a.profile.summary}>
@@ -834,7 +863,7 @@ export function SettingsDrawer({
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium">{a.name}</div>
                           <div className="text-[11.5px] text-[var(--ink-3)]">
-                            {a.role} · {a.engine}
+                            {isSimple ? a.role : `${a.role} · ${a.engine}`}
                           </div>
                           {a.profile?.summary && (
                             <div className="mt-0.5 line-clamp-1 text-xs text-[var(--ink-2)]" title={a.profile.summary}>
@@ -876,10 +905,15 @@ export function SettingsDrawer({
               )}
             </div>
             <p className="mt-2 text-xs text-[var(--ink-2)]">
-              {pick(
-                '全群共用一份代码，写入租约保证同一时刻只有一位成员改文件。',
-                'Members share one workspace; a write lease ensures only one member edits files at a time.',
-              )}
+              {isSimple
+                ? pick(
+                    '群内助手共享对话记录，按各自擅长分工协作。',
+                    'Group assistants share context and collaborate by their roles.',
+                  )
+                : pick(
+                    '全群共用一份代码，写入租约保证同一时刻只有一位成员改文件。',
+                    'Members share one workspace; a write lease ensures only one member edits files at a time.',
+                  )}
             </p>
           </div>
 
@@ -919,7 +953,11 @@ export function SettingsDrawer({
             open={confirmClear}
             tone="warning"
             title={pick('确认清空群聊记录？', 'Clear group conversation?')}
-            description={pick('将重置全群上下文开启新话题，群成员与本地代码不受影响。', 'Resets shared group context for a new topic; members and local code stay intact.')}
+            description={
+              isSimple
+                ? pick('将重置全群上下文开启新话题，群成员与你的本地文件不受影响。', 'Resets shared group context for a new topic; members and your local files stay untouched.')
+                : pick('将重置全群上下文开启新话题，群成员与本地代码不受影响。', 'Resets shared group context for a new topic; members and local code stay intact.')
+            }
             confirmLabel={pick('确认清空', 'Clear')}
             onCancel={() => setConfirmClear(false)}
             onConfirm={() => {

@@ -9,6 +9,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useT } from '@/lib/i18n';
+import type { UIMode } from '@/lib/uiMode';
 import type { ContextHealth } from '@/types/musedesk';
 
 export interface ContextHealthPillProps {
@@ -364,13 +365,26 @@ function parseHandoffMessage(text: string): ParsedHandoffPayload {
 
 export interface HandoffDividerCardProps {
   text: string;
+  uiMode?: UIMode;
   onOpenMemory?: () => void;
 }
 
-export function HandoffDividerCard({ text, onOpenMemory }: HandoffDividerCardProps) {
+export function HandoffDividerCard({ text, uiMode = 'geek', onOpenMemory }: HandoffDividerCardProps) {
+  const { pick } = useT();
   const [expanded, setExpanded] = useState(false);
   const parsed = useMemo(() => parseHandoffMessage(text), [text]);
   const isRescue = parsed.kind === 'rescue';
+
+  if (uiMode === 'simple') {
+    return (
+      <div className="my-2 flex w-full justify-center px-2">
+        <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs text-[var(--ink-2)]">
+          <Sparkles size={12} className="shrink-0 text-[var(--accent)] dark:text-[#60a5fa]" />
+          <span>{pick('已为你整理上下文，继续对话即可', 'Context organized — feel free to keep chatting')}</span>
+        </div>
+      </div>
+    );
+  }
 
   const countPills: Array<{ key: string; label: string; count: number; dotClass: string }> = [
     { key: 'constraint', label: '必须遵守', count: parsed.counts.constraint, dotClass: 'bg-rose-500' },

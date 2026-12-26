@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Activity,
   ArrowDown,
   ArrowUp,
   BookOpen,
@@ -12,7 +13,9 @@ import {
   ChevronRight,
   Cloud,
   Copy,
+  Eye,
   FileDiff,
+  Folder,
   FolderGit2,
   Globe,
   Hash,
@@ -67,8 +70,17 @@ import { ChannelsModal } from '@/components/ChannelsModal';
 import { SchedulesModal } from '@/components/SchedulesModal';
 import { MemorySyncModal } from '@/components/MemorySyncModal';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { SimpleStatusPill } from '@/components/SimpleStatusPill';
+import { UIModeSwitcher } from '@/components/UIModeSwitcher';
 import { WorkLogCard, parseLegacySteps } from '@/components/WorkLogCard';
 import { LOCALES, useT } from '@/lib/i18n';
+import {
+  loadInitialUIMode,
+  loadStoredUIMode,
+  resolveDefaultUIMode,
+  saveUIMode,
+  type UIMode,
+} from '@/lib/uiMode';
 import type { Agent, ArchivedSession, ChatMessage, PendingAttachment, Thread } from '@/types/musedesk';
 
 function isAutoWelcomeMessage(thread: Thread, m: ChatMessage): boolean {
@@ -288,6 +300,39 @@ export function WorkspacePage() {
   const [diffOpen, setDiffOpen] = useState(false);
   const [copiedStart, setCopiedStart] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [uiMode, setUIMode] = useState<UIMode>(() => loadInitialUIMode(user));
+  const [expandedApprovals, setExpandedApprovals] = useState<Record<string, boolean>>({});
+  const isSimple = uiMode === 'simple';
+
+  useEffect(() => {
+    if (!user) return;
+    if (loadStoredUIMode() === null) {
+      setUIMode(resolveDefaultUIMode(user));
+    }
+  }, [user]);
+
+  const handleChangeUIMode = (nextMode: UIMode) => {
+    if (nextMode === uiMode) return;
+    setUIMode(nextMode);
+    saveUIMode(nextMode);
+    if (nextMode === 'simple') {
+      setDiffOpen(false);
+      setShowMemory(false);
+      setArchiveModal(false);
+      setMemorySyncOpen(false);
+      setSchedulesOpen(false);
+      setChannelsOpen(false);
+      setHostModal(false);
+      setCiteOpen(false);
+      setHostMenuOpen(false);
+      setPlusOpen(false);
+    }
+    flash(
+      nextMode === 'simple'
+        ? pick('已切换为简洁模式', 'Switched to Simple mode')
+        : pick('已切换为极客模式', 'Switched to Geek mode'),
+    );
+  };
 
   const feedRef = useRef<HTMLDivElement>(null);
   const feedInnerRef = useRef<HTMLDivElement>(null);
@@ -583,6 +628,35 @@ export function WorkspacePage() {
     flash('🔒 已加入「必须遵守」记忆');
   };
 
+  const namedWorkspaces = useMemo(
+    () =>
+      workspaces.filter(
+        (w) =>
+          w.id !== 'ws_shared' &&
+          w.rootPath &&
+          !w.rootPath.includes('/.musedesk/general') &&
+          w.name !== 'Codex 任务区' &&
+          w.name !== 'Claude 临时工作区',
+      ),
+    [workspaces],
+  );
+  const memPct = Math.max(0, Math.min(100, Math.round(activeMemory?.health?.usedPercent ?? 0)));
+  const memSoft =
+    activeMemory?.health?.softThreshold && activeMemory.health.softThreshold > 0
+      ? Math.round(activeMemory.health.softThreshold)
+      : 70;
+  const memHard = Math.max(
+    activeMemory?.health?.hardThreshold && activeMemory.health.hardThreshold > 0
+      ? Math.round(activeMemory.health.hardThreshold)
+      : 78,
+    memSoft + 1,
+  );
+  const memBadgeClass =
+    memPct >= memHard
+      ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+      : memPct >= memSoft
+        ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+        : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300';
   const enabledSkillsCount = skills.filter((s) => s.enabled).length;
   const userInitial = (user?.displayName || user?.email || 'M').slice(0, 1).toUpperCase();
   const startCmd = '~/.musedesk/bin/musedesk-node start';
@@ -641,103 +715,137 @@ export function WorkspacePage() {
             </Link>
 
             <div className="relative mt-1" onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!user) return;
-                  setHostMenuOpen((v) => !v);
-                  setPlusOpen(false);
-                }}
-                className="-ml-1.5 inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-xs text-[var(--ink-2)] hover:bg-[var(--fill-2)]"
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    activeHost?.status === 'online' ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'
-                  }`}
-                />
-                <span className="max-w-[165px] truncate">{activeHost ? activeHost.name : user ? '尚未接入主机' : '未登录'}</span>
-                <ChevronDown size={12} className={`transition-transform ${hostMenuOpen ? 'rotate-180' : ''}`} />
-              </button>
-
-              <AnimatePresence>
-                {hostMenuOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.92, y: -6 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.94, y: -4 }}
-                    transition={APPLE_SPRING}
-                    className="absolute top-full left-0 z-50 mt-2 w-[272px] rounded-2xl bg-[var(--surface-solid)] p-1.5 shadow-[0_24px_60px_-14px_rgba(0,0,0,0.28)] ring-1 ring-black/8 dark:ring-white/10"
+              {isSimple && activeHost && hosts.length <= 1 ? (
+                <div className="-ml-1.5 inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-xs text-[var(--ink-2)]">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      activeHost.status === 'online' ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'
+                    }`}
+                  />
+                  <span className="max-w-[175px] truncate">{activeHost.name}</span>
+                </div>
+              ) : isSimple && !activeHost ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!user) return;
+                    setWizardModal(true);
+                  }}
+                  className="-ml-1.5 inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-xs text-[var(--ink-2)] hover:bg-[var(--fill-2)]"
+                >
+                  <span className="h-2 w-2 rounded-full bg-[var(--ink-3)]" />
+                  <span className="max-w-[165px] truncate">
+                    {user ? pick('尚未接入电脑', 'No computer connected') : pick('未登录', 'Not signed in')}
+                  </span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!user) return;
+                      setHostMenuOpen((v) => !v);
+                      setPlusOpen(false);
+                    }}
+                    className="-ml-1.5 inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-xs text-[var(--ink-2)] hover:bg-[var(--fill-2)]"
                   >
-                    {hosts.length === 0 ? (
-                      <div className="px-3 py-2 text-xs text-[var(--ink-3)]">还没有已接入的主机</div>
-                    ) : (
-                      hosts.map((h) => (
-                        <button
-                          key={h.id}
-                          type="button"
-                          onClick={() => {
-                            setHostMenuOpen(false);
-                            selectHost(h.id);
-                          }}
-                          className="flex w-full items-center gap-2.5 rounded-xl p-2 text-left hover:bg-[var(--fill-2)]"
-                        >
-                          <HostIcon kind={h.kind} size={34} />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-semibold">{h.name}</div>
-                            <div className="text-xs text-[var(--ink-2)]">
-                              {h.status === 'online' ? '在线' : '离线'} · {h.os}
-                            </div>
-                          </div>
-                          {h.id === activeHostId && <Check size={15} className="text-[var(--accent)]" />}
-                        </button>
-                      ))
-                    )}
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        activeHost?.status === 'online' ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'
+                      }`}
+                    />
+                    <span className="max-w-[165px] truncate">
+                      {activeHost ? activeHost.name : user ? pick('尚未接入主机', 'No host paired') : pick('未登录', 'Not signed in')}
+                    </span>
+                    <ChevronDown size={12} className={`transition-transform ${hostMenuOpen ? 'rotate-180' : ''}`} />
+                  </button>
 
-                    <div className="my-1.5 h-px bg-[var(--sep)]" />
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHostMenuOpen(false);
-                        setWizardModal(true);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-xl p-2 text-left text-sm font-semibold hover:bg-[var(--fill-2)]"
-                    >
-                      <span className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
-                        <Plus size={15} />
-                      </span>
-                      接入新主机
-                    </button>
-
-                    {activeHost && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHostMenuOpen(false);
-                          setHostModal(true);
-                        }}
-                        className="flex w-full items-center gap-2.5 rounded-xl p-2 text-left text-sm font-semibold hover:bg-[var(--fill-2)]"
+                  <AnimatePresence>
+                    {hostMenuOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.92, y: -6 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.94, y: -4 }}
+                        transition={APPLE_SPRING}
+                        className="absolute top-full left-0 z-50 mt-2 w-[272px] rounded-2xl bg-[var(--surface-solid)] p-1.5 shadow-[0_24px_60px_-14px_rgba(0,0,0,0.28)] ring-1 ring-black/8 dark:ring-white/10"
                       >
-                        <span className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
-                          <Info size={15} />
-                        </span>
-                        主机详情
-                      </button>
-                    )}
+                        {hosts.length === 0 ? (
+                          <div className="px-3 py-2 text-xs text-[var(--ink-3)]">{pick('还没有已接入的主机', 'No paired hosts yet')}</div>
+                        ) : (
+                          hosts.map((h) => (
+                            <button
+                              key={h.id}
+                              type="button"
+                              onClick={() => {
+                                setHostMenuOpen(false);
+                                selectHost(h.id);
+                              }}
+                              className="flex w-full items-center gap-2.5 rounded-xl p-2 text-left hover:bg-[var(--fill-2)]"
+                            >
+                              <HostIcon kind={h.kind} size={34} />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-sm font-semibold">{h.name}</div>
+                                <div className="text-xs text-[var(--ink-2)]">
+                                  {h.status === 'online' ? pick('在线', 'Online') : pick('离线', 'Offline')}
+                                  {!isSimple && ` · ${h.os}`}
+                                </div>
+                              </div>
+                              {h.id === activeHostId && <Check size={15} className="text-[var(--accent)]" />}
+                            </button>
+                          ))
+                        )}
 
-                    <div className="my-1.5 h-px bg-[var(--sep)]" />
-                    <Link
-                      to="/demo"
-                      className="flex w-full items-center gap-2.5 rounded-xl p-2 text-sm font-semibold hover:bg-[var(--fill-2)]"
-                    >
-                      <span className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
-                        <Sparkles size={15} />
-                      </span>
-                      体验交互演示
-                    </Link>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                        {!isSimple && (
+                          <>
+                            <div className="my-1.5 h-px bg-[var(--sep)]" />
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHostMenuOpen(false);
+                                setWizardModal(true);
+                              }}
+                              className="flex w-full items-center gap-2.5 rounded-xl p-2 text-left text-sm font-semibold hover:bg-[var(--fill-2)]"
+                            >
+                              <span className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                                <Plus size={15} />
+                              </span>
+                              接入新主机
+                            </button>
+
+                            {activeHost && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setHostMenuOpen(false);
+                                  setHostModal(true);
+                                }}
+                                className="flex w-full items-center gap-2.5 rounded-xl p-2 text-left text-sm font-semibold hover:bg-[var(--fill-2)]"
+                              >
+                                <span className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                                  <Info size={15} />
+                                </span>
+                                主机详情
+                              </button>
+                            )}
+
+                            <div className="my-1.5 h-px bg-[var(--sep)]" />
+                            <Link
+                              to="/demo"
+                              className="flex w-full items-center gap-2.5 rounded-xl p-2 text-sm font-semibold hover:bg-[var(--fill-2)]"
+                            >
+                              <span className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                                <Sparkles size={15} />
+                              </span>
+                              体验交互演示
+                            </Link>
+                          </>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </>
+              )}
             </div>
           </div>
 
@@ -781,8 +889,12 @@ export function WorkspacePage() {
                       <UserPlus size={18} />
                     </span>
                     <div>
-                      <div className="text-sm font-semibold">创建 Agent</div>
-                      <div className="text-xs text-[var(--ink-2)]">一个 Agent 就是一个对话</div>
+                      <div className="text-sm font-semibold">{pick('创建 Agent', 'Create Agent')}</div>
+                      <div className="text-xs text-[var(--ink-2)]">
+                        {isSimple
+                          ? pick('创建一个专注特定任务的助手', 'Create an assistant focused on a specific task')
+                          : pick('一个 Agent 就是一个对话', 'Each Agent is a persistent conversation')}
+                      </div>
                     </div>
                   </button>
 
@@ -791,7 +903,7 @@ export function WorkspacePage() {
                     onClick={() => {
                       setPlusOpen(false);
                       if (!activeHost) {
-                        flash('请先接入你的第一台主机');
+                        flash(pick('请先接入你的第一台主机', 'Please connect your first computer'));
                         setWizardModal(true);
                         return;
                       }
@@ -803,51 +915,65 @@ export function WorkspacePage() {
                       <Users size={18} />
                     </span>
                     <div>
-                      <div className="text-sm font-semibold">发起群聊</div>
-                      <div className="text-xs text-[var(--ink-2)]">让几个 Agent 一起干活</div>
+                      <div className="text-sm font-semibold">{pick('发起群聊', 'New Group Chat')}</div>
+                      <div className="text-xs text-[var(--ink-2)]">
+                        {isSimple
+                          ? pick('让多个助手分工配合完成任务', 'Let multiple assistants collaborate together')
+                          : pick('让几个 Agent 一起干活', 'Have multiple Agents work together')}
+                      </div>
                     </div>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlusOpen(false);
-                      if (!activeHost) {
-                        flash('请先接入你的第一台主机');
-                        setWizardModal(true);
-                        return;
-                      }
-                      setArchiveModal(true);
-                    }}
-                    className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left hover:bg-[var(--fill-2)]"
-                  >
-                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
-                      <History size={18} />
-                    </span>
-                    <div>
-                      <div className="text-sm font-semibold">接管历史会话</div>
-                      <div className="text-xs text-[var(--ink-2)]">导入本机 CC / Codex / Antigravity记录</div>
-                    </div>
-                  </button>
+                  {!isSimple && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlusOpen(false);
+                        if (!activeHost) {
+                          flash('请先接入你的第一台主机');
+                          setWizardModal(true);
+                          return;
+                        }
+                        setArchiveModal(true);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left hover:bg-[var(--fill-2)]"
+                    >
+                      <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
+                        <History size={18} />
+                      </span>
+                      <div>
+                        <div className="text-sm font-semibold">接管历史会话</div>
+                        <div className="text-xs text-[var(--ink-2)]">导入本机 CC / Codex / Antigravity记录</div>
+                      </div>
+                    </button>
+                  )}
 
-                  <div className="my-1.5 h-px bg-[var(--sep)]" />
+                  {(!isSimple || !activeHost) && (
+                    <>
+                      <div className="my-1.5 h-px bg-[var(--sep)]" />
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlusOpen(false);
-                      setWizardModal(true);
-                    }}
-                    className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left hover:bg-[var(--fill-2)]"
-                  >
-                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                      <Server size={18} />
-                    </span>
-                    <div>
-                      <div className="text-sm font-semibold">接入主机</div>
-                      <div className="text-xs text-[var(--ink-2)]">生成配对码连接你的电脑</div>
-                    </div>
-                  </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlusOpen(false);
+                          setWizardModal(true);
+                        }}
+                        className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left hover:bg-[var(--fill-2)]"
+                      >
+                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                          <Server size={18} />
+                        </span>
+                        <div>
+                          <div className="text-sm font-semibold">
+                            {isSimple ? pick('接入电脑', 'Connect Computer') : pick('接入主机', 'Connect Host')}
+                          </div>
+                          <div className="text-xs text-[var(--ink-2)]">
+                            {pick('生成配对码连接你的电脑', 'Generate a pair code for your computer')}
+                          </div>
+                        </div>
+                      </button>
+                    </>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -866,51 +992,75 @@ export function WorkspacePage() {
           />
         </div>
 
-        {user && activeHost && (workspaces.length > 1 || archiveStats.sessionCount > 0) && (
-          <div className="mx-4 mb-2 shrink-0 space-y-1.5">
-            {workspaces.filter((w) => w.id !== 'ws_shared').length > 0 && (
+        {isSimple ? (
+          user &&
+          activeHost &&
+          namedWorkspaces.length >= 2 && (
+            <div className="mx-4 mb-2 shrink-0">
               <AppleSelect
                 value={selectedWorkspaceId}
                 onChange={selectWorkspace}
-                ariaLabel="切换项目工作区"
-                icon={<FolderGit2 size={13} />}
+                ariaLabel={pick('按文件夹筛选', 'Filter by folder')}
+                icon={<Folder size={13} />}
                 options={[
-                  {
-                    value: 'all',
-                    label: t('wb.allProjects'),
-                    badge: workspaces.filter((w) => w.id !== 'ws_shared').length,
-                  },
-                  ...workspaces
-                    .filter((w) => w.id !== 'ws_shared')
-                    .map((w) => ({
-                      value: w.id,
-                      label: w.name,
-                      badge: w.sessionCount > 0 ? w.sessionCount : undefined,
-                    })),
+                  { value: 'all', label: t('wb.allProjects') },
+                  ...namedWorkspaces.map((w) => ({
+                    value: w.id,
+                    label: w.name,
+                  })),
                 ]}
               />
-            )}
+            </div>
+          )
+        ) : (
+          user &&
+          activeHost &&
+          (workspaces.length > 1 || archiveStats.sessionCount > 0) && (
+            <div className="mx-4 mb-2 shrink-0 space-y-1.5">
+              {workspaces.filter((w) => w.id !== 'ws_shared').length > 0 && (
+                <AppleSelect
+                  value={selectedWorkspaceId}
+                  onChange={selectWorkspace}
+                  ariaLabel="切换项目工作区"
+                  icon={<FolderGit2 size={13} />}
+                  options={[
+                    {
+                      value: 'all',
+                      label: t('wb.allProjects'),
+                      badge: workspaces.filter((w) => w.id !== 'ws_shared').length,
+                    },
+                    ...workspaces
+                      .filter((w) => w.id !== 'ws_shared')
+                      .map((w) => ({
+                        value: w.id,
+                        label: w.name,
+                        badge: w.sessionCount > 0 ? w.sessionCount : undefined,
+                      })),
+                  ]}
+                />
+              )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setArchiveModal(true);
-                setSbOpen(false);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl bg-[var(--accent-soft)]/75 px-2.5 py-2 text-left text-xs font-semibold text-[var(--accent)] transition hover:bg-[var(--accent-soft)]"
-            >
-              <History size={14} className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate">
-                {pick(
-                  `历史汇总 · ${archiveStats.sessionCount} 会话 / ${archiveStats.docCount} 文档`,
-                  `History · ${archiveStats.sessionCount} sessions / ${archiveStats.docCount} docs`,
-                )}
-              </span>
-              <span className="shrink-0 rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] text-white">
-                {t('wb.adopt')}
-              </span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setArchiveModal(true);
+                  setSbOpen(false);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl bg-[var(--accent-soft)]/75 px-2.5 py-2 text-left text-xs font-semibold text-[var(--accent)] transition hover:bg-[var(--accent-soft)]"
+              >
+                <History size={14} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">
+                  {pick(
+                    `历史汇总 · ${archiveStats.sessionCount} 会话 / ${archiveStats.docCount} 文档`,
+                    `History · ${archiveStats.sessionCount} sessions / ${archiveStats.docCount} docs`,
+                  )}
+                </span>
+                <span className="shrink-0 rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] text-white">
+                  {t('wb.adopt')}
+                </span>
+              </button>
+            </div>
+          )
         )}
 
         {/* Sidebar list */}
@@ -1019,9 +1169,11 @@ export function WorkspacePage() {
                       <span className="relative z-10 min-w-0 flex-1">
                         <span className="flex items-baseline justify-between gap-2">
                           <span className="truncate text-[14px] font-semibold">{a.name}</span>
-                          <span className={`shrink-0 text-[11px] ${active ? 'text-white/80' : 'text-[var(--ink-3)]'}`}>
-                            {a.engine}
-                          </span>
+                          {!isSimple && (
+                            <span className={`shrink-0 text-[11px] ${active ? 'text-white/80' : 'text-[var(--ink-3)]'}`}>
+                              {a.engine}
+                            </span>
+                          )}
                         </span>
                         <span
                           title={roleLine}
@@ -1081,7 +1233,7 @@ export function WorkspacePage() {
                 {enabledSkillsCount}
               </span>
             </button>
-            {activeHost && (
+            {activeHost && !isSimple && (
               <>
                 <button
                   type="button"
@@ -1114,7 +1266,12 @@ export function WorkspacePage() {
             )}
           </div>
 
-          {/* Row 2 · Account Bar */}
+          {/* Row 2 · View Mode Switcher (fixed position across Simple & Geek) */}
+          <div className="px-3 pt-2">
+            <UIModeSwitcher fullWidth value={uiMode} onChange={handleChangeUIMode} />
+          </div>
+
+          {/* Row 3 · Account Bar */}
           <div className="px-3 pt-1.5 pb-2.5">
             <button
               type="button"
@@ -1167,8 +1324,13 @@ export function WorkspacePage() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[15px] font-semibold">{activeHost.name}</div>
                   <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
-                    {activeHost.status === 'online' ? '在线' : '离线'} · 已识别{' '}
-                    {ENGINES.filter((e) => activeHost.engines[e]?.logged).length} 个已登录终端
+                    {isSimple
+                      ? activeHost.status === 'online'
+                        ? pick('在线 · 工作台已就绪', 'Online · Workbench ready')
+                        : pick('电脑离线', 'Computer offline')
+                      : `${activeHost.status === 'online' ? '在线' : '离线'} · 已识别 ${
+                          ENGINES.filter((e) => activeHost.engines[e]?.logged).length
+                        } 个已登录终端`}
                   </div>
                 </div>
               </div>
@@ -1184,7 +1346,12 @@ export function WorkspacePage() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[15px] font-semibold">{activeThread.name}</div>
                   <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
-                    {activeThread.members.length} 位成员 · 共用工作目录
+                    {isSimple
+                      ? pick(`${activeThread.members.length} 位成员`, `${activeThread.members.length} members`)
+                      : pick(
+                          `${activeThread.members.length} 位成员 · 共用工作目录`,
+                          `${activeThread.members.length} members · Shared workspace`,
+                        )}
                   </div>
                 </div>
               </div>
@@ -1192,7 +1359,7 @@ export function WorkspacePage() {
               (() => {
                 const a = agentById(activeThread.agentId);
                 const summary = a?.profile?.summary?.trim();
-                const desktopSub = summary || (a ? `${a.role} · ${a.engine}` : '');
+                const desktopSub = summary || (a ? (isSimple ? a.role : `${a.role} · ${a.engine}`) : '');
                 const mobileSub = summary || a?.role || '';
                 return (
                   <button
@@ -1236,17 +1403,39 @@ export function WorkspacePage() {
             )}
           </div>
 
-          <DynamicIsland
-            authenticated={Boolean(user)}
-            host={activeHost}
-            agents={agents}
-            flashText={flashText}
-            wsStatus={wsStatus}
-            probingEngines={probingEngines}
-            onOpenWizard={() => setWizardModal(true)}
-            onOpenHostDetail={() => setHostModal(true)}
-            onRefreshQuota={refreshQuotas}
-          />
+          {isSimple ? (
+            <SimpleStatusPill
+              authenticated={Boolean(user)}
+              host={activeHost}
+              agents={agents}
+              threads={threads}
+              flashText={flashText}
+              wsStatus={wsStatus}
+              onOpenWizard={() => setWizardModal(true)}
+              onSelectThread={(tid) => selectThread(tid)}
+              onOfflineClick={() =>
+                flash(
+                  pick(
+                    '电脑当前离线，可切至极客模式查看连接指引',
+                    'Computer offline — switch to Geek mode for setup guide',
+                  ),
+                )
+              }
+              onSwitchToGeek={() => handleChangeUIMode('geek')}
+            />
+          ) : (
+            <DynamicIsland
+              authenticated={Boolean(user)}
+              host={activeHost}
+              agents={agents}
+              flashText={flashText}
+              wsStatus={wsStatus}
+              probingEngines={probingEngines}
+              onOpenWizard={() => setWizardModal(true)}
+              onOpenHostDetail={() => setHostModal(true)}
+              onRefreshQuota={refreshQuotas}
+            />
+          )}
 
           <div className="flex shrink-0 items-center gap-1.5">
             <div className={activeHost ? 'hidden shrink-0 lg:block' : 'shrink-0'}>
@@ -1258,20 +1447,22 @@ export function WorkspacePage() {
                 to="/demo"
                 className="inline-flex h-8 shrink-0 items-center rounded-full bg-[var(--fill)] px-3 text-xs font-semibold whitespace-nowrap hover:bg-[var(--fill-strong)]"
               >
-                体验演示
+                {pick('体验演示', 'Live Demo')}
               </Link>
             )}
 
-            {activeHost && activeThread && (
-              <ContextHealthPill
-                health={activeMemory?.health}
-                onClick={() => {
-                  fetchThreadMemory(activeThread.id);
-                  setShowMemory(true);
-                }}
-                onQuickHandoff={() => triggerContextHandoff(activeThread.id)}
-                handoffLoading={Boolean(activeHandoffLoading)}
-              />
+            {!isSimple && activeHost && activeThread && (
+              <div className="hidden shrink-0 sm:block">
+                <ContextHealthPill
+                  health={activeMemory?.health}
+                  onClick={() => {
+                    fetchThreadMemory(activeThread.id);
+                    setShowMemory(true);
+                  }}
+                  onQuickHandoff={() => triggerContextHandoff(activeThread.id)}
+                  handoffLoading={Boolean(activeHandoffLoading)}
+                />
+              </div>
             )}
 
             {activeHost && (
@@ -1310,7 +1501,7 @@ export function WorkspacePage() {
               </button>
             )}
 
-            {activeHost && activeThread && (
+            {!isSimple && activeHost && activeThread && (
               <button
                 type="button"
                 onClick={() => {
@@ -1338,7 +1529,9 @@ export function WorkspacePage() {
                 {/* Desktop (>= lg): direct settings/host detail */}
                 <button
                   type="button"
-                  onClick={() => (activeThread ? openSettingsDrawer(false) : setHostModal(true))}
+                  onClick={() =>
+                    activeThread ? openSettingsDrawer(false) : isSimple ? setAccountModal(true) : setHostModal(true)
+                  }
                   aria-label="详情和设置"
                   title="详情和设置"
                   className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] whitespace-nowrap transition hover:bg-[var(--fill-strong)] lg:inline-flex"
@@ -1364,7 +1557,7 @@ export function WorkspacePage() {
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: -4, scale: 0.96 }}
                       transition={APPLE_SPRING}
-                      className="absolute top-[calc(100%+6px)] right-0 z-50 w-48 overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--elevated)] p-1.5 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.28)] backdrop-blur-2xl lg:hidden"
+                      className="absolute top-[calc(100%+6px)] right-0 z-50 w-52 overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--elevated)] p-1.5 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.28)] backdrop-blur-2xl lg:hidden"
                     >
                       <button
                         type="button"
@@ -1396,7 +1589,26 @@ export function WorkspacePage() {
                         )}
                       </button>
 
-                      {activeThread && (
+                      {!isSimple && activeThread && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileMoreOpen(false);
+                            fetchThreadMemory(activeThread.id);
+                            setShowMemory(true);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)] sm:hidden"
+                        >
+                          <Activity size={14} className="shrink-0 text-[var(--accent)]" />
+                          <span className="flex-1">{pick('上下文与记忆', 'Context & Memory')}</span>
+                          <span className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums ${memBadgeClass}`}>
+                            {activeMemory?.health?.estimated ? '~' : ''}
+                            {memPct}%
+                          </span>
+                        </button>
+                      )}
+
+                      {!isSimple && activeThread && (
                         <button
                           type="button"
                           onClick={() => {
@@ -1421,6 +1633,7 @@ export function WorkspacePage() {
                         onClick={() => {
                           setMobileMoreOpen(false);
                           if (activeThread) openSettingsDrawer(false);
+                          else if (isSimple) setAccountModal(true);
                           else setHostModal(true);
                         }}
                         className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
@@ -1428,6 +1641,26 @@ export function WorkspacePage() {
                         <Settings size={14} className="shrink-0 text-[var(--ink-2)]" />
                         <span>{pick('详情和设置', 'Details & Settings')}</span>
                       </button>
+
+                      <div className="my-1 h-px bg-[var(--sep)]" />
+
+                      <div className="px-2.5 py-1 text-[10.5px] font-semibold text-[var(--ink-3)]">
+                        <span className="inline-flex items-center gap-1">
+                          <Eye size={11} /> {pick('工作台视角', 'View Mode')}
+                        </span>
+                      </div>
+                      <div className="px-1 pb-1">
+                        <UIModeSwitcher
+                          size="sm"
+                          compactLabels
+                          fullWidth
+                          value={uiMode}
+                          onChange={(m) => {
+                            handleChangeUIMode(m);
+                            setMobileMoreOpen(false);
+                          }}
+                        />
+                      </div>
 
                       <div className="my-1 h-px bg-[var(--sep)]" />
 
@@ -1483,6 +1716,39 @@ export function WorkspacePage() {
               />
             ) : !activeThread ? (
               activeHost.status !== 'online' ? (
+                isSimple ? (
+                  <div className="mx-auto flex max-w-[520px] flex-col items-center pt-14 text-center">
+                    <HostIcon kind={activeHost.kind} size={64} />
+                    <h2 className="mt-4 text-[22px] font-bold">
+                      {pick(`${activeHost.name} 当前离线`, `${activeHost.name} is offline`)}
+                    </h2>
+                    <p className="mt-1.5 text-sm leading-relaxed text-[var(--ink-2)]">
+                      {pick(
+                        '你的电脑当前未连接，请先在电脑端启动 MuseDesk 连接，上线后这里会自动恢复。',
+                        'Your computer is currently offline. Start MuseDesk on that machine to reconnect automatically.',
+                      )}
+                    </p>
+                    <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void syncServer();
+                          flash(pick('正在检测连接状态…', 'Checking connection…'));
+                        }}
+                        className="h-10.5 rounded-full bg-[var(--accent)] px-5 text-sm font-semibold text-white"
+                      >
+                        {pick('重新检测状态', 'Re-check Status')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleChangeUIMode('geek')}
+                        className="h-10.5 rounded-full bg-[var(--fill)] px-5 text-sm font-semibold"
+                      >
+                        {pick('切换到极客模式查看配置指引', 'Switch to Geek mode for setup guide')}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
                 <div className="mx-auto flex max-w-[540px] flex-col items-center pt-12 text-center">
                   <HostIcon kind={activeHost.kind} size={64} />
                   <h2 className="mt-4 text-[22px] font-bold">{activeHost.name} 当前离线</h2>
@@ -1540,6 +1806,42 @@ export function WorkspacePage() {
                       className="h-10.5 rounded-full bg-[var(--fill)] px-5 text-sm font-semibold"
                     >
                       主机详情
+                    </button>
+                  </div>
+                </div>
+                )
+              ) : isSimple ? (
+                <div className="mx-auto flex max-w-[520px] flex-col items-center pt-16 text-center">
+                  <span className="inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] dark:text-[#60a5fa]">
+                    <Sparkles size={30} />
+                  </span>
+                  <h2 className="mt-4 text-[22px] font-bold">{pick('工作台已就绪', 'Your workbench is ready')}</h2>
+                  <p className="mt-2 text-sm leading-relaxed text-[var(--ink-2)]">
+                    {pick(
+                      '创建你的第一位 AI 助手，告诉它负责什么，就能随时开始协作。',
+                      'Create your first AI assistant, define what it handles, and start working right away.',
+                    )}
+                  </p>
+                  <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={wsStatus !== 'connected' || probingEngines}
+                      onClick={() => setAgentModal(true)}
+                      className="inline-flex h-10.5 items-center gap-1.5 rounded-full bg-[var(--accent)] px-5 text-sm font-semibold text-white shadow-[0_8px_18px_-8px_var(--accent)] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      {(wsStatus !== 'connected' || probingEngines) && <Loader2 size={15} className="animate-spin" />}
+                      {wsStatus !== 'connected'
+                        ? pick('连接中…', 'Connecting…')
+                        : probingEngines
+                          ? pick('准备中…', 'Preparing…')
+                          : pick('创建新 Agent', 'Create Agent')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSkillsModal(true)}
+                      className="h-10.5 rounded-full bg-[var(--fill)] px-5 text-sm font-semibold"
+                    >
+                      {pick('管理技能', 'Manage Skills')}
                     </button>
                   </div>
                 </div>
@@ -1633,6 +1935,7 @@ export function WorkspacePage() {
                       <HandoffDividerCard
                         key={m.id}
                         text={m.text}
+                        uiMode={uiMode}
                         onOpenMemory={() => {
                           fetchThreadMemory(activeThread.id);
                           setShowMemory(true);
@@ -1663,6 +1966,7 @@ export function WorkspacePage() {
                         <HandoffDividerCard
                           key={m.id}
                           text={m.text}
+                          uiMode={uiMode}
                           onOpenMemory={() => {
                             fetchThreadMemory(activeThread.id);
                             setShowMemory(true);
@@ -1713,7 +2017,7 @@ export function WorkspacePage() {
                               </div>
                             )}
                           </div>
-                          {m.text && m.text.trim() && (
+                          {!isSimple && m.text && m.text.trim() && (
                             <div className="absolute right-2 -bottom-3 z-10 opacity-75 transition-opacity duration-150 md:pointer-events-none md:opacity-0 md:group-hover/bubble:pointer-events-auto md:group-hover/bubble:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
                               <button
                                 type="button"
@@ -1745,9 +2049,11 @@ export function WorkspacePage() {
                         <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-2)]">
                           <AgentAvatar name={sender?.name || 'A'} grad={sender?.grad || 0} size={24} />
                           <span className="font-semibold text-[var(--ink)]">{sender?.name || 'Agent'}</span>
-                          <EnginePill engine={eng} />
+                          {!isSimple && <EnginePill engine={eng} />}
                           {activeThread.type === 'group' && activeThread.lead === sender?.id && (
-                            <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold">组长</span>
+                            <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold">
+                              {pick('组长', 'Lead')}
+                            </span>
                           )}
                         </div>
                       )}
@@ -1782,6 +2088,8 @@ export function WorkspacePage() {
                               thought={m.thought}
                               streaming={Boolean(m.streaming)}
                               hasFinalText={Boolean(m.text && m.text.trim())}
+                              uiMode={uiMode}
+                              onSwitchToGeek={() => handleChangeUIMode('geek')}
                             />
                           );
                         })()}
@@ -1807,7 +2115,7 @@ export function WorkspacePage() {
                                 onOpenLocalFile={(p) => openLocalFile(p)}
                               />
                             </div>
-                            {!m.streaming && m.text.trim() && (
+                            {!isSimple && !m.streaming && m.text.trim() && (
                               <div className="absolute -bottom-3 left-2 z-10 opacity-75 transition-opacity duration-150 md:pointer-events-none md:opacity-0 md:group-hover/bubble:pointer-events-auto md:group-hover/bubble:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
                                 <button
                                   type="button"
@@ -1823,28 +2131,84 @@ export function WorkspacePage() {
                           </div>
                         )}
                         {m.approval && !m.approval.done && (
-                          <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-[var(--surface-solid)] px-4 py-3 shadow-md">
-                            <div>
-                              <div className="text-xs font-semibold text-amber-500">需要你确认</div>
-                              <code className="font-mono text-xs">{m.approval.cmd}</code>
+                          isSimple ? (
+                            <div className="w-full space-y-2.5 rounded-2xl border border-amber-500/35 bg-[var(--surface-solid)] px-4 py-3.5 shadow-md">
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                                    {pick('需要你的确认才能继续', 'Confirmation needed to continue')}
+                                  </div>
+                                  <p className="mt-1 text-xs leading-relaxed text-[var(--ink-2)]">
+                                    {pick(
+                                      '助手请求执行一项本机操作，确认后才会继续。',
+                                      'The assistant requested a local action and needs your confirmation to proceed.',
+                                    )}
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedApprovals((prev) => ({ ...prev, [m.id]: !prev[m.id] }))
+                                    }
+                                    className="mt-1.5 inline-flex items-center gap-1 text-[11.5px] font-semibold text-[var(--accent)] hover:underline dark:text-[#60a5fa]"
+                                  >
+                                    <span>
+                                      {expandedApprovals[m.id]
+                                        ? pick('收起内容', 'Hide details')
+                                        : pick('查看操作内容', 'Show details')}
+                                    </span>
+                                    <ChevronDown
+                                      size={12}
+                                      className={`transition-transform ${expandedApprovals[m.id] ? 'rotate-180' : ''}`}
+                                    />
+                                  </button>
+                                </div>
+                                <div className="flex shrink-0 gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => answerPermission(activeThread.id, i, false)}
+                                    className="h-9 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill-strong)]"
+                                  >
+                                    {pick('暂不执行', 'Decline')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => answerPermission(activeThread.id, i, true)}
+                                    className="h-9 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white"
+                                  >
+                                    {pick('确认继续', 'Approve')}
+                                  </button>
+                                </div>
+                              </div>
+                              {expandedApprovals[m.id] && (
+                                <div className="rounded-xl bg-[var(--fill-2)] px-3 py-2 font-mono text-[11.5px] break-all text-[var(--ink-2)]">
+                                  {m.approval.cmd}
+                                </div>
+                              )}
                             </div>
-                            <div className="flex gap-2">
-                              <button
-                                type="button"
-                                onClick={() => answerPermission(activeThread.id, i, false)}
-                                className="h-8 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold"
-                              >
-                                拒绝
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => answerPermission(activeThread.id, i, true)}
-                                className="h-8 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white"
-                              >
-                                允许
-                              </button>
+                          ) : (
+                            <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-[var(--surface-solid)] px-4 py-3 shadow-md">
+                              <div>
+                                <div className="text-xs font-semibold text-amber-500">需要你确认</div>
+                                <code className="font-mono text-xs">{m.approval.cmd}</code>
+                              </div>
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => answerPermission(activeThread.id, i, false)}
+                                  className="h-8 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold"
+                                >
+                                  拒绝
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => answerPermission(activeThread.id, i, true)}
+                                  className="h-8 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white"
+                                >
+                                  允许
+                                </button>
+                              </div>
                             </div>
-                          </div>
+                          )
                         )}
                       </div>
                     </motion.div>
@@ -1977,7 +2341,7 @@ export function WorkspacePage() {
                                 {a.profile?.summary ? `${a.role} · ${a.profile.summary}` : a.role}
                               </div>
                             </div>
-                            <EnginePill engine={a.engine} />
+                            {!isSimple && <EnginePill engine={a.engine} />}
                           </button>
                         );
                       })
@@ -2273,22 +2637,24 @@ export function WorkspacePage() {
                     <span className="hidden sm:inline">{t('wb.attach')}</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCiteOpen((v) => !v);
-                      setMentionOpen(false);
-                    }}
-                    title="引用跨端历史会话"
-                    className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition ${
-                      citeOpen || citedSessions.length > 0
-                        ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
-                        : 'bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]'
-                    }`}
-                  >
-                    <Hash size={13} />
-                    <span className="hidden sm:inline">{t('wb.cite')}</span>
-                  </button>
+                  {!isSimple && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCiteOpen((v) => !v);
+                        setMentionOpen(false);
+                      }}
+                      title="引用跨端历史会话"
+                      className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition ${
+                        citeOpen || citedSessions.length > 0
+                          ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                          : 'bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]'
+                      }`}
+                    >
+                      <Hash size={13} />
+                      <span className="hidden sm:inline">{t('wb.cite')}</span>
+                    </button>
+                  )}
 
                   {activeThread.type === 'group' ? (
                     <button
@@ -2311,7 +2677,7 @@ export function WorkspacePage() {
                     >
                       @ {pick('成员', 'Member')}
                     </button>
-                  ) : (
+                  ) : !isSimple ? (
                     (() => {
                       const a = agentById(activeThread.agentId);
                       if (!a) return null;
@@ -2367,7 +2733,7 @@ export function WorkspacePage() {
                         </>
                       );
                     })()
-                  )}
+                  ) : null}
                 </div>
 
                 <div className="flex items-center gap-1.5">
@@ -2481,6 +2847,8 @@ export function WorkspacePage() {
         wsStatus={wsStatus}
         probingEngines={probingEngines}
         creating={creatingAgent}
+        uiMode={uiMode}
+        onSwitchToGeek={() => handleChangeUIMode('geek')}
         onRefreshEngines={refreshQuotas}
         onCreate={(n, r, e, wsPath, profile) => createAgent(n, r, e, wsPath, profile)}
       />
@@ -2576,6 +2944,8 @@ export function WorkspacePage() {
         agentCount={agents.length}
         skillCount={enabledSkillsCount}
         activeHost={activeHost}
+        uiMode={uiMode}
+        onChangeUIMode={handleChangeUIMode}
         onOpenHost={() => (activeHost ? setHostModal(true) : setWizardModal(true))}
         onOpenSkills={() => setSkillsModal(true)}
         onLogout={logout}
@@ -2594,6 +2964,7 @@ export function WorkspacePage() {
         workspaces={workspaces}
         skills={skills}
         initialEditProfile={settingsEditOnOpen}
+        uiMode={uiMode}
         canDirectSendExample={canDirectSendExample}
         exampleDisabledReason={exampleDisabledReason}
         onRunExamplePrompt={handleExamplePrompt}
