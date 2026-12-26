@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/musedesk/musedesk/node/internal/config"
 	"github.com/musedesk/musedesk/node/internal/protocol"
@@ -62,13 +63,16 @@ func buildAnthropicMessages(history []apiChatMessage) []map[string]any {
 	return msgs
 }
 
-func (s *apiSession) streamAnthropic(ctx context.Context, turnID string, history []apiChatMessage) (string, int, int, int, error) {
+func (s *apiSession) streamAnthropicStep(ctx context.Context, turnID string, messages []map[string]any, tools []map[string]any) apiStepResult {
 	endpoint := anthropicEndpointURL(s.cfg.BaseURL)
 	payload := map[string]any{
 		"model":      s.cfg.Model,
 		"max_tokens": 8192,
-		"messages":   buildAnthropicMessages(history),
+		"messages":   messages,
 		"stream":     true,
+	}
+	if len(tools) > 0 {
+		payload["tools"] = tools
 	}
 	if strings.TrimSpace(s.systemPrompt) != "" {
 		payload["system"] = s.systemPrompt
@@ -76,11 +80,11 @@ func (s *apiSession) streamAnthropic(ctx context.Context, turnID string, history
 
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
-		return "", 0, 0, 0, err
+		return apiStepResult{Err: err}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
-		return "", 0, 0, 0, err
+		return apiStepResult{Err: err}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
@@ -91,21 +95,63 @@ func (s *apiSession) streamAnthropic(ctx context.Context, turnID string, history
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return "", 0, 0, 0, err
+		return apiStepResult{Err: err}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		errRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return "", 0, 0, 0, formatAPIHTTPError(resp.StatusCode, string(errRaw), s.secret, s.cfg.APIKey)
+		rawStr := string(errRaw)
+		return apiStepResult{
+			HTTPStatus: resp.StatusCode,
+			RawErrBody: rawStr,
+			Err:        formatAPIHTTPError(resp.StatusCode, rawStr, s.secret, s.cfg.APIKey),
+		}
 	}
 
 	var reply strings.Builder
 	var inTok, outTok int
 	var curEvent string
+	var stopReason string
+
+	type toolUseAcc struct {
+		id          string
+		name        string
+		initialJSON string
+		partial     strings.Builder
+	}
+	toolByIdx := map[int]*toolUseAcc{}
+	var toolOrder []int
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 64*1024), apiMaxScannerTokenBytes)
+
+	collectToolCalls := func() []apiToolCall {
+		var calls []apiToolCall
+		for i, idx := range toolOrder {
+			acc := toolByIdx[idx]
+			if strings.TrimSpace(acc.name) == "" {
+				continue
+			}
+			id := strings.TrimSpace(acc.id)
+			if id == "" {
+				id = fmt.Sprintf("toolu_%d_%d", time.Now().UnixNano(), i)
+			}
+			argsStr := strings.TrimSpace(acc.partial.String())
+			if argsStr == "" {
+				argsStr = strings.TrimSpace(acc.initialJSON)
+			}
+			if argsStr == "" {
+				argsStr = "{}"
+			}
+			calls = append(calls, apiToolCall{
+				ID:        id,
+				Name:      strings.TrimSpace(acc.name),
+				Arguments: argsStr,
+			})
+		}
+		return calls
+	}
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -129,7 +175,14 @@ func (s *apiSession) streamAnthropic(ctx context.Context, turnID string, history
 		}
 
 		var ev struct {
-			Type    string `json:"type"`
+			Type         string `json:"type"`
+			Index        int    `json:"index"`
+			ContentBlock *struct {
+				Type  string          `json:"type"`
+				ID    string          `json:"id"`
+				Name  string          `json:"name"`
+				Input json.RawMessage `json:"input"`
+			} `json:"content_block"`
 			Message *struct {
 				Usage *struct {
 					InputTokens  int `json:"input_tokens"`
@@ -137,9 +190,11 @@ func (s *apiSession) streamAnthropic(ctx context.Context, turnID string, history
 				} `json:"usage"`
 			} `json:"message"`
 			Delta *struct {
-				Type     string `json:"type"`
-				Text     string `json:"text"`
-				Thinking string `json:"thinking"`
+				Type        string `json:"type"`
+				Text        string `json:"text"`
+				Thinking    string `json:"thinking"`
+				PartialJSON string `json:"partial_json"`
+				StopReason  string `json:"stop_reason"`
 			} `json:"delta"`
 			Usage *struct {
 				InputTokens  int `json:"input_tokens"`
@@ -167,6 +222,18 @@ func (s *apiSession) streamAnthropic(ctx context.Context, turnID string, history
 					outTok = ev.Message.Usage.OutputTokens
 				}
 			}
+		case "content_block_start":
+			if ev.ContentBlock != nil && ev.ContentBlock.Type == "tool_use" {
+				acc := &toolUseAcc{
+					id:   ev.ContentBlock.ID,
+					name: ev.ContentBlock.Name,
+				}
+				if len(ev.ContentBlock.Input) > 0 && string(ev.ContentBlock.Input) != "{}" && string(ev.ContentBlock.Input) != "null" {
+					acc.initialJSON = string(ev.ContentBlock.Input)
+				}
+				toolByIdx[ev.Index] = acc
+				toolOrder = append(toolOrder, ev.Index)
+			}
 		case "content_block_delta":
 			if ev.Delta != nil {
 				switch ev.Delta.Type {
@@ -189,9 +256,16 @@ func (s *apiSession) streamAnthropic(ctx context.Context, turnID string, history
 							Delta:  ev.Delta.Thinking,
 						})
 					}
+				case "input_json_delta":
+					if acc, ok := toolByIdx[ev.Index]; ok && ev.Delta.PartialJSON != "" {
+						acc.partial.WriteString(ev.Delta.PartialJSON)
+					}
 				}
 			}
 		case "message_delta":
+			if ev.Delta != nil && ev.Delta.StopReason != "" {
+				stopReason = ev.Delta.StopReason
+			}
 			if ev.Usage != nil {
 				if ev.Usage.InputTokens > 0 {
 					inTok = ev.Usage.InputTokens
@@ -201,19 +275,45 @@ func (s *apiSession) streamAnthropic(ctx context.Context, turnID string, history
 				}
 			}
 		case "message_stop":
-			return reply.String(), inTok, outTok, inTok + outTok, nil
+			return apiStepResult{
+				Text:         reply.String(),
+				ToolCalls:    collectToolCalls(),
+				FinishReason: stopReason,
+				InputTokens:  inTok,
+				OutputTokens: outTok,
+				TotalTokens:  inTok + outTok,
+			}
 		case "error":
 			msg := "Anthropic API stream error"
 			if ev.Error != nil && strings.TrimSpace(ev.Error.Message) != "" {
 				msg = ev.Error.Message
 			}
-			return reply.String(), inTok, outTok, inTok + outTok, fmt.Errorf("%s", msg)
+			return apiStepResult{
+				Text:         reply.String(),
+				InputTokens:  inTok,
+				OutputTokens: outTok,
+				TotalTokens:  inTok + outTok,
+				Err:          fmt.Errorf("%s", msg),
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return reply.String(), inTok, outTok, inTok + outTok, err
+		return apiStepResult{
+			Text:         reply.String(),
+			InputTokens:  inTok,
+			OutputTokens: outTok,
+			TotalTokens:  inTok + outTok,
+			Err:          err,
+		}
 	}
-	return reply.String(), inTok, outTok, inTok + outTok, nil
+	return apiStepResult{
+		Text:         reply.String(),
+		ToolCalls:    collectToolCalls(),
+		FinishReason: stopReason,
+		InputTokens:  inTok,
+		OutputTokens: outTok,
+		TotalTokens:  inTok + outTok,
+	}
 }
 
 func testAnthropicEngine(ctx context.Context, client *http.Client, cfg config.CustomEngineConfig, secret string) error {

@@ -133,6 +133,7 @@ type Orchestrator struct {
 	threadTurnMu     map[string]*sync.Mutex
 	turnCancels      map[string]context.CancelFunc
 	permIndex        map[string]driver.EngineSession
+	permAgentIndex   map[string]string
 	lastQuotas       map[protocol.EngineID]*protocol.EngineQuota
 	lastQuotaAt      time.Time
 	lastEngines      []protocol.EngineStatus
@@ -179,6 +180,7 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		threadTurnMu:     map[string]*sync.Mutex{},
 		turnCancels:      map[string]context.CancelFunc{},
 		permIndex:        map[string]driver.EngineSession{},
+		permAgentIndex:   map[string]string{},
 		lastQuotas:       map[protocol.EngineID]*protocol.EngineQuota{},
 		fsUploads:        map[string]*pendingFSUpload{},
 		emit:             emit,
@@ -1432,9 +1434,11 @@ func (o *Orchestrator) SwitchAgentEngine(agentID string, newEngine protocol.Engi
 	return nil
 }
 
-// SetAgentPermission switches an agent between auto-execute and manual approval modes.
+// SetAgentPermission switches an agent between auto-execute, manual approval, and read-only modes.
 func (o *Orchestrator) SetAgentPermission(agentID string, mode protocol.PermissionMode) error {
-	if mode != protocol.PermissionAuto && mode != protocol.PermissionAsk {
+	switch mode {
+	case protocol.PermissionAuto, protocol.PermissionAsk, protocol.PermissionReadOnly:
+	default:
 		mode = protocol.PermissionAuto
 	}
 	o.mu.Lock()
@@ -1770,8 +1774,15 @@ func (o *Orchestrator) InterruptThread(ctx context.Context, threadID string) {
 func (o *Orchestrator) AnswerPermission(ctx context.Context, requestID string, allow bool) error {
 	o.mu.Lock()
 	sess, ok := o.permIndex[requestID]
+	aid := o.permAgentIndex[requestID]
 	if ok {
 		delete(o.permIndex, requestID)
+		delete(o.permAgentIndex, requestID)
+		if aid != "" {
+			if a, aok := o.agents[aid]; aok && a.Status == "waiting" {
+				a.Status = "working"
+			}
+		}
 	}
 	o.mu.Unlock()
 	if !ok {
@@ -2209,6 +2220,10 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	o.mu.Lock()
 	drv, ok := o.drivers[engineID]
 	supportsTools := o.driverSupportsToolsLocked(engineID)
+	agentPerm := protocol.PermissionAuto
+	if a, aok := o.agents[agentID]; aok && a.PermissionMode != "" {
+		agentPerm = a.PermissionMode
+	}
 	o.mu.Unlock()
 	if !ok {
 		o.sendEnv("agent.event", threadID, agentID, map[string]any{
@@ -2219,7 +2234,7 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		return ""
 	}
 
-	if supportsTools && needsWorkspaceWriteLease(wsPath, agentName, agentRole) {
+	if supportsTools && agentPerm != protocol.PermissionReadOnly && needsWorkspaceWriteLease(wsPath, agentName, agentRole) {
 		waitedForLease := false
 		leaseCallID := ""
 		dirBase := filepath.Base(filepath.Clean(wsPath))
@@ -2503,10 +2518,21 @@ eventLoop:
 		if ev.Kind == "permission.requested" {
 			o.mu.Lock()
 			o.permIndex[ev.RequestID] = sess
+			if o.permAgentIndex == nil {
+				o.permAgentIndex = map[string]string{}
+			}
+			o.permAgentIndex[ev.RequestID] = agentID
 			if a, ok := o.agents[agentID]; ok {
 				a.Status = "waiting"
 			}
 			o.mu.Unlock()
+		}
+		if ev.Kind == "system.notice" && strings.TrimSpace(ev.Message) != "" {
+			o.appendMessage(threadID, MessageRecord{
+				From: "system",
+				Text: strings.TrimSpace(ev.Message),
+				TS:   time.Now().UnixMilli(),
+			})
 		}
 		if ev.Kind == "message.delta" {
 			reply.WriteString(ev.Delta)
@@ -2722,11 +2748,13 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 		BootstrapCtx:   o.BuildAntiAmnesiaContext(threadID, agentID),
 		SystemAppend:   o.buildCapabilityPrimer(),
 		SkillsDir:      skillsDir,
+		AttachmentsDir: o.attachmentsDir(),
 		ExtraDirs:      o.buildExtraDirs(),
 		MCPServers:     o.buildMCPServers(),
 		Permission:     permMode,
 		EnvOverrides:   envOv,
 		IsolatedServer: isolatedSrv,
+		MemorySearch:   o.apiMemorySearch,
 	})
 	if err != nil {
 		return nil, false, err
@@ -3139,7 +3167,80 @@ func (o *Orchestrator) buildManualCitations(sessionIDs []string) (string, []prot
 	return "<cited_sessions>\nThe user explicitly referenced these historical session(s) for this turn:\n\n" + strings.TrimSpace(sb.String()) + "\n</cited_sessions>", cits
 }
 
+func (o *Orchestrator) apiMemorySearch(_ context.Context, query string, limit int) (string, error) {
+	if o.store == nil {
+		return "Local memory index is unavailable.", nil
+	}
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return "Query is required.", nil
+	}
+	if limit <= 0 || limit > 20 {
+		limit = 6
+	}
+	var sb strings.Builder
+	hits, err := o.store.SearchGlobalSessions(q, "", "all", limit)
+	if err == nil && len(hits) > 0 {
+		sb.WriteString(fmt.Sprintf("## Historical Sessions (%d)\n", len(hits)))
+		for _, h := range hits {
+			ws := h.WorkspaceName
+			if ws == "" {
+				ws = filepath.Base(h.WorkspacePath)
+			}
+			sb.WriteString(fmt.Sprintf("- [%s · %s] %s (%s): %s\n",
+				h.Kind, engineDisplayCN(h.Engine), truncateRunes(h.Title, 80), ws, truncateRunes(strings.TrimSpace(h.Preview), 200)))
+		}
+	}
+	docs, err := o.store.ListSharedDocs("all", q)
+	if err == nil && len(docs) > 0 {
+		if len(docs) > limit {
+			docs = docs[:limit]
+		}
+		if sb.Len() > 0 {
+			sb.WriteByte('\n')
+		}
+		sb.WriteString(fmt.Sprintf("## Shared Documents (%d)\n", len(docs)))
+		for _, d := range docs {
+			sb.WriteString(fmt.Sprintf("- [doc · %s] %s (%s): %s\n",
+				d.SourceEngine, truncateRunes(d.Title, 80), d.SourcePath, truncateRunes(strings.TrimSpace(d.Summary), 200)))
+		}
+	}
+	if sb.Len() == 0 {
+		return fmt.Sprintf("No matching historical sessions or shared documents found for %q.", q), nil
+	}
+	return strings.TrimSpace(sb.String()), nil
+}
+
 func detectMCPCitation(name, summary string) *protocol.MemoryCitation {
+	normName := strings.ToLower(strings.TrimSpace(name))
+	if normName == "skill_read" {
+		lowSum := strings.ToLower(strings.TrimSpace(summary))
+		if lowSum == "skill_read · list" || strings.HasSuffix(lowSum, "· list") {
+			return nil
+		}
+		skillName := ""
+		if idx := strings.Index(summary, "·"); idx >= 0 {
+			skillName = strings.TrimSpace(summary[idx+len("·"):])
+		}
+		if skillName != "" && !strings.EqualFold(skillName, "list") {
+			return &protocol.MemoryCitation{
+				Kind:    "skill",
+				ID:      "skill:" + skillName,
+				Title:   "已加载 Skill：" + skillName,
+				Summary: summary,
+			}
+		}
+		return &protocol.MemoryCitation{Kind: "skill", ID: "auto_skill", Title: "已自动调用全局 Skill", Summary: summary}
+	}
+	if normName == "memory_search" {
+		return &protocol.MemoryCitation{
+			Kind:    "session",
+			ID:      "auto_memory_search",
+			Title:   "已检索跨端历史与共享文档",
+			Summary: summary,
+		}
+	}
+
 	low := strings.ToLower(name + " " + summary)
 	switch {
 	case strings.Contains(low, "musedesk_read_skill"):

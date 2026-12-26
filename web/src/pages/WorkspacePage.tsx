@@ -30,9 +30,11 @@ import {
   Info,
   Layers,
   Loader2,
+  Lock,
   Menu,
   MoreHorizontal,
   Paperclip,
+  Pencil,
   Pin,
   Plug,
   Plus,
@@ -44,6 +46,7 @@ import {
   Smartphone,
   Sparkles,
   Square,
+  Terminal,
   UserPlus,
   Users,
   X,
@@ -2191,6 +2194,20 @@ export function WorkspacePage() {
                         />
                       );
                     }
+                    const isToolsDegradedNotice =
+                      /不支持工具调用|does not support tool calling/i.test(m.text || '');
+                    if (isToolsDegradedNotice) {
+                      return (
+                        <div
+                          key={m.id}
+                          data-testid="tools-degraded-notice"
+                          className="mx-auto flex max-w-[min(520px,92%)] items-start gap-2 rounded-2xl border border-amber-500/20 bg-amber-500/[0.08] px-3.5 py-2 text-left text-xs leading-relaxed text-amber-800 dark:border-amber-400/20 dark:bg-amber-500/12 dark:text-amber-200"
+                        >
+                          <Info size={14} className="mt-0.5 shrink-0" />
+                          <span>{m.text}</span>
+                        </div>
+                      );
+                    }
                     return (
                       <div key={m.id} className="self-center rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs text-[var(--ink-2)]">
                         {m.text}
@@ -2371,20 +2388,41 @@ export function WorkspacePage() {
                             )}
                           </div>
                         )}
-                        {m.approval && !m.approval.done && (
-                          isSimple ? (
-                            <div className="w-full space-y-2.5 rounded-2xl border border-amber-500/35 bg-[var(--surface-solid)] px-4 py-3.5 shadow-md">
+                        {m.approval && !m.approval.done && (() => {
+                          const rawCmd = String(m.approval.cmd || '').trim();
+                          const isFileWrite = /^(fs_write|write_file)\b/i.test(rawCmd);
+                          const isRunCmd = !isFileWrite && (/^run_command\b/i.test(rawCmd) || rawCmd.length > 0);
+                          const geekTitle = isFileWrite
+                            ? pick('需要你确认 · 写入工作区文件', 'Approval needed · Write file')
+                            : isRunCmd
+                              ? pick('需要你确认 · 执行本机命令', 'Approval needed · Run command')
+                              : pick('需要你确认', 'Approval needed');
+                          const simpleDesc = isFileWrite
+                            ? pick(
+                                '助手请求在工作区创建或修改一份文件，确认后才会写入。',
+                                'The assistant wants to create or update a workspace file. Confirm to proceed.',
+                              )
+                            : isRunCmd
+                              ? pick(
+                                  '助手请求在你的电脑上运行一项命令，确认后才会执行。',
+                                  'The assistant wants to run a local command on your computer. Confirm to proceed.',
+                                )
+                              : pick(
+                                  '助手请求执行一项本机操作，确认后才会继续。',
+                                  'The assistant requested a local action and needs your confirmation to proceed.',
+                                );
+
+                          return isSimple ? (
+                            <div
+                              data-testid="approval-card-simple"
+                              className="w-full space-y-2.5 rounded-2xl border border-amber-500/35 bg-[var(--surface-solid)] px-4 py-3.5 shadow-md"
+                            >
                               <div className="flex flex-wrap items-start justify-between gap-3">
                                 <div className="min-w-0 flex-1">
                                   <div className="text-xs font-semibold text-amber-700 dark:text-amber-300">
                                     {pick('需要你的确认才能继续', 'Confirmation needed to continue')}
                                   </div>
-                                  <p className="mt-1 text-xs leading-relaxed text-[var(--ink-2)]">
-                                    {pick(
-                                      '助手请求执行一项本机操作，确认后才会继续。',
-                                      'The assistant requested a local action and needs your confirmation to proceed.',
-                                    )}
-                                  </p>
+                                  <p className="mt-1 text-xs leading-relaxed text-[var(--ink-2)]">{simpleDesc}</p>
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -2422,35 +2460,41 @@ export function WorkspacePage() {
                               </div>
                               {expandedApprovals[m.id] && (
                                 <div className="rounded-xl bg-[var(--fill-2)] px-3 py-2 font-mono text-[11.5px] break-all text-[var(--ink-2)]">
-                                  {m.approval.cmd}
+                                  {rawCmd}
                                 </div>
                               )}
                             </div>
                           ) : (
-                            <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-[var(--surface-solid)] px-4 py-3 shadow-md">
-                              <div>
-                                <div className="text-xs font-semibold text-amber-500">需要你确认</div>
-                                <code className="font-mono text-xs">{m.approval.cmd}</code>
+                            <div
+                              data-testid="approval-card-geek"
+                              className="w-full space-y-2.5 rounded-2xl border border-amber-500/40 bg-[var(--surface-solid)] px-4 py-3 shadow-md"
+                            >
+                              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                                {isFileWrite ? <Pencil size={12.5} className="shrink-0" /> : <Terminal size={12.5} className="shrink-0" />}
+                                <span>{geekTitle}</span>
                               </div>
-                              <div className="flex gap-2">
+                              <div className="rounded-xl bg-[var(--fill-2)] px-2.5 py-1.5 font-mono text-xs break-all text-[var(--ink)]">
+                                {rawCmd}
+                              </div>
+                              <div className="flex flex-wrap justify-end gap-2">
                                 <button
                                   type="button"
                                   onClick={() => answerPermission(activeThread.id, i, false)}
-                                  className="h-8 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold"
+                                  className="h-8.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill-strong)]"
                                 >
-                                  拒绝
+                                  {pick('拒绝', 'Decline')}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => answerPermission(activeThread.id, i, true)}
-                                  className="h-8 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white"
+                                  className="h-8.5 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white hover:brightness-110"
                                 >
-                                  允许
+                                  {pick('允许', 'Approve')}
                                 </button>
                               </div>
                             </div>
-                          )
-                        )}
+                          );
+                        })()}
                       </div>
                     </motion.div>
                   );
@@ -2972,21 +3016,44 @@ export function WorkspacePage() {
                     (() => {
                       const a = agentById(activeThread.agentId);
                       if (!a) return null;
-                      const isAuto = (a.permissionMode ?? 'auto') === 'auto';
+                      const permMode = a.permissionMode ?? 'auto';
+                      const nextPerm: 'auto' | 'ask' | 'readonly' =
+                        permMode === 'auto' ? 'ask' : permMode === 'ask' ? 'readonly' : 'auto';
+                      const permTitle =
+                        permMode === 'auto'
+                          ? pick('当前：自动执行（免审批），点击切为手动审批', 'Current: Auto Execute — click to switch to Ask Approval')
+                          : permMode === 'ask'
+                            ? pick('当前：手动审批，点击切为只读模式', 'Current: Ask Approval — click to switch to Read-only')
+                            : pick('当前：只读（禁止改文件与跑命令），点击切为自动执行', 'Current: Read-only (blocks writes & commands) — click to switch to Auto Execute');
                       return (
                         <>
                           <button
                             type="button"
-                            onClick={() => setAgentPermission(a.id, isAuto ? 'ask' : 'auto')}
-                            title={isAuto ? '当前：自动执行（免审批），点击切回手动审批' : '当前：手动审批，点击切为自动执行'}
+                            data-testid="composer-permission-pill"
+                            onClick={() => setAgentPermission(a.id, nextPerm)}
+                            title={permTitle}
                             className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-semibold transition ${
-                              isAuto
-                                ? 'bg-amber-500/15 text-amber-600 hover:bg-amber-500/25 dark:text-amber-400'
-                                : 'bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]'
+                              permMode === 'auto'
+                                ? 'bg-amber-500/14 text-amber-800 hover:bg-amber-500/22 dark:bg-amber-500/18 dark:text-amber-300'
+                                : permMode === 'readonly'
+                                  ? 'bg-emerald-500/12 text-[#065f46] hover:bg-emerald-500/20 dark:bg-emerald-500/18 dark:text-[#6ee7b7]'
+                                  : 'bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-95 dark:text-[#60a5fa]'
                             }`}
                           >
-                            {isAuto ? <Zap size={13} /> : <Shield size={13} />}
-                            <span>{isAuto ? t('wb.auto') : t('wb.ask')}</span>
+                            {permMode === 'auto' ? (
+                              <Zap size={13} />
+                            ) : permMode === 'readonly' ? (
+                              <Lock size={13} />
+                            ) : (
+                              <Shield size={13} />
+                            )}
+                            <span>
+                              {permMode === 'auto'
+                                ? pick('自动', 'Auto')
+                                : permMode === 'readonly'
+                                  ? pick('只读', 'Read-only')
+                                  : pick('审批', 'Ask')}
+                            </span>
                           </button>
 
                           {/* Mid-chat 1-click engine switcher: <=3 keeps classic 3-segment pill; >=4 upgrades to grouped popover */}

@@ -26,6 +26,9 @@ type PromptAttachment struct {
 	DataBase64 string `json:"-"`
 }
 
+// MemorySearchFunc queries local global sessions and shared docs for API tool-calling.
+type MemorySearchFunc func(ctx context.Context, query string, limit int) (string, error)
+
 // SessionOptions configures a new or resumed engine session on a host workspace.
 type SessionOptions struct {
 	WorkspacePath  string
@@ -33,11 +36,13 @@ type SessionOptions struct {
 	BootstrapCtx   string
 	SystemAppend   string
 	SkillsDir      string
+	AttachmentsDir string
 	ExtraDirs      []string
 	MCPServers     []MCPServerConfig
 	Permission     protocol.PermissionMode
 	EnvOverrides   map[string]string
 	IsolatedServer bool
+	MemorySearch   MemorySearchFunc
 }
 
 // EngineSession represents one live engine conversation (backed by ACP, JSON-RPC, or stream-json).

@@ -74,6 +74,7 @@ export interface PublicCustomEngineConfig {
   contextWindow: number;
   accentColor?: string;
   enabled: boolean;
+  enableTools?: boolean;
   source?: 'local' | 'org_pool' | string;
   hasApiKey: boolean;
   apiKeyPreview: string;
@@ -149,7 +150,7 @@ export interface Agent {
   engine: EngineKey;
   grad: number;
   workspace: string;
-  permissionMode?: 'auto' | 'ask';
+  permissionMode?: 'auto' | 'ask' | 'readonly';
   status: 'idle' | 'working' | 'waiting';
   profile?: AgentProfile;
 }

@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -66,7 +67,7 @@ func (d *APIEngineDriver) DisplayName() string {
 func (d *APIEngineDriver) Capabilities() protocol.EngineCapabilities {
 	return protocol.EngineCapabilities{
 		SupportsQuota:    false,
-		SupportsTools:    false,
+		SupportsTools:    d.cfg.ToolsEnabled(),
 		SupportsThinking: true,
 		SupportsVision:   true,
 	}
@@ -155,34 +156,46 @@ func (d *APIEngineDriver) OpenSession(_ context.Context, opts SessionOptions) (E
 	if b := strings.TrimSpace(opts.BootstrapCtx); b != "" {
 		sysParts = append(sysParts, b)
 	}
+	if d.cfg.ToolsEnabled() {
+		if toolHint := buildAPIToolsSystemInstruction(opts); toolHint != "" {
+			sysParts = append(sysParts, toolHint)
+		}
+	}
 	baseCtx, baseCancel := context.WithCancel(context.Background())
 	return &apiSession{
 		cfg:          d.cfg,
+		opts:         opts,
 		secret:       secret,
 		systemPrompt: strings.Join(sysParts, "\n\n"),
 		client:       newAPIHTTPClient(d.cfg.BaseURL, 0),
 		events:       make(chan protocol.AgentEvent, 256),
 		baseCtx:      baseCtx,
 		baseCancel:   baseCancel,
+		pendingPerms: map[string]chan bool{},
 		alive:        true,
 	}, nil
 }
 
 type apiSession struct {
-	mu           sync.Mutex
-	turnMu       sync.Mutex
-	cfg          config.CustomEngineConfig
-	secret       string
-	systemPrompt string
-	history      []apiChatMessage
-	client       *http.Client
-	events       chan protocol.AgentEvent
-	baseCtx      context.Context
-	baseCancel   context.CancelFunc
-	turnCancel   context.CancelFunc
-	alive        bool
-	closed       bool
-	wg           sync.WaitGroup
+	mu             sync.Mutex
+	turnMu         sync.Mutex
+	permMu         sync.Mutex
+	cfg            config.CustomEngineConfig
+	opts           SessionOptions
+	secret         string
+	systemPrompt   string
+	history        []apiChatMessage
+	client         *http.Client
+	events         chan protocol.AgentEvent
+	baseCtx        context.Context
+	baseCancel     context.CancelFunc
+	turnCancel     context.CancelFunc
+	pendingPerms   map[string]chan bool
+	toolsDegraded  bool
+	degradeNoticed bool
+	alive          bool
+	closed         bool
+	wg             sync.WaitGroup
 }
 
 // NativeID returns empty string so restarts, interrupts, and engine switches
@@ -201,7 +214,17 @@ func (s *apiSession) Events() <-chan protocol.AgentEvent {
 	return s.events
 }
 
-func (s *apiSession) AnswerPermission(_ context.Context, _ string, _ bool) error {
+func (s *apiSession) AnswerPermission(_ context.Context, requestID string, allow bool) error {
+	s.permMu.Lock()
+	ch, ok := s.pendingPerms[requestID]
+	s.permMu.Unlock()
+	if !ok {
+		return fmt.Errorf("permission request %s not pending", requestID)
+	}
+	select {
+	case ch <- allow:
+	default:
+	}
 	return nil
 }
 
@@ -299,12 +322,7 @@ func (s *apiSession) SendPrompt(_ context.Context, text string, attachments ...P
 		var inTok, outTok, totalTok int
 		var err error
 
-		switch s.cfg.Kind {
-		case protocol.EngineKindAPIAnthropic:
-			replyText, inTok, outTok, totalTok, err = s.streamAnthropic(turnCtx, turnID, snapshot)
-		default:
-			replyText, inTok, outTok, totalTok, err = s.streamOpenAI(turnCtx, turnID, snapshot)
-		}
+		replyText, inTok, outTok, totalTok, err = s.runTurnLoop(turnCtx, turnID, snapshot)
 
 		if err != nil {
 			if turnCtx.Err() != nil {
@@ -370,6 +388,217 @@ func (s *apiSession) SendPrompt(_ context.Context, text string, attachments ...P
 		})
 	}()
 	return nil
+}
+
+const apiToolsDegradedNotice = "当前模型不支持工具调用，已自动切换为纯对话模式，对话将继续；你也可在引擎设置中关闭「本机工作区工具」。"
+
+func (s *apiSession) runTurnLoop(ctx context.Context, turnID string, snapshot []apiChatMessage) (string, int, int, int, error) {
+	isAnthropic := s.cfg.Kind == protocol.EngineKindAPIAnthropic
+	s.mu.Lock()
+	useTools := s.cfg.ToolsEnabled() && !s.toolsDegraded
+	s.mu.Unlock()
+
+	var toolDefs []apiToolDef
+	if useTools {
+		perm := s.opts.Permission
+		if perm == "" {
+			perm = protocol.PermissionAuto
+		}
+		toolDefs = builtinAPIToolDefs(perm)
+	}
+
+	var openAITools, anthropicTools []map[string]any
+	if len(toolDefs) > 0 {
+		if isAnthropic {
+			anthropicTools = anthropicToolsPayload(toolDefs)
+		} else {
+			openAITools = openAIToolsPayload(toolDefs)
+		}
+	}
+
+	var workingMsgs []map[string]any
+	if isAnthropic {
+		workingMsgs = buildAnthropicMessages(snapshot)
+	} else {
+		workingMsgs = buildOpenAIMessages(s.systemPrompt, snapshot)
+	}
+
+	var replyBuf strings.Builder
+	var lastInTok, totalOutTok, lastTotalTok int
+	toolSteps := 0
+	finalWrapUp := false
+
+	for {
+		if ctx.Err() != nil {
+			return replyBuf.String(), lastInTok, totalOutTok, lastTotalTok, ctx.Err()
+		}
+
+		activeOpenAITools := openAITools
+		activeAnthropicTools := anthropicTools
+		if finalWrapUp {
+			activeOpenAITools = nil
+			activeAnthropicTools = nil
+		}
+
+		var step apiStepResult
+		if isAnthropic {
+			step = s.streamAnthropicStep(ctx, turnID, workingMsgs, activeAnthropicTools)
+		} else {
+			step = s.streamOpenAIStep(ctx, turnID, workingMsgs, activeOpenAITools)
+		}
+
+		// Automatic degradation on explicit HTTP 400/422 tools-unsupported responses.
+		if step.Err != nil && (len(activeOpenAITools) > 0 || len(activeAnthropicTools) > 0) && isToolsUnsupportedError(step.HTTPStatus, step.RawErrBody) {
+			shouldNotice := false
+			s.mu.Lock()
+			s.toolsDegraded = true
+			if !s.degradeNoticed {
+				s.degradeNoticed = true
+				shouldNotice = true
+			}
+			s.mu.Unlock()
+			openAITools = nil
+			anthropicTools = nil
+			if shouldNotice {
+				s.emit(protocol.AgentEvent{
+					Kind:    "system.notice",
+					TurnID:  turnID,
+					Engine:  protocol.EngineID(s.cfg.ID),
+					Message: apiToolsDegradedNotice,
+				})
+			}
+			continue
+		}
+
+		if step.Err != nil {
+			return replyBuf.String(), lastInTok, totalOutTok, lastTotalTok, step.Err
+		}
+
+		if step.InputTokens > 0 {
+			lastInTok = step.InputTokens
+		}
+		if step.OutputTokens > 0 {
+			totalOutTok += step.OutputTokens
+		}
+		if step.TotalTokens > 0 {
+			lastTotalTok = step.TotalTokens
+		} else if step.InputTokens > 0 || step.OutputTokens > 0 {
+			lastTotalTok = step.InputTokens + step.OutputTokens
+		}
+		if step.Text != "" {
+			replyBuf.WriteString(step.Text)
+		}
+
+		if len(step.ToolCalls) == 0 || finalWrapUp {
+			return replyBuf.String(), lastInTok, totalOutTok, lastTotalTok, nil
+		}
+
+		toolSteps++
+		reachedStepLimit := toolSteps >= apiMaxToolSteps
+
+		if isAnthropic {
+			assistantBlocks := make([]map[string]any, 0, len(step.ToolCalls)+1)
+			if strings.TrimSpace(step.Text) != "" {
+				assistantBlocks = append(assistantBlocks, map[string]any{
+					"type": "text",
+					"text": step.Text,
+				})
+			}
+			for _, tc := range step.ToolCalls {
+				inputObj := map[string]any{}
+				if err := json.Unmarshal([]byte(tc.Arguments), &inputObj); err != nil || inputObj == nil {
+					inputObj = map[string]any{}
+				}
+				assistantBlocks = append(assistantBlocks, map[string]any{
+					"type":  "tool_use",
+					"id":    tc.ID,
+					"name":  tc.Name,
+					"input": inputObj,
+				})
+			}
+			workingMsgs = append(workingMsgs, map[string]any{
+				"role":    "assistant",
+				"content": assistantBlocks,
+			})
+
+			// Anthropic requires ALL tool_result blocks for this assistant turn in a SINGLE user message.
+			resultBlocks := make([]map[string]any, 0, len(step.ToolCalls)+1)
+			for _, tc := range step.ToolCalls {
+				if ctx.Err() != nil {
+					return replyBuf.String(), lastInTok, totalOutTok, lastTotalTok, ctx.Err()
+				}
+				out, ok := s.executeToolCall(ctx, turnID, tc)
+				if ctx.Err() != nil {
+					return replyBuf.String(), lastInTok, totalOutTok, lastTotalTok, ctx.Err()
+				}
+				block := map[string]any{
+					"type":        "tool_result",
+					"tool_use_id": tc.ID,
+					"content":     out,
+				}
+				if !ok {
+					block["is_error"] = true
+				}
+				resultBlocks = append(resultBlocks, block)
+			}
+			if reachedStepLimit {
+				resultBlocks = append(resultBlocks, map[string]any{
+					"type": "text",
+					"text": fmt.Sprintf("[System: Maximum tool calling limit (%d steps) reached. Summarize your findings and answer the user directly without calling any more tools.]", apiMaxToolSteps),
+				})
+				finalWrapUp = true
+			}
+			workingMsgs = append(workingMsgs, map[string]any{
+				"role":    "user",
+				"content": resultBlocks,
+			})
+		} else {
+			tcPayload := make([]map[string]any, 0, len(step.ToolCalls))
+			for _, tc := range step.ToolCalls {
+				tcPayload = append(tcPayload, map[string]any{
+					"id":   tc.ID,
+					"type": "function",
+					"function": map[string]any{
+						"name":      tc.Name,
+						"arguments": tc.Arguments,
+					},
+				})
+			}
+			assistantMsg := map[string]any{
+				"role":       "assistant",
+				"tool_calls": tcPayload,
+			}
+			if step.Text != "" {
+				assistantMsg["content"] = step.Text
+			} else {
+				assistantMsg["content"] = nil
+			}
+			workingMsgs = append(workingMsgs, assistantMsg)
+
+			for _, tc := range step.ToolCalls {
+				if ctx.Err() != nil {
+					return replyBuf.String(), lastInTok, totalOutTok, lastTotalTok, ctx.Err()
+				}
+				out, _ := s.executeToolCall(ctx, turnID, tc)
+				if ctx.Err() != nil {
+					return replyBuf.String(), lastInTok, totalOutTok, lastTotalTok, ctx.Err()
+				}
+				workingMsgs = append(workingMsgs, map[string]any{
+					"role":         "tool",
+					"tool_call_id": tc.ID,
+					"name":         tc.Name,
+					"content":      out,
+				})
+			}
+			if reachedStepLimit {
+				workingMsgs = append(workingMsgs, map[string]any{
+					"role":    "user",
+					"content": fmt.Sprintf("[System: Maximum tool calling limit (%d steps) reached. Summarize your findings and answer the user directly without calling any more tools.]", apiMaxToolSteps),
+				})
+				finalWrapUp = true
+			}
+		}
+	}
 }
 
 func (s *apiSession) historyBudget() int {

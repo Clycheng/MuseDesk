@@ -264,7 +264,7 @@ interface WorkspaceStore {
   answerPermission: (threadId: string, msgIndex: number, allow: boolean) => void;
   createAgent: (name: string, role: string, engine: EngineKey, workspacePath?: string, profile?: AgentProfile) => boolean;
   switchAgentEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
-  setAgentPermission: (agentId: string, mode: 'auto' | 'ask') => void;
+  setAgentPermission: (agentId: string, mode: 'auto' | 'ask' | 'readonly') => void;
   setAgentWorkspace: (agentId: string, workspacePath: string) => void;
   updateAgentProfile: (
     agentId: string,
@@ -767,7 +767,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       requestId: msg.approval.reqId,
       allow,
     });
+    const targetAgentId = msg.from !== 'user' && msg.from !== 'system' ? msg.from : t.agentId;
     set({
+      agents: get().agents.map((a) =>
+        a.id === targetAgentId && a.status === 'waiting' ? { ...a, status: 'working' } : a,
+      ),
       threads: get().threads.map((x) =>
         x.id === threadId
           ? {
@@ -837,7 +841,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set({
       agents: get().agents.map((x) => (x.id === agentId ? { ...x, permissionMode: mode } : x)),
     });
-    get().flash(mode === 'auto' ? `${a.name} 已切为自动执行（免审批）` : `${a.name} 已切为手动审批`);
+    get().flash(
+      mode === 'auto'
+        ? `${a.name} 已切为自动执行（免审批）`
+        : mode === 'readonly'
+          ? `${a.name} 已切为只读模式`
+          : `${a.name} 已切为手动审批`,
+    );
   },
 
   setAgentWorkspace: (agentId, workspacePath) => {
@@ -1629,7 +1639,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           engine: a.engine ? toUIEngineKey(String(a.engine)) : 'Antigravity',
           grad: idx % GRADS.length,
           workspace: String(a.workspacePath || wsDefault),
-          permissionMode: a.permissionMode === 'ask' ? 'ask' : 'auto',
+          permissionMode:
+            a.permissionMode === 'ask'
+              ? 'ask'
+              : a.permissionMode === 'readonly'
+                ? 'readonly'
+                : 'auto',
           status: (a.status as Agent['status']) || 'idle',
           ...(parsedProfile ? { profile: parsedProfile } : {}),
         };

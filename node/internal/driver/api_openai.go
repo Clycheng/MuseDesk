@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/musedesk/musedesk/node/internal/config"
 	"github.com/musedesk/musedesk/node/internal/protocol"
@@ -61,15 +62,17 @@ func buildOpenAIMessages(systemPrompt string, history []apiChatMessage) []map[st
 	return msgs
 }
 
-func (s *apiSession) streamOpenAI(ctx context.Context, turnID string, history []apiChatMessage) (string, int, int, int, error) {
+func (s *apiSession) streamOpenAIStep(ctx context.Context, turnID string, messages []map[string]any, tools []map[string]any) apiStepResult {
 	endpoint := openAIEndpointURL(s.cfg.BaseURL)
-	messages := buildOpenAIMessages(s.systemPrompt, history)
 
 	doRequest := func(includeStreamOpts bool) (*http.Response, error) {
 		payload := map[string]any{
 			"model":    s.cfg.Model,
 			"messages": messages,
 			"stream":   true,
+		}
+		if len(tools) > 0 {
+			payload["tools"] = tools
 		}
 		if includeStreamOpts {
 			payload["stream_options"] = map[string]any{"include_usage": true}
@@ -92,30 +95,57 @@ func (s *apiSession) streamOpenAI(ctx context.Context, turnID string, history []
 
 	resp, err := doRequest(true)
 	if err != nil {
-		return "", 0, 0, 0, err
+		return apiStepResult{Err: err}
 	}
 	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
 		errRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
-		low := strings.ToLower(string(errRaw))
+		rawStr := string(errRaw)
+		// If the error is specifically about tools being unsupported, surface it directly for tool degradation.
+		if len(tools) > 0 && isToolsUnsupportedError(resp.StatusCode, rawStr) {
+			return apiStepResult{
+				HTTPStatus: resp.StatusCode,
+				RawErrBody: rawStr,
+				Err:        formatAPIHTTPError(resp.StatusCode, rawStr, s.secret, s.cfg.APIKey),
+			}
+		}
+		low := strings.ToLower(rawStr)
 		if strings.Contains(low, "stream_options") || strings.Contains(low, "unknown") || strings.Contains(low, "unrecognized") || strings.Contains(low, "extra_forbidden") {
 			resp, err = doRequest(false)
 			if err != nil {
-				return "", 0, 0, 0, err
+				return apiStepResult{Err: err}
 			}
 		} else {
-			return "", 0, 0, 0, formatAPIHTTPError(resp.StatusCode, string(errRaw), s.secret, s.cfg.APIKey)
+			return apiStepResult{
+				HTTPStatus: resp.StatusCode,
+				RawErrBody: rawStr,
+				Err:        formatAPIHTTPError(resp.StatusCode, rawStr, s.secret, s.cfg.APIKey),
+			}
 		}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		errRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return "", 0, 0, 0, formatAPIHTTPError(resp.StatusCode, string(errRaw), s.secret, s.cfg.APIKey)
+		rawStr := string(errRaw)
+		return apiStepResult{
+			HTTPStatus: resp.StatusCode,
+			RawErrBody: rawStr,
+			Err:        formatAPIHTTPError(resp.StatusCode, rawStr, s.secret, s.cfg.APIKey),
+		}
 	}
 
 	var reply strings.Builder
 	var inTok, outTok, totalTok int
+	var finishReason string
+
+	type toolAcc struct {
+		id   string
+		name string
+		args strings.Builder
+	}
+	toolByIdx := map[int]*toolAcc{}
+	var toolOrder []int
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 64*1024), apiMaxScannerTokenBytes)
@@ -137,10 +167,20 @@ func (s *apiSession) streamOpenAI(ctx context.Context, turnID string, history []
 		}
 		var chunk struct {
 			Choices []struct {
-				Delta struct {
+				FinishReason string `json:"finish_reason"`
+				Delta        struct {
 					Content          string `json:"content"`
 					ReasoningContent string `json:"reasoning_content"`
 					Reasoning        string `json:"reasoning"`
+					ToolCalls        []struct {
+						Index    int    `json:"index"`
+						ID       string `json:"id"`
+						Type     string `json:"type"`
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
 				} `json:"delta"`
 			} `json:"choices"`
 			Usage *struct {
@@ -156,7 +196,13 @@ func (s *apiSession) streamOpenAI(ctx context.Context, turnID string, history []
 			continue
 		}
 		if chunk.Error != nil && strings.TrimSpace(chunk.Error.Message) != "" {
-			return reply.String(), inTok, outTok, totalTok, fmt.Errorf("%s", chunk.Error.Message)
+			return apiStepResult{
+				Text:         reply.String(),
+				InputTokens:  inTok,
+				OutputTokens: outTok,
+				TotalTokens:  totalTok,
+				Err:          fmt.Errorf("%s", chunk.Error.Message),
+			}
 		}
 		if chunk.Usage != nil {
 			if chunk.Usage.PromptTokens > 0 {
@@ -170,7 +216,11 @@ func (s *apiSession) streamOpenAI(ctx context.Context, turnID string, history []
 			}
 		}
 		if len(chunk.Choices) > 0 {
-			delta := chunk.Choices[0].Delta
+			ch := chunk.Choices[0]
+			if ch.FinishReason != "" {
+				finishReason = ch.FinishReason
+			}
+			delta := ch.Delta
 			thought := delta.ReasoningContent
 			if thought == "" {
 				thought = delta.Reasoning
@@ -192,12 +242,64 @@ func (s *apiSession) streamOpenAI(ctx context.Context, turnID string, history []
 					Delta:  delta.Content,
 				})
 			}
+			for _, tc := range delta.ToolCalls {
+				acc, ok := toolByIdx[tc.Index]
+				if !ok {
+					acc = &toolAcc{}
+					toolByIdx[tc.Index] = acc
+					toolOrder = append(toolOrder, tc.Index)
+				}
+				if tc.ID != "" {
+					acc.id = tc.ID
+				}
+				if tc.Function.Name != "" {
+					acc.name += tc.Function.Name
+				}
+				if tc.Function.Arguments != "" {
+					acc.args.WriteString(tc.Function.Arguments)
+				}
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return reply.String(), inTok, outTok, totalTok, err
+		return apiStepResult{
+			Text:         reply.String(),
+			InputTokens:  inTok,
+			OutputTokens: outTok,
+			TotalTokens:  totalTok,
+			Err:          err,
+		}
 	}
-	return reply.String(), inTok, outTok, totalTok, nil
+
+	var calls []apiToolCall
+	for i, idx := range toolOrder {
+		acc := toolByIdx[idx]
+		if strings.TrimSpace(acc.name) == "" {
+			continue
+		}
+		id := strings.TrimSpace(acc.id)
+		if id == "" {
+			id = fmt.Sprintf("call_%d_%d", time.Now().UnixNano(), i)
+		}
+		argsStr := strings.TrimSpace(acc.args.String())
+		if argsStr == "" {
+			argsStr = "{}"
+		}
+		calls = append(calls, apiToolCall{
+			ID:        id,
+			Name:      strings.TrimSpace(acc.name),
+			Arguments: argsStr,
+		})
+	}
+
+	return apiStepResult{
+		Text:         reply.String(),
+		ToolCalls:    calls,
+		FinishReason: finishReason,
+		InputTokens:  inTok,
+		OutputTokens: outTok,
+		TotalTokens:  totalTok,
+	}
 }
 
 func testOpenAIEngine(ctx context.Context, client *http.Client, cfg config.CustomEngineConfig, secret string) error {

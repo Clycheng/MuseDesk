@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronRight, Eraser, FolderOpen, Pencil, Plus, Shield, Sparkles, Trash2, X, Zap } from 'lucide-react';
+import { Check, ChevronRight, Eraser, FolderOpen, Lock, Pencil, Plus, Shield, Sparkles, Trash2, X, Zap } from 'lucide-react';
 import {
   APPLE_SPRING,
   getEngineInfo,
@@ -125,7 +125,7 @@ export function SettingsDrawer({
   exampleDisabledReason?: 'offline' | 'busy' | null;
   onRunExamplePrompt?: (prompt: string, mode: 'send' | 'fill') => void;
   onSwitchEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
-  onSetPermission?: (agentId: string, mode: 'auto' | 'ask') => void;
+  onSetPermission?: (agentId: string, mode: 'auto' | 'ask' | 'readonly') => void;
   onSetWorkspace?: (agentId: string, workspacePath: string) => void;
   onUpdateProfile?: (
     agentId: string,
@@ -156,7 +156,7 @@ export function SettingsDrawer({
   const [nameInput, setNameInput] = useState(dmAgent?.name || '');
   const [roleInput, setRoleInput] = useState(dmAgent?.role || '');
   const [engineInput, setEngineInput] = useState<EngineKey>(dmAgent?.engine || 'Antigravity');
-  const [permInput, setPermInput] = useState<'auto' | 'ask'>(dmAgent?.permissionMode ?? 'auto');
+  const [permInput, setPermInput] = useState<'auto' | 'ask' | 'readonly'>(dmAgent?.permissionMode ?? 'auto');
   const [profileDraft, setProfileDraft] = useState<AgentProfile>(() => cloneDraftProfile(dmAgent?.profile));
   const [editingProfile, setEditingProfile] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState(thread?.name || '');
@@ -429,37 +429,58 @@ export function SettingsDrawer({
                 {!isSimple && onSetPermission && (
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('执行权限', 'Execution Mode')}</label>
-                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-solid)] p-1">
+                    <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-solid)] p-1">
                       <button
                         type="button"
                         onClick={() => setPermInput('auto')}
-                        className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition ${
+                        className={`inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 text-[11.5px] font-semibold transition sm:text-xs ${
                           permInput === 'auto' ? 'bg-[var(--accent)] text-white shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
                         }`}
                       >
-                        <Zap size={12} className={permInput === 'auto' ? 'text-amber-200' : 'text-amber-500'} />
-                        {pick('自动执行', 'Auto Execute')}
+                        <Zap size={12} className={`shrink-0 ${permInput === 'auto' ? 'text-amber-200' : 'text-amber-500'}`} />
+                        <span className="truncate">{pick('自动执行', 'Auto')}</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setPermInput('ask')}
-                        className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition ${
+                        className={`inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 text-[11.5px] font-semibold transition sm:text-xs ${
                           permInput === 'ask' ? 'bg-[var(--accent)] text-white shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
                         }`}
                       >
-                        <Shield size={12} className={permInput === 'ask' ? 'text-white' : 'text-[var(--accent)]'} />
-                        {pick('手动审批', 'Ask Approval')}
+                        <Shield size={12} className={`shrink-0 ${permInput === 'ask' ? 'text-white' : 'text-[var(--accent)]'}`} />
+                        <span className="truncate">{pick('手动审批', 'Ask')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPermInput('readonly')}
+                        className={`inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 text-[11.5px] font-semibold transition sm:text-xs ${
+                          permInput === 'readonly' ? 'bg-[var(--accent)] text-white shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        <Lock size={12} className={`shrink-0 ${permInput === 'readonly' ? 'text-emerald-200' : 'text-emerald-600 dark:text-emerald-400'}`} />
+                        <span className="truncate">{pick('只读', 'Read-only')}</span>
                       </button>
                     </div>
-                    <p className="mt-1 text-[11px] text-[var(--ink-3)]">
+                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--ink-3)]">
                       {getEngineInfo(host, engineInput)?.capabilities?.supportsTools === false
                         ? pick(
-                            '当前 API 引擎仅用于对话协作，暂不执行本机命令。',
-                            'This API engine is currently for chat and collaboration only and does not run local commands.',
+                            '当前引擎已关闭工作区工具，仅用于纯对话协作；重新开启工具后将按此处权限生效。',
+                            'Workspace tools are turned off for this engine (chat only). This mode applies once tools are re-enabled.',
                           )
                         : permInput === 'auto'
-                          ? pick('自动执行模式下，Agent 可直接运行命令与改文件。', 'Agent runs commands and edits files without pausing on every step.')
-                          : pick('手动审批模式下，每次执行命令都会先弹出确认卡片。', 'Prompts for your approval before running shell commands.')}
+                          ? pick(
+                              '自动执行：在工作区安全范围内直接读写文件与运行命令（敏感路径始终拦截）。',
+                              'Auto: reads/writes workspace files and runs commands automatically within safety guards.',
+                            )
+                          : permInput === 'ask'
+                            ? pick(
+                                '手动审批：查阅文件、Skill 与记忆自动执行，写入文件或运行命令前会弹出确认卡片。',
+                                'Ask: read-only tools run automatically; file writes and commands prompt for your approval.',
+                              )
+                            : pick(
+                                '只读模式：仅允许查阅文件、检索记忆与加载 Skill，直接禁止写入文件与执行命令。',
+                                'Read-only: allows reading files, memory, and skills only; blocks file writes and commands.',
+                              )}
                     </p>
                   </div>
                 )}
@@ -605,15 +626,28 @@ export function SettingsDrawer({
                 </div>
                 <div className="flex items-center justify-between px-4 py-3">
                   <span className="text-xs font-medium text-[var(--ink-2)]">{pick('执行权限', 'Execution Mode')}</span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-solid)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)]">
-                    {currentPerm === 'ask' ? (
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                      currentPerm === 'readonly'
+                        ? 'bg-emerald-500/12 text-[#065f46] dark:bg-emerald-500/18 dark:text-[#6ee7b7]'
+                        : currentPerm === 'ask'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)] dark:text-[#60a5fa]'
+                          : 'bg-amber-500/14 text-amber-800 dark:bg-amber-500/18 dark:text-amber-300'
+                    }`}
+                  >
+                    {currentPerm === 'readonly' ? (
                       <>
-                        <Shield size={12} className="text-[var(--accent)]" />
+                        <Lock size={12} />
+                        {pick('只读', 'Read-only')}
+                      </>
+                    ) : currentPerm === 'ask' ? (
+                      <>
+                        <Shield size={12} />
                         {pick('手动审批', 'Ask Approval')}
                       </>
                     ) : (
                       <>
-                        <Zap size={12} className="text-amber-500" />
+                        <Zap size={12} />
                         {pick('自动执行', 'Auto Execute')}
                       </>
                     )}

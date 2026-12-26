@@ -1,0 +1,1477 @@
+package driver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/musedesk/musedesk/node/internal/config"
+	"github.com/musedesk/musedesk/node/internal/protocol"
+)
+
+const (
+	apiMaxToolSteps       = 12
+	apiMaxToolOutputBytes = 32 * 1024
+	apiMaxWriteBytes      = 512 * 1024
+	apiMaxCmdTimeout      = 60 * time.Second
+	apiMaxCmdCaptureBytes = 64 * 1024
+	apiMaxListEntries     = 200
+	apiMaxSearchHits      = 50
+	apiMaxSearchFileBytes = 2 << 20 // 2 MiB
+	apiDefaultReadLines   = 200
+	apiMaxReadLines       = 500
+)
+
+type apiToolDef struct {
+	Name        string
+	Description string
+	Parameters  map[string]any
+}
+
+type apiToolCall struct {
+	ID        string
+	Name      string
+	Arguments string
+}
+
+type apiStepResult struct {
+	Text         string
+	ToolCalls    []apiToolCall
+	FinishReason string
+	InputTokens  int
+	OutputTokens int
+	TotalTokens  int
+	HTTPStatus   int
+	RawErrBody   string
+	Err          error
+}
+
+func builtinAPIToolDefs(perm protocol.PermissionMode) []apiToolDef {
+	defs := []apiToolDef{
+		{
+			Name:        "fs_list",
+			Description: "List files and directories inside the current workspace (max 200 entries). Automatically skips .git and sensitive files.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"path": map[string]any{
+						"type":        "string",
+						"description": "Optional relative directory path inside the workspace. Defaults to workspace root.",
+					},
+					"max_depth": map[string]any{
+						"type":        "integer",
+						"description": "Traversal depth from 1 to 5. Defaults to 2.",
+					},
+				},
+			},
+		},
+		{
+			Name:        "fs_read",
+			Description: "Read a text file from the workspace or an attached file path with optional line pagination. Returns metadata for binary files.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"path": map[string]any{
+						"type":        "string",
+						"description": "Relative path inside the workspace or an explicit referenced local attachment path.",
+					},
+					"start_line": map[string]any{
+						"type":        "integer",
+						"description": "1-based starting line number (default 1).",
+					},
+					"end_line": map[string]any{
+						"type":        "integer",
+						"description": "1-based inclusive ending line number (max 500 lines per call).",
+					},
+				},
+				"required": []string{"path"},
+			},
+		},
+		{
+			Name:        "fs_search",
+			Description: "Search text content and filenames inside the workspace (up to 50 matches). Automatically skips .git, sensitive files, and binaries.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query": map[string]any{
+						"type":        "string",
+						"description": "Search keyword or regex pattern.",
+					},
+					"path": map[string]any{
+						"type":        "string",
+						"description": "Optional subdirectory inside the workspace to narrow search.",
+					},
+					"is_regex": map[string]any{
+						"type":        "boolean",
+						"description": "Treat query as a regular expression when true.",
+					},
+				},
+				"required": []string{"query"},
+			},
+		},
+		{
+			Name:        "skill_read",
+			Description: "Read an installed MuseDesk skill's SKILL.md instructions on demand, or omit name to list available skills.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"name": map[string]any{
+						"type":        "string",
+						"description": "Optional skill directory name. Leave empty to list installed skills.",
+					},
+				},
+			},
+		},
+		{
+			Name:        "memory_search",
+			Description: "Search local cross-engine historical sessions and shared documents in MuseDesk memory.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query": map[string]any{
+						"type":        "string",
+						"description": "Search query for prior sessions or shared documents.",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "Maximum number of results (1 to 20, default 6).",
+					},
+				},
+				"required": []string{"query"},
+			},
+		},
+	}
+
+	if perm != protocol.PermissionReadOnly {
+		defs = append(defs,
+			apiToolDef{
+				Name:        "fs_write",
+				Description: "Create, overwrite, or replace text in a workspace file. Restricted strictly to the current workspace and subject to permission mode.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"path": map[string]any{
+							"type":        "string",
+							"description": "Relative file path inside the workspace.",
+						},
+						"mode": map[string]any{
+							"type":        "string",
+							"enum":        []string{"overwrite", "replace"},
+							"description": "Write mode: 'overwrite' (default) writes full content; 'replace' replaces a single exact match of old_text with new_text.",
+						},
+						"content": map[string]any{
+							"type":        "string",
+							"description": "Full file content when mode is 'overwrite'.",
+						},
+						"old_text": map[string]any{
+							"type":        "string",
+							"description": "Exact existing text to replace when mode is 'replace'.",
+						},
+						"new_text": map[string]any{
+							"type":        "string",
+							"description": "Replacement text when mode is 'replace'.",
+						},
+					},
+					"required": []string{"path"},
+				},
+			},
+			apiToolDef{
+				Name:        "run_command",
+				Description: "Run a local shell command inside the workspace directory with a hard timeout (max 60s). Subject to permission mode.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"command": map[string]any{
+							"type":        "string",
+							"description": "Shell command to execute in the workspace directory.",
+						},
+						"timeout_seconds": map[string]any{
+							"type":        "integer",
+							"description": "Command timeout in seconds (1 to 60, default 60).",
+						},
+					},
+					"required": []string{"command"},
+				},
+			},
+		)
+	}
+	return defs
+}
+
+func openAIToolsPayload(defs []apiToolDef) []map[string]any {
+	if len(defs) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(defs))
+	for _, d := range defs {
+		out = append(out, map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        d.Name,
+				"description": d.Description,
+				"parameters":  d.Parameters,
+			},
+		})
+	}
+	return out
+}
+
+func anthropicToolsPayload(defs []apiToolDef) []map[string]any {
+	if len(defs) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(defs))
+	for _, d := range defs {
+		out = append(out, map[string]any{
+			"name":         d.Name,
+			"description":  d.Description,
+			"input_schema": d.Parameters,
+		})
+	}
+	return out
+}
+
+func buildAPIToolsSystemInstruction(opts SessionOptions) string {
+	perm := opts.Permission
+	if perm == "" {
+		perm = protocol.PermissionAuto
+	}
+	var sb strings.Builder
+	sb.WriteString("## Local Workspace Tools\n")
+	if strings.TrimSpace(opts.WorkspacePath) != "" {
+		sb.WriteString(fmt.Sprintf("- Workspace root: `%s`\n", opts.WorkspacePath))
+	}
+	sb.WriteString(fmt.Sprintf("- Permission mode: `%s`\n", perm))
+	sb.WriteString("- Use `fs_list`, `fs_read`, and `fs_search` to inspect workspace files (including user-referenced documents and spreadsheets).\n")
+	sb.WriteString("- Use `skill_read` to load full `SKILL.md` instructions on demand whenever a task matches an installed skill.\n")
+	sb.WriteString("- Use `memory_search` when the user refers to prior sessions or shared documents.\n")
+	if perm == protocol.PermissionReadOnly {
+		sb.WriteString("- Current mode is read-only: do not attempt to modify files or execute commands.\n")
+	} else {
+		sb.WriteString("- Use `fs_write` to save reports, notes, or code edits inside the workspace, and `run_command` for bounded workspace commands.\n")
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+func expandHomePath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if trimmed == "~" {
+				return home
+			}
+			return filepath.Join(home, trimmed[2:])
+		}
+	}
+	return trimmed
+}
+
+func isWithinRoot(target, root string) bool {
+	if target == "" || root == "" {
+		return false
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}
+
+func evalExistingPath(raw string) (string, error) {
+	cleaned := filepath.Clean(expandHomePath(raw))
+	abs, err := filepath.Abs(cleaned)
+	if err != nil {
+		return "", err
+	}
+	realPath, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(realPath), nil
+}
+
+func resolveAttachmentsDir(opts SessionOptions) string {
+	if strings.TrimSpace(opts.AttachmentsDir) != "" {
+		return filepath.Clean(expandHomePath(opts.AttachmentsDir))
+	}
+	for _, d := range opts.ExtraDirs {
+		clean := filepath.Clean(expandHomePath(d))
+		if strings.EqualFold(filepath.Base(clean), "attachments") {
+			return clean
+		}
+	}
+	return ""
+}
+
+func hasSensitiveRelativeSegment(rel string) bool {
+	slashed := "/" + strings.TrimPrefix(strings.ToLower(filepath.ToSlash(rel)), "/")
+	return config.IsSensitiveDir(slashed)
+}
+
+func resolveWorkspaceReadPath(opts SessionOptions, rawPath string, allowEmptyRoot bool, allowAttachments bool) (string, string, error) {
+	wsRaw := strings.TrimSpace(opts.WorkspacePath)
+	if wsRaw == "" {
+		return "", "", fmt.Errorf("workspace path is not configured")
+	}
+	realWorkspace, err := evalExistingPath(wsRaw)
+	if err != nil {
+		return "", "", fmt.Errorf("workspace directory unavailable: %w", err)
+	}
+
+	expanded := expandHomePath(rawPath)
+	if expanded == "" {
+		if !allowEmptyRoot {
+			return "", "", fmt.Errorf("path is required")
+		}
+		return realWorkspace, ".", nil
+	}
+
+	var candidate string
+	if filepath.IsAbs(expanded) {
+		candidate = filepath.Clean(expanded)
+	} else {
+		candidate = filepath.Clean(filepath.Join(realWorkspace, expanded))
+	}
+
+	// Check attachment directory allowlist first only for explicit absolute paths on fs_read.
+	attDirRaw := ""
+	if allowAttachments && filepath.IsAbs(expanded) {
+		attDirRaw = resolveAttachmentsDir(opts)
+	}
+
+	inAttachmentsCandidate := false
+	realAttDir := ""
+	if attDirRaw != "" {
+		if rAtt, aErr := evalExistingPath(attDirRaw); aErr == nil {
+			realAttDir = rAtt
+			if isWithinRoot(candidate, realAttDir) || isWithinRoot(candidate, filepath.Clean(attDirRaw)) {
+				inAttachmentsCandidate = true
+			}
+		}
+	}
+
+	if inAttachmentsCandidate {
+		if config.IsSensitiveFilename(filepath.Base(candidate)) {
+			return "", "", fmt.Errorf("access denied: sensitive file is blocked by security policy")
+		}
+		realTarget, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return "", "", fmt.Errorf("file not found: %s", filepath.Base(candidate))
+			}
+			return "", "", fmt.Errorf("failed to resolve path: %w", err)
+		}
+		realTarget = filepath.Clean(realTarget)
+		if !isWithinRoot(realTarget, realAttDir) {
+			return "", "", fmt.Errorf("access denied: path escapes allowed attachments directory")
+		}
+		if config.IsSensitiveFilename(filepath.Base(realTarget)) {
+			return "", "", fmt.Errorf("access denied: sensitive file is blocked by security policy")
+		}
+		if relAtt, rErr := filepath.Rel(realAttDir, realTarget); rErr != nil || hasSensitiveRelativeSegment(relAtt) {
+			return "", "", fmt.Errorf("access denied: sensitive path is blocked by security policy")
+		}
+		return realTarget, filepath.Base(realTarget), nil
+	}
+
+	// Regular workspace check: block sensitive paths and out-of-workspace targets before touching disk.
+	if config.IsSensitiveLocalPath(candidate) {
+		return "", "", fmt.Errorf("access denied: sensitive path is blocked by security policy")
+	}
+	if !isWithinRoot(candidate, realWorkspace) {
+		return "", "", fmt.Errorf("access denied: path is outside workspace boundary")
+	}
+
+	realTarget, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			rel, _ := filepath.Rel(realWorkspace, candidate)
+			return "", "", fmt.Errorf("path not found: %s", filepath.ToSlash(rel))
+		}
+		return "", "", fmt.Errorf("failed to resolve path: %w", err)
+	}
+	realTarget = filepath.Clean(realTarget)
+	if !isWithinRoot(realTarget, realWorkspace) {
+		return "", "", fmt.Errorf("access denied: symlink escapes workspace boundary")
+	}
+	if config.IsSensitiveLocalPath(realTarget) {
+		return "", "", fmt.Errorf("access denied: sensitive path is blocked by security policy")
+	}
+
+	rel, err := filepath.Rel(realWorkspace, realTarget)
+	if err != nil || rel == "" {
+		rel = "."
+	}
+	return realTarget, filepath.ToSlash(rel), nil
+}
+
+func resolveWorkspaceWritePath(opts SessionOptions, rawPath string) (string, string, error) {
+	wsRaw := strings.TrimSpace(opts.WorkspacePath)
+	if wsRaw == "" {
+		return "", "", fmt.Errorf("workspace path is not configured")
+	}
+	realWorkspace, err := evalExistingPath(wsRaw)
+	if err != nil {
+		return "", "", fmt.Errorf("workspace directory unavailable: %w", err)
+	}
+
+	expanded := expandHomePath(rawPath)
+	if expanded == "" {
+		return "", "", fmt.Errorf("path is required")
+	}
+	var candidate string
+	if filepath.IsAbs(expanded) {
+		candidate = filepath.Clean(expanded)
+	} else {
+		candidate = filepath.Clean(filepath.Join(realWorkspace, expanded))
+	}
+
+	if config.IsSensitiveLocalPath(candidate) || config.IsSensitiveDir(candidate) {
+		return "", "", fmt.Errorf("write denied: sensitive path is blocked by security policy")
+	}
+	if !isWithinRoot(candidate, realWorkspace) {
+		return "", "", fmt.Errorf("write denied: path is outside workspace boundary")
+	}
+	if candidate == realWorkspace {
+		return "", "", fmt.Errorf("write denied: cannot overwrite workspace root directory")
+	}
+
+	// Walk up to the nearest existing ancestor to block symlinked parent escape on newly created files.
+	ancestor := candidate
+	for {
+		_, lerr := os.Lstat(ancestor)
+		if lerr == nil {
+			break
+		}
+		if !errors.Is(lerr, os.ErrNotExist) {
+			return "", "", fmt.Errorf("write denied: cannot inspect target path: %w", lerr)
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			return "", "", fmt.Errorf("write denied: no valid ancestor inside workspace")
+		}
+		ancestor = parent
+	}
+
+	// If the target itself already exists, inspect it directly (including symlinks).
+	if ancestor == candidate {
+		st, err := os.Lstat(candidate)
+		if err != nil {
+			return "", "", fmt.Errorf("write denied: cannot stat target: %w", err)
+		}
+		if st.IsDir() {
+			return "", "", fmt.Errorf("write denied: target path is a directory")
+		}
+		realTarget, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			return "", "", fmt.Errorf("write denied: broken or unsafe symlink target")
+		}
+		realTarget = filepath.Clean(realTarget)
+		if !isWithinRoot(realTarget, realWorkspace) {
+			return "", "", fmt.Errorf("write denied: symlink target escapes workspace boundary")
+		}
+		if config.IsSensitiveLocalPath(realTarget) || config.IsSensitiveDir(realTarget) {
+			return "", "", fmt.Errorf("write denied: symlink targets sensitive path")
+		}
+		rel, _ := filepath.Rel(realWorkspace, realTarget)
+		return realTarget, filepath.ToSlash(rel), nil
+	}
+
+	realAncestor, err := filepath.EvalSymlinks(ancestor)
+	if err != nil {
+		return "", "", fmt.Errorf("write denied: cannot resolve parent directory: %w", err)
+	}
+	realAncestor = filepath.Clean(realAncestor)
+	if !isWithinRoot(realAncestor, realWorkspace) {
+		return "", "", fmt.Errorf("write denied: parent symlink escapes workspace boundary")
+	}
+	if config.IsSensitiveLocalPath(realAncestor) || config.IsSensitiveDir(realAncestor) {
+		return "", "", fmt.Errorf("write denied: parent directory is sensitive")
+	}
+
+	relTail, err := filepath.Rel(ancestor, candidate)
+	if err != nil {
+		return "", "", fmt.Errorf("write denied: invalid relative target path")
+	}
+	finalPath := filepath.Clean(filepath.Join(realAncestor, relTail))
+	if !isWithinRoot(finalPath, realWorkspace) {
+		return "", "", fmt.Errorf("write denied: resolved target escapes workspace boundary")
+	}
+	if config.IsSensitiveLocalPath(finalPath) || config.IsSensitiveDir(finalPath) {
+		return "", "", fmt.Errorf("write denied: resolved target is sensitive")
+	}
+	rel, _ := filepath.Rel(realWorkspace, finalPath)
+	return finalPath, filepath.ToSlash(rel), nil
+}
+
+func resolveSkillFile(skillsDir, name string) (string, error) {
+	if strings.TrimSpace(skillsDir) == "" {
+		return "", fmt.Errorf("skills directory is not configured")
+	}
+	cleanName := strings.TrimSpace(name)
+	if cleanName == "" {
+		return "", fmt.Errorf("skill name is required")
+	}
+	if strings.ContainsAny(cleanName, "/\\\x00") || strings.Contains(cleanName, "..") || cleanName == "." {
+		return "", fmt.Errorf("invalid skill name %q", name)
+	}
+	realRoot, err := evalExistingPath(skillsDir)
+	if err != nil {
+		return "", fmt.Errorf("skills directory unavailable: %w", err)
+	}
+	target := filepath.Join(realRoot, cleanName, "SKILL.md")
+	realTarget, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("skill %q not found", cleanName)
+		}
+		return "", fmt.Errorf("failed to resolve skill %q: %w", cleanName, err)
+	}
+	realTarget = filepath.Clean(realTarget)
+	if !isWithinRoot(realTarget, realRoot) {
+		return "", fmt.Errorf("access denied: skill symlink escapes skills directory")
+	}
+	return realTarget, nil
+}
+
+func isBinarySample(data []byte) bool {
+	if len(data) == 0 {
+		return false
+	}
+	sample := data
+	if len(sample) > 8192 {
+		sample = sample[:8192]
+	}
+	if bytes.IndexByte(sample, 0) >= 0 {
+		return true
+	}
+	invalidBytes := 0
+	for i := 0; i < len(sample); {
+		r, size := utf8.DecodeRune(sample[i:])
+		if r == utf8.RuneError && size == 1 {
+			invalidBytes++
+		}
+		i += size
+	}
+	return float64(invalidBytes)/float64(len(sample)) > 0.10
+}
+
+func sanitizeAndTruncateToolOutput(raw string, secrets ...string) string {
+	clean := config.SanitizeSecret(raw, secrets...)
+	if len(clean) <= apiMaxToolOutputBytes {
+		return clean
+	}
+	total := len(clean)
+	cutoff := apiMaxToolOutputBytes
+	for cutoff > 0 && !utf8.ValidString(clean[:cutoff]) {
+		cutoff--
+	}
+	return clean[:cutoff] + fmt.Sprintf("\n\n[output truncated: showing %d of %d bytes]", cutoff, total)
+}
+
+func compactToolSummary(s string, maxRunes int) string {
+	s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes]) + "…"
+}
+
+func humanBytes(n int) string {
+	switch {
+	case n >= 1024*1024:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
+	case n >= 1024:
+		return fmt.Sprintf("%.1f KB", float64(n)/1024)
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
+
+func filteredEnvWithoutSecrets(env []string, secrets ...string) []string {
+	secretSet := map[string]bool{}
+	for _, sec := range secrets {
+		s := strings.TrimSpace(sec)
+		if s != "" && len(s) >= 6 {
+			secretSet[s] = true
+		}
+	}
+	if len(secretSet) == 0 {
+		return env
+	}
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		idx := strings.IndexByte(kv, '=')
+		if idx > 0 {
+			val := strings.TrimSpace(kv[idx+1:])
+			if secretSet[val] {
+				continue
+			}
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+type boundedBuffer struct {
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rem := b.limit - b.buf.Len()
+	if rem <= 0 {
+		b.truncated = true
+		return len(p), nil
+	}
+	if len(p) > rem {
+		b.buf.Write(p[:rem])
+		b.truncated = true
+		return len(p), nil
+	}
+	b.buf.Write(p)
+	return len(p), nil
+}
+
+func (b *boundedBuffer) StringAndTruncated() (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String(), b.truncated
+}
+
+func parseToolArgs(raw string) map[string]any {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return map[string]any{}
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &m); err != nil || m == nil {
+		return map[string]any{}
+	}
+	return m
+}
+
+func argString(m map[string]any, key string) string {
+	v, _ := m[key].(string)
+	return v
+}
+
+func argInt(m map[string]any, key string, def int) int {
+	switch v := m[key].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
+	default:
+		return def
+	}
+}
+
+func argBool(m map[string]any, key string) bool {
+	v, _ := m[key].(bool)
+	return v
+}
+
+func formatToolEventSummary(name string, args map[string]any) string {
+	switch name {
+	case "fs_list":
+		p := strings.TrimSpace(argString(args, "path"))
+		if p == "" {
+			p = "."
+		}
+		return "fs_list · " + compactToolSummary(p, 100)
+	case "fs_read":
+		p := strings.TrimSpace(argString(args, "path"))
+		if p == "" {
+			p = "(empty)"
+		}
+		start := argInt(args, "start_line", 0)
+		end := argInt(args, "end_line", 0)
+		if start > 0 && end > 0 {
+			return fmt.Sprintf("fs_read · %s (%d-%d)", compactToolSummary(p, 90), start, end)
+		}
+		if start > 0 {
+			return fmt.Sprintf("fs_read · %s (%d+)", compactToolSummary(p, 90), start)
+		}
+		return "fs_read · " + compactToolSummary(p, 100)
+	case "fs_search":
+		q := strings.TrimSpace(argString(args, "query"))
+		return fmt.Sprintf(`fs_search · "%s"`, compactToolSummary(q, 80))
+	case "skill_read":
+		n := strings.TrimSpace(argString(args, "name"))
+		if n == "" {
+			return "skill_read · list"
+		}
+		return "skill_read · " + compactToolSummary(n, 80)
+	case "memory_search":
+		q := strings.TrimSpace(argString(args, "query"))
+		return fmt.Sprintf(`memory_search · "%s"`, compactToolSummary(q, 80))
+	case "fs_write":
+		p := strings.TrimSpace(argString(args, "path"))
+		return "fs_write · " + compactToolSummary(p, 100)
+	case "run_command":
+		c := strings.TrimSpace(argString(args, "command"))
+		return "run_command · " + compactToolSummary(c, 100)
+	default:
+		return name
+	}
+}
+
+func (s *apiSession) executeToolCall(ctx context.Context, turnID string, call apiToolCall) (string, bool) {
+	args := parseToolArgs(call.Arguments)
+	summary := formatToolEventSummary(call.Name, args)
+	callID := call.ID
+	if strings.TrimSpace(callID) == "" {
+		callID = fmt.Sprintf("tc_%d", time.Now().UnixNano())
+	}
+
+	s.emit(protocol.AgentEvent{
+		Kind:    "tool.started",
+		TurnID:  turnID,
+		Engine:  protocol.EngineID(s.cfg.ID),
+		CallID:  callID,
+		Name:    call.Name,
+		Summary: summary,
+	})
+
+	var out string
+	var err error
+	switch call.Name {
+	case "fs_list":
+		out, err = s.toolFSList(args)
+	case "fs_read":
+		out, err = s.toolFSRead(args)
+	case "fs_search":
+		out, err = s.toolFSSearch(ctx, args)
+	case "skill_read":
+		out, err = s.toolSkillRead(args)
+	case "memory_search":
+		out, err = s.toolMemorySearch(ctx, args)
+	case "fs_write":
+		out, err = s.toolFSWrite(ctx, turnID, args)
+	case "run_command":
+		out, err = s.toolRunCommand(ctx, turnID, args)
+	default:
+		err = fmt.Errorf("unknown tool %q", call.Name)
+	}
+
+	ok := err == nil
+	if err != nil {
+		out = "Error: " + err.Error()
+	}
+	safeOut := sanitizeAndTruncateToolOutput(out, s.secret, s.cfg.APIKey)
+
+	okFlag := ok
+	s.emit(protocol.AgentEvent{
+		Kind:    "tool.completed",
+		TurnID:  turnID,
+		Engine:  protocol.EngineID(s.cfg.ID),
+		CallID:  callID,
+		Name:    call.Name,
+		Summary: summary,
+		OK:      &okFlag,
+	})
+	return safeOut, ok
+}
+
+func (s *apiSession) requestToolPermission(ctx context.Context, turnID, action, command, riskLevel string) (bool, error) {
+	reqID := fmt.Sprintf("perm_api_%d", time.Now().UnixNano())
+	ch := make(chan bool, 1)
+
+	s.permMu.Lock()
+	if s.pendingPerms == nil {
+		s.pendingPerms = map[string]chan bool{}
+	}
+	s.pendingPerms[reqID] = ch
+	s.permMu.Unlock()
+
+	defer func() {
+		s.permMu.Lock()
+		delete(s.pendingPerms, reqID)
+		s.permMu.Unlock()
+	}()
+
+	cmdCopy := command
+	s.emit(protocol.AgentEvent{
+		Kind:      "permission.requested",
+		TurnID:    turnID,
+		Engine:    protocol.EngineID(s.cfg.ID),
+		RequestID: reqID,
+		Action:    action,
+		Command:   &cmdCopy,
+		RiskLevel: riskLevel,
+	})
+
+	select {
+	case allow := <-ch:
+		return allow, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func (s *apiSession) toolFSList(args map[string]any) (string, error) {
+	targetDir, displayRel, err := resolveWorkspaceReadPath(s.opts, argString(args, "path"), true, false)
+	if err != nil {
+		return "", err
+	}
+	st, err := os.Stat(targetDir)
+	if err != nil {
+		return "", err
+	}
+	if !st.IsDir() {
+		return "", fmt.Errorf("%s is a file, not a directory", displayRel)
+	}
+	maxDepth := argInt(args, "max_depth", 2)
+	if maxDepth < 1 {
+		maxDepth = 1
+	}
+	if maxDepth > 5 {
+		maxDepth = 5
+	}
+
+	realWorkspace, _ := evalExistingPath(s.opts.WorkspacePath)
+	type entry struct {
+		rel   string
+		isDir bool
+		size  int64
+	}
+	var entries []entry
+	truncated := false
+
+	walkErr := filepath.WalkDir(targetDir, func(p string, d fs.DirEntry, wErr error) error {
+		if wErr != nil {
+			return nil
+		}
+		if p == targetDir {
+			return nil
+		}
+		if config.IsSensitiveLocalPath(p) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		relToStart, err := filepath.Rel(targetDir, p)
+		if err != nil {
+			return nil
+		}
+		depth := strings.Count(filepath.ToSlash(relToStart), "/") + 1
+		if depth > maxDepth {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		// Skip symlinks pointing outside workspace or to sensitive paths.
+		if d.Type()&os.ModeSymlink != 0 {
+			resolved, rerr := filepath.EvalSymlinks(p)
+			if rerr != nil || !isWithinRoot(resolved, realWorkspace) || config.IsSensitiveLocalPath(resolved) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+		}
+		if len(entries) >= apiMaxListEntries {
+			truncated = true
+			return fs.SkipAll
+		}
+		relDisp, _ := filepath.Rel(realWorkspace, p)
+		var sz int64
+		if !d.IsDir() {
+			if info, ierr := d.Info(); ierr == nil {
+				sz = info.Size()
+			}
+		}
+		entries = append(entries, entry{
+			rel:   filepath.ToSlash(relDisp),
+			isDir: d.IsDir(),
+			size:  sz,
+		})
+		if d.IsDir() && depth == maxDepth {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) {
+		return "", walkErr
+	}
+
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].rel < entries[j].rel
+	})
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Directory: %s (%d entries)\n", displayRel, len(entries)))
+	for _, e := range entries {
+		if e.isDir {
+			sb.WriteString(fmt.Sprintf("[DIR]  %s/\n", e.rel))
+		} else {
+			sb.WriteString(fmt.Sprintf("[FILE] %s (%s)\n", e.rel, humanBytes(int(e.size))))
+		}
+	}
+	if truncated {
+		sb.WriteString(fmt.Sprintf("\n[truncated at %d entries; narrow with path or max_depth]\n", apiMaxListEntries))
+	}
+	return sb.String(), nil
+}
+
+func (s *apiSession) toolFSRead(args map[string]any) (string, error) {
+	rawPath := strings.TrimSpace(argString(args, "path"))
+	targetPath, displayRel, err := resolveWorkspaceReadPath(s.opts, rawPath, false, true)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(targetPath)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("%s is a directory; use fs_list instead", displayRel)
+	}
+
+	// Read up to 2 MiB + 1 byte to inspect binary/text safely without unbounded allocation.
+	f, err := os.Open(targetPath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	head := make([]byte, 8192)
+	nHead, _ := f.Read(head)
+	head = head[:nHead]
+	if isBinarySample(head) {
+		meta := map[string]any{
+			"isBinary":  true,
+			"path":      displayRel,
+			"ext":       strings.ToLower(filepath.Ext(targetPath)),
+			"sizeBytes": info.Size(),
+			"note":      "Binary file detected; raw bytes are omitted to avoid garbled output.",
+		}
+		b, _ := json.MarshalIndent(meta, "", "  ")
+		return string(b), nil
+	}
+
+	if info.Size() > apiMaxSearchFileBytes {
+		return "", fmt.Errorf("file %s is too large (%s > 2 MB) for direct text read", displayRel, humanBytes(int(info.Size())))
+	}
+	raw, err := os.ReadFile(targetPath)
+	if err != nil {
+		return "", err
+	}
+	text := strings.TrimPrefix(string(raw), "\uFEFF")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	totalLines := len(lines)
+
+	startLine := argInt(args, "start_line", 1)
+	if startLine < 1 {
+		startLine = 1
+	}
+	endLine := argInt(args, "end_line", startLine+apiDefaultReadLines-1)
+	if endLine < startLine {
+		endLine = startLine
+	}
+	if endLine-startLine+1 > apiMaxReadLines {
+		endLine = startLine + apiMaxReadLines - 1
+	}
+	if startLine > totalLines {
+		return fmt.Sprintf("File: %s (totalLines=%d)\nRequested start_line %d exceeds file length.", displayRel, totalLines, startLine), nil
+	}
+	if endLine > totalLines {
+		endLine = totalLines
+	}
+
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("File: %s (lines %d-%d of %d)\n", displayRel, startLine, endLine, totalLines))
+	for i := startLine; i <= endLine; i++ {
+		sb.WriteString(fmt.Sprintf("%4d | %s\n", i, lines[i-1]))
+	}
+	if endLine < totalLines {
+		sb.WriteString(fmt.Sprintf("\n[more lines available: pass start_line=%d to continue reading]\n", endLine+1))
+	}
+	return sb.String(), nil
+}
+
+func (s *apiSession) toolFSSearch(ctx context.Context, args map[string]any) (string, error) {
+	query := strings.TrimSpace(argString(args, "query"))
+	if query == "" {
+		return "", fmt.Errorf("query is required")
+	}
+	isRegex := argBool(args, "is_regex")
+	var re *regexp.Regexp
+	var lowQuery string
+	if isRegex {
+		var err error
+		re, err = regexp.Compile(query)
+		if err != nil {
+			return "", fmt.Errorf("invalid regex pattern: %w", err)
+		}
+	} else {
+		lowQuery = strings.ToLower(query)
+	}
+
+	rootDir, displayRel, err := resolveWorkspaceReadPath(s.opts, argString(args, "path"), true, false)
+	if err != nil {
+		return "", err
+	}
+	realWorkspace, _ := evalExistingPath(s.opts.WorkspacePath)
+
+	var hits []string
+	truncated := false
+
+	walkErr := filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, wErr error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if wErr != nil {
+			return nil
+		}
+		if config.IsSensitiveLocalPath(p) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			resolved, rerr := filepath.EvalSymlinks(p)
+			if rerr != nil || !isWithinRoot(resolved, realWorkspace) || config.IsSensitiveLocalPath(resolved) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+		}
+		if d.IsDir() {
+			return nil
+		}
+
+		relPath, _ := filepath.Rel(realWorkspace, p)
+		relSlash := filepath.ToSlash(relPath)
+
+		// Filename match
+		nameMatched := false
+		if isRegex {
+			nameMatched = re.MatchString(relSlash)
+		} else {
+			nameMatched = strings.Contains(strings.ToLower(relSlash), lowQuery)
+		}
+		if nameMatched {
+			hits = append(hits, fmt.Sprintf("[FILE] %s", relSlash))
+			if len(hits) >= apiMaxSearchHits {
+				truncated = true
+				return fs.SkipAll
+			}
+		}
+
+		info, err := d.Info()
+		if err != nil || info.Size() <= 0 || info.Size() > apiMaxSearchFileBytes {
+			return nil
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil || isBinarySample(raw) {
+			return nil
+		}
+		lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+		for idx, line := range lines {
+			matched := false
+			if isRegex {
+				matched = re.MatchString(line)
+			} else {
+				matched = strings.Contains(strings.ToLower(line), lowQuery)
+			}
+			if matched {
+				hits = append(hits, fmt.Sprintf("%s:%d: %s", relSlash, idx+1, compactToolSummary(line, 220)))
+				if len(hits) >= apiMaxSearchHits {
+					truncated = true
+					return fs.SkipAll
+				}
+			}
+		}
+		return nil
+	})
+	if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) {
+		return "", walkErr
+	}
+
+	if len(hits) == 0 {
+		return fmt.Sprintf("No matches found for %q in %s.", query, displayRel), nil
+	}
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Found %d match(es) for %q in %s:\n", len(hits), query, displayRel))
+	for _, h := range hits {
+		sb.WriteString(h)
+		sb.WriteByte('\n')
+	}
+	if truncated {
+		sb.WriteString(fmt.Sprintf("\n[truncated at %d matches; narrow query or path]\n", apiMaxSearchHits))
+	}
+	return sb.String(), nil
+}
+
+func (s *apiSession) toolSkillRead(args map[string]any) (string, error) {
+	skillsDir := strings.TrimSpace(s.opts.SkillsDir)
+	if skillsDir == "" {
+		return "", fmt.Errorf("skills directory is not configured")
+	}
+	name := strings.TrimSpace(argString(args, "name"))
+	if name == "" {
+		realRoot, err := evalExistingPath(skillsDir)
+		if err != nil {
+			return "No installed skills directory found.", nil
+		}
+		entries, err := os.ReadDir(realRoot)
+		if err != nil {
+			return "", err
+		}
+		var lines []string
+		for _, e := range entries {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			skillMD, rErr := resolveSkillFile(realRoot, e.Name())
+			if rErr != nil {
+				continue
+			}
+			desc := extractSkillDescription(skillMD)
+			if desc != "" {
+				lines = append(lines, fmt.Sprintf("- %s: %s", e.Name(), desc))
+			} else {
+				lines = append(lines, fmt.Sprintf("- %s", e.Name()))
+			}
+		}
+		sort.Strings(lines)
+		if len(lines) == 0 {
+			return "No installed skills found.", nil
+		}
+		return fmt.Sprintf("Installed skills (%d):\n%s", len(lines), strings.Join(lines, "\n")), nil
+	}
+
+	skillPath, err := resolveSkillFile(skillsDir, name)
+	if err != nil {
+		return "", err
+	}
+	raw, err := os.ReadFile(skillPath)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("# Skill: %s\n\n%s", name, string(raw)), nil
+}
+
+func extractSkillDescription(skillMDPath string) string {
+	raw, err := os.ReadFile(skillMDPath)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	for _, line := range lines {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(strings.ToLower(trim), "description:") {
+			val := strings.TrimSpace(trim[len("description:"):])
+			val = strings.Trim(val, `"'`)
+			return compactToolSummary(val, 140)
+		}
+	}
+	for _, line := range lines {
+		trim := strings.TrimSpace(line)
+		if trim == "" || trim == "---" || strings.HasPrefix(trim, "#") {
+			continue
+		}
+		return compactToolSummary(trim, 140)
+	}
+	return ""
+}
+
+func (s *apiSession) toolMemorySearch(ctx context.Context, args map[string]any) (string, error) {
+	query := strings.TrimSpace(argString(args, "query"))
+	if query == "" {
+		return "", fmt.Errorf("query is required")
+	}
+	limit := argInt(args, "limit", 6)
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > 20 {
+		limit = 20
+	}
+	if s.opts.MemorySearch == nil {
+		return "Local memory search index is unavailable in this session.", nil
+	}
+	res, err := s.opts.MemorySearch(ctx, query, limit)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(res) == "" {
+		return fmt.Sprintf("No matching historical sessions or shared docs found for %q.", query), nil
+	}
+	return res, nil
+}
+
+func (s *apiSession) toolFSWrite(ctx context.Context, turnID string, args map[string]any) (string, error) {
+	rawPath := strings.TrimSpace(argString(args, "path"))
+	mode := strings.ToLower(strings.TrimSpace(argString(args, "mode")))
+	if mode == "" {
+		mode = "overwrite"
+	}
+	if mode != "overwrite" && mode != "replace" {
+		return "", fmt.Errorf("invalid mode %q: expected 'overwrite' or 'replace'", mode)
+	}
+
+	// Security path validation ALWAYS runs before permission prompts so blocked paths never prompt.
+	targetPath, displayRel, err := resolveWorkspaceWritePath(s.opts, rawPath)
+	if err != nil {
+		return "", err
+	}
+
+	var finalContent string
+	switch mode {
+	case "overwrite":
+		finalContent = argString(args, "content")
+		if len(finalContent) > apiMaxWriteBytes {
+			return "", fmt.Errorf("write denied: content exceeds %s limit", humanBytes(apiMaxWriteBytes))
+		}
+	case "replace":
+		oldText := argString(args, "old_text")
+		newText := argString(args, "new_text")
+		if oldText == "" {
+			return "", fmt.Errorf("old_text is required for replace mode")
+		}
+		existingRaw, err := os.ReadFile(targetPath)
+		if err != nil {
+			return "", fmt.Errorf("failed to read %s for replace: %w", displayRel, err)
+		}
+		existing := string(existingRaw)
+		count := strings.Count(existing, oldText)
+		if count == 0 {
+			return "", fmt.Errorf("old_text not found in %s", displayRel)
+		}
+		if count > 1 {
+			return "", fmt.Errorf("old_text matched %d times in %s; provide more surrounding context", count, displayRel)
+		}
+		finalContent = strings.Replace(existing, oldText, newText, 1)
+		if len(finalContent) > apiMaxWriteBytes {
+			return "", fmt.Errorf("write denied: resulting file exceeds %s limit", humanBytes(apiMaxWriteBytes))
+		}
+	}
+
+	perm := s.opts.Permission
+	if perm == "" {
+		perm = protocol.PermissionAuto
+	}
+	if perm == protocol.PermissionReadOnly {
+		return "", fmt.Errorf("permission denied: agent is in read-only mode (cannot write %s)", displayRel)
+	}
+	if perm == protocol.PermissionAsk {
+		cmdLabel := fmt.Sprintf("fs_write · %s (约 %s)", displayRel, humanBytes(len(finalContent)))
+		allow, err := s.requestToolPermission(ctx, turnID, "写入工作区文件", cmdLabel, "medium")
+		if err != nil {
+			return "", err
+		}
+		if !allow {
+			return "用户拒绝了本次文件写入操作，未修改任何文件。请根据用户意愿调整方案。", nil
+		}
+	}
+
+	// Re-verify parent & target safety immediately before writing.
+	targetPath, displayRel, err = resolveWorkspaceWritePath(s.opts, rawPath)
+	if err != nil {
+		return "", err
+	}
+	parentDir := filepath.Dir(targetPath)
+	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+		return "", fmt.Errorf("failed to create parent directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(parentDir, ".musedesk-write-*.tmp")
+	if err != nil {
+		return "", fmt.Errorf("failed to stage write: %w", err)
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if _, err := tmp.WriteString(finalContent); err != nil {
+		cleanup()
+		return "", fmt.Errorf("failed to write content: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return "", fmt.Errorf("failed to sync file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return "", fmt.Errorf("failed to close staged file: %w", err)
+	}
+	if err := os.Rename(tmpName, targetPath); err != nil {
+		_ = os.Remove(tmpName)
+		return "", fmt.Errorf("failed to commit file write: %w", err)
+	}
+	return fmt.Sprintf("Successfully wrote %s (%s, mode=%s).", displayRel, humanBytes(len(finalContent)), mode), nil
+}
+
+func (s *apiSession) toolRunCommand(ctx context.Context, turnID string, args map[string]any) (string, error) {
+	command := strings.TrimSpace(argString(args, "command"))
+	if command == "" {
+		return "", fmt.Errorf("command is required")
+	}
+	wsRaw := strings.TrimSpace(s.opts.WorkspacePath)
+	if wsRaw == "" {
+		return "", fmt.Errorf("workspace path is not configured")
+	}
+	realWorkspace, err := evalExistingPath(wsRaw)
+	if err != nil {
+		return "", fmt.Errorf("workspace directory unavailable: %w", err)
+	}
+
+	perm := s.opts.Permission
+	if perm == "" {
+		perm = protocol.PermissionAuto
+	}
+	if perm == protocol.PermissionReadOnly {
+		return "", fmt.Errorf("permission denied: agent is in read-only mode (cannot execute commands)")
+	}
+	if perm == protocol.PermissionAsk {
+		cmdLabel := "run_command · " + compactToolSummary(command, 180)
+		allow, err := s.requestToolPermission(ctx, turnID, "执行本机命令", cmdLabel, "high")
+		if err != nil {
+			return "", err
+		}
+		if !allow {
+			return "用户拒绝了本次命令执行。请调整方案或向用户说明下一步建议。", nil
+		}
+	}
+
+	timeoutSec := argInt(args, "timeout_seconds", int(apiMaxCmdTimeout.Seconds()))
+	if timeoutSec <= 0 {
+		timeoutSec = int(apiMaxCmdTimeout.Seconds())
+	}
+	if timeoutSec > int(apiMaxCmdTimeout.Seconds()) {
+		timeoutSec = int(apiMaxCmdTimeout.Seconds())
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
+	defer cancel()
+
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/C", command)
+	} else {
+		cmd = exec.Command("/bin/sh", "-c", command)
+	}
+	cmd.Dir = realWorkspace
+	cmd.Env = filteredEnvWithoutSecrets(os.Environ(), s.secret, s.cfg.APIKey)
+	prepareToolCmdProcessGroup(cmd)
+
+	outBuf := &boundedBuffer{limit: apiMaxCmdCaptureBytes}
+	cmd.Stdout = outBuf
+	cmd.Stderr = outBuf
+
+	if err := cmd.Start(); err != nil {
+		return "", fmt.Errorf("failed to start command: %w", err)
+	}
+
+	doneCh := make(chan error, 1)
+	go func() {
+		doneCh <- cmd.Wait()
+	}()
+
+	var waitErr error
+	timedOut := false
+	interrupted := false
+	select {
+	case waitErr = <-doneCh:
+	case <-cmdCtx.Done():
+		killToolCmdProcessGroup(cmd)
+		waitErr = <-doneCh
+		if errors.Is(cmdCtx.Err(), context.DeadlineExceeded) {
+			timedOut = true
+		} else {
+			interrupted = true
+		}
+	}
+
+	output, bufTruncated := outBuf.StringAndTruncated()
+	var sb strings.Builder
+	if interrupted {
+		return "", context.Canceled
+	}
+	if timedOut {
+		sb.WriteString(fmt.Sprintf("Command timed out after %ds and its process group was terminated.\n", timeoutSec))
+	} else if waitErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			sb.WriteString(fmt.Sprintf("Exit code: %d\n", exitErr.ExitCode()))
+		} else {
+			sb.WriteString(fmt.Sprintf("Command failed: %v\n", waitErr))
+		}
+	} else {
+		sb.WriteString("Exit code: 0\n")
+	}
+	if strings.TrimSpace(output) != "" {
+		sb.WriteString(output)
+		if !strings.HasSuffix(output, "\n") {
+			sb.WriteByte('\n')
+		}
+	} else {
+		sb.WriteString("(no output)\n")
+	}
+	if bufTruncated {
+		sb.WriteString("[command output truncated at 64 KiB capture buffer]\n")
+	}
+	return sb.String(), nil
+}
+
+// isToolsUnsupportedError returns true ONLY for HTTP 400/422 errors explicitly
+// indicating that the target model or proxy does not support tool/function calling.
+func isToolsUnsupportedError(statusCode int, rawBody string) bool {
+	if statusCode != 400 && statusCode != 422 {
+		return false
+	}
+	low := strings.ToLower(rawBody)
+	mentionsTool := strings.Contains(low, "tool") || strings.Contains(low, "function")
+	if !mentionsTool {
+		return false
+	}
+	for _, kw := range []string{
+		"not support",
+		"unsupported",
+		"does not support",
+		"not allowed",
+		"unknown field",
+		"unknown parameter",
+		"unrecognized",
+		"extra_forbidden",
+		"invalid parameter",
+		"not implemented",
+	} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}

@@ -220,3 +220,89 @@ func TestMaskResolveAndSanitizeSecret(t *testing.T) {
 		t.Fatalf("SanitizeSecret failed to redact: %q", clean)
 	}
 }
+
+func TestEnableToolsBackwardCompatibilityAndPathGuard(t *testing.T) {
+	dir := t.TempDir()
+	store := NewEngineConfigStore(dir)
+
+	// Simulate legacy US-0301 engines.json without enableTools field -> must default to true.
+	legacyJSON := `{
+  "version": 1,
+  "engines": [
+    {
+      "id": "deepseek",
+      "displayName": "DeepSeek",
+      "kind": "api_openai",
+      "provider": "deepseek",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "model": "deepseek-chat",
+      "apiKey": "sk-legacy-key-12345678",
+      "contextWindow": 128000,
+      "enabled": true,
+      "source": "local"
+    }
+  ]
+}`
+	if err := os.WriteFile(store.Path(), []byte(legacyJSON), 0o600); err != nil {
+		t.Fatalf("write legacy engines.json: %v", err)
+	}
+	cfg, ok := store.Get("deepseek")
+	if !ok || !cfg.ToolsEnabled() || !cfg.ToPublic().EnableTools {
+		t.Fatalf("legacy engine without enableTools must default to true: ok=%v cfg=%+v", ok, cfg)
+	}
+
+	// Explicitly disable enableTools and confirm persistence + blank edit preservation.
+	disable := false
+	updated, err := store.Upsert(UpsertEngineInput{
+		ID:          "deepseek",
+		DisplayName: "DeepSeek",
+		Kind:        protocol.EngineKindAPIOpenAI,
+		Provider:    "deepseek",
+		BaseURL:     "https://api.deepseek.com/v1",
+		Model:       "deepseek-chat",
+		EnableTools: &disable,
+	})
+	if err != nil {
+		t.Fatalf("disable enableTools: %v", err)
+	}
+	if updated.ToolsEnabled() || updated.ToPublic().EnableTools {
+		t.Fatalf("expected enableTools=false after explicit disable")
+	}
+	// Editing displayName with nil EnableTools must preserve false.
+	edited, err := store.Upsert(UpsertEngineInput{
+		ID:          "deepseek",
+		DisplayName: "DeepSeek ChatOnly",
+		Kind:        protocol.EngineKindAPIOpenAI,
+		Provider:    "deepseek",
+		BaseURL:     "https://api.deepseek.com/v1",
+		Model:       "deepseek-chat",
+	})
+	if err != nil {
+		t.Fatalf("edit preserving enableTools: %v", err)
+	}
+	if edited.ToolsEnabled() {
+		t.Fatalf("expected enableTools=false preserved on nil update")
+	}
+
+	// Path guard must block engines.json and all sensitive paths.
+	blocked := []string{
+		"/Users/test/.musedesk/engines.json",
+		"/tmp/ws/engines.json",
+		"/tmp/ws/.env",
+		"/tmp/ws/.env.local",
+		"/tmp/ws/.git/config",
+		"/tmp/ws/.git/hooks/pre-commit",
+		"/Users/test/.musedesk/data/node.db",
+		"/Users/test/.ssh/id_rsa",
+		"/tmp/ws/cert.pem",
+		"/tmp/ws/tls.key",
+	}
+	for _, p := range blocked {
+		if !IsSensitiveLocalPath(p) {
+			t.Fatalf("expected IsSensitiveLocalPath(%q) = true", p)
+		}
+	}
+	if IsSensitiveLocalPath("/tmp/ws/reports/Q4销售明细.csv") {
+		t.Fatalf("normal workspace CSV must not be flagged sensitive")
+	}
+}

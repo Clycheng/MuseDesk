@@ -192,6 +192,9 @@ func parseUpsertEngineInput(body map[string]any) config.UpsertEngineInput {
 	if v, ok := body["enabled"].(bool); ok {
 		in.Enabled = &v
 	}
+	if v, ok := body["enableTools"].(bool); ok {
+		in.EnableTools = &v
+	}
 	return in
 }
 

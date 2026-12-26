@@ -84,6 +84,18 @@ const STAGES: Record<WorkLogStageKey, WorkLogSimpleStage> = {
   general: { key: 'general', labelZh: '处理任务步骤', labelEn: 'Working on task' },
 };
 
+// Exact tool-name map runs first so filenames in summaries (e.g. "fs_read · run_notes.txt"
+// or "fs_read · skill_doc.md") never hijack the stage classification.
+const EXACT_TOOL_STAGES: Record<string, Exclude<WorkLogStageKey, 'general'>> = {
+  fs_list: 'read',
+  fs_read: 'read',
+  fs_search: 'read',
+  fs_write: 'edit',
+  run_command: 'automate',
+  skill_read: 'skill',
+  memory_search: 'skill',
+};
+
 // Strict delimiter-bounded matching prevents substring false positives (e.g. details->ls, target->rg, category->cat).
 // Priority order: skill > web > automate > edit > read > general.
 const STAGE_RULES: Array<{ key: Exclude<WorkLogStageKey, 'general'>; pattern: RegExp }> = [
@@ -105,11 +117,15 @@ const STAGE_RULES: Array<{ key: Exclude<WorkLogStageKey, 'general'>; pattern: Re
   },
   {
     key: 'read',
-    pattern: /(?:^|[^a-z0-9])(search_file|read|view|cat|ls|list|find|grep|rg|glob|dir)(?:[^a-z0-9]|$)/i,
+    pattern: /(?:^|[^a-z0-9])(fs_search|fs_list|fs_read|search_file|read|view|cat|ls|list|find|grep|rg|glob|dir)(?:[^a-z0-9]|$)/i,
   },
 ];
 
 export function translateWorkLogStep(entry: Pick<WorkLogEntry, 'name' | 'summary'>): WorkLogSimpleStage {
+  const normName = (entry.name || '').trim().toLowerCase();
+  if (normName && EXACT_TOOL_STAGES[normName]) {
+    return STAGES[EXACT_TOOL_STAGES[normName]];
+  }
   const raw = `${entry.name || ''} ${entry.summary || ''}`.toLowerCase();
   for (const rule of STAGE_RULES) {
     if (rule.pattern.test(raw)) {

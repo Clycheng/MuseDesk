@@ -300,6 +300,7 @@ func TestLocalFSUploadSingleFrameAutoNumberingAndSecurityGuards(t *testing.T) {
 		".env.production",
 		"prod.env",
 		"credentials.json",
+		"engines.json",
 		"node.json",
 		"channels.json",
 		"server.pem",

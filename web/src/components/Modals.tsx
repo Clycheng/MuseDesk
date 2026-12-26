@@ -618,10 +618,15 @@ export function CreateAgentModal({
                     `运行在 ${host.name}，使用本机已登录的 ${selectedDisplayName}。`,
                     `Runs on ${host.name} using your local ${selectedDisplayName} login.`,
                   )
-                : pick(
-                    `运行在 ${host.name}，使用本机配置的 ${selectedDisplayName}${selectedEngineInfo?.model ? `（${selectedEngineInfo.model}）` : ''}，支持流式对话、三层记忆与群聊接力。`,
-                    `Runs on ${host.name} via local ${selectedDisplayName}${selectedEngineInfo?.model ? ` (${selectedEngineInfo.model})` : ''}, supporting streaming chat, 3-layer memory, and group handoff.`,
-                  )}
+                : selectedEngineInfo?.capabilities?.supportsTools === false
+                  ? pick(
+                      `运行在 ${host.name}，使用本机配置的 ${selectedDisplayName}${selectedEngineInfo?.model ? `（${selectedEngineInfo.model}）` : ''}，当前已关闭工作区工具，仅用于流式对话与三层记忆。`,
+                      `Runs on ${host.name} via local ${selectedDisplayName}${selectedEngineInfo?.model ? ` (${selectedEngineInfo.model})` : ''}. Workspace tools are turned off for this engine (chat and 3-layer memory only).`,
+                    )
+                  : pick(
+                      `运行在 ${host.name}，使用本机配置的 ${selectedDisplayName}${selectedEngineInfo?.model ? `（${selectedEngineInfo.model}）` : ''}，支持工作区文件读写、Skill 按需加载、三层记忆与受控命令执行。`,
+                      `Runs on ${host.name} via local ${selectedDisplayName}${selectedEngineInfo?.model ? ` (${selectedEngineInfo.model})` : ''}, supporting workspace file tools, on-demand skills, 3-layer memory, and controlled commands.`,
+                    )}
             </p>
           ) : !selectedIsBuiltin ? (
             <div className="mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] p-3 text-left text-xs text-amber-800 dark:text-amber-300">

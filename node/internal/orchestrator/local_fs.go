@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/musedesk/musedesk/node/internal/config"
 )
 
 const (
@@ -288,38 +290,15 @@ func isGitRepoDir(rawPath string) bool {
 }
 
 func isSensitiveUploadDir(cleanPath string) bool {
-	low := strings.TrimRight(strings.ToLower(filepath.ToSlash(cleanPath)), "/")
-	for _, seg := range []string{"/.ssh", "/.aws", "/.gnupg", "/.kube", "/.musedesk/data", "/.git", "/keychains"} {
-		if strings.HasSuffix(low, seg) || strings.Contains(low, seg+"/") {
-			return true
-		}
-	}
-	return false
+	return config.IsSensitiveDir(cleanPath)
 }
 
 func isSensitiveLocalPath(cleanPath string) bool {
-	low := strings.TrimRight(strings.ToLower(filepath.ToSlash(cleanPath)), "/")
 	base := strings.ToLower(filepath.Base(cleanPath))
-	if base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasSuffix(base, ".env") {
+	if strings.HasPrefix(base, uploadTmpPrefix) {
 		return true
 	}
-	if base == "node.json" || base == "channels.json" || base == "credentials.json" ||
-		base == ".netrc" || base == ".npmrc" || base == ".pypirc" ||
-		base == "id_rsa" || base == "id_ed25519" || base == "id_ecdsa" || base == "id_dsa" ||
-		base == "authorized_keys" || base == "known_hosts" || base == ".git" ||
-		strings.HasPrefix(base, uploadTmpPrefix) {
-		return true
-	}
-	ext := strings.ToLower(filepath.Ext(base))
-	if ext == ".pem" || ext == ".key" || ext == ".p12" || ext == ".pfx" || ext == ".kdbx" || ext == ".jks" {
-		return true
-	}
-	for _, seg := range []string{"/.ssh", "/.aws", "/.gnupg", "/.kube", "/.musedesk/data", "/.git", "/keychains"} {
-		if strings.HasSuffix(low, seg) || strings.Contains(low, seg+"/") {
-			return true
-		}
-	}
-	return false
+	return config.IsSensitiveLocalPath(cleanPath)
 }
 
 func isPreviewableTextExt(ext string) bool {

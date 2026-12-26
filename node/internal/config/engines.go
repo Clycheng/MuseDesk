@@ -41,9 +41,16 @@ type CustomEngineConfig struct {
 	ContextWindow int                 `json:"contextWindow"`
 	AccentColor   string              `json:"accentColor,omitempty"`
 	Enabled       bool                `json:"enabled"`
+	EnableTools   *bool               `json:"enableTools,omitempty"`
 	Source        string              `json:"source,omitempty"`
 	CreatedAt     int64               `json:"createdAt"`
 	UpdatedAt     int64               `json:"updatedAt"`
+}
+
+// ToolsEnabled returns whether local workspace tool calling is enabled for this API engine.
+// Missing/nil values default to true so US-0301 engines.json configs upgrade seamlessly.
+func (c CustomEngineConfig) ToolsEnabled() bool {
+	return c.EnableTools == nil || *c.EnableTools
 }
 
 // PublicEngineConfig is the sanitized outbound representation of CustomEngineConfig.
@@ -58,6 +65,7 @@ type PublicEngineConfig struct {
 	ContextWindow int                 `json:"contextWindow"`
 	AccentColor   string              `json:"accentColor,omitempty"`
 	Enabled       bool                `json:"enabled"`
+	EnableTools   bool                `json:"enableTools"`
 	Source        string              `json:"source,omitempty"`
 	HasAPIKey     bool                `json:"hasApiKey"`
 	APIKeyPreview string              `json:"apiKeyPreview"`
@@ -79,6 +87,7 @@ type UpsertEngineInput struct {
 	ContextWindow int                 `json:"contextWindow"`
 	AccentColor   string              `json:"accentColor"`
 	Enabled       *bool               `json:"enabled"`
+	EnableTools   *bool               `json:"enableTools"`
 }
 
 // EnginesFile is the on-disk JSON schema of ~/.musedesk/engines.json.
@@ -220,6 +229,7 @@ func (c CustomEngineConfig) ToPublic() PublicEngineConfig {
 		ContextWindow: c.ContextWindow,
 		AccentColor:   c.AccentColor,
 		Enabled:       c.Enabled,
+		EnableTools:   c.ToolsEnabled(),
 		Source:        c.Source,
 		HasAPIKey:     strings.TrimSpace(c.APIKey) != "",
 		APIKeyPreview: MaskAPIKey(c.APIKey),
@@ -445,6 +455,13 @@ func (s *EngineConfigStore) Upsert(req UpsertEngineInput) (*CustomEngineConfig, 
 		enabled = f.Engines[existingIdx].Enabled
 	}
 
+	enableTools := true
+	if req.EnableTools != nil {
+		enableTools = *req.EnableTools
+	} else if existingIdx >= 0 {
+		enableTools = f.Engines[existingIdx].ToolsEnabled()
+	}
+
 	next := CustomEngineConfig{
 		ID:            targetID,
 		DisplayName:   req.DisplayName,
@@ -456,6 +473,7 @@ func (s *EngineConfigStore) Upsert(req UpsertEngineInput) (*CustomEngineConfig, 
 		ContextWindow: req.ContextWindow,
 		AccentColor:   req.AccentColor,
 		Enabled:       enabled,
+		EnableTools:   &enableTools,
 		Source:        "local",
 		CreatedAt:     now,
 		UpdatedAt:     now,

@@ -10,11 +10,13 @@ import {
   EyeOff,
   Info,
   Loader2,
+  MessageSquare,
   Pencil,
   Plug,
   Plus,
   ShieldCheck,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -92,6 +94,7 @@ export function EnginesModal({
   const [slug, setSlug] = useState('');
   const [contextWindow, setContextWindow] = useState('128000');
   const [accentColor, setAccentColor] = useState('#2563eb');
+  const [enableTools, setEnableTools] = useState(true);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -252,6 +255,7 @@ export function EnginesModal({
     setSlug(generateUniqueEngineSlug(p.defaultSlug, existingIds));
     setContextWindow(String(p.defaultContextWindow));
     setAccentColor(p.accentColor);
+    setEnableTools(true);
     setAdvancedOpen(false);
     setFormError(null);
     setFormTestState({ status: 'idle' });
@@ -272,6 +276,7 @@ export function EnginesModal({
     setSlug(eng.id);
     setContextWindow(String(eng.contextWindow || 128000));
     setAccentColor(eng.accentColor || getApiEnginePreset(eng.provider)?.accentColor || '#0284c7');
+    setEnableTools(eng.enableTools !== false);
     setAdvancedOpen(false);
     setFormError(null);
     setFormTestState({ status: 'idle' });
@@ -375,6 +380,7 @@ export function EnginesModal({
       contextWindow: Number.isFinite(parsedCtx) && parsedCtx > 0 ? parsedCtx : 128000,
       accentColor,
       enabled: editingEngine ? editingEngine.enabled : true,
+      enableTools,
     });
     if (!ok) {
       setSaving(false);
@@ -396,6 +402,7 @@ export function EnginesModal({
       contextWindow: eng.contextWindow,
       accentColor: eng.accentColor,
       enabled: !eng.enabled,
+      enableTools: eng.enableTools !== false,
     });
     if (!ok) setTogglingId(null);
   };
@@ -636,6 +643,17 @@ export function EnginesModal({
                                         <span className="rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ink-2)] ring-1 ring-black/6 dark:ring-white/10">
                                           {protoLabel}
                                         </span>
+                                        {eng.enableTools !== false ? (
+                                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--accent)] dark:text-[#60a5fa]">
+                                            <Wrench size={10} className="shrink-0" />
+                                            <span>{pick('工作区工具', 'Workspace Tools')}</span>
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--fill)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ink-2)]">
+                                            <MessageSquare size={10} className="shrink-0" />
+                                            <span>{pick('仅对话', 'Chat Only')}</span>
+                                          </span>
+                                        )}
                                         {eng.envVarMissing && (
                                           <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-amber-800 dark:text-amber-300">
                                             {pick('环境变量未设置', 'Env var missing')}
@@ -751,8 +769,8 @@ export function EnginesModal({
                         <Info size={13.5} className="mt-0.5 shrink-0 text-[var(--ink-3)]" />
                         <span>
                           {pick(
-                            '当前 API 引擎支持流式对话、思考过程、三层记忆与群聊接力；自动改文件与执行本机命令将在后续版本开放。',
-                            'API engines currently support streaming chat, reasoning, 3-layer memory, and group handoff. Local file editing and shell tools are coming in a follow-up release.',
+                            '已开启「工作区工具」的 API 引擎可按 Agent 权限读取/编辑工作区文件、按需加载 Skill、检索记忆与运行命令；不支持工具的模型会自动回退纯对话。',
+                            'API engines with Workspace Tools enabled can read/edit workspace files, load skills on demand, search memory, and run commands under your Agent’s permission mode. Models without tool support automatically fall back to plain chat.',
                           )}
                         </span>
                       </div>
@@ -983,6 +1001,41 @@ export function EnginesModal({
                           'Supports $ENV_VAR to read from your local environment at runtime.',
                         )}
                       </p>
+                    </div>
+
+                    {/* Local Workspace Tools Toggle */}
+                    <div className="flex items-start justify-between gap-3 rounded-2xl border border-[var(--sep)] bg-[var(--fill-2)]/55 px-3.5 py-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-[var(--ink)]">
+                          {pick('本机工作区工具 (Tool Calling)', 'Local Workspace Tools (Tool Calling)')}
+                        </div>
+                        <p className="mt-1 text-[11px] leading-relaxed text-[var(--ink-2)]">
+                          {pick(
+                            '允许模型在当前工作区安全范围内读写文件、按需加载 Skill、检索记忆与受审批运行命令。若目标模型不支持工具调用，运行时会自动回退纯对话。',
+                            'Lets the model read/edit workspace files, load skills on demand, search memory, and run approved commands within safety guards. Models without tool support automatically fall back to plain chat.',
+                          )}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        data-testid="engine-enable-tools-switch"
+                        aria-checked={enableTools}
+                        aria-label={pick('本机工作区工具 (Tool Calling)', 'Local Workspace Tools (Tool Calling)')}
+                        onClick={() => setEnableTools((v) => !v)}
+                        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-semibold transition ${
+                          enableTools
+                            ? 'bg-emerald-500/14 text-[#065f46] dark:bg-emerald-500/20 dark:text-[#6ee7b7]'
+                            : 'bg-[var(--fill)] text-[var(--ink-2)]'
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            enableTools ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'
+                          }`}
+                        />
+                        <span>{enableTools ? pick('开启', 'On') : pick('关闭', 'Off')}</span>
+                      </button>
                     </div>
 
                     {/* Advanced Collapsible */}

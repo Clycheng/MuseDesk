@@ -6,14 +6,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/protocol"
+	"github.com/musedesk/musedesk/node/internal/skillhub"
+	"github.com/musedesk/musedesk/node/internal/storage"
 )
 
 type stubBuiltinDriver struct {
@@ -244,5 +248,125 @@ func TestOrchestratorEnginesWSSHotReloadAntiAmnesiaAndFallback(t *testing.T) {
 	orch.mu.Unlock()
 	if afterEngine != protocol.EngineClaude {
 		t.Fatalf("expected affected agent engine to fallback to claude, got %q", afterEngine)
+	}
+}
+
+func TestOrchestratorAPIToolsOfficeFlowCitationsAndReadonlyPermission(t *testing.T) {
+	baseDir := t.TempDir()
+	t.Setenv("HOME", baseDir)
+	dataDir := filepath.Join(baseDir, "data")
+	wsDir := filepath.Join(baseDir, "ws")
+	skillsDir := filepath.Join(baseDir, ".agents", "skills")
+	_ = os.MkdirAll(wsDir, 0o755)
+	_ = os.MkdirAll(filepath.Join(skillsDir, "oil-tone"), 0o755)
+	_ = os.WriteFile(filepath.Join(wsDir, "Q4销售明细.csv"), []byte("region,amount\n华东,50000\n华南,30000\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(skillsDir, "oil-tone", "SKILL.md"), []byte("---\nname: oil-tone\ndescription: Clear prose\n---\nWrite directly.\n"), 0o644)
+
+	var step atomic.Int32
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch step.Add(1) {
+		case 1:
+			// Call fs_read, skill_read, and memory_search in one step.
+			_, _ = fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[`+
+				`{"index":0,"id":"c1","type":"function","function":{"name":"fs_read","arguments":"{\"path\":\"Q4销售明细.csv\"}"}},`+
+				`{"index":1,"id":"c2","type":"function","function":{"name":"skill_read","arguments":"{\"name\":\"oil-tone\"}"}},`+
+				`{"index":2,"id":"c3","type":"function","function":{"name":"memory_search","arguments":"{\"query\":\"发版策略\"}"}}`+
+				`]},"finish_reason":"tool_calls"}]}`+"\n\n")
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		case 2:
+			// Write summary report back to workspace.
+			_, _ = fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[`+
+				`{"index":0,"id":"c4","type":"function","function":{"name":"fs_write","arguments":"{\"path\":\"Q4复盘总结.md\",\"content\":\"# Q4 复盘\\n总营收 80000\"}"}}`+
+				`]},"finish_reason":"tool_calls"}]}`+"\n\n")
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		default:
+			_, _ = fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"已读取 Q4销售明细.csv 并生成 Q4复盘总结.md。"}}]}`+"\n\n")
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		}
+	}))
+	defer apiSrv.Close()
+
+	var envMu sync.Mutex
+	var envs []protocol.Envelope
+	emit := func(e protocol.Envelope) {
+		envMu.Lock()
+		envs = append(envs, e)
+		envMu.Unlock()
+	}
+
+	hub, err := skillhub.NewDefault()
+	if err != nil {
+		t.Fatalf("skillhub.NewDefault: %v", err)
+	}
+	orch := New("h_tools", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{}, hub, emit)
+	defer orch.Close()
+
+	// Seed shared doc so memory_search returns a real match.
+	_ = orch.Store().UpsertSharedDoc(storage.SharedDocRow{
+		ID:           "doc_rel",
+		WorkspaceID:  "ws_shared",
+		SourceEngine: "musedesk",
+		Title:        "发版策略说明",
+		SourcePath:   "/docs/release.md",
+		Summary:      "EPIC-03 三项 Story 完成后统一发版",
+		UpdatedAt:    time.Now().UnixMilli(),
+	})
+
+	// Upsert engine with enableTools=true (default).
+	rawUpsert, _ := json.Marshal(protocol.Envelope{
+		V: 1, ID: "u1", Type: "engines.upsert", TS: time.Now().UnixMilli(),
+		Body: map[string]any{
+			"id":          "deepseek",
+			"displayName": "DeepSeek",
+			"kind":        "api_openai",
+			"provider":    "deepseek",
+			"baseUrl":     apiSrv.URL + "/v1",
+			"model":       "deepseek-chat",
+			"apiKey":      "sk-orch-tools-1234",
+			"enableTools": true,
+		},
+	})
+	orch.HandleIncoming(context.Background(), rawUpsert)
+	time.Sleep(80 * time.Millisecond)
+
+	ag := orch.CreateAgentWithProfile("办公分析", "日常总管", protocol.EngineID("deepseek"), wsDir, nil)
+
+	// Verify SetAgentPermission supports readonly without coercing back to auto.
+	if err := orch.SetAgentPermission(ag.ID, protocol.PermissionReadOnly); err != nil {
+		t.Fatalf("SetAgentPermission readonly: %v", err)
+	}
+	orch.mu.Lock()
+	gotPerm := orch.agents[ag.ID].PermissionMode
+	orch.mu.Unlock()
+	if gotPerm != protocol.PermissionReadOnly {
+		t.Fatalf("expected readonly persisted, got %q", gotPerm)
+	}
+	// Switch back to auto for full read+write office flow.
+	if err := orch.SetAgentPermission(ag.ID, protocol.PermissionAuto); err != nil {
+		t.Fatalf("SetAgentPermission auto: %v", err)
+	}
+
+	reply := orch.runAgentTurn(context.Background(), "dm-"+ag.ID, ag.ID, "请分析 Q4销售明细.csv 并生成总结", nil, nil)
+	if !strings.Contains(reply, "Q4复盘总结.md") {
+		t.Fatalf("unexpected reply: %q", reply)
+	}
+	written, err := os.ReadFile(filepath.Join(wsDir, "Q4复盘总结.md"))
+	if err != nil || !strings.Contains(string(written), "80000") {
+		t.Fatalf("expected Q4复盘总结.md written to workspace: err=%v content=%q", err, string(written))
+	}
+
+	// Verify memory.retrieved emitted both Skill (oil-tone) and Memory citations.
+	envMu.Lock()
+	rawAll, _ := json.Marshal(envs)
+	envMu.Unlock()
+	allStr := string(rawAll)
+	if !strings.Contains(allStr, "已加载 Skill：oil-tone") {
+		t.Fatalf("expected skill citation in memory.retrieved events, got: %s", allStr)
+	}
+	if !strings.Contains(allStr, "已检索跨端历史与共享文档") {
+		t.Fatalf("expected memory_search citation in memory.retrieved events, got: %s", allStr)
 	}
 }
