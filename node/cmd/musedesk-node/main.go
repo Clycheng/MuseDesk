@@ -56,6 +56,7 @@ func main() {
 		newMCPMemoryCmd(),
 		newPairCmd(),
 		newStartCmd(),
+		newServiceCmd(),
 		newSkillsCmd(),
 		newChannelsCmd(),
 		newVaultCmd(),
@@ -335,6 +336,9 @@ func newPairCmd() *cobra.Command {
 				return fmt.Errorf("save config: %w", err)
 			}
 			slog.Info("paired successfully", "hostId", cfg.HostID, "name", cfg.HostName, "server", cfg.ServerURL)
+			if runtime.GOOS == "windows" {
+				fmt.Println(`Tip: Run "musedesk-node service install" to keep MuseDesk running silently in the background on sign-in.`)
+			}
 			if noStart {
 				return nil
 			}
@@ -371,6 +375,11 @@ func newStartCmd() *cobra.Command {
 }
 
 func startDaemon(cfg *config.NodeConfig) error {
+	if exe, exeErr := os.Executable(); exeErr == nil {
+		if rerr := cleanupOldBinary(exe); rerr != nil {
+			slog.Warn("cleanup previous .old binary skipped", "err", rerr)
+		}
+	}
 	baseDir, err := config.BaseDir()
 	if err != nil {
 		return err

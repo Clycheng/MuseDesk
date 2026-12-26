@@ -463,3 +463,84 @@ func TestAPIToolsSymlinkedWorkspaceRootAbsolutePaths(t *testing.T) {
 		t.Fatalf("parent symlink escape via wsLink created file outside workspace!")
 	}
 }
+
+func TestAPIToolsWindowsPathGuardsAndUTF8Command(t *testing.T) {
+	ws := t.TempDir()
+	opts := SessionOptions{
+		WorkspacePath: ws,
+		Permission:    protocol.PermissionAuto,
+	}
+
+	// 1. Unsafe Windows path forms blocked before touching disk on read & write
+	unsafePaths := []string{
+		`\\server\share\secret.txt`,
+		`//server/share/secret.txt`,
+		`\\?\C:\Windows\win.ini`,
+		`\\.\pipe\musedesk`,
+		`report.txt:hidden`,
+		`engines.json::$DATA`,
+		`C:relative.txt`,
+		`CON`,
+		`nul.txt`,
+	}
+	for _, p := range unsafePaths {
+		if _, _, err := resolveWorkspaceReadPath(opts, p, false, true); err == nil {
+			t.Fatalf("resolveWorkspaceReadPath(%q) must be blocked", p)
+		}
+		if _, _, err := resolveWorkspaceWritePath(opts, p); err == nil {
+			t.Fatalf("resolveWorkspaceWritePath(%q) must be blocked", p)
+		}
+	}
+
+	// 2. isWithinRoot handles Windows drive casing & rejects prefix/cross-drive escapes
+	if !isWithinRoot(`c:\Work\sub\a.txt`, `C:\work`) {
+		t.Fatalf("expected c:\\Work\\sub\\a.txt within C:\\work")
+	}
+	if isWithinRoot(`C:\work2\a.txt`, `C:\work`) {
+		t.Fatalf("prefix spoof C:\\work2 must be rejected")
+	}
+	if isWithinRoot(`D:\work\a.txt`, `C:\work`) {
+		t.Fatalf("cross-drive D:\\work must be rejected")
+	}
+
+	// 3. buildToolShellCommand constructs Windows UTF-8 cmd.exe /d /s /c with exit code preservation and leaves Unix unchanged
+	winShell, winArgs := buildToolShellCommand("windows", "echo 你好 && exit 7")
+	if winShell != "cmd.exe" {
+		t.Fatalf("expected cmd.exe, got %q", winShell)
+	}
+	if len(winArgs) != 4 || winArgs[0] != "/d" || winArgs[1] != "/s" || winArgs[2] != "/c" || winArgs[3] != "chcp 65001 >nul 2>&1 & echo 你好 && exit 7" {
+		t.Fatalf("unexpected windows shell args: %#v", winArgs)
+	}
+	unixShell, unixArgs := buildToolShellCommand("darwin", "echo ok")
+	if unixShell != "/bin/sh" || len(unixArgs) != 2 || unixArgs[0] != "-c" || unixArgs[1] != "echo ok" {
+		t.Fatalf("unexpected unix shell: %q %#v", unixShell, unixArgs)
+	}
+
+	// 4. appendUTF8CommandEnv injects PYTHONUTF8=1 and PYTHONIOENCODING=utf-8 on Windows without leaking secrets
+	filtered := filteredEnvWithoutSecrets([]string{
+		"PATH=/usr/bin",
+		"OPENAI_API_KEY=sk-super-secret-value",
+		"PYTHONIOENCODING=gbk",
+	}, "sk-super-secret-value")
+	winEnv := appendUTF8CommandEnv("windows", filtered)
+	hasUTF8, hasIO := false, false
+	for _, kv := range winEnv {
+		if strings.Contains(kv, "sk-super-secret-value") {
+			t.Fatalf("secret leaked into command env: %q", kv)
+		}
+		if kv == "PYTHONUTF8=1" {
+			hasUTF8 = true
+		}
+		if kv == "PYTHONIOENCODING=utf-8" {
+			hasIO = true
+		}
+	}
+	if !hasUTF8 || !hasIO {
+		t.Fatalf("expected PYTHONUTF8=1 and PYTHONIOENCODING=utf-8 in winEnv: %#v", winEnv)
+	}
+
+	unixEnv := appendUTF8CommandEnv("linux", filtered)
+	if len(unixEnv) != len(filtered) {
+		t.Fatalf("expected unix env unchanged, got %#v", unixEnv)
+	}
+}

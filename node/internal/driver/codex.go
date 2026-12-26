@@ -28,19 +28,29 @@ func NewCodexDriver() *CodexDriver { return &CodexDriver{} }
 func (d *CodexDriver) ID() protocol.EngineID { return protocol.EngineCodex }
 
 func findCodexBinary() string {
-	if p, err := exec.LookPath("codex"); err == nil {
-		return p
-	}
-	for _, cand := range []string{
+	return findCodexBinaryWithEnv(defaultCLILookupEnv())
+}
+
+func findCodexBinaryWithEnv(env cliLookupEnv) string {
+	unixCands := []string{
 		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
 		"/usr/local/bin/codex",
 		"/opt/homebrew/bin/codex",
-	} {
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			return cand
-		}
 	}
-	return ""
+	if env.homeDir != "" {
+		unixCands = append(unixCands, filepath.Join(env.homeDir, ".local", "bin", "codex"))
+	}
+
+	var winExtraDirs []string
+	if localAppData := env.envVal("LOCALAPPDATA"); localAppData != "" {
+		winExtraDirs = append(winExtraDirs,
+			filepath.Join(localAppData, "Programs", "codex"),
+			filepath.Join(localAppData, "Programs", "OpenAI"),
+			filepath.Join(localAppData, "OpenAI", "Codex"),
+		)
+	}
+
+	return findCLIBinaryWithEnv(env, "codex", unixCands, winExtraDirs, nil)
 }
 
 func hasLocalCodexAuth() bool {

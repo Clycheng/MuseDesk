@@ -525,3 +525,109 @@ func TestLocalFSBlocksGitInternalsAndMusedeskData(t *testing.T) {
 		t.Fatalf("reading symlink to .git/config must be blocked: %+v", env.Body)
 	}
 }
+
+func TestLocalFSWindowsPathSafetyAndResolution(t *testing.T) {
+	// 1. resolveLocalPath handles ~\..., file:///C:/..., and rejects remote file://host/... & UNC/ADS
+	home, err := os.UserHomeDir()
+	if err == nil && home != "" {
+		gotHome := resolveLocalPath(`~\Desktop\notes.txt`)
+		wantHome := filepath.Join(home, "Desktop", "notes.txt")
+		if gotHome != wantHome {
+			t.Fatalf("resolveLocalPath(~\\Desktop\\notes.txt) = %q, want %q", gotHome, wantHome)
+		}
+	}
+	if got := resolveLocalPath("file:///C:/Users/alice/report.md#L12"); !strings.EqualFold(filepath.ToSlash(got), "C:/Users/alice/report.md") {
+		t.Fatalf("resolveLocalPath(file:///C:/...) = %q", got)
+	}
+	for _, bad := range []string{
+		`file://evil-server/share/secret.txt`,
+		`\\server\share\secret.txt`,
+		`//server/share/secret.txt`,
+		`\\?\C:\Users\alice\a.txt`,
+		`\\.\pipe\musedesk`,
+		`C:foo`,
+		`C:\work\report.txt:hidden`,
+		`C:\work\NUL.txt`,
+	} {
+		if got := resolveLocalPath(bad); got != "" {
+			t.Fatalf("resolveLocalPath(%q) must return empty string, got %q", bad, got)
+		}
+	}
+
+	// 2. isWithinAnyRoot enforces drive-letter normalization and excludes drive roots (C:\)
+	if !isWithinAnyRoot(`c:\Work\sub\report.md`, []string{`C:\work`}) {
+		t.Fatalf("expected case-insensitive drive path inside root")
+	}
+	if isWithinAnyRoot(`C:\work2\report.md`, []string{`C:\work`}) {
+		t.Fatalf("prefix spoof C:\\work2 must be rejected")
+	}
+	if isWithinAnyRoot(`D:\work\report.md`, []string{`C:\work`}) {
+		t.Fatalf("cross-drive D:\\work must be rejected")
+	}
+	if isWithinAnyRoot(`C:\Users\alice\file.txt`, []string{`C:\`, `D:/`}) {
+		t.Fatalf("Windows drive root must never act as allowed upload root")
+	}
+
+	// 3. sanitizeUploadFileName blocks ADS colons, reserved names, and trailing dot/space sensitive bypasses
+	for _, badName := range []string{
+		"report.txt:hidden",
+		"engines.json::$DATA",
+		"CON",
+		"NUL",
+		"PRN",
+		"AUX",
+		"COM1",
+		"LPT1",
+		"nul.txt",
+		"aux .",
+		".env.",
+		"engines.json ",
+	} {
+		if _, err := sanitizeUploadFileName(badName); err == nil {
+			t.Fatalf("sanitizeUploadFileName(%q) must fail", badName)
+		}
+	}
+
+	// 4. handleFSList, handleFSReadFile, handleFSReadImage, handleFSUploadFile all reject unsafe Windows paths before touching disk
+	allowedRoot := t.TempDir()
+	var sent []protocol.Envelope
+	popLast := func() protocol.Envelope {
+		if len(sent) == 0 {
+			t.Fatalf("expected envelope, got none")
+		}
+		last := sent[len(sent)-1]
+		sent = nil
+		return last
+	}
+	o := &Orchestrator{
+		defaultWorkspace: allowedRoot,
+		fsUploads:        map[string]*pendingFSUpload{},
+		emit:             func(env protocol.Envelope) { sent = append(sent, env) },
+	}
+	b64 := base64.StdEncoding.EncodeToString([]byte("hi"))
+	for _, badPath := range []string{
+		`\\server\share\doc.txt`,
+		`//server/share/doc.txt`,
+		`\\?\C:\work\doc.txt`,
+		`file://server/share/doc.png`,
+		`C:\work\a.txt:Zone.Identifier`,
+		`C:relative.txt`,
+	} {
+		o.handleFSList(badPath, allowedRoot, false)
+		if env := popLast(); env.Body["ok"] != false {
+			t.Fatalf("handleFSList(%q) must fail: %+v", badPath, env.Body)
+		}
+		o.handleFSReadFile(badPath, "r-win")
+		if env := popLast(); env.Body["ok"] != false {
+			t.Fatalf("handleFSReadFile(%q) must fail: %+v", badPath, env.Body)
+		}
+		o.handleFSReadImage(badPath, "img-win")
+		if env := popLast(); env.Body["ok"] != false {
+			t.Fatalf("handleFSReadImage(%q) must fail: %+v", badPath, env.Body)
+		}
+		o.handleFSUploadFile("up-win", badPath, allowedRoot, "ok.txt", 2, b64)
+		if env := popLast(); env.Body["ok"] != false {
+			t.Fatalf("handleFSUploadFile(%q) must fail: %+v", badPath, env.Body)
+		}
+	}
+}

@@ -331,27 +331,14 @@ func expandHomePath(raw string) string {
 			if trimmed == "~" {
 				return home
 			}
-			return filepath.Join(home, trimmed[2:])
+			return filepath.Join(home, filepath.FromSlash(strings.ReplaceAll(trimmed[2:], "\\", "/")))
 		}
 	}
 	return trimmed
 }
 
 func isWithinRoot(target, root string) bool {
-	if target == "" || root == "" {
-		return false
-	}
-	rel, err := filepath.Rel(root, target)
-	if err != nil {
-		return false
-	}
-	if rel == "." {
-		return true
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return false
-	}
-	return true
+	return config.IsWithinRootCrossPlatform(target, root)
 }
 
 func evalExistingPath(raw string) (string, error) {
@@ -405,6 +392,9 @@ func resolveWorkspaceReadPath(opts SessionOptions, rawPath string, allowEmptyRoo
 			return "", "", fmt.Errorf("path is required")
 		}
 		return realWorkspace, ".", nil
+	}
+	if err := config.ValidateUnsafeWindowsPath(expanded); err != nil {
+		return "", "", fmt.Errorf("access denied: unsafe path format is blocked by security policy")
 	}
 
 	var candidate string
@@ -511,6 +501,9 @@ func resolveWorkspaceWritePath(opts SessionOptions, rawPath string) (string, str
 	expanded := expandHomePath(rawPath)
 	if expanded == "" {
 		return "", "", fmt.Errorf("path is required")
+	}
+	if err := config.ValidateUnsafeWindowsPath(expanded); err != nil {
+		return "", "", fmt.Errorf("access denied: unsafe path format is blocked by security policy")
 	}
 	var candidate string
 	if filepath.IsAbs(expanded) {
@@ -1556,6 +1549,43 @@ func (s *apiSession) toolFSWrite(ctx context.Context, turnID string, args map[st
 	return fmt.Sprintf("Successfully wrote %s (%s, mode=%s).", displayRel, humanBytes(len(finalContent)), mode), nil
 }
 
+func buildToolShellCommand(goos, command string) (string, []string) {
+	if goos == "windows" {
+		return "cmd.exe", []string{"/d", "/s", "/c", "chcp 65001 >nul 2>&1 & " + command}
+	}
+	return "/bin/sh", []string{"-c", command}
+}
+
+func appendUTF8CommandEnv(goos string, baseEnv []string) []string {
+	if goos != "windows" {
+		return baseEnv
+	}
+	out := make([]string, 0, len(baseEnv)+2)
+	hasPyUTF8 := false
+	hasPyIO := false
+	for _, kv := range baseEnv {
+		upper := strings.ToUpper(kv)
+		if strings.HasPrefix(upper, "PYTHONUTF8=") {
+			hasPyUTF8 = true
+			out = append(out, "PYTHONUTF8=1")
+			continue
+		}
+		if strings.HasPrefix(upper, "PYTHONIOENCODING=") {
+			hasPyIO = true
+			out = append(out, "PYTHONIOENCODING=utf-8")
+			continue
+		}
+		out = append(out, kv)
+	}
+	if !hasPyUTF8 {
+		out = append(out, "PYTHONUTF8=1")
+	}
+	if !hasPyIO {
+		out = append(out, "PYTHONIOENCODING=utf-8")
+	}
+	return out
+}
+
 func (s *apiSession) toolRunCommand(ctx context.Context, turnID string, args map[string]any) (string, error) {
 	command := strings.TrimSpace(argString(args, "command"))
 	if command == "" {
@@ -1598,14 +1628,10 @@ func (s *apiSession) toolRunCommand(ctx context.Context, turnID string, args map
 	cmdCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
 
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.Command("cmd", "/C", command)
-	} else {
-		cmd = exec.Command("/bin/sh", "-c", command)
-	}
+	shellName, shellArgs := buildToolShellCommand(runtime.GOOS, command)
+	cmd := exec.Command(shellName, shellArgs...)
 	cmd.Dir = realWorkspace
-	cmd.Env = filteredEnvWithoutSecrets(os.Environ(), s.secret, s.cfg.APIKey)
+	cmd.Env = appendUTF8CommandEnv(runtime.GOOS, filteredEnvWithoutSecrets(os.Environ(), s.secret, s.cfg.APIKey))
 	prepareToolCmdProcessGroup(cmd)
 
 	outBuf := &boundedBuffer{limit: apiMaxCmdCaptureBytes}

@@ -31,21 +31,26 @@ func NewAntigravityDriver() *AntigravityDriver { return &AntigravityDriver{} }
 func (d *AntigravityDriver) ID() protocol.EngineID { return protocol.EngineAntigravity }
 
 func findAgyBinary() string {
-	if p, err := exec.LookPath("agy"); err == nil {
-		return p
+	return findAgyBinaryWithEnv(defaultCLILookupEnv())
+}
+
+func findAgyBinaryWithEnv(env cliLookupEnv) string {
+	var unixCands []string
+	if env.homeDir != "" {
+		unixCands = append(unixCands, filepath.Join(env.homeDir, ".local", "bin", "agy"))
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		for _, cand := range []string{
-			filepath.Join(home, ".local", "bin", "agy"),
-			"/usr/local/bin/agy",
-			"/opt/homebrew/bin/agy",
-		} {
-			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-				return cand
-			}
-		}
+	unixCands = append(unixCands, "/usr/local/bin/agy", "/opt/homebrew/bin/agy")
+
+	var winExtraDirs []string
+	if localAppData := env.envVal("LOCALAPPDATA"); localAppData != "" {
+		winExtraDirs = append(winExtraDirs,
+			filepath.Join(localAppData, "Programs", "antigravity"),
+			filepath.Join(localAppData, "Programs", "Google", "Antigravity"),
+			filepath.Join(localAppData, "Antigravity"),
+		)
 	}
-	return ""
+
+	return findCLIBinaryWithEnv(env, "agy", unixCands, winExtraDirs, nil)
 }
 
 func (d *AntigravityDriver) Detect(ctx context.Context) (protocol.EngineStatus, error) {

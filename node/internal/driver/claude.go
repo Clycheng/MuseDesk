@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,30 +31,44 @@ func NewClaudeDriver() *ClaudeDriver { return &ClaudeDriver{} }
 func (d *ClaudeDriver) ID() protocol.EngineID { return protocol.EngineClaude }
 
 func findClaudeBinary() string {
-	if p, err := exec.LookPath("claude"); err == nil {
-		return p
+	return findClaudeBinaryWithEnv(defaultCLILookupEnv())
+}
+
+func findClaudeBinaryWithEnv(env cliLookupEnv) string {
+	var unixCands []string
+	if env.homeDir != "" {
+		unixCands = append(unixCands, filepath.Join(env.homeDir, ".local", "bin", "claude"))
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
+	unixCands = append(unixCands, "/usr/local/bin/claude", "/opt/homebrew/bin/claude")
+
+	var winExtraDirs []string
+	if localAppData := env.envVal("LOCALAPPDATA"); localAppData != "" {
+		winExtraDirs = append(winExtraDirs,
+			filepath.Join(localAppData, "Programs", "claude"),
+			filepath.Join(localAppData, "AnthropicClaude"),
+			filepath.Join(localAppData, "Claude"),
+		)
 	}
-	for _, cand := range []string{
-		filepath.Join(home, ".local", "bin", "claude"),
-		"/usr/local/bin/claude",
-		"/opt/homebrew/bin/claude",
-	} {
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			return cand
+
+	return findCLIBinaryWithEnv(env, "claude", unixCands, winExtraDirs, func(e cliLookupEnv) string {
+		if e.goos == "windows" {
+			localAppData := e.envVal("LOCALAPPDATA")
+			if localAppData == "" {
+				return ""
+			}
+			return e.newestGlobFile(
+				filepath.Join(localAppData, "AnthropicClaude", "app-*", "*", "claude.exe"),
+				filepath.Join(localAppData, "AnthropicClaude", "app-*", "claude.exe"),
+				filepath.Join(localAppData, "Claude", "claude-code", "*", "*", "claude.exe"),
+			)
 		}
-	}
-	// Auto-locate Claude Code bundled inside Claude Desktop on macOS
-	base := filepath.Join(home, "Library", "Application Support", "Claude", "claude-code")
-	matches, err := filepath.Glob(filepath.Join(base, "*", "*", "claude.app", "Contents", "MacOS", "claude"))
-	if err == nil && len(matches) > 0 {
-		sort.Strings(matches)
-		return matches[len(matches)-1]
-	}
-	return ""
+		if e.homeDir == "" {
+			return ""
+		}
+		// Auto-locate Claude Code bundled inside Claude Desktop on macOS
+		base := filepath.Join(e.homeDir, "Library", "Application Support", "Claude", "claude-code")
+		return e.newestGlobFile(filepath.Join(base, "*", "*", "claude.app", "Contents", "MacOS", "claude"))
+	})
 }
 
 func (d *ClaudeDriver) Detect(ctx context.Context) (protocol.EngineStatus, error) {

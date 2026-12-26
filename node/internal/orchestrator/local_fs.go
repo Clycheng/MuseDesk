@@ -74,26 +74,51 @@ func localImageMime(p string) string {
 	}
 }
 
+func isASCIIAlphaByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
 func resolveLocalPath(raw string) string {
 	p := strings.TrimSpace(raw)
-	if strings.HasPrefix(p, "file://") {
-		p = strings.TrimPrefix(p, "file://")
+	if p == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(p), "file://") {
+		rest := p[len("file://"):]
+		lowRest := strings.ToLower(rest)
+		switch {
+		case strings.HasPrefix(lowRest, "localhost/"):
+			p = rest[len("localhost"):]
+		case strings.HasPrefix(rest, "/"):
+			p = rest
+		case len(rest) >= 3 && isASCIIAlphaByte(rest[0]) && rest[1] == ':' && (rest[2] == '/' || rest[2] == '\\'):
+			p = rest
+		default:
+			return ""
+		}
+		if len(p) >= 4 && p[0] == '/' && isASCIIAlphaByte(p[1]) && p[2] == ':' && (p[3] == '/' || p[3] == '\\') {
+			p = p[1:]
+		}
 	}
 	// Strip optional :line or #L12 suffix if clicked from markdown link
 	if idx := strings.Index(p, "#"); idx > 0 {
 		p = p[:idx]
 	}
+	p = strings.TrimSpace(p)
 	if p == "" {
 		return ""
 	}
-	if p == "~" || strings.HasPrefix(p, "~/") {
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			if p == "~" {
 				p = home
 			} else {
-				p = filepath.Join(home, p[2:])
+				p = filepath.Join(home, filepath.FromSlash(strings.ReplaceAll(p[2:], "\\", "/")))
 			}
 		}
+	}
+	if err := config.ValidateUnsafeWindowsPath(p); err != nil {
+		return ""
 	}
 	return filepath.Clean(p)
 }
@@ -132,7 +157,29 @@ func (o *Orchestrator) buildFSShortcuts(workspacePath string) []fsShortcut {
 // handleFSList lists a local directory on demand without reading or persisting any file contents.
 func (o *Orchestrator) handleFSList(rawPath, workspacePath string, showHidden bool) {
 	shortcuts := o.buildFSShortcuts(workspacePath)
+	if strings.TrimSpace(rawPath) != "" {
+		if err := config.ValidateUnsafeWindowsPath(rawPath); err != nil {
+			o.sendEnv("fs.list.result", "", "", map[string]any{
+				"ok":        false,
+				"path":      "",
+				"shortcuts": shortcuts,
+				"entries":   []fsEntry{},
+				"error":     "出于安全策略，已拦截不安全的路径格式",
+			})
+			return
+		}
+	}
 	target := resolveLocalPath(rawPath)
+	if strings.TrimSpace(rawPath) != "" && target == "" {
+		o.sendEnv("fs.list.result", "", "", map[string]any{
+			"ok":        false,
+			"path":      "",
+			"shortcuts": shortcuts,
+			"entries":   []fsEntry{},
+			"error":     "出于安全策略，已拦截不安全的路径格式",
+		})
+		return
+	}
 	if target == "" {
 		if len(shortcuts) > 0 {
 			target = shortcuts[0].Path
@@ -364,38 +411,42 @@ func fileMimeFromExt(p string) string {
 // Text/code/markdown files up to 2 MiB return UTF-8 textContent for instant rich preview;
 // binary documents (PDF, ZIP, Office) up to 12 MiB return a dataUrl for 1-click download/preview.
 func (o *Orchestrator) handleFSReadFile(rawPath, requestID string) {
-	clean := resolveLocalPath(rawPath)
-	fail := func(msg string) {
+	fail := func(cleanPath, msg string) {
 		o.sendEnv("fs.readFile.result", "", "", map[string]any{
 			"ok":        false,
 			"requestId": requestID,
-			"path":      clean,
+			"path":      cleanPath,
 			"error":     msg,
 		})
 	}
+	if err := config.ValidateUnsafeWindowsPath(rawPath); err != nil {
+		fail("", "出于安全策略，已拦截不安全的路径格式")
+		return
+	}
+	clean := resolveLocalPath(rawPath)
 	if clean == "" || !filepath.IsAbs(clean) {
-		fail("需要有效的本机文件绝对路径")
+		fail(clean, "需要有效的本机文件绝对路径")
 		return
 	}
 	if isSensitiveLocalPath(clean) {
-		fail("出于安全策略，已拦截敏感凭证/密钥文件的远程读取")
+		fail(clean, "出于安全策略，已拦截敏感凭证/密钥文件的远程读取")
 		return
 	}
 	if realPath, rerr := filepath.EvalSymlinks(clean); rerr == nil && isSensitiveLocalPath(realPath) {
-		fail("出于安全策略，已拦截敏感凭证/密钥文件的远程读取")
+		fail(clean, "出于安全策略，已拦截敏感凭证/密钥文件的远程读取")
 		return
 	}
 	info, err := os.Stat(clean)
 	if err != nil {
-		fail("本机找不到该文件")
+		fail(clean, "本机找不到该文件")
 		return
 	}
 	if info.IsDir() {
-		fail("目标路径是目录，不是文件")
+		fail(clean, "目标路径是目录，不是文件")
 		return
 	}
 	if info.Size() <= 0 || info.Size() > maxLocalFileBytes {
-		fail("文件为空或超过 200 MB 直读上限")
+		fail(clean, "文件为空或超过 200 MB 直读上限")
 		return
 	}
 	ext := strings.ToLower(filepath.Ext(clean))
@@ -407,7 +458,7 @@ func (o *Orchestrator) handleFSReadFile(rawPath, requestID string) {
 	if info.Size() > singleFrameMaxSize {
 		f, err := os.Open(clean)
 		if err != nil {
-			fail("读取本机文件失败，请检查文件权限")
+			fail(clean, "读取本机文件失败，请检查文件权限")
 			return
 		}
 		defer f.Close()
@@ -418,7 +469,7 @@ func (o *Orchestrator) handleFSReadFile(rawPath, requestID string) {
 		for idx := 0; idx < totalChunks; idx++ {
 			n, rerr := io.ReadFull(f, buf)
 			if rerr != nil && rerr != io.EOF && rerr != io.ErrUnexpectedEOF {
-				fail("分片读取本机文件失败")
+				fail(clean, "分片读取本机文件失败")
 				return
 			}
 			if n <= 0 {
@@ -455,7 +506,7 @@ func (o *Orchestrator) handleFSReadFile(rawPath, requestID string) {
 
 	raw, err := os.ReadFile(clean)
 	if err != nil {
-		fail("读取本机文件失败，请检查文件权限")
+		fail(clean, "读取本机文件失败，请检查文件权限")
 		return
 	}
 	isText := !isImg && isPreviewableTextExt(ext) && len(raw) <= maxInlineTextBytes
@@ -482,40 +533,44 @@ func (o *Orchestrator) handleFSReadFile(rawPath, requestID string) {
 // handleFSReadImage streams a single local image directly from disk over WSS with
 // zero copying, zero database persistence, and strict image-only validation.
 func (o *Orchestrator) handleFSReadImage(rawPath, requestID string) {
-	clean := resolveLocalPath(rawPath)
-	fail := func(msg string) {
+	fail := func(cleanPath, msg string) {
 		o.sendEnv("fs.readImage.result", "", "", map[string]any{
 			"ok":        false,
 			"requestId": requestID,
-			"path":      clean,
+			"path":      cleanPath,
 			"error":     msg,
 		})
 	}
+	if err := config.ValidateUnsafeWindowsPath(rawPath); err != nil {
+		fail("", "出于安全策略，已拦截不安全的路径格式")
+		return
+	}
+	clean := resolveLocalPath(rawPath)
 	if clean == "" || !filepath.IsAbs(clean) {
-		fail("需要有效的本机图片绝对路径")
+		fail(clean, "需要有效的本机图片绝对路径")
 		return
 	}
 	mime := localImageMime(clean)
 	if mime == "" {
-		fail("仅支持预览图片文件（PNG / JPG / WebP / GIF / SVG / AVIF）")
+		fail(clean, "仅支持预览图片文件（PNG / JPG / WebP / GIF / SVG / AVIF）")
 		return
 	}
 	info, err := os.Stat(clean)
 	if err != nil {
-		fail("本机找不到该图片文件")
+		fail(clean, "本机找不到该图片文件")
 		return
 	}
 	if info.IsDir() {
-		fail("目标路径是目录，不是图片文件")
+		fail(clean, "目标路径是目录，不是图片文件")
 		return
 	}
 	if info.Size() <= 0 || info.Size() > maxLocalImageBytes {
-		fail("图片超过 12 MB 直读上限或为空文件")
+		fail(clean, "图片超过 12 MB 直读上限或为空文件")
 		return
 	}
 	raw, err := os.ReadFile(clean)
 	if err != nil {
-		fail("读取本机图片失败，请检查文件权限")
+		fail(clean, "读取本机图片失败，请检查文件权限")
 		return
 	}
 	dataURL := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw)
@@ -594,7 +649,7 @@ func (o *Orchestrator) allowedUploadRoots() []string {
 			continue
 		}
 		realPath = filepath.Clean(realPath)
-		if realPath == string(os.PathSeparator) || (homeReal != "" && realPath == homeReal) {
+		if config.IsFilesystemRoot(realPath) || (homeReal != "" && realPath == homeReal) {
 			continue
 		}
 		if isSensitiveUploadDir(realPath) {
@@ -609,14 +664,14 @@ func (o *Orchestrator) allowedUploadRoots() []string {
 }
 
 func isWithinAnyRoot(realDir string, roots []string) bool {
-	cleanDir := filepath.Clean(realDir)
-	sep := string(os.PathSeparator)
+	if strings.TrimSpace(realDir) == "" {
+		return false
+	}
 	for _, root := range roots {
-		cleanRoot := filepath.Clean(root)
-		if cleanRoot == "" || cleanRoot == sep {
+		if strings.TrimSpace(root) == "" || config.IsFilesystemRoot(root) {
 			continue
 		}
-		if cleanDir == cleanRoot || strings.HasPrefix(cleanDir, cleanRoot+sep) {
+		if config.IsWithinRootCrossPlatform(realDir, root) {
 			return true
 		}
 	}
@@ -638,6 +693,9 @@ func (o *Orchestrator) validateUploadDir(rawDir, _ string) (string, error) {
 	trimmed := strings.TrimSpace(rawDir)
 	if trimmed == "" {
 		return "", fmt.Errorf("目标目录不能为空")
+	}
+	if err := config.ValidateUnsafeWindowsPath(trimmed); err != nil {
+		return "", fmt.Errorf("出于安全策略，已拦截不安全的路径格式")
 	}
 	if hasPathTraversalSegment(trimmed) {
 		return "", fmt.Errorf("出于安全策略，不允许使用包含 .. 的目录路径")
@@ -675,9 +733,15 @@ func sanitizeUploadFileName(rawName string) (string, error) {
 	}
 	for i := 0; i < len(name); i++ {
 		c := name[i]
-		if c == '/' || c == '\\' || c == 0 || c < 0x20 || c == 0x7f {
+		if c == '/' || c == '\\' || c == ':' || c == 0 || c < 0x20 || c == 0x7f {
 			return "", fmt.Errorf("文件名包含非法路径或控制字符")
 		}
+	}
+	if config.IsWindowsReservedName(name) {
+		return "", fmt.Errorf("出于安全策略，不允许使用 Windows 保留设备名作为文件名")
+	}
+	if config.IsSensitiveFilename(name) {
+		return "", fmt.Errorf("出于安全策略，已拦截敏感凭证/密钥文件的上传")
 	}
 	return name, nil
 }
