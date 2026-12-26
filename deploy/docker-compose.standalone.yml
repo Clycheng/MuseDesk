@@ -6,7 +6,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.server
       args:
-        VITE_CONTACT_EMAIL: ${VITE_CONTACT_EMAIL:-hello@musedesk.cc}
+        VITE_CONTACT_EMAIL: ${VITE_CONTACT_EMAIL:-support@musedesk.cc}
     restart: unless-stopped
     ports:
       - "${MUSEDESK_BIND:-127.0.0.1}:${MUSEDESK_PORT:-18320}:8080"

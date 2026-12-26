@@ -6,7 +6,7 @@ COPY web/package.json web/package-lock.json* ./web/
 WORKDIR /src/web
 RUN npm install --no-audit --no-fund
 COPY web/ ./
-ARG VITE_CONTACT_EMAIL=hello@musedesk.cc
+ARG VITE_CONTACT_EMAIL=support@musedesk.cc
 ENV VITE_CONTACT_EMAIL=${VITE_CONTACT_EMAIL}
 RUN npm run build
 

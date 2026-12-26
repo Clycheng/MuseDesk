@@ -2,7 +2,7 @@ import type { Locale } from '@/lib/i18n';
 
 export type ContactIntent = 'personal' | 'enterprise';
 
-export const DEFAULT_CONTACT_EMAIL = 'hello@musedesk.cc';
+export const DEFAULT_CONTACT_EMAIL = 'support@musedesk.cc';
 
 export const CONTACT_EMAIL: string =
   (import.meta.env.VITE_CONTACT_EMAIL ?? '').trim() || DEFAULT_CONTACT_EMAIL;

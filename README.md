@@ -265,7 +265,7 @@ MuseDesk/
 MuseDesk is dual-licensed under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)** and a **[Commercial License](./COMMERCIAL.md)**.
 
 - **Personal &amp; Noncommercial Self-Hosting**: Free to use, modify, and self-host under `PolyForm-Noncommercial-1.0.0` (must retain [NOTICE](./NOTICE)).
-- **Commercial / Company Internal Use / Hosted SaaS / White-Labeling**: Requires a commercial license — see [COMMERCIAL.md](./COMMERCIAL.md) or visit **[musedesk.cc](https://musedesk.cc)**.
+- **Commercial / Company Internal Use / Hosted SaaS / White-Labeling**: Requires a commercial license — see [COMMERCIAL.md](./COMMERCIAL.md), visit **[musedesk.cc](https://musedesk.cc)**, or email **[support@musedesk.cc](mailto:support@musedesk.cc)**.
 - **Contributing**: Pull requests are welcome and subject to the CLA in [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 <div align="center">

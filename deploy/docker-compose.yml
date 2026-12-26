@@ -4,7 +4,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.server
       args:
-        VITE_CONTACT_EMAIL: ${VITE_CONTACT_EMAIL:-hello@musedesk.cc}
+        VITE_CONTACT_EMAIL: ${VITE_CONTACT_EMAIL:-support@musedesk.cc}
     restart: unless-stopped
     environment:
       MUSEDESK_LISTEN: ":8080"

@@ -265,7 +265,7 @@ MuseDesk/
 MuseDesk 采用 **[PolyForm Noncommercial 1.0.0](./LICENSE)** 与 **[商业授权](./COMMERCIAL.md)** 双重许可模式：
 
 - **个人及非商业自建**：可在 `PolyForm-Noncommercial-1.0.0` 下免费使用、修改和私有部署（需保留 [NOTICE](./NOTICE)）。
-- **商业用途 / 企业内部部署 / 托管 SaaS / 白标合作**：需获取商业授权，详见 [COMMERCIAL.md](./COMMERCIAL.md) 或访问 **[musedesk.cc](https://musedesk.cc)**。
+- **商业用途 / 企业内部部署 / 托管 SaaS / 白标合作**：需获取商业授权，详见 [COMMERCIAL.md](./COMMERCIAL.md)、访问 **[musedesk.cc](https://musedesk.cc)** 或联系 **[support@musedesk.cc](mailto:support@musedesk.cc)**。
 - **贡献代码**：欢迎提交 PR，贡献受 [CONTRIBUTING.md](./CONTRIBUTING.md) 中的 CLA 协议约束。
 
 <div align="center">

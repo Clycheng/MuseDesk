@@ -38,5 +38,6 @@ Under `PolyForm-Noncommercial-1.0.0`, **any commercial use requires a separate w
 
 ## 4. Contact / 获取商业授权
 
+- Email: [support@musedesk.cc](mailto:support@musedesk.cc)
 - Website: https://musedesk.cc
 - GitHub: https://github.com/Clycheng/musedesk (open a discussion or contact the repository owner for commercial licensing inquiries)
