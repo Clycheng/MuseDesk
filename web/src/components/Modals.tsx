@@ -131,6 +131,7 @@ export function CreateAgentModal({
   const [profileTouched, setProfileTouched] = useState(false);
   const [profileExpanded, setProfileExpanded] = useState(false);
   const [engine, setEngine] = useState<EngineKey>(preferred);
+  const [engineTouched, setEngineTouched] = useState(false);
   const [workspacePath, setWorkspacePath] = useState(defaultWorkspacePath);
   const [submitted, setSubmitted] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState('');
@@ -154,6 +155,7 @@ export function CreateAgentModal({
       setProfileTouched(false);
       setProfileExpanded(false);
       setEngine(getFirstReadyEngine(host) || 'Antigravity');
+      setEngineTouched(false);
       setWorkspacePath(defaultWorkspacePath || '__general__');
       setSubmitted(false);
     }
@@ -189,12 +191,12 @@ export function CreateAgentModal({
   };
 
   useEffect(() => {
-    if (!open || !host) return;
+    if (!open || !host || engineTouched) return;
     if (!isEngineReady(host, engine)) {
       const firstReady = getFirstReadyEngine(host);
       if (firstReady) setEngine(firstReady);
     }
-  }, [open, host, engine]);
+  }, [open, host, engine, engineTouched]);
 
   const customEngines = getCustomHostEngines(host);
   const resolvedEngine: EngineKey = isSimple
@@ -542,7 +544,10 @@ export function CreateAgentModal({
                 <button
                   key={e}
                   type="button"
-                  onClick={() => setEngine(e)}
+                  onClick={() => {
+                    setEngine(e);
+                    setEngineTouched(true);
+                  }}
                   className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg text-[13px] font-semibold transition ${
                     engine === e ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)]'
                   }`}
@@ -567,7 +572,10 @@ export function CreateAgentModal({
                     <button
                       key={ce.engine}
                       type="button"
-                      onClick={() => setEngine(uiKey)}
+                      onClick={() => {
+                        setEngine(uiKey);
+                        setEngineTouched(true);
+                      }}
                       className={`flex flex-col items-start rounded-xl px-3 py-2 text-left transition ${
                         active
                           ? 'bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]'

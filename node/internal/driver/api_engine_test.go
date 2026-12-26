@@ -415,3 +415,240 @@ func TestTestAPIEngineSuccessAndSanitizedErrors(t *testing.T) {
 		t.Fatalf("expected HTTP 404 error, got: %v", err)
 	}
 }
+
+func TestAnthropicHistoryRollbackOnErrorAndEmptyReply(t *testing.T) {
+	var callCount atomic.Int32
+	var seenBatches [][]map[string]any
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []map[string]any `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		seenBatches = append(seenBatches, req.Messages)
+
+		// Enforce Anthropic strict alternating user/assistant & leading-user rule on every request.
+		if len(req.Messages) == 0 || req.Messages[0]["role"] != "user" {
+			http.Error(w, "first message must have role user", http.StatusBadRequest)
+			return
+		}
+		for i := 1; i < len(req.Messages); i++ {
+			if req.Messages[i]["role"] == req.Messages[i-1]["role"] {
+				http.Error(w, "consecutive identical roles not allowed", http.StatusBadRequest)
+				return
+			}
+		}
+
+		n := callCount.Add(1)
+		switch n {
+		case 1:
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"rate limit exceeded"}}`))
+			return
+		case 2:
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":{"message":"upstream temporary error"}}`))
+			return
+		case 3:
+			// Empty text reply (e.g., stop without text delta) must not leave an orphaned user turn.
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10}}}\n\n")
+			_, _ = fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+			return
+		default:
+			w.Header().Set("Content-Type", "text/event-stream")
+			reply := fmt.Sprintf("reply-%d", n)
+			_, _ = fmt.Fprintf(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":12}}}\n\n")
+			_, _ = fmt.Fprintf(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":%q}}\n\n", reply)
+			_, _ = fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":4}}\n\n")
+			_, _ = fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+		}
+	}))
+	defer srv.Close()
+
+	drv := NewAPIEngineDriver(config.CustomEngineConfig{
+		ID:            "anthropic-rollback",
+		DisplayName:   "Anthropic Rollback",
+		Kind:          protocol.EngineKindAPIAnthropic,
+		Provider:      "anthropic",
+		BaseURL:       srv.URL,
+		Model:         "claude-sonnet-4-20250514",
+		APIKey:        "sk-ant-rollback-1234",
+		ContextWindow: 200000,
+		Enabled:       true,
+	})
+	sess, err := drv.OpenSession(context.Background(), SessionOptions{})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+
+	waitTurn := func(prompt string) (string, string) {
+		if err := sess.SendPrompt(context.Background(), prompt); err != nil {
+			t.Fatalf("SendPrompt(%q): %v", prompt, err)
+		}
+		var text strings.Builder
+		timeout := time.After(5 * time.Second)
+		for {
+			select {
+			case ev := <-sess.Events():
+				switch ev.Kind {
+				case "message.delta":
+					text.WriteString(ev.Delta)
+				case "turn.completed":
+					return ev.Status, text.String()
+				}
+			case <-timeout:
+				t.Fatalf("timed out waiting for turn %q", prompt)
+			}
+		}
+	}
+
+	if st, _ := waitTurn("turn-1-429"); st != "failed" {
+		t.Fatalf("turn 1 expected failed, got %q", st)
+	}
+	if st, _ := waitTurn("turn-2-500"); st != "failed" {
+		t.Fatalf("turn 2 expected failed, got %q", st)
+	}
+	if st, txt := waitTurn("turn-3-empty"); st != "completed" || txt != "" {
+		t.Fatalf("turn 3 expected completed empty, got status=%q text=%q", st, txt)
+	}
+	if st, txt := waitTurn("turn-4-ok"); st != "completed" || txt != "reply-4" {
+		t.Fatalf("turn 4 expected completed reply-4, got status=%q text=%q", st, txt)
+	}
+	if st, txt := waitTurn("turn-5-ok"); st != "completed" || txt != "reply-5" {
+		t.Fatalf("turn 5 expected completed reply-5, got status=%q text=%q", st, txt)
+	}
+
+	if len(seenBatches) != 5 {
+		t.Fatalf("expected 5 requests, got %d", len(seenBatches))
+	}
+	// Request 4 (after 429, 500, empty) must contain only turn-4-ok.
+	if len(seenBatches[3]) != 1 || seenBatches[3][0]["role"] != "user" || seenBatches[3][0]["content"] != "turn-4-ok" {
+		t.Fatalf("unexpected batch 4 messages: %#v", seenBatches[3])
+	}
+	// Request 5 must contain strict alternating user -> assistant -> user.
+	if len(seenBatches[4]) != 3 {
+		t.Fatalf("expected 3 messages in batch 5, got %d: %#v", len(seenBatches[4]), seenBatches[4])
+	}
+	expectedRoles := []string{"user", "assistant", "user"}
+	for i, role := range expectedRoles {
+		if seenBatches[4][i]["role"] != role {
+			t.Fatalf("batch 5 msg[%d] role=%v want=%s", i, seenBatches[4][i]["role"], role)
+		}
+	}
+}
+
+func TestAnthropicHistoryTrimAlwaysStartsWithUser(t *testing.T) {
+	// Direct unit check on trimAPIChatHistory when trimming an odd/even history over budget.
+	chunk := strings.Repeat("x", 6000) // ~1500 tokens each
+	history := []apiChatMessage{
+		{Role: "user", Text: "u1 " + chunk},
+		{Role: "assistant", Text: "a1 " + chunk},
+		{Role: "user", Text: "u2 " + chunk},
+		{Role: "assistant", Text: "a2 " + chunk},
+		{Role: "user", Text: "u3 " + chunk},
+		{Role: "assistant", Text: "a3 " + chunk},
+		{Role: "user", Text: "u4 current"},
+	}
+
+	// Budget of 4096 forces trimming multiple old turns while preserving leading-user and alternation.
+	trimmed := trimAPIChatHistory("", history, 4096, 1)
+	if len(trimmed) == 0 {
+		t.Fatal("expected non-empty trimmed history")
+	}
+	if trimmed[0].Role != "user" {
+		t.Fatalf("trimmed history must start with user, got %q", trimmed[0].Role)
+	}
+	if trimmed[len(trimmed)-1].Text != "u4 current" {
+		t.Fatalf("expected latest user prompt preserved, got %q", trimmed[len(trimmed)-1].Text)
+	}
+	for i := 1; i < len(trimmed); i++ {
+		if trimmed[i].Role == trimmed[i-1].Role {
+			t.Fatalf("non-alternating roles at %d: %q followed by %q", i, trimmed[i-1].Role, trimmed[i].Role)
+		}
+	}
+
+	// Leading orphaned assistant message must also be stripped.
+	orphaned := []apiChatMessage{
+		{Role: "assistant", Text: "orphan"},
+		{Role: "user", Text: "u1"},
+		{Role: "assistant", Text: "a1"},
+	}
+	cleaned := trimAPIChatHistory("", orphaned, 4096, 2)
+	if len(cleaned) != 2 || cleaned[0].Role != "user" {
+		t.Fatalf("expected leading assistant stripped, got %#v", cleaned)
+	}
+
+	// End-to-end multi-turn Anthropic test with tight budget confirming server never sees assistant-first messages.
+	var requestCount atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []map[string]any `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(req.Messages) == 0 || req.Messages[0]["role"] != "user" {
+			http.Error(w, fmt.Sprintf("first message role=%v want user", req.Messages[0]["role"]), http.StatusBadRequest)
+			return
+		}
+		for i := 1; i < len(req.Messages); i++ {
+			if req.Messages[i]["role"] == req.Messages[i-1]["role"] {
+				http.Error(w, "consecutive identical roles", http.StatusBadRequest)
+				return
+			}
+		}
+		idx := requestCount.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		reply := fmt.Sprintf("ack-%d-%s", idx, strings.Repeat("r", 5000))
+		_, _ = fmt.Fprintf(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":%q}}\n\n", reply)
+		_, _ = fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	}))
+	defer srv.Close()
+
+	drv := NewAPIEngineDriver(config.CustomEngineConfig{
+		ID:            "anthropic-trim",
+		DisplayName:   "Anthropic Trim",
+		Kind:          protocol.EngineKindAPIAnthropic,
+		Provider:      "anthropic",
+		BaseURL:       srv.URL,
+		Model:         "claude-sonnet-4-20250514",
+		APIKey:        "sk-ant-trim-1234",
+		ContextWindow: 4096,
+		Enabled:       true,
+	})
+	sess, err := drv.OpenSession(context.Background(), SessionOptions{})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+
+	for i := 1; i <= 5; i++ {
+		if err := sess.SendPrompt(context.Background(), fmt.Sprintf("prompt-%d-%s", i, strings.Repeat("p", 5000))); err != nil {
+			t.Fatalf("SendPrompt %d: %v", i, err)
+		}
+		timeout := time.After(5 * time.Second)
+	loop:
+		for {
+			select {
+			case ev := <-sess.Events():
+				if ev.Kind == "turn.completed" {
+					if ev.Status != "completed" {
+						t.Fatalf("turn %d expected completed, got %q", i, ev.Status)
+					}
+					break loop
+				}
+			case <-timeout:
+				t.Fatalf("turn %d timed out", i)
+			}
+		}
+	}
+	if requestCount.Load() != 5 {
+		t.Fatalf("expected 5 successful turns, got %d", requestCount.Load())
+	}
+}

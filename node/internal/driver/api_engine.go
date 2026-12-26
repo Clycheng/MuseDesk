@@ -276,10 +276,10 @@ func (s *apiSession) SendPrompt(_ context.Context, text string, attachments ...P
 			return
 		}
 		s.turnCancel = cancel
-		s.history = append(s.history, userMsg)
-		s.trimHistoryLocked()
-		snapshot := make([]apiChatMessage, len(s.history))
-		copy(snapshot, s.history)
+		candidate := make([]apiChatMessage, 0, len(s.history)+1)
+		candidate = append(candidate, s.history...)
+		candidate = append(candidate, userMsg)
+		snapshot := trimAPIChatHistory(s.systemPrompt, candidate, s.historyBudget(), 1)
 		s.mu.Unlock()
 
 		defer func() {
@@ -335,7 +335,7 @@ func (s *apiSession) SendPrompt(_ context.Context, text string, attachments ...P
 
 		if strings.TrimSpace(replyText) != "" {
 			s.mu.Lock()
-			s.history = append(s.history, apiChatMessage{Role: "assistant", Text: replyText})
+			s.history = append(s.history, userMsg, apiChatMessage{Role: "assistant", Text: replyText})
 			s.trimHistoryLocked()
 			s.mu.Unlock()
 		}
@@ -372,7 +372,7 @@ func (s *apiSession) SendPrompt(_ context.Context, text string, attachments ...P
 	return nil
 }
 
-func (s *apiSession) trimHistoryLocked() {
+func (s *apiSession) historyBudget() int {
 	window := s.cfg.ContextWindow
 	if window <= 0 {
 		window = config.DefaultContextWindowForProvider(s.cfg.Provider)
@@ -381,9 +381,36 @@ func (s *apiSession) trimHistoryLocked() {
 	if budget < 4096 {
 		budget = 4096
 	}
-	for len(s.history) > 2 && estimateConversationTokens(s.systemPrompt, s.history, "") > budget {
-		s.history = s.history[1:]
+	return budget
+}
+
+func (s *apiSession) trimHistoryLocked() {
+	s.history = trimAPIChatHistory(s.systemPrompt, s.history, s.historyBudget(), 2)
+}
+
+// trimAPIChatHistory trims oldest turns to stay within the token budget while
+// preserving the strict user/assistant alternation and leading-user invariant
+// required by Anthropic Messages API.
+func trimAPIChatHistory(systemPrompt string, msgs []apiChatMessage, budget int, minKeep int) []apiChatMessage {
+	if len(msgs) == 0 {
+		return nil
 	}
+	out := make([]apiChatMessage, len(msgs))
+	copy(out, msgs)
+	if minKeep < 1 {
+		minKeep = 1
+	}
+	for len(out) > minKeep && estimateConversationTokens(systemPrompt, out, "") > budget {
+		if len(out) >= minKeep+2 && out[0].Role == "user" && out[1].Role == "assistant" {
+			out = out[2:]
+		} else {
+			out = out[1:]
+		}
+	}
+	for len(out) > 0 && out[0].Role != "user" {
+		out = out[1:]
+	}
+	return out
 }
 
 func buildAPIUserMessage(text string, attachments []PromptAttachment) apiChatMessage {

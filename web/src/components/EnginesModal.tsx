@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -101,32 +101,52 @@ export function EnginesModal({
   const [deleteTarget, setDeleteTarget] = useState<PublicCustomEngineConfig | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const hostId = host?.id ?? null;
   const hostOnline = Boolean(host && host.status === 'online' && wsStatus === 'connected');
   const hostAgents = useMemo(
-    () => (host ? agents.filter((a) => a.hostId === host.id) : []),
-    [agents, host],
+    () => (hostId ? agents.filter((a) => a.hostId === hostId) : []),
+    [agents, hostId],
   );
 
+  const initSessionKeyRef = useRef<string | null>(null);
+  const prevOnlineRef = useRef<boolean>(false);
+
   const fetchList = useCallback(() => {
-    if (!host || !hostOnline) return;
+    if (!hostId || !hostOnline) return;
     setLoading(true);
     setListError(null);
     const ok = hostWS.send('engines.list', '', '', {});
     if (!ok) {
       setLoading(false);
     }
-  }, [host, hostOnline]);
+  }, [hostId, hostOnline]);
 
   useEffect(() => {
-    if (!open) return;
-    setView('list');
-    setEditingEngine(null);
-    setDeleteTarget(null);
-    setFormError(null);
-    setFormTestState({ status: 'idle' });
-    setItemTestState({});
-    fetchList();
-  }, [open, fetchList]);
+    if (!open) {
+      initSessionKeyRef.current = null;
+      prevOnlineRef.current = false;
+      return;
+    }
+    const sessionKey = hostId || '__none__';
+    if (initSessionKeyRef.current !== sessionKey) {
+      initSessionKeyRef.current = sessionKey;
+      prevOnlineRef.current = hostOnline;
+      setView('list');
+      setEditingEngine(null);
+      setDeleteTarget(null);
+      setFormError(null);
+      setFormTestState({ status: 'idle' });
+      setItemTestState({});
+      if (hostId && hostOnline) {
+        fetchList();
+      }
+      return;
+    }
+    if (!prevOnlineRef.current && hostOnline && hostId) {
+      fetchList();
+    }
+    prevOnlineRef.current = hostOnline;
+  }, [open, hostId, hostOnline, fetchList]);
 
   useEffect(() => {
     if (!open) return;
