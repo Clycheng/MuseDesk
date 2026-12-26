@@ -970,15 +970,21 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           ? {
               ...x,
               typing: [],
-              messages: x.messages.map((m) =>
-                m.streaming
-                  ? {
-                      ...m,
-                      streaming: false,
-                      workLog: m.workLog?.map((e) => (e.status === 'running' ? { ...e, status: 'done' as const } : e)),
-                    }
-                  : m,
-              ),
+              messages: x.messages.map((m) => {
+                const needFinishStream = Boolean(m.streaming);
+                const needCloseApproval = Boolean(m.approval && !m.approval.done);
+                if (!needFinishStream && !needCloseApproval) return m;
+                return {
+                  ...m,
+                  ...(needFinishStream
+                    ? {
+                        streaming: false,
+                        workLog: m.workLog?.map((e) => (e.status === 'running' ? { ...e, status: 'done' as const } : e)),
+                      }
+                    : {}),
+                  ...(needCloseApproval && m.approval ? { approval: { ...m.approval, done: true } } : {}),
+                };
+              }),
             }
           : x,
       ),
@@ -2567,24 +2573,40 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     } else if (b.kind === 'turn.completed') {
       const finishedId = streamingMsgId[streamKey];
       delete streamingMsgId[streamKey];
+      const isInterrupted = String(b.status || '') === 'interrupted';
       set({
         agents: get().agents.map((a) => (a.id === aid ? { ...a, status: 'idle' } : a)),
         threads: get().threads.map((t) => {
           if (t.id !== tid) return t;
+          const hasPendingApproval = t.messages.some(
+            (m) => m.approval && !m.approval.done && (isInterrupted || !aid || m.from === aid),
+          );
+          if (!finishedId && !hasPendingApproval) {
+            return {
+              ...t,
+              typing: t.typing.filter((x) => x !== aid),
+            };
+          }
           return {
             ...t,
             typing: t.typing.filter((x) => x !== aid),
-            messages: finishedId
-              ? t.messages.map((m) =>
-                  m.id === finishedId
-                    ? {
-                        ...m,
-                        streaming: false,
-                        workLog: m.workLog?.map((e) => (e.status === 'running' ? { ...e, status: 'done' as const } : e)),
-                      }
-                    : m,
-                )
-              : t.messages,
+            messages: t.messages.map((m) => {
+              const isFinishedStream = Boolean(finishedId && m.id === finishedId);
+              const shouldCloseApproval = Boolean(
+                m.approval && !m.approval.done && (isInterrupted || !aid || m.from === aid),
+              );
+              if (!isFinishedStream && !shouldCloseApproval) return m;
+              return {
+                ...m,
+                ...(isFinishedStream
+                  ? {
+                      streaming: false,
+                      workLog: m.workLog?.map((e) => (e.status === 'running' ? { ...e, status: 'done' as const } : e)),
+                    }
+                  : {}),
+                ...(shouldCloseApproval && m.approval ? { approval: { ...m.approval, done: true } } : {}),
+              };
+            }),
           };
         }),
       });

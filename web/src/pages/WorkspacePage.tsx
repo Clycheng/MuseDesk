@@ -3254,10 +3254,12 @@ export function WorkspacePage() {
 
                 <div className="flex items-center gap-1.5">
                   {(() => {
+                    const dmStatus = activeThread.type === 'dm' ? agentById(activeThread.agentId)?.status : undefined;
                     const isBusy =
                       activeThread.typing.length > 0 ||
-                      activeThread.messages.some((m) => m.streaming) ||
-                      (activeThread.type === 'dm' && agentById(activeThread.agentId)?.status === 'working');
+                      activeThread.messages.some((m) => m.streaming || (m.approval && !m.approval.done)) ||
+                      dmStatus === 'working' ||
+                      dmStatus === 'waiting';
                     if (!isBusy) return null;
                     return (
                       <motion.button

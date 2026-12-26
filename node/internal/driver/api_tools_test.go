@@ -356,3 +356,113 @@ func TestRunCommandTimeoutAndInterruptReapProcessGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIToolsSymlinkedWorkspaceRootAbsolutePaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink test requires Unix")
+	}
+	root := t.TempDir()
+	realWS := filepath.Join(root, "real-office")
+	outsideDir := filepath.Join(root, "outside")
+	wsLink := filepath.Join(root, "ws-link")
+
+	for _, d := range []string{
+		filepath.Join(realWS, "docs"),
+		filepath.Join(realWS, ".git"),
+		outsideDir,
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(realWS, wsLink); err != nil {
+		t.Fatalf("create workspace symlink: %v", err)
+	}
+
+	_ = os.WriteFile(filepath.Join(realWS, "docs", "report.csv"), []byte("region,sales\nEast,1200\nWest,3400\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(realWS, ".env"), []byte("SECRET_KEY=topsecret\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(realWS, ".git", "config"), []byte("[core]\n"), 0o644)
+	outsideSecret := filepath.Join(outsideDir, "secret.txt")
+	_ = os.WriteFile(outsideSecret, []byte("outside-secret-data\n"), 0o600)
+	_ = os.Symlink(outsideSecret, filepath.Join(realWS, "escape-read.txt"))
+	_ = os.Symlink(outsideDir, filepath.Join(realWS, "escape-dir"))
+
+	// Internal symlink to an oversized (>2 MiB) file must be skipped by fs_search via os.Stat target size check.
+	bigTarget := filepath.Join(realWS, "big-data.txt")
+	bigContent := strings.Repeat("A", apiMaxSearchFileBytes+1024) + "\nNEEDLE_OVERSIZED\n"
+	_ = os.WriteFile(bigTarget, []byte(bigContent), 0o644)
+	_ = os.Symlink(bigTarget, filepath.Join(realWS, "big-link.txt"))
+
+	sess := newTestToolSession(t, SessionOptions{
+		WorkspacePath: wsLink,
+		Permission:    protocol.PermissionAuto,
+	}, "sk-symlink-ws-123456")
+
+	// 1. fs_list via symlinked workspace root absolute path
+	listArg, _ := json.Marshal(map[string]any{"path": wsLink, "max_depth": 2})
+	if out, ok := sess.executeToolCall(context.Background(), "ts1", apiToolCall{ID: "l1", Name: "fs_list", Arguments: string(listArg)}); !ok || !strings.Contains(out, "docs/report.csv") {
+		t.Fatalf("fs_list via wsLink failed: ok=%v out=%s", ok, out)
+	}
+
+	// 2. fs_read via symlinked workspace absolute path
+	readArg, _ := json.Marshal(map[string]any{"path": filepath.Join(wsLink, "docs", "report.csv")})
+	if out, ok := sess.executeToolCall(context.Background(), "ts1", apiToolCall{ID: "r1", Name: "fs_read", Arguments: string(readArg)}); !ok || !strings.Contains(out, "East,1200") {
+		t.Fatalf("fs_read via wsLink abs path failed: ok=%v out=%s", ok, out)
+	}
+
+	// 3. fs_search via symlinked workspace absolute path (and skips oversized symlinked target)
+	searchArg, _ := json.Marshal(map[string]any{"path": wsLink, "query": "East"})
+	if out, ok := sess.executeToolCall(context.Background(), "ts1", apiToolCall{ID: "s1", Name: "fs_search", Arguments: string(searchArg)}); !ok || !strings.Contains(out, "docs/report.csv:2") {
+		t.Fatalf("fs_search via wsLink abs path failed: ok=%v out=%s", ok, out)
+	}
+	bigSearchArg, _ := json.Marshal(map[string]any{"path": wsLink, "query": "NEEDLE_OVERSIZED"})
+	if out, ok := sess.executeToolCall(context.Background(), "ts1", apiToolCall{ID: "s2", Name: "fs_search", Arguments: string(bigSearchArg)}); !ok || strings.Contains(out, "big-link.txt") {
+		t.Fatalf("fs_search should skip >2MiB symlinked target via os.Stat: ok=%v out=%s", ok, out)
+	}
+
+	// 4. fs_write overwrite + replace via symlinked workspace absolute path
+	writeTarget := filepath.Join(wsLink, "out", "summary.md")
+	writeArg, _ := json.Marshal(map[string]any{"path": writeTarget, "mode": "overwrite", "content": "# Summary\nEast: 1200\n"})
+	if out, ok := sess.executeToolCall(context.Background(), "ts1", apiToolCall{ID: "w1", Name: "fs_write", Arguments: string(writeArg)}); !ok || !strings.Contains(out, "Successfully wrote") {
+		t.Fatalf("fs_write overwrite via wsLink abs path failed: ok=%v out=%s", ok, out)
+	}
+	replaceArg, _ := json.Marshal(map[string]any{"path": writeTarget, "mode": "replace", "old_text": "East: 1200", "new_text": "East: 1500"})
+	if out, ok := sess.executeToolCall(context.Background(), "ts1", apiToolCall{ID: "w2", Name: "fs_write", Arguments: string(replaceArg)}); !ok {
+		t.Fatalf("fs_write replace via wsLink abs path failed: ok=%v out=%s", ok, out)
+	}
+	rawWritten, err := os.ReadFile(filepath.Join(realWS, "out", "summary.md"))
+	if err != nil || !strings.Contains(string(rawWritten), "East: 1500") {
+		t.Fatalf("expected file written under realWS, err=%v content=%q", err, string(rawWritten))
+	}
+
+	// 5. Security guards MUST still block traversal, sensitive paths, and symlink escapes via wsLink
+	blockedPaths := []string{
+		wsLink + "/../outside/secret.txt",
+		filepath.Join(wsLink, ".env"),
+		filepath.Join(wsLink, ".git", "config"),
+		filepath.Join(wsLink, "escape-read.txt"),
+	}
+	for _, p := range blockedPaths {
+		rArg, _ := json.Marshal(map[string]any{"path": p})
+		if out, ok := sess.executeToolCall(context.Background(), "ts2", apiToolCall{ID: "br", Name: "fs_read", Arguments: string(rArg)}); ok {
+			t.Fatalf("fs_read MUST block %q via wsLink, got: %s", p, out)
+		}
+		wArg, _ := json.Marshal(map[string]any{"path": p, "content": "pwned"})
+		if out, ok := sess.executeToolCall(context.Background(), "ts2", apiToolCall{ID: "bw", Name: "fs_write", Arguments: string(wArg)}); ok {
+			t.Fatalf("fs_write MUST block %q via wsLink, got: %s", p, out)
+		}
+	}
+	// Parent-dir symlink escape and workspace root overwrite via wsLink must also be blocked
+	for _, wp := range []string{
+		wsLink,
+		filepath.Join(wsLink, "escape-dir", "pwn.txt"),
+	} {
+		wArg, _ := json.Marshal(map[string]any{"path": wp, "content": "pwned"})
+		if out, ok := sess.executeToolCall(context.Background(), "ts2", apiToolCall{ID: "bw2", Name: "fs_write", Arguments: string(wArg)}); ok {
+			t.Fatalf("fs_write MUST block %q via wsLink, got: %s", wp, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outsideDir, "pwn.txt")); !os.IsNotExist(err) {
+		t.Fatalf("parent symlink escape via wsLink created file outside workspace!")
+	}
+}

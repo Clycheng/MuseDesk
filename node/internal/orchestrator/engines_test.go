@@ -370,3 +370,123 @@ func TestOrchestratorAPIToolsOfficeFlowCitationsAndReadonlyPermission(t *testing
 		t.Fatalf("expected memory_search citation in memory.retrieved events, got: %s", allStr)
 	}
 }
+
+func TestInterruptThreadClearsPendingPermissions(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+
+	wsDir := t.TempDir()
+	dataDir := filepath.Join(homeDir, ".musedesk", "data")
+
+	// Mock API server that triggers fs_write so ask mode blocks waiting for permission approval.
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[`+
+			`{"index":0,"id":"c_ask","type":"function","function":{"name":"fs_write","arguments":"{\"path\":\"draft.md\",\"content\":\"hello\"}"}}`+
+			`]},"finish_reason":"tool_calls"}]}`+"\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer apiSrv.Close()
+
+	var envMu sync.Mutex
+	var envs []protocol.Envelope
+	permReqCh := make(chan string, 1)
+	emit := func(e protocol.Envelope) {
+		envMu.Lock()
+		envs = append(envs, e)
+		envMu.Unlock()
+		if e.Type == "agent.event" && e.Body != nil && e.Body["kind"] == "permission.requested" {
+			if reqID, _ := e.Body["requestId"].(string); reqID != "" {
+				select {
+				case permReqCh <- reqID:
+				default:
+				}
+			}
+		}
+	}
+
+	hub, err := skillhub.NewDefault()
+	if err != nil {
+		t.Fatalf("skillhub.NewDefault: %v", err)
+	}
+	orch := New("h_int", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{}, hub, emit)
+	defer orch.Close()
+
+	rawUpsert, _ := json.Marshal(protocol.Envelope{
+		V: 1, ID: "u_int", Type: "engines.upsert", TS: time.Now().UnixMilli(),
+		Body: map[string]any{
+			"id":          "deepseek",
+			"displayName": "DeepSeek",
+			"kind":        "api_openai",
+			"provider":    "deepseek",
+			"baseUrl":     apiSrv.URL + "/v1",
+			"model":       "deepseek-chat",
+			"apiKey":      "sk-orch-int-1234",
+			"enableTools": true,
+		},
+	})
+	orch.HandleIncoming(context.Background(), rawUpsert)
+	time.Sleep(80 * time.Millisecond)
+
+	ag := orch.CreateAgentWithProfile("审批测试", "日常总管", protocol.EngineID("deepseek"), wsDir, nil)
+	if err := orch.SetAgentPermission(ag.ID, protocol.PermissionAsk); err != nil {
+		t.Fatalf("SetAgentPermission ask: %v", err)
+	}
+
+	threadID := "dm-" + ag.ID
+	turnDone := make(chan struct{})
+	go func() {
+		defer close(turnDone)
+		orch.runAgentTurn(context.Background(), threadID, ag.ID, "帮我写个 draft.md", nil, nil)
+	}()
+
+	var reqID string
+	select {
+	case reqID = <-permReqCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for permission.requested")
+	}
+
+	orch.mu.Lock()
+	_, inPerm := orch.permIndex[reqID]
+	gotAid := orch.permAgentIndex[reqID]
+	orch.mu.Unlock()
+	if !inPerm || gotAid != ag.ID {
+		t.Fatalf("expected permIndex & permAgentIndex populated for %s, got inPerm=%v aid=%q", reqID, inPerm, gotAid)
+	}
+
+	// Interrupt while waiting for permission approval.
+	orch.InterruptThread(context.Background(), threadID)
+
+	orch.mu.Lock()
+	permLen := len(orch.permIndex)
+	permAgentLen := len(orch.permAgentIndex)
+	agentStatus := orch.agents[ag.ID].Status
+	orch.mu.Unlock()
+	if permLen != 0 || permAgentLen != 0 {
+		t.Fatalf("expected permIndex & permAgentIndex cleared after InterruptThread, got permLen=%d permAgentLen=%d", permLen, permAgentLen)
+	}
+	if agentStatus != "idle" {
+		t.Fatalf("expected agent status idle after InterruptThread, got %q", agentStatus)
+	}
+	if err := orch.AnswerPermission(context.Background(), reqID, true); err == nil {
+		t.Fatalf("expected AnswerPermission on interrupted request to fail with not found")
+	}
+
+	select {
+	case <-turnDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("blocked turn did not return promptly after InterruptThread")
+	}
+
+	// Verify turn.completed (status: interrupted) was emitted and draft.md was NOT written.
+	envMu.Lock()
+	rawAll, _ := json.Marshal(envs)
+	envMu.Unlock()
+	if !strings.Contains(string(rawAll), `"status":"interrupted"`) {
+		t.Fatalf("expected interrupted turn.completed event, got: %s", string(rawAll))
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "draft.md")); !os.IsNotExist(err) {
+		t.Fatalf("interrupted write must not create draft.md")
+	}
+}

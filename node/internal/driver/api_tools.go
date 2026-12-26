@@ -336,6 +336,10 @@ func resolveWorkspaceReadPath(opts SessionOptions, rawPath string, allowEmptyRoo
 	if err != nil {
 		return "", "", fmt.Errorf("workspace directory unavailable: %w", err)
 	}
+	cleanWorkspace, err := filepath.Abs(filepath.Clean(expandHomePath(wsRaw)))
+	if err != nil {
+		return "", "", fmt.Errorf("workspace path invalid: %w", err)
+	}
 
 	expanded := expandHomePath(rawPath)
 	if expanded == "" {
@@ -393,6 +397,14 @@ func resolveWorkspaceReadPath(opts SessionOptions, rawPath string, allowEmptyRoo
 		return realTarget, filepath.Base(realTarget), nil
 	}
 
+	// Normalize absolute paths passed under a symlinked workspace root (e.g. macOS /tmp -> /private/tmp)
+	// before running all workspace boundary and security checks.
+	if filepath.IsAbs(expanded) && !isWithinRoot(candidate, realWorkspace) && isWithinRoot(candidate, cleanWorkspace) {
+		if rel, rErr := filepath.Rel(cleanWorkspace, candidate); rErr == nil {
+			candidate = filepath.Clean(filepath.Join(realWorkspace, rel))
+		}
+	}
+
 	// Regular workspace check: block sensitive paths and out-of-workspace targets before touching disk.
 	if config.IsSensitiveLocalPath(candidate) {
 		return "", "", fmt.Errorf("access denied: sensitive path is blocked by security policy")
@@ -433,6 +445,10 @@ func resolveWorkspaceWritePath(opts SessionOptions, rawPath string) (string, str
 	if err != nil {
 		return "", "", fmt.Errorf("workspace directory unavailable: %w", err)
 	}
+	cleanWorkspace, err := filepath.Abs(filepath.Clean(expandHomePath(wsRaw)))
+	if err != nil {
+		return "", "", fmt.Errorf("workspace path invalid: %w", err)
+	}
 
 	expanded := expandHomePath(rawPath)
 	if expanded == "" {
@@ -441,6 +457,11 @@ func resolveWorkspaceWritePath(opts SessionOptions, rawPath string) (string, str
 	var candidate string
 	if filepath.IsAbs(expanded) {
 		candidate = filepath.Clean(expanded)
+		if !isWithinRoot(candidate, realWorkspace) && isWithinRoot(candidate, cleanWorkspace) {
+			if rel, rErr := filepath.Rel(cleanWorkspace, candidate); rErr == nil {
+				candidate = filepath.Clean(filepath.Join(realWorkspace, rel))
+			}
+		}
 	} else {
 		candidate = filepath.Clean(filepath.Join(realWorkspace, expanded))
 	}
@@ -1090,8 +1111,8 @@ func (s *apiSession) toolFSSearch(ctx context.Context, args map[string]any) (str
 			}
 		}
 
-		info, err := d.Info()
-		if err != nil || info.Size() <= 0 || info.Size() > apiMaxSearchFileBytes {
+		info, err := os.Stat(p)
+		if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > apiMaxSearchFileBytes {
 			return nil
 		}
 		raw, err := os.ReadFile(p)

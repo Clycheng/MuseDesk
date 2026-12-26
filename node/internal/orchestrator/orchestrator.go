@@ -1725,6 +1725,9 @@ func (o *Orchestrator) InterruptThread(ctx context.Context, threadID string) {
 	}
 	var toInterrupt []driver.EngineSession
 	var affectedAgents []string
+	interruptedSessions := map[driver.EngineSession]struct{}{}
+	otherActiveSessions := map[driver.EngineSession]struct{}{}
+	affectedSet := map[string]struct{}{}
 	o.mu.Lock()
 	if cancel, ok := o.turnCancels[threadID]; ok {
 		cancel()
@@ -1733,17 +1736,22 @@ func (o *Orchestrator) InterruptThread(ctx context.Context, threadID string) {
 	for k, as := range o.sessions {
 		if strings.HasPrefix(k, threadID+":") {
 			toInterrupt = append(toInterrupt, as.sess)
+			interruptedSessions[as.sess] = struct{}{}
 			aid := strings.TrimPrefix(k, threadID+":")
 			affectedAgents = append(affectedAgents, aid)
+			affectedSet[aid] = struct{}{}
 			if a, ok := o.agents[aid]; ok {
 				a.Status = "idle"
 			}
+		} else if as != nil && as.sess != nil {
+			otherActiveSessions[as.sess] = struct{}{}
 		}
 	}
 	if len(affectedAgents) == 0 {
 		if th, ok := o.threads[threadID]; ok {
 			if th.AgentID != "" {
 				affectedAgents = append(affectedAgents, th.AgentID)
+				affectedSet[th.AgentID] = struct{}{}
 				if a, ok := o.agents[th.AgentID]; ok {
 					a.Status = "idle"
 				}
@@ -1752,8 +1760,26 @@ func (o *Orchestrator) InterruptThread(ctx context.Context, threadID string) {
 				if a, ok := o.agents[m]; ok && a.Status != "idle" {
 					a.Status = "idle"
 					affectedAgents = append(affectedAgents, m)
+					affectedSet[m] = struct{}{}
 				}
 			}
+		}
+	}
+	for reqID, sess := range o.permIndex {
+		_, matchSess := interruptedSessions[sess]
+		_, matchAgent := affectedSet[o.permAgentIndex[reqID]]
+		_, inOtherThread := otherActiveSessions[sess]
+		if matchSess || (matchAgent && !inOtherThread) {
+			delete(o.permIndex, reqID)
+			delete(o.permAgentIndex, reqID)
+		}
+	}
+	for reqID, aid := range o.permAgentIndex {
+		if _, exists := o.permIndex[reqID]; exists {
+			continue
+		}
+		if _, matchAgent := affectedSet[aid]; matchAgent {
+			delete(o.permAgentIndex, reqID)
 		}
 	}
 	o.mu.Unlock()
