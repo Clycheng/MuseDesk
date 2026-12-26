@@ -14,6 +14,7 @@ import (
 	"github.com/musedesk/musedesk/node/internal/config"
 	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/protocol"
+	"github.com/musedesk/musedesk/node/internal/storage"
 )
 
 const (
@@ -208,6 +209,41 @@ func expandAndValidateA2AArtifacts(callerWS string, rawPaths []string) ([]string
 			if config.IsSensitiveLocalPath(realTarget) || config.IsSensitiveDir(realTarget) {
 				return nil, fmt.Errorf("artifact path %q resolves to a sensitive location blocked by security policy", filepath.Base(clean))
 			}
+		} else if os.IsNotExist(lerr) {
+			// Target does not exist yet: walk up to the nearest existing ancestor and resolve symlinks
+			// so a parent symlink pointing to a sensitive directory (e.g. .git or .musedesk/data)
+			// cannot bypass security policy via a non-existent child path.
+			ancestor := filepath.Dir(clean)
+			tailParts := []string{filepath.Base(clean)}
+			for {
+				if _, aerr := os.Lstat(ancestor); aerr == nil {
+					realAncestor, err := filepath.EvalSymlinks(ancestor)
+					if err != nil {
+						return nil, fmt.Errorf("artifact path %q has a broken or unsafe parent symlink", filepath.Base(clean))
+					}
+					realAncestor = filepath.Clean(realAncestor)
+					reconstructed := realAncestor
+					for idx := len(tailParts) - 1; idx >= 0; idx-- {
+						reconstructed = filepath.Join(reconstructed, tailParts[idx])
+					}
+					reconstructed = filepath.Clean(reconstructed)
+					if config.IsSensitiveLocalPath(realAncestor) || config.IsSensitiveDir(realAncestor) ||
+						config.IsSensitiveLocalPath(reconstructed) || config.IsSensitiveDir(reconstructed) {
+						return nil, fmt.Errorf("artifact path %q resolves to a sensitive location blocked by security policy", filepath.Base(clean))
+					}
+					break
+				} else if !os.IsNotExist(aerr) {
+					return nil, fmt.Errorf("artifact path %q cannot be verified safely", filepath.Base(clean))
+				}
+				parent := filepath.Dir(ancestor)
+				if parent == ancestor {
+					break
+				}
+				tailParts = append(tailParts, filepath.Base(ancestor))
+				ancestor = parent
+			}
+		} else {
+			return nil, fmt.Errorf("artifact path %q cannot be verified safely", filepath.Base(clean))
 		}
 		if !seen[clean] {
 			seen[clean] = true
@@ -448,54 +484,15 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 	targetWS := targetThread.WorkspacePath
 
 	// Resolve target recipients and validate mentionAgentIds for group threads.
-	var targetRecipients []string
-	var mentionNames []string
-	if targetType == "dm" {
-		if targetThread.AgentID != "" {
-			targetRecipients = []string{targetThread.AgentID}
-		}
-	} else {
-		if len(req.MentionAgentIDs) > 0 {
-			seenM := map[string]bool{}
-			for _, mid := range req.MentionAgentIDs {
-				mid = strings.TrimSpace(mid)
-				if mid == "" || seenM[mid] {
-					continue
-				}
-				if !containsString(targetThread.Members, mid) {
-					o.mu.Unlock()
-					return A2ASendResult{
-						OK:             false,
-						Status:         "error",
-						TargetThreadID: targetThreadID,
-						TargetName:     targetName,
-						Message:        fmt.Sprintf("agent %q is not a member of group %q", mid, targetName),
-					}
-				}
-				seenM[mid] = true
-				targetRecipients = append(targetRecipients, mid)
-				if ma, ok := o.agents[mid]; ok && ma != nil && strings.TrimSpace(ma.Name) != "" {
-					mentionNames = append(mentionNames, ma.Name)
-				}
-			}
-		}
-		if len(targetRecipients) == 0 {
-			// Default single entry point: group lead (if valid member) or first member. Never broadcast to whole group.
-			if targetThread.LeadAgentID != "" && containsString(targetThread.Members, targetThread.LeadAgentID) {
-				targetRecipients = []string{targetThread.LeadAgentID}
-			} else if len(targetThread.Members) > 0 {
-				targetRecipients = []string{targetThread.Members[0]}
-			}
-		}
-	}
-	if len(targetRecipients) == 0 {
+	targetRecipients, mentionNames, recipErr := o.resolveA2ATargetRecipientsLocked(targetThread, req.MentionAgentIDs, targetName)
+	if recipErr != "" {
 		o.mu.Unlock()
 		return A2ASendResult{
 			OK:             false,
 			Status:         "error",
 			TargetThreadID: targetThreadID,
 			TargetName:     targetName,
-			Message:        "target thread has no available recipient agent",
+			Message:        recipErr,
 		}
 	}
 
@@ -546,6 +543,7 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 
 	// Step 7: Guardrail 3 — tiered authorization + read-only anti-escalation.
 	needApproval := mode == protocol.RelayModeHandoff && (senderReadonly || !isTrusted)
+	shouldTrust := false
 	if needApproval {
 		reqID := fmt.Sprintf("rperm_%d_%s", time.Now().UnixNano(), randomHexToken(4))
 		pending := &pendingRelayApproval{
@@ -629,13 +627,13 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 			}
 		}
 
-		// Trust target ONLY when explicitly requested AND sender is NOT read-only (double-lock anti-escalation).
-		if dec.TrustTarget && !senderReadonly {
-			o.addTrustedRelayTarget(callerAgentID, targetThreadID)
-		}
+		// Trust target ONLY when explicitly requested AND sender is NOT read-only (double-lock anti-escalation),
+		// deferred until target thread liveness is re-verified under lock below.
+		shouldTrust = dec.TrustTarget && !senderReadonly
 	}
 
-	// Step 8: Guardrail 2 — persist transparent relayed target message + source receipt & broadcast both.
+	// Step 8: Guardrail 2 — atomically re-verify target thread & recipients under lock, persist transparent
+	// relayed target message + source receipt (plus optional trusted partner), and broadcast both.
 	nextHop := turnHop + 1
 	now := time.Now().UnixMilli()
 	msgID := fmt.Sprintf("rmsg_%d_%s", now, randomHexToken(4))
@@ -654,20 +652,92 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 		RelayMeta: meta,
 		TS:        now,
 	}
-	o.appendMessage(targetThreadID, targetMsg)
+	relayMetaJSON := ""
+	if b, err := json.Marshal(meta); err == nil {
+		relayMetaJSON = string(b)
+	}
 
-	o.sendEnv("agent.event", targetThreadID, "", map[string]any{
-		"kind": "relay.message",
-		"message": map[string]any{
-			"id":        msgID,
-			"from":      "relay",
-			"text":      content,
-			"ts":        now,
-			"relayMeta": meta,
-		},
-	})
+	var updatedCallerSnap *AgentRecord
+	var receipt protocol.RelayReceipt
 
-	receipt := protocol.RelayReceipt{
+	o.mu.Lock()
+	liveTarget, okLiveTarget := o.threads[targetThreadID]
+	if !okLiveTarget || liveTarget == nil {
+		o.mu.Unlock()
+		refundSlot()
+		return A2ASendResult{
+			OK:             false,
+			Status:         "error",
+			TargetThreadID: targetThreadID,
+			TargetName:     targetName,
+			Mode:           string(mode),
+			HopCount:       turnHop,
+			CorrelationID:  corrID,
+			Message:        "target thread no longer exists",
+		}
+	}
+	if liveTarget.Type == "dm" && strings.TrimSpace(liveTarget.Name) == "" {
+		if ta, ok := o.agents[liveTarget.AgentID]; ok && ta != nil && strings.TrimSpace(ta.Name) != "" {
+			targetName = ta.Name
+		}
+	} else if strings.TrimSpace(liveTarget.Name) != "" {
+		targetName = liveTarget.Name
+	}
+	liveRecipients, liveMentionNames, liveRecipErr := o.resolveA2ATargetRecipientsLocked(liveTarget, req.MentionAgentIDs, targetName)
+	if liveRecipErr != "" {
+		o.mu.Unlock()
+		refundSlot()
+		return A2ASendResult{
+			OK:             false,
+			Status:         "error",
+			TargetThreadID: targetThreadID,
+			TargetName:     targetName,
+			Mode:           string(mode),
+			HopCount:       turnHop,
+			CorrelationID:  corrID,
+			Message:        "target thread no longer exists: " + liveRecipErr,
+		}
+	}
+	targetRecipients = liveRecipients
+	mentionNames = liveMentionNames
+
+	// Persist target message atomically while target thread is confirmed alive under lock.
+	liveTarget.Messages = append(liveTarget.Messages, targetMsg)
+	if o.store != nil {
+		_ = o.store.AppendMessage(storage.MessageRow{
+			ThreadID:          targetThreadID,
+			From:              targetMsg.From,
+			Text:              targetMsg.Text,
+			AttachmentsJSON:   "[]",
+			CitationsJSON:     "[]",
+			RelayMetaJSON:     relayMetaJSON,
+			RelayReceiptsJSON: "[]",
+			TS:                targetMsg.TS,
+		})
+	}
+	jsonlPath := filepath.Join(o.dataDir, "threads", targetThreadID+".jsonl")
+	if f, err := os.OpenFile(jsonlPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		if b, err := json.Marshal(targetMsg); err == nil {
+			_, _ = f.Write(append(b, '\n'))
+		}
+		_ = f.Close()
+	}
+
+	if shouldTrust {
+		if ca, ok := o.agents[callerAgentID]; ok && ca != nil && ca.PermissionMode != protocol.PermissionReadOnly {
+			nextTrusted := normalizeTrustedRelayTargets(callerAgentID, append(append([]string(nil), ca.TrustedRelayTargets...), targetThreadID))
+			if !stringSlicesEqual(ca.TrustedRelayTargets, nextTrusted) {
+				ca.TrustedRelayTargets = nextTrusted
+				o.persistAgentLocked(ca)
+				snap := *ca
+				snap.Profile = protocol.CloneAgentProfile(ca.Profile)
+				snap.TrustedRelayTargets = append([]string(nil), ca.TrustedRelayTargets...)
+				updatedCallerSnap = &snap
+			}
+		}
+	}
+
+	receipt = protocol.RelayReceipt{
 		ID:             fmt.Sprintf("rcpt_%d_%s", now, randomHexToken(4)),
 		TargetThreadID: targetThreadID,
 		TargetName:     targetName,
@@ -680,7 +750,6 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 		MentionNames:   mentionNames,
 		CreatedAt:      now,
 	}
-	o.mu.Lock()
 	if cur, ok := o.activeTurns[key]; ok && cur == turn {
 		cur.Receipts = append(cur.Receipts, receipt)
 	}
@@ -688,6 +757,22 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 		snap.RelayReceipts = append(snap.RelayReceipts, receipt)
 	}
 	o.mu.Unlock()
+
+	o.MarkSyncDirty()
+	if updatedCallerSnap != nil {
+		o.sendEnv("agent.updated", "dm-"+callerAgentID, callerAgentID, map[string]any{"agent": updatedCallerSnap})
+	}
+
+	o.sendEnv("agent.event", targetThreadID, "", map[string]any{
+		"kind": "relay.message",
+		"message": map[string]any{
+			"id":        msgID,
+			"from":      "relay",
+			"text":      content,
+			"ts":        now,
+			"relayMeta": meta,
+		},
+	})
 
 	o.sendEnv("agent.event", callerThreadID, callerAgentID, map[string]any{
 		"kind":    "relay.receipt",
@@ -716,25 +801,58 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 	}
 }
 
-func (o *Orchestrator) addTrustedRelayTarget(agentID, targetThreadID string) {
-	o.mu.Lock()
-	a, ok := o.agents[agentID]
-	if !ok || a == nil || a.PermissionMode == protocol.PermissionReadOnly {
-		o.mu.Unlock()
-		return
+func (o *Orchestrator) resolveA2ATargetRecipientsLocked(targetThread *ThreadRecord, reqMentionIDs []string, targetName string) ([]string, []string, string) {
+	var targetRecipients []string
+	var mentionNames []string
+	if targetThread.Type == "dm" {
+		if targetThread.AgentID != "" {
+			if ta, ok := o.agents[targetThread.AgentID]; ok && ta != nil {
+				targetRecipients = []string{targetThread.AgentID}
+			}
+		}
+	} else {
+		if len(reqMentionIDs) > 0 {
+			seenM := map[string]bool{}
+			for _, mid := range reqMentionIDs {
+				mid = strings.TrimSpace(mid)
+				if mid == "" || seenM[mid] {
+					continue
+				}
+				if !containsString(targetThread.Members, mid) {
+					return nil, nil, fmt.Sprintf("agent %q is not a member of group %q", mid, targetName)
+				}
+				ma, ok := o.agents[mid]
+				if !ok || ma == nil {
+					return nil, nil, fmt.Sprintf("agent %q is no longer available", mid)
+				}
+				seenM[mid] = true
+				targetRecipients = append(targetRecipients, mid)
+				if strings.TrimSpace(ma.Name) != "" {
+					mentionNames = append(mentionNames, ma.Name)
+				}
+			}
+		}
+		if len(targetRecipients) == 0 {
+			// Default single entry point: group lead (if valid member & alive) or first alive member. Never broadcast to whole group.
+			if targetThread.LeadAgentID != "" && containsString(targetThread.Members, targetThread.LeadAgentID) {
+				if la, ok := o.agents[targetThread.LeadAgentID]; ok && la != nil {
+					targetRecipients = []string{targetThread.LeadAgentID}
+				}
+			}
+			if len(targetRecipients) == 0 {
+				for _, mid := range targetThread.Members {
+					if ma, ok := o.agents[mid]; ok && ma != nil {
+						targetRecipients = []string{mid}
+						break
+					}
+				}
+			}
+		}
 	}
-	next := normalizeTrustedRelayTargets(agentID, append(append([]string(nil), a.TrustedRelayTargets...), targetThreadID))
-	if stringSlicesEqual(a.TrustedRelayTargets, next) {
-		o.mu.Unlock()
-		return
+	if len(targetRecipients) == 0 {
+		return nil, nil, "target thread has no available recipient agent"
 	}
-	a.TrustedRelayTargets = next
-	o.persistAgentLocked(a)
-	agentSnap := *a
-	agentSnap.Profile = protocol.CloneAgentProfile(a.Profile)
-	agentSnap.TrustedRelayTargets = append([]string(nil), a.TrustedRelayTargets...)
-	o.mu.Unlock()
-	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": &agentSnap})
+	return targetRecipients, mentionNames, ""
 }
 
 func (o *Orchestrator) runRelayedTurn(targetThreadID string, recipients []string, prompt string, meta a2aTurnMeta) {

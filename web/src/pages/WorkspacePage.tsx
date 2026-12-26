@@ -625,13 +625,42 @@ export function WorkspacePage() {
     return parsed.body ? `${label} ${parsed.body}` : label;
   };
 
+  const formatRelayReceiptPreview = (receipts: NonNullable<ChatMessage['relayReceipts']>) => {
+    const last = receipts[receipts.length - 1];
+    if (!last) return '';
+    return last.mode === 'handoff'
+      ? pick(`已转交 ${last.targetName}`, `Handed off to ${last.targetName}`)
+      : pick(`已通知 ${last.targetName}`, `Notified ${last.targetName}`);
+  };
+
+  const isHiddenCompletedApproval = (m: ChatMessage) => {
+    if (m.from === 'system' || m.from === 'user' || m.relayMeta) return false;
+    if (!m.approval?.done || m.streaming) return false;
+    if (m.text?.trim() || m.thought?.trim()) return false;
+    if (m.workLog && m.workLog.length > 0) return false;
+    if (parseLegacySteps(m.steps).length > 0) return false;
+    if (m.attachments && m.attachments.length > 0) return false;
+    if (m.citations && m.citations.length > 0) return false;
+    if (m.relayReceipts && m.relayReceipts.length > 0) return false;
+    return true;
+  };
+
   const lastText = (t?: Thread) => {
     if (!t) return '';
     const m = [...t.messages]
       .reverse()
-      .find((x) => x.from !== 'system' && (x.text.trim() !== '' || Boolean(x.relayMeta)));
+      .find(
+        (x) =>
+          x.from !== 'system' &&
+          (x.text.trim() !== '' || Boolean(x.relayMeta) || Boolean(x.relayReceipts && x.relayReceipts.length > 0)),
+      );
     if (!m) return pick('暂无消息', 'No messages yet');
-    const preview = formatMessagePreview(m.text);
+    const preview =
+      m.text.trim() !== ''
+        ? formatMessagePreview(m.text)
+        : m.relayReceipts && m.relayReceipts.length > 0
+          ? formatRelayReceiptPreview(m.relayReceipts)
+          : '';
     if (m.relayMeta) {
       const fromName = m.relayMeta.fromAgentName || 'Agent';
       if (m.relayMeta.mode === 'handoff') {
@@ -647,9 +676,18 @@ export function WorkspacePage() {
     if (!t || isEmptyDmConversation(t)) return '';
     const m = [...t.messages]
       .reverse()
-      .find((x) => x.from !== 'system' && (x.text.trim() !== '' || Boolean(x.relayMeta)));
+      .find(
+        (x) =>
+          x.from !== 'system' &&
+          (x.text.trim() !== '' || Boolean(x.relayMeta) || Boolean(x.relayReceipts && x.relayReceipts.length > 0)),
+      );
     if (!m) return '';
-    const preview = formatMessagePreview(m.text);
+    const preview =
+      m.text.trim() !== ''
+        ? formatMessagePreview(m.text)
+        : m.relayReceipts && m.relayReceipts.length > 0
+          ? formatRelayReceiptPreview(m.relayReceipts)
+          : '';
     if (m.relayMeta) {
       const fromName = m.relayMeta.fromAgentName || 'Agent';
       if (m.relayMeta.mode === 'handoff') {
@@ -2209,7 +2247,11 @@ export function WorkspacePage() {
               </>
             ) : (
               <>
-                {activeThread.messages.map((m, i) => {
+                {(() => {
+                  const visibleMessages = activeThread.messages
+                    .map((m, origIdx) => ({ m, origIdx }))
+                    .filter(({ m }) => !isHiddenCompletedApproval(m));
+                  return visibleMessages.map(({ m, origIdx }, vIdx) => {
                   if (m.from === 'system') {
                     if (isHandoffDividerMessage(m.text)) {
                       return (
@@ -2429,12 +2471,13 @@ export function WorkspacePage() {
                     );
                   }
                   const sender = agentById(m.from);
-                  const prev = activeThread.messages[i - 1];
-                  const cont = prev && prev.from === m.from;
+                  const prev = vIdx > 0 ? visibleMessages[vIdx - 1].m : undefined;
+                  const cont = Boolean(prev && prev.from === m.from && !prev.relayMeta);
                   const eng = m.engine || sender?.engine || 'Antigravity';
                   return (
                     <motion.div
                       key={m.id}
+                      data-testid="agent-message-item"
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       className={`flex w-full min-w-0 flex-col items-start gap-1.5 hover:z-10 ${cont ? '-mt-2' : ''}`}
@@ -2753,7 +2796,7 @@ export function WorkspacePage() {
                                   <button
                                     type="button"
                                     data-testid="relay-approve-decline"
-                                    onClick={() => answerPermission(activeThread.id, i, false, false)}
+                                    onClick={() => answerPermission(activeThread.id, origIdx, false, false)}
                                     className="h-9 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)]"
                                   >
                                     {pick('暂不转交', 'Decline')}
@@ -2762,7 +2805,7 @@ export function WorkspacePage() {
                                     <button
                                       type="button"
                                       data-testid="relay-approve-trust"
-                                      onClick={() => answerPermission(activeThread.id, i, true, true)}
+                                      onClick={() => answerPermission(activeThread.id, origIdx, true, true)}
                                       className="h-9 rounded-full border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-3.5 text-xs font-semibold text-[#005ec2] transition hover:brightness-95 dark:border-[#60a5fa]/35 dark:text-[#93c5fd]"
                                     >
                                       {pick('允许并加入常用搭档', 'Approve & trust partner')}
@@ -2771,7 +2814,7 @@ export function WorkspacePage() {
                                   <button
                                     type="button"
                                     data-testid="relay-approve-once"
-                                    onClick={() => answerPermission(activeThread.id, i, true, false)}
+                                    onClick={() => answerPermission(activeThread.id, origIdx, true, false)}
                                     className="h-9 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:brightness-110"
                                   >
                                     {pick('确认转交', 'Approve once')}
@@ -2835,14 +2878,14 @@ export function WorkspacePage() {
                                 <div className="flex shrink-0 gap-2">
                                   <button
                                     type="button"
-                                    onClick={() => answerPermission(activeThread.id, i, false)}
+                                    onClick={() => answerPermission(activeThread.id, origIdx, false)}
                                     className="h-9 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill-strong)]"
                                   >
                                     {pick('暂不执行', 'Decline')}
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => answerPermission(activeThread.id, i, true)}
+                                    onClick={() => answerPermission(activeThread.id, origIdx, true)}
                                     className="h-9 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white"
                                   >
                                     {pick('确认继续', 'Approve')}
@@ -2870,14 +2913,14 @@ export function WorkspacePage() {
                               <div className="flex flex-wrap justify-end gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => answerPermission(activeThread.id, i, false)}
+                                  onClick={() => answerPermission(activeThread.id, origIdx, false)}
                                   className="h-8.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill-strong)]"
                                 >
                                   {pick('拒绝', 'Decline')}
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => answerPermission(activeThread.id, i, true)}
+                                  onClick={() => answerPermission(activeThread.id, origIdx, true)}
                                   className="h-8.5 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white hover:brightness-110"
                                 >
                                   {pick('允许', 'Approve')}
@@ -2889,7 +2932,8 @@ export function WorkspacePage() {
                       </div>
                     </motion.div>
                   );
-                })}
+                  });
+                })()}
 
                 {activeThread.typing.map((aid) => {
                   const a = agentById(aid);

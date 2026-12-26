@@ -770,3 +770,170 @@ func TestA2ALongLivedMCPCrossTurnAndAPIToolsWithSQLitePersistence(t *testing.T) 
 		t.Fatalf("RelayMeta target message did not survive SQLite reload: %+v", rTargetMsgs)
 	}
 }
+
+func TestA2AArtifactParentSymlinkNonExistentChildBlocked(t *testing.T) {
+	tmp := t.TempDir()
+	wsDir := filepath.Join(tmp, "ws")
+	gitHooks := filepath.Join(wsDir, ".git", "hooks")
+	musedeskData := filepath.Join(wsDir, ".musedesk", "data")
+	safeReal := filepath.Join(wsDir, "safe_real")
+	_ = os.MkdirAll(gitHooks, 0o755)
+	_ = os.MkdirAll(musedeskData, 0o755)
+	_ = os.MkdirAll(safeReal, 0o755)
+
+	_ = os.Symlink(filepath.Join(wsDir, ".git"), filepath.Join(wsDir, "docs_link"))
+	_ = os.Symlink(musedeskData, filepath.Join(wsDir, "data_link"))
+	_ = os.Symlink(filepath.Join(tmp, "does_not_exist_target"), filepath.Join(wsDir, "broken_link"))
+	_ = os.Symlink(safeReal, filepath.Join(wsDir, "safe_link"))
+
+	for _, bad := range []string{
+		"docs_link/hooks/post-checkout",
+		"docs_link/new_nested_dir/secret.txt",
+		"data_link/new_secret.txt",
+		"data_link/sub/node.db",
+		"broken_link/child.md",
+	} {
+		if got, err := expandAndValidateA2AArtifacts(wsDir, []string{bad}); err == nil {
+			t.Fatalf("expected parent symlink sensitive/broken path %q to be blocked, got allowed: %v", bad, got)
+		}
+	}
+
+	// Non-existent file under a safe non-sensitive symlink directory remains allowed.
+	gotSafe, err := expandAndValidateA2AArtifacts(wsDir, []string{"safe_link/future_report.md"})
+	if err != nil || len(gotSafe) != 1 {
+		t.Fatalf("expected non-existent child under safe symlink to be allowed, got=%v err=%v", gotSafe, err)
+	}
+}
+
+func TestA2AHandoffTargetDeletedWhileAwaitingApproval(t *testing.T) {
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, "data")
+	wsDir := filepath.Join(tmp, "ws")
+	_ = os.MkdirAll(wsDir, 0o755)
+
+	permReqCh := make(chan map[string]any, 4)
+	var relayMsgCount int
+	var relayRcptCount int
+	var evMu sync.Mutex
+	emit := func(env protocol.Envelope) {
+		if env.Type != "agent.event" || env.Body == nil {
+			return
+		}
+		switch env.Body["kind"] {
+		case "permission.requested":
+			permReqCh <- env.Body
+		case "relay.message":
+			evMu.Lock()
+			relayMsgCount++
+			evMu.Unlock()
+		case "relay.receipt":
+			evMu.Lock()
+			relayRcptCount++
+			evMu.Unlock()
+		}
+	}
+
+	orch := New("h_del", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineClaude: &fakeA2ADriver{},
+	}, nil, emit)
+	defer orch.Close()
+
+	agA := orch.CreateAgent("调研助手", "研究", protocol.EngineClaude, wsDir)
+	agB := orch.CreateAgent("待删助手", "开发", protocol.EngineClaude, wsDir)
+	agC := orch.CreateAgent("群成员", "后端", protocol.EngineClaude, wsDir)
+	agD := orch.CreateAgent("群成员2", "测试", protocol.EngineClaude, wsDir)
+	grp := orch.CreateGroup("待删群聊", []string{agC.ID, agD.ID}, agC.ID, wsDir)
+	if grp == nil {
+		t.Fatal("CreateGroup returned nil")
+	}
+
+	setTurn := func() {
+		orch.mu.Lock()
+		orch.activeTurns[sessionKey("dm-"+agA.ID, agA.ID)] = &activeTurnState{
+			TurnID: "t_del_" + randomHexToken(4), ThreadID: "dm-" + agA.ID, AgentID: agA.ID, HopCount: 0, TriggerMode: "user",
+		}
+		orch.mu.Unlock()
+	}
+
+	// Case 1: DM target deleted while awaiting handoff approval (even with trustTarget=true)
+	setTurn()
+	dmTargetID := "dm-" + agB.ID
+	resCh := make(chan A2ASendResult, 1)
+	go func() {
+		resCh <- orch.ExecuteA2ASend(context.Background(), A2ASendRequest{
+			CallerThreadID: "dm-" + agA.ID,
+			CallerAgentID:  agA.ID,
+			TargetThreadID: dmTargetID,
+			Content:        "请处理这项任务",
+			Mode:           "handoff",
+		})
+	}()
+
+	ev := <-permReqCh
+	reqID, _ := ev["requestId"].(string)
+	if err := orch.DeleteAgent(context.Background(), agB.ID); err != nil {
+		t.Fatalf("DeleteAgent: %v", err)
+	}
+	if err := orch.AnswerPermissionWithOptions(context.Background(), reqID, true, true); err != nil {
+		t.Fatalf("AnswerPermissionWithOptions: %v", err)
+	}
+	res := <-resCh
+	if res.OK || res.Status != "error" || !strings.Contains(res.Message, "no longer exists") {
+		t.Fatalf("expected error for deleted DM target, got %+v", res)
+	}
+
+	// Verify zero orphan SQLite messages, zero JSONL recreation, zero stale trusted partner, slot refunded!
+	if msgs, _, err := orch.store.GetThreadMessagesRange(dmTargetID, 0, 10); err != nil || len(msgs) != 0 {
+		t.Fatalf("expected 0 orphan SQLite messages for deleted DM, got %d (err=%v)", len(msgs), err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "threads", dmTargetID+".jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("expected no recreated jsonl for deleted DM, stat err=%v", err)
+	}
+	orch.mu.Lock()
+	trustedNow := append([]string(nil), orch.agents[agA.ID].TrustedRelayTargets...)
+	turnNow := orch.activeTurns[sessionKey("dm-"+agA.ID, agA.ID)]
+	sendCountAfterDM := turnNow.SendCount
+	receiptsAfterDM := len(turnNow.Receipts)
+	orch.mu.Unlock()
+	if containsString(trustedNow, dmTargetID) {
+		t.Fatalf("deleted DM target must NOT be added to TrustedRelayTargets: %v", trustedNow)
+	}
+	if sendCountAfterDM != 0 || receiptsAfterDM != 0 {
+		t.Fatalf("expected send slot refunded and 0 receipts, got sendCount=%d receipts=%d", sendCountAfterDM, receiptsAfterDM)
+	}
+
+	// Case 2: Group target deleted while awaiting handoff approval
+	go func() {
+		resCh <- orch.ExecuteA2ASend(context.Background(), A2ASendRequest{
+			CallerThreadID: "dm-" + agA.ID,
+			CallerAgentID:  agA.ID,
+			TargetThreadID: grp.ID,
+			Content:        "请群里接手",
+			Mode:           "handoff",
+		})
+	}()
+	evGrp := <-permReqCh
+	reqIDGrp, _ := evGrp["requestId"].(string)
+	if err := orch.DeleteGroup(context.Background(), grp.ID); err != nil {
+		t.Fatalf("DeleteGroup: %v", err)
+	}
+	if err := orch.AnswerPermissionWithOptions(context.Background(), reqIDGrp, true, true); err != nil {
+		t.Fatalf("AnswerPermissionWithOptions grp: %v", err)
+	}
+	resGrp := <-resCh
+	if resGrp.OK || resGrp.Status != "error" || !strings.Contains(resGrp.Message, "no longer exists") {
+		t.Fatalf("expected error for deleted group target, got %+v", resGrp)
+	}
+	if msgs, _, err := orch.store.GetThreadMessagesRange(grp.ID, 0, 10); err != nil || len(msgs) != 0 {
+		t.Fatalf("expected 0 orphan SQLite messages for deleted group, got %d (err=%v)", len(msgs), err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "threads", grp.ID+".jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("expected no recreated jsonl for deleted group, stat err=%v", err)
+	}
+	evMu.Lock()
+	gotMsgs, gotRcpts := relayMsgCount, relayRcptCount
+	evMu.Unlock()
+	if gotMsgs != 0 || gotRcpts != 0 {
+		t.Fatalf("expected 0 relay.message and 0 relay.receipt broadcasts, got msgs=%d rcpts=%d", gotMsgs, gotRcpts)
+	}
+}

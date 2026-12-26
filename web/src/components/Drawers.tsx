@@ -235,17 +235,20 @@ export function SettingsDrawer({
   const hostPartnerCandidates = threads.filter((t) => t.hostId === host.id && t.id !== thread.id);
   const candidateThreadMap = new Map(hostPartnerCandidates.map((t) => [t.id, t]));
   const normalizedSavedTrusted = Array.from(
-    new Set((dmAgent?.trustedRelayTargets ?? []).filter((tid) => tid !== thread.id)),
+    new Set((dmAgent?.trustedRelayTargets ?? []).filter((tid) => candidateThreadMap.has(tid))),
   ).sort();
   const normalizedDraftTrusted = Array.from(
-    new Set(trustedDraft.filter((tid) => tid !== thread.id)),
+    new Set(trustedDraft.filter((tid) => candidateThreadMap.has(tid))),
   ).sort();
+  const hasStaleSavedTrusted = Boolean(
+    dmAgent && (dmAgent.trustedRelayTargets ?? []).some((tid) => !candidateThreadMap.has(tid)),
+  );
   const trustedChanged = Boolean(
     dmAgent &&
       (normalizedSavedTrusted.length !== normalizedDraftTrusted.length ||
         normalizedSavedTrusted.some((tid, idx) => tid !== normalizedDraftTrusted[idx])),
   );
-  const activeTrustedThreads = (dmAgent?.trustedRelayTargets ?? [])
+  const activeTrustedThreads = normalizedSavedTrusted
     .map((tid) => candidateThreadMap.get(tid))
     .filter((t): t is Thread => Boolean(t));
   const realWorkspaces = workspaces.filter(
@@ -292,6 +295,7 @@ export function SettingsDrawer({
 
   const handleSaveProfile = () => {
     if (!dmAgent || !nameInput.trim() || !hasProfileChanges) return;
+    const shouldPersistTrusted = trustedChanged || hasStaleSavedTrusted;
     if (nameInput.trim() !== dmAgent.name || roleInput.trim() !== dmAgent.role || profileChanged || trustedChanged) {
       onUpdateProfile?.(
         dmAgent.id,
@@ -299,8 +303,8 @@ export function SettingsDrawer({
         roleInput.trim() || dmAgent.role,
         profileChanged ? (normalizeAgentProfile(profileDraft) ?? null) : undefined,
         profileChanged,
-        trustedChanged ? normalizedDraftTrusted : undefined,
-        trustedChanged,
+        shouldPersistTrusted ? normalizedDraftTrusted : undefined,
+        shouldPersistTrusted,
       );
     }
     if (!isSimple) {
