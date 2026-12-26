@@ -106,11 +106,35 @@ func validateVBSPathArg(label, val string) error {
 	return nil
 }
 
+// normalizeWindowsCLIPathArg strips trailing slashes/backslashes so Win32
+// CommandLineToArgvW never treats a trailing `\"` inside `"..."` as an escaped quote.
+// Drive roots like `C:\` are converted to `C:/`, which Windows APIs accept cleanly.
+func normalizeWindowsCLIPathArg(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	if len(trimmed) >= 3 && trimmed[1] == ':' &&
+		((trimmed[0] >= 'a' && trimmed[0] <= 'z') || (trimmed[0] >= 'A' && trimmed[0] <= 'Z')) &&
+		(trimmed[2] == '\\' || trimmed[2] == '/') {
+		rest := strings.TrimRight(trimmed[2:], `\/`)
+		if rest == "" {
+			return trimmed[:2] + "/"
+		}
+		return trimmed[:2] + rest
+	}
+	stripped := strings.TrimRight(trimmed, `\/`)
+	if stripped == "" {
+		return "/"
+	}
+	return stripped
+}
+
 // buildWindowsSilentVBS builds a WScript.Shell VBScript wrapper that launches
 // musedesk-node.exe hidden (window style 0) with stdout/stderr appended to logPath.
 func buildWindowsSilentVBS(exePath, workspace, logPath string) (string, error) {
 	exe := strings.TrimSpace(exePath)
-	ws := strings.TrimSpace(workspace)
+	ws := normalizeWindowsCLIPathArg(workspace)
 	logFile := strings.TrimSpace(logPath)
 	if exe == "" {
 		return "", fmt.Errorf("executable path is required")

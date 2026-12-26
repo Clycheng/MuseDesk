@@ -10,11 +10,14 @@ import (
 	"time"
 )
 
-func prepareToolCmdProcessGroup(cmd *exec.Cmd) {
+func prepareToolCmdProcessGroup(cmd *exec.Cmd, command string) {
 	if cmd == nil {
 		return
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow: true,
+		CmdLine:    buildWindowsToolCmdLine(command),
+	}
 }
 
 func killToolCmdProcessGroup(cmd *exec.Cmd) {

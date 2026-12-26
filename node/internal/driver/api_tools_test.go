@@ -503,13 +503,46 @@ func TestAPIToolsWindowsPathGuardsAndUTF8Command(t *testing.T) {
 		t.Fatalf("cross-drive D:\\work must be rejected")
 	}
 
-	// 3. buildToolShellCommand constructs Windows UTF-8 cmd.exe /d /s /c with exit code preservation and leaves Unix unchanged
+	// 3. buildToolShellCommand & buildWindowsToolCmdLine preserve inner quotes, trailing
+	// backslashes, and exit codes on Windows (via raw SysProcAttr.CmdLine) while leaving Unix unchanged
 	winShell, winArgs := buildToolShellCommand("windows", "echo 你好 && exit 7")
-	if winShell != "cmd.exe" {
-		t.Fatalf("expected cmd.exe, got %q", winShell)
+	if winShell != "cmd.exe" || len(winArgs) != 0 {
+		t.Fatalf("expected cmd.exe with nil args (raw CmdLine populated in prepareToolCmdProcessGroup), got %q %#v", winShell, winArgs)
 	}
-	if len(winArgs) != 4 || winArgs[0] != "/d" || winArgs[1] != "/s" || winArgs[2] != "/c" || winArgs[3] != "chcp 65001 >nul 2>&1 & echo 你好 && exit 7" {
-		t.Fatalf("unexpected windows shell args: %#v", winArgs)
+	winCmdCases := []struct {
+		name string
+		cmd  string
+		want string
+	}{
+		{
+			name: "exit code and UTF-8",
+			cmd:  `echo 你好 && exit 7`,
+			want: `cmd.exe /d /s /c "chcp 65001 >nul 2>&1 & echo 你好 && exit 7"`,
+		},
+		{
+			name: "python double-quoted inline script",
+			cmd:  `python -c "import sys; print('你好')"`,
+			want: `cmd.exe /d /s /c "chcp 65001 >nul 2>&1 & python -c "import sys; print('你好')""`,
+		},
+		{
+			name: "quoted executable with spaces",
+			cmd:  `"C:\Program Files\Git\bin\git.exe" status`,
+			want: `cmd.exe /d /s /c "chcp 65001 >nul 2>&1 & "C:\Program Files\Git\bin\git.exe" status"`,
+		},
+		{
+			name: "trailing backslash unescaped",
+			cmd:  `echo C:\Users\alice\`,
+			want: `cmd.exe /d /s /c "chcp 65001 >nul 2>&1 & echo C:\Users\alice\"`,
+		},
+	}
+	for _, tc := range winCmdCases {
+		got := buildWindowsToolCmdLine(tc.cmd)
+		if got != tc.want {
+			t.Fatalf("buildWindowsToolCmdLine(%s): got %q, want %q", tc.name, got, tc.want)
+		}
+		if strings.Contains(got, `\"`) && !strings.Contains(tc.cmd, `\"`) && !strings.HasSuffix(tc.cmd, `\`) {
+			t.Fatalf("buildWindowsToolCmdLine(%s) must not escape quotes: %q", tc.name, got)
+		}
 	}
 	unixShell, unixArgs := buildToolShellCommand("darwin", "echo ok")
 	if unixShell != "/bin/sh" || len(unixArgs) != 2 || unixArgs[0] != "-c" || unixArgs[1] != "echo ok" {

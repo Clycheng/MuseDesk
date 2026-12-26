@@ -1549,9 +1549,18 @@ func (s *apiSession) toolFSWrite(ctx context.Context, turnID string, args map[st
 	return fmt.Sprintf("Successfully wrote %s (%s, mode=%s).", displayRel, humanBytes(len(finalContent)), mode), nil
 }
 
+// buildWindowsToolCmdLine builds the raw Win32 command line for SysProcAttr.CmdLine.
+// Using SysProcAttr.CmdLine prevents Go's syscall.EscapeArg from turning inner double
+// quotes into \" or doubling trailing backslashes, which cmd.exe /d /s /c does not unescape.
+func buildWindowsToolCmdLine(command string) string {
+	return `cmd.exe /d /s /c "chcp 65001 >nul 2>&1 & ` + command + `"`
+}
+
 func buildToolShellCommand(goos, command string) (string, []string) {
 	if goos == "windows" {
-		return "cmd.exe", []string{"/d", "/s", "/c", "chcp 65001 >nul 2>&1 & " + command}
+		// Args are intentionally nil on Windows: prepareToolCmdProcessGroup sets
+		// SysProcAttr.CmdLine via buildWindowsToolCmdLine.
+		return "cmd.exe", nil
 	}
 	return "/bin/sh", []string{"-c", command}
 }
@@ -1632,7 +1641,7 @@ func (s *apiSession) toolRunCommand(ctx context.Context, turnID string, args map
 	cmd := exec.Command(shellName, shellArgs...)
 	cmd.Dir = realWorkspace
 	cmd.Env = appendUTF8CommandEnv(runtime.GOOS, filteredEnvWithoutSecrets(os.Environ(), s.secret, s.cfg.APIKey))
-	prepareToolCmdProcessGroup(cmd)
+	prepareToolCmdProcessGroup(cmd, command)
 
 	outBuf := &boundedBuffer{limit: apiMaxCmdCaptureBytes}
 	cmd.Stdout = outBuf

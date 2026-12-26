@@ -61,6 +61,31 @@ func TestBuildWindowsSilentVBS(t *testing.T) {
 		t.Fatalf("expected log redirection, got:\n%s", vbs)
 	}
 
+	// Trailing backslashes on --workspace (e.g. from PowerShell/CMD tab completion)
+	// must be normalized so Win32 CommandLineToArgvW does not eat the closing quote.
+	trailingCases := []struct {
+		input string
+		want  string
+	}{
+		{`C:\Users\Alice Smith\My Projects\`, `--workspace ""C:\Users\Alice Smith\My Projects""`},
+		{`C:\Users\Alice Smith\My Projects\\\`, `--workspace ""C:\Users\Alice Smith\My Projects""`},
+		{`C:\`, `--workspace ""C:/""`},
+		{`D:\\`, `--workspace ""D:/""`},
+		{`D:/work/proj/`, `--workspace ""D:/work/proj""`},
+	}
+	for _, tc := range trailingCases {
+		got, err := buildWindowsSilentVBS(`C:\node.exe`, tc.input, `C:\log.txt`)
+		if err != nil {
+			t.Fatalf("buildWindowsSilentVBS(%q) unexpected error: %v", tc.input, err)
+		}
+		if !strings.Contains(got, tc.want) {
+			t.Fatalf("buildWindowsSilentVBS(%q) expected %q, got:\n%s", tc.input, tc.want, got)
+		}
+		if strings.Contains(got, `\""`) {
+			t.Fatalf("buildWindowsSilentVBS(%q) must not leave trailing backslash before quote:\n%s", tc.input, got)
+		}
+	}
+
 	// Injection attempts with CR/LF/NUL/quotes must fail
 	for _, bad := range []string{"C:\\a\r\nb", "C:\\a\x00b", `C:\a"b`} {
 		if _, err := buildWindowsSilentVBS(bad, "", `C:\log.txt`); err == nil {

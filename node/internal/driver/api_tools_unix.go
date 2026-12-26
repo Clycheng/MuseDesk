@@ -7,7 +7,7 @@ import (
 	"syscall"
 )
 
-func prepareToolCmdProcessGroup(cmd *exec.Cmd) {
+func prepareToolCmdProcessGroup(cmd *exec.Cmd, _ string) {
 	if cmd == nil {
 		return
 	}
