@@ -11,6 +11,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Cloud,
   Copy,
   Eye,
@@ -33,6 +34,7 @@ import {
   MoreHorizontal,
   Paperclip,
   Pin,
+  Plug,
   Plus,
   Presentation,
   Search,
@@ -47,7 +49,20 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { APPLE_SPRING, ENGINE_FULL, ENGINES } from '@/lib/constants';
+import {
+  APPLE_SPRING,
+  BUILTIN_ENGINES,
+  ENGINE_FULL,
+  ENGINE_HEX,
+  ENGINES,
+  getCustomHostEngines,
+  getEngineDisplayName,
+  getEngineInfo,
+  getHostEngineList,
+  isBuiltinEngine,
+  isEngineReady,
+  toUIEngineKey,
+} from '@/lib/constants';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { AgentAvatar, EnginePill, GroupAvatar, HostIcon } from '@/components/Avatar';
 import { AgentProfileCard } from '@/components/AgentProfileCard';
@@ -74,6 +89,7 @@ import { LocalFilePreviewModal, LocalImageLightbox, LocalMediaDrawer } from '@/c
 import { ChannelsModal } from '@/components/ChannelsModal';
 import { SchedulesModal } from '@/components/SchedulesModal';
 import { MemorySyncModal } from '@/components/MemorySyncModal';
+import { EnginesModal } from '@/components/EnginesModal';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { SimpleStatusPill } from '@/components/SimpleStatusPill';
 import { UIModeSwitcher } from '@/components/UIModeSwitcher';
@@ -308,6 +324,9 @@ export function WorkspacePage() {
   const [wizardModal, setWizardModal] = useState(false);
   const [hostModal, setHostModal] = useState(false);
   const [accountModal, setAccountModal] = useState(false);
+  const [enginesModal, setEnginesModal] = useState(false);
+  const [composerEngineMenuOpen, setComposerEngineMenuOpen] = useState(false);
+  const composerEngineMenuRef = useRef<HTMLDivElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsEditOnOpen, setSettingsEditOnOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
@@ -336,6 +355,8 @@ export function WorkspacePage() {
       setSchedulesOpen(false);
       setChannelsOpen(false);
       setHostModal(false);
+      setEnginesModal(false);
+      setComposerEngineMenuOpen(false);
       setCiteOpen(false);
       setHostMenuOpen(false);
       setPlusOpen(false);
@@ -346,6 +367,24 @@ export function WorkspacePage() {
         : pick('已切换为极客模式', 'Switched to Geek mode'),
     );
   };
+
+  useEffect(() => {
+    if (!composerEngineMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!composerEngineMenuRef.current?.contains(e.target as Node)) {
+        setComposerEngineMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setComposerEngineMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [composerEngineMenuOpen]);
 
   const feedRef = useRef<HTMLDivElement>(null);
   const feedInnerRef = useRef<HTMLDivElement>(null);
@@ -538,6 +577,7 @@ export function WorkspacePage() {
           a.name.toLowerCase().includes(q) ||
           a.role.toLowerCase().includes(q) ||
           a.engine.toLowerCase().includes(q) ||
+          getEngineDisplayName(activeHost, a.engine).toLowerCase().includes(q) ||
           (a.profile?.summary || '').toLowerCase().includes(q) ||
           (a.profile?.strengths || []).some((s) => s.toLowerCase().includes(q)),
       );
@@ -1290,8 +1330,8 @@ export function WorkspacePage() {
                         <span className="flex items-baseline justify-between gap-2">
                           <span className="truncate text-[14px] font-semibold">{a.name}</span>
                           {!isSimple && (
-                            <span className={`shrink-0 text-[11px] ${active ? 'text-white/80' : 'text-[var(--ink-3)]'}`}>
-                              {a.engine}
+                            <span className={`max-w-[84px] shrink-0 truncate text-[11px] ${active ? 'text-white/80' : 'text-[var(--ink-3)]'}`}>
+                              {getEngineDisplayName(activeHost, a.engine)}
                             </span>
                           )}
                         </span>
@@ -1448,9 +1488,10 @@ export function WorkspacePage() {
                       ? activeHost.status === 'online'
                         ? pick('在线 · 工作台已就绪', 'Online · Workbench ready')
                         : pick('电脑离线', 'Computer offline')
-                      : `${activeHost.status === 'online' ? '在线' : '离线'} · 已识别 ${
-                          ENGINES.filter((e) => activeHost.engines[e]?.logged).length
-                        } 个已登录终端`}
+                      : `${activeHost.status === 'online' ? pick('在线', 'Online') : pick('离线', 'Offline')} · ${pick(
+                          `已识别 ${getHostEngineList(activeHost).filter((e) => isEngineReady(activeHost, e.engine)).length} 个就绪引擎`,
+                          `${getHostEngineList(activeHost).filter((e) => isEngineReady(activeHost, e.engine)).length} engines ready`,
+                        )}`}
                   </div>
                 </div>
               </div>
@@ -1479,7 +1520,7 @@ export function WorkspacePage() {
               (() => {
                 const a = agentById(activeThread.agentId);
                 const summary = a?.profile?.summary?.trim();
-                const desktopSub = summary || (a ? (isSimple ? a.role : `${a.role} · ${a.engine}`) : '');
+                const desktopSub = summary || (a ? (isSimple ? a.role : `${a.role} · ${getEngineDisplayName(activeHost, a.engine)}`) : '');
                 const mobileSub = summary || a?.role || '';
                 return (
                   <button
@@ -1553,6 +1594,7 @@ export function WorkspacePage() {
               probingEngines={probingEngines}
               onOpenWizard={() => setWizardModal(true)}
               onOpenHostDetail={() => setHostModal(true)}
+              onOpenEngines={() => setEnginesModal(true)}
               onRefreshQuota={refreshQuotas}
             />
           )}
@@ -1903,18 +1945,33 @@ export function WorkspacePage() {
                     </button>
                   </div>
                   <div className="mt-5 flex flex-wrap justify-center gap-2">
-                    {ENGINES.map((e) => {
-                      const ok = activeHost.engines[e]?.logged;
+                    {(() => {
+                      const all = getHostEngineList(activeHost);
+                      const visible = all.slice(0, 6);
+                      const extra = all.length - visible.length;
                       return (
-                        <span
-                          key={e}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs font-semibold"
-                        >
-                          <span className={`h-1.5 w-1.5 rounded-full ${ok ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
-                          {ENGINE_FULL[e]} · {ok ? '已登录' : '未登录'}
-                        </span>
+                        <>
+                          {visible.map((info) => {
+                            const ok = isEngineReady(activeHost, info.engine);
+                            const label = getEngineDisplayName(activeHost, info.engine, isBuiltinEngine(info.engine));
+                            return (
+                              <span
+                                key={info.engine}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs font-semibold"
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${ok ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
+                                {label} · {ok ? (isBuiltinEngine(info.engine) ? pick('已登录', 'Signed in') : pick('就绪', 'Ready')) : pick('未就绪', 'Unavailable')}
+                              </span>
+                            );
+                          })}
+                          {extra > 0 && (
+                            <span className="inline-flex items-center rounded-full bg-[var(--fill)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-2)]">
+                              +{extra}
+                            </span>
+                          )}
+                        </>
                       );
-                    })}
+                    })()}
                   </div>
                   <div className="mt-6 flex gap-2.5">
                     <button
@@ -1982,22 +2039,46 @@ export function WorkspacePage() {
                     这台主机还没有 Agent。创建你的第一个 Agent，它会直接使用本机已登录的 AI 引擎和代码目录为你干活。
                   </p>
                   <div className="mt-4 flex flex-wrap justify-center gap-2">
-                    {ENGINES.map((e) => {
-                      const ok = activeHost.engines[e]?.logged;
+                    {(() => {
+                      const all = getHostEngineList(activeHost);
+                      const visible = all.slice(0, 6);
+                      const extra = all.length - visible.length;
                       return (
-                        <span
-                          key={e}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs font-semibold"
-                        >
-                          {probingEngines ? (
-                            <Loader2 size={11} className="animate-spin text-[var(--accent)]" />
-                          ) : (
-                            <span className={`h-1.5 w-1.5 rounded-full ${ok ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
+                        <>
+                          {visible.map((info) => {
+                            const ok = isEngineReady(activeHost, info.engine);
+                            const label = getEngineDisplayName(activeHost, info.engine, isBuiltinEngine(info.engine));
+                            return (
+                              <span
+                                key={info.engine}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill-2)] px-3 py-1 text-xs font-semibold"
+                              >
+                                {probingEngines ? (
+                                  <Loader2 size={11} className="animate-spin text-[var(--accent)]" />
+                                ) : (
+                                  <span className={`h-1.5 w-1.5 rounded-full ${ok ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
+                                )}
+                                {label} ·{' '}
+                                {probingEngines
+                                  ? pick('检测中…', 'Probing…')
+                                  : ok
+                                    ? isBuiltinEngine(info.engine)
+                                      ? pick('已登录', 'Signed in')
+                                      : pick('就绪', 'Ready')
+                                    : isBuiltinEngine(info.engine)
+                                      ? pick('未登录', 'Signed out')
+                                      : pick('已停用', 'Disabled')}
+                              </span>
+                            );
+                          })}
+                          {extra > 0 && (
+                            <span className="inline-flex items-center rounded-full bg-[var(--fill)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-2)]">
+                              +{extra}
+                            </span>
                           )}
-                          {ENGINE_FULL[e]} · {probingEngines ? '检测中…' : ok ? '已登录' : '未登录'}
-                        </span>
+                        </>
                       );
-                    })}
+                    })()}
                   </div>
                   {archiveStats.sessionCount > 0 && (
                     <div className="mt-5 w-full rounded-2xl bg-[var(--surface-solid)] p-4 text-left shadow-sm ring-1 ring-black/6 dark:ring-white/10">
@@ -2048,7 +2129,15 @@ export function WorkspacePage() {
                       onClick={() => setSkillsModal(true)}
                       className="h-10.5 rounded-full bg-[var(--fill)] px-5 text-sm font-semibold"
                     >
-                      配置全局技能
+                      {pick('配置全局技能', 'Global Skills')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEnginesModal(true)}
+                      className="inline-flex h-10.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-4 text-sm font-semibold text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
+                    >
+                      <Plug size={14} className="text-[var(--accent)]" />
+                      <span>{pick('管理模型与引擎', 'Manage Models & Engines')}</span>
                     </button>
                   </div>
                 </div>
@@ -2077,6 +2166,7 @@ export function WorkspacePage() {
                 <AgentProfileCard
                   agent={activeDmAgent}
                   variant="welcome"
+                  engineInfo={getEngineInfo(activeHost, activeDmAgent.engine)}
                   skills={skills}
                   canDirectSend={canDirectSendExample}
                   disabledReason={exampleDisabledReason}
@@ -2200,7 +2290,7 @@ export function WorkspacePage() {
                         <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-2)]">
                           <AgentAvatar name={sender?.name || 'A'} grad={sender?.grad || 0} size={24} />
                           <span className="font-semibold text-[var(--ink)]">{sender?.name || 'Agent'}</span>
-                          {!isSimple && <EnginePill engine={eng} />}
+                          {!isSimple && <EnginePill engine={eng} info={getEngineInfo(activeHost, eng)} />}
                           {activeThread.type === 'group' && activeThread.lead === sender?.id && (
                             <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold">
                               {pick('组长', 'Lead')}
@@ -2492,7 +2582,7 @@ export function WorkspacePage() {
                                 {a.profile?.summary ? `${a.role} · ${a.profile.summary}` : a.role}
                               </div>
                             </div>
-                            {!isSimple && <EnginePill engine={a.engine} />}
+                            {!isSimple && <EnginePill engine={a.engine} info={getEngineInfo(activeHost, a.engine)} />}
                           </button>
                         );
                       })
@@ -2899,38 +2989,196 @@ export function WorkspacePage() {
                             <span>{isAuto ? t('wb.auto') : t('wb.ask')}</span>
                           </button>
 
-                          {/* Mid-chat 1-click engine switcher with silky Apple spring pill */}
-                          <div className="inline-flex items-center rounded-full bg-[var(--fill)] p-0.5">
-                            {ENGINES.map((eng) => {
-                              const active = a.engine === eng;
-                              const logged = Boolean(activeHost.engines[eng]?.logged);
+                          {/* Mid-chat 1-click engine switcher: <=3 keeps classic 3-segment pill; >=4 upgrades to grouped popover */}
+                          {(() => {
+                            const hostEngineList = getHostEngineList(activeHost);
+                            const customList = getCustomHostEngines(activeHost);
+                            if (hostEngineList.length <= 3) {
                               return (
-                                <button
-                                  key={eng}
-                                  type="button"
-                                  disabled={!logged && !active}
-                                  onClick={() => switchAgentEngine(activeThread.id, a.id, eng)}
-                                  title={logged ? `切换到 ${ENGINE_FULL[eng]} 接力续聊` : `${ENGINE_FULL[eng]} 尚未登录`}
-                                  className={`relative rounded-full px-2.5 py-1 text-xs font-semibold transition ${
-                                    active
-                                      ? 'text-[var(--ink)]'
-                                      : logged
-                                        ? 'text-[var(--ink-2)] hover:text-[var(--ink)]'
-                                        : 'cursor-not-allowed text-[var(--ink-3)] opacity-50'
-                                  }`}
-                                >
-                                  {active && (
-                                    <motion.span
-                                      layoutId="composer-engine-pill"
-                                      transition={APPLE_SPRING}
-                                      className="absolute inset-0 rounded-full bg-[var(--surface-solid)] shadow-xs"
-                                    />
-                                  )}
-                                  <span className="relative z-10">{eng}</span>
-                                </button>
+                                <div className="inline-flex items-center rounded-full bg-[var(--fill)] p-0.5">
+                                  {ENGINES.map((eng) => {
+                                    const active = a.engine === eng;
+                                    const logged = Boolean(activeHost.engines[eng]?.logged);
+                                    return (
+                                      <button
+                                        key={eng}
+                                        type="button"
+                                        disabled={!logged && !active}
+                                        onClick={() => switchAgentEngine(activeThread.id, a.id, eng)}
+                                        title={logged ? `切换到 ${ENGINE_FULL[eng]} 接力续聊` : `${ENGINE_FULL[eng]} 尚未登录`}
+                                        className={`relative rounded-full px-2.5 py-1 text-xs font-semibold transition ${
+                                          active
+                                            ? 'text-[var(--ink)]'
+                                            : logged
+                                              ? 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                                              : 'cursor-not-allowed text-[var(--ink-3)] opacity-50'
+                                        }`}
+                                      >
+                                        {active && (
+                                          <motion.span
+                                            layoutId="composer-engine-pill"
+                                            transition={APPLE_SPRING}
+                                            className="absolute inset-0 rounded-full bg-[var(--surface-solid)] shadow-xs"
+                                          />
+                                        )}
+                                        <span className="relative z-10">{eng}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               );
-                            })}
-                          </div>
+                            }
+
+                            const curInfo = getEngineInfo(activeHost, a.engine);
+                            const curLabel = getEngineDisplayName(activeHost, a.engine);
+                            const dotColor =
+                              curInfo?.accentColor ||
+                              ENGINE_HEX[curInfo?.provider || ''] ||
+                              ENGINE_HEX[a.engine] ||
+                              '#0284c7';
+
+                            return (
+                              <div ref={composerEngineMenuRef} className="relative">
+                                <button
+                                  type="button"
+                                  data-testid="composer-engine-trigger"
+                                  aria-expanded={composerEngineMenuOpen}
+                                  onClick={() => setComposerEngineMenuOpen((v) => !v)}
+                                  className="inline-flex h-8 max-w-[128px] items-center gap-1.5 rounded-full bg-[var(--fill)] px-2.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] sm:max-w-[144px]"
+                                >
+                                  <span
+                                    className="h-2 w-2 shrink-0 rounded-full"
+                                    style={{ backgroundColor: dotColor }}
+                                  />
+                                  <span className="truncate">{curLabel}</span>
+                                  <ChevronUp
+                                    size={13}
+                                    className={`shrink-0 text-[var(--ink-3)] transition-transform ${
+                                      composerEngineMenuOpen ? 'rotate-180' : ''
+                                    }`}
+                                  />
+                                </button>
+
+                                <AnimatePresence>
+                                  {composerEngineMenuOpen && (
+                                    <motion.div
+                                      data-testid="composer-engine-popover"
+                                      initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                                      exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                                      transition={APPLE_SPRING}
+                                      className="absolute right-0 bottom-full z-50 mb-2 w-[248px] max-w-[calc(100vw-32px)] overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)] shadow-2xl sm:right-auto sm:left-0"
+                                    >
+                                      <div className="border-b border-[var(--sep)] px-3 py-2 text-[11px] font-semibold text-[var(--ink-2)]">
+                                        {pick('切换当前助手引擎（保留全部上下文）', 'Switch assistant engine (keeps full context)')}
+                                      </div>
+                                      <div className="max-h-[280px] overflow-y-auto p-1.5">
+                                        <div className="px-2 py-1 text-[10.5px] font-semibold text-[var(--ink-3)]">
+                                          {pick('本地终端', 'Local CLIs')}
+                                        </div>
+                                        {BUILTIN_ENGINES.map((eng) => {
+                                          const active = a.engine === eng;
+                                          const ready = isEngineReady(activeHost, eng);
+                                          return (
+                                            <button
+                                              key={eng}
+                                              type="button"
+                                              disabled={!ready && !active}
+                                              onClick={() => {
+                                                switchAgentEngine(activeThread.id, a.id, eng);
+                                                setComposerEngineMenuOpen(false);
+                                              }}
+                                              className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
+                                                active
+                                                  ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)] dark:text-[#60a5fa]'
+                                                  : ready
+                                                    ? 'text-[var(--ink)] hover:bg-[var(--fill)]'
+                                                    : 'cursor-not-allowed text-[var(--ink-3)] opacity-55'
+                                              }`}
+                                            >
+                                              <span
+                                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                                  ready ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'
+                                                }`}
+                                              />
+                                              <span className="min-w-0 flex-1 truncate">
+                                                {eng}
+                                                {!ready && (
+                                                  <span className="ml-1 text-[10.5px] font-normal">
+                                                    （{pick('未登录', 'Signed out')}）
+                                                  </span>
+                                                )}
+                                              </span>
+                                              {active && <Check size={13} strokeWidth={2.6} className="shrink-0" />}
+                                            </button>
+                                          );
+                                        })}
+
+                                        {customList.length > 0 && (
+                                          <>
+                                            <div className="mt-1.5 px-2 py-1 text-[10.5px] font-semibold text-[var(--ink-3)]">
+                                              {pick('自定义 API', 'Custom APIs')}
+                                            </div>
+                                            {customList.map((ce) => {
+                                              const uiKey = toUIEngineKey(ce.engine);
+                                              const active = a.engine === uiKey;
+                                              const ready = isEngineReady(activeHost, ce.engine);
+                                              return (
+                                                <button
+                                                  key={ce.engine}
+                                                  type="button"
+                                                  disabled={!ready && !active}
+                                                  onClick={() => {
+                                                    switchAgentEngine(activeThread.id, a.id, uiKey);
+                                                    setComposerEngineMenuOpen(false);
+                                                  }}
+                                                  className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
+                                                    active
+                                                      ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)] dark:text-[#60a5fa]'
+                                                      : ready
+                                                        ? 'text-[var(--ink)] hover:bg-[var(--fill)]'
+                                                        : 'cursor-not-allowed text-[var(--ink-3)] opacity-55'
+                                                  }`}
+                                                >
+                                                  <span
+                                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                                      ready ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'
+                                                    }`}
+                                                  />
+                                                  <span className="truncate font-medium">
+                                                    {ce.displayName || uiKey}
+                                                  </span>
+                                                  {ce.model && (
+                                                    <span className="ml-auto max-w-[96px] truncate font-mono text-[10px] text-[var(--ink-3)]">
+                                                      {ce.model}
+                                                    </span>
+                                                  )}
+                                                  {active && <Check size={13} strokeWidth={2.6} className="shrink-0" />}
+                                                </button>
+                                              );
+                                            })}
+                                          </>
+                                        )}
+                                      </div>
+                                      <div className="border-t border-[var(--sep)] p-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setComposerEngineMenuOpen(false);
+                                            setEnginesModal(true);
+                                          }}
+                                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-semibold text-[var(--accent)] transition hover:bg-[var(--fill)] dark:text-[#60a5fa]"
+                                        >
+                                          <Settings size={13} />
+                                          <span>{pick('管理模型与引擎…', 'Manage models & engines…')}</span>
+                                        </button>
+                                      </div>
+                                    </motion.div>
+                                  )}
+                                </AnimatePresence>
+                              </div>
+                            );
+                          })()}
                         </>
                       );
                     })()
@@ -3050,6 +3298,7 @@ export function WorkspacePage() {
         creating={creatingAgent}
         uiMode={uiMode}
         onSwitchToGeek={() => handleChangeUIMode('geek')}
+        onOpenEngines={() => setEnginesModal(true)}
         onRefreshEngines={refreshQuotas}
         onCreate={(n, r, e, wsPath, profile) => createAgent(n, r, e, wsPath, profile)}
       />
@@ -3134,7 +3383,17 @@ export function WorkspacePage() {
         agentCount={hostAgents.length}
         enabledSkillCount={enabledSkillsCount}
         onAddHost={() => setWizardModal(true)}
+        onOpenEngines={() => setEnginesModal(true)}
         onRemoveHost={deleteHost}
+      />
+
+      <EnginesModal
+        open={enginesModal}
+        onClose={() => setEnginesModal(false)}
+        host={activeHost}
+        agents={agents}
+        wsStatus={wsStatus}
+        onFlash={flash}
       />
 
       <AccountModal

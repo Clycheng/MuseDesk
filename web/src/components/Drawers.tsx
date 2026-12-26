@@ -4,12 +4,16 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ChevronRight, Eraser, FolderOpen, Pencil, Plus, Shield, Sparkles, Trash2, X, Zap } from 'lucide-react';
 import {
   APPLE_SPRING,
-  ENGINES,
+  getEngineInfo,
+  getHostEngineList,
   getRolePreset,
+  isBuiltinEngine,
+  isEngineReady,
   isProfileEmpty,
   normalizeAgentProfile,
   profilesEqual,
   ROLE_PRESETS,
+  toUIEngineKey,
 } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
@@ -327,7 +331,7 @@ export function SettingsDrawer({
                   {!isSimple && (
                     <>
                       <span>·</span>
-                      <EnginePill engine={dmAgent.engine} />
+                      <EnginePill engine={dmAgent.engine} info={getEngineInfo(host, dmAgent.engine)} />
                     </>
                   )}
                 </div>
@@ -375,20 +379,48 @@ export function SettingsDrawer({
                 {!isSimple && (
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('AI 引擎', 'AI Engine')}</label>
-                    <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-solid)] p-1">
-                      {ENGINES.map((e) => (
-                        <button
-                          key={e}
-                          type="button"
-                          onClick={() => setEngineInput(e)}
-                          className={`h-8 rounded-lg text-xs font-semibold transition ${
-                            engineInput === e ? 'bg-[var(--accent)] text-white shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          {e}
-                        </button>
-                      ))}
-                    </div>
+                    {(() => {
+                      const allEngines = getHostEngineList(host);
+                      const useTwoCol = allEngines.length >= 4;
+                      return (
+                        <div className={`grid ${useTwoCol ? 'grid-cols-2' : 'grid-cols-3'} gap-1 rounded-xl bg-[var(--surface-solid)] p-1`}>
+                          {allEngines.map((info) => {
+                            const uiKey = toUIEngineKey(info.engine);
+                            const ready = isEngineReady(host, info.engine);
+                            const isCustom = !isBuiltinEngine(info.engine);
+                            const selected = engineInput === uiKey;
+                            return (
+                              <button
+                                key={info.engine}
+                                type="button"
+                                onClick={() => setEngineInput(uiKey)}
+                                className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
+                                  selected
+                                    ? 'bg-[var(--accent)] text-white shadow-xs'
+                                    : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                                }`}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    ready ? (selected ? 'bg-emerald-200' : 'bg-[#34c759]') : 'bg-[var(--ink-3)]'
+                                  }`}
+                                />
+                                <span className="truncate">{info.displayName || uiKey}</span>
+                                {isCustom && (
+                                  <span
+                                    className={`shrink-0 rounded px-1 text-[9.5px] font-bold ${
+                                      selected ? 'bg-white/20 text-white' : 'bg-[var(--fill)] text-[var(--ink-3)]'
+                                    }`}
+                                  >
+                                    API
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                     <p className="mt-1 text-[11px] text-[var(--ink-3)]">
                       {pick('切换引擎后，之前的上下文和当前代码目录都会完整保留。', 'Switching engines preserves all conversation context and workspace.')}
                     </p>
@@ -420,9 +452,14 @@ export function SettingsDrawer({
                       </button>
                     </div>
                     <p className="mt-1 text-[11px] text-[var(--ink-3)]">
-                      {permInput === 'auto'
-                        ? pick('自动执行模式下，Agent 可直接运行命令与改文件。', 'Agent runs commands and edits files without pausing on every step.')
-                        : pick('手动审批模式下，每次执行命令都会先弹出确认卡片。', 'Prompts for your approval before running shell commands.')}
+                      {getEngineInfo(host, engineInput)?.capabilities?.supportsTools === false
+                        ? pick(
+                            '当前 API 引擎仅用于对话协作，暂不执行本机命令。',
+                            'This API engine is currently for chat and collaboration only and does not run local commands.',
+                          )
+                        : permInput === 'auto'
+                          ? pick('自动执行模式下，Agent 可直接运行命令与改文件。', 'Agent runs commands and edits files without pausing on every step.')
+                          : pick('手动审批模式下，每次执行命令都会先弹出确认卡片。', 'Prompts for your approval before running shell commands.')}
                     </p>
                   </div>
                 )}
@@ -525,6 +562,7 @@ export function SettingsDrawer({
               <AgentProfileCard
                 agent={dmAgent}
                 variant="drawer"
+                engineInfo={getEngineInfo(host, dmAgent.engine)}
                 skills={skills}
                 canDirectSend={canDirectSendExample}
                 disabledReason={exampleDisabledReason}
@@ -551,9 +589,19 @@ export function SettingsDrawer({
                 </button>
               </div>
               <div className="divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)]">
-                <div className="flex items-center justify-between px-4 py-3">
-                  <span className="text-xs font-medium text-[var(--ink-2)]">{pick('AI 引擎', 'AI Engine')}</span>
-                  <EnginePill engine={dmAgent.engine} />
+                <div className="flex items-center justify-between gap-2 px-4 py-3">
+                  <span className="shrink-0 text-xs font-medium text-[var(--ink-2)]">{pick('AI 引擎', 'AI Engine')}</span>
+                  {(() => {
+                    const info = getEngineInfo(host, dmAgent.engine);
+                    return (
+                      <div className="flex min-w-0 items-center gap-2">
+                        {info?.model && !isBuiltinEngine(dmAgent.engine) && (
+                          <span className="truncate font-mono text-[11px] text-[var(--ink-3)]">{info.model}</span>
+                        )}
+                        <EnginePill engine={dmAgent.engine} info={info} />
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="flex items-center justify-between px-4 py-3">
                   <span className="text-xs font-medium text-[var(--ink-2)]">{pick('执行权限', 'Execution Mode')}</span>

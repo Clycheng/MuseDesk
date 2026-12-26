@@ -1,0 +1,563 @@
+package driver
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/musedesk/musedesk/node/internal/config"
+	"github.com/musedesk/musedesk/node/internal/protocol"
+)
+
+const (
+	apiMaxImageBytes        = 8 << 20 // 8 MiB
+	apiMaxScannerTokenBytes = 4 << 20 // 4 MiB SSE line ceiling
+	apiTestTimeout          = 15 * time.Second
+)
+
+// CapabilityProvider optionally exposes declared capabilities of a driver to the orchestrator.
+type CapabilityProvider interface {
+	Capabilities() protocol.EngineCapabilities
+	DisplayName() string
+}
+
+type apiChatImage struct {
+	MimeType   string
+	DataBase64 string
+}
+
+type apiChatMessage struct {
+	Role   string // "user" | "assistant"
+	Text   string
+	Images []apiChatImage
+}
+
+// APIEngineDriver implements EngineDriver for OpenAI-compatible and Anthropic-compatible HTTP APIs.
+type APIEngineDriver struct {
+	cfg config.CustomEngineConfig
+}
+
+// NewAPIEngineDriver constructs an EngineDriver backed by a local CustomEngineConfig.
+func NewAPIEngineDriver(cfg config.CustomEngineConfig) *APIEngineDriver {
+	return &APIEngineDriver{cfg: cfg}
+}
+
+func (d *APIEngineDriver) ID() protocol.EngineID {
+	return protocol.EngineID(d.cfg.ID)
+}
+
+func (d *APIEngineDriver) DisplayName() string {
+	if strings.TrimSpace(d.cfg.DisplayName) != "" {
+		return d.cfg.DisplayName
+	}
+	return d.cfg.ID
+}
+
+func (d *APIEngineDriver) Capabilities() protocol.EngineCapabilities {
+	return protocol.EngineCapabilities{
+		SupportsQuota:    false,
+		SupportsTools:    false,
+		SupportsThinking: true,
+		SupportsVision:   true,
+	}
+}
+
+func (d *APIEngineDriver) isReady() (ready bool, accountLabel string) {
+	secret, envVar, missing := config.ResolveAPIKey(d.cfg.APIKey)
+	if missing {
+		return false, "缺少环境变量 $" + envVar
+	}
+	if !d.cfg.Enabled {
+		return false, d.cfg.Model
+	}
+	if secret == "" && !config.AllowsEmptyAPIKey(d.cfg.Provider, d.cfg.BaseURL) {
+		return false, d.cfg.Model
+	}
+	return true, d.cfg.Model
+}
+
+func (d *APIEngineDriver) Detect(_ context.Context) (protocol.EngineStatus, error) {
+	ready, label := d.isReady()
+	enabled := d.cfg.Enabled
+	caps := d.Capabilities()
+	var accPtr *string
+	if strings.TrimSpace(label) != "" {
+		l := label
+		accPtr = &l
+	}
+	return protocol.EngineStatus{
+		Engine:        protocol.EngineID(d.cfg.ID),
+		Installed:     true,
+		LoggedIn:      ready,
+		AccountLabel:  accPtr,
+		DisplayName:   d.DisplayName(),
+		Kind:          d.cfg.Kind,
+		Provider:      d.cfg.Provider,
+		Model:         d.cfg.Model,
+		AccentColor:   d.cfg.AccentColor,
+		ContextWindow: d.cfg.ContextWindow,
+		Enabled:       &enabled,
+		Capabilities:  &caps,
+		Source:        d.cfg.Source,
+	}, nil
+}
+
+func (d *APIEngineDriver) Quota(_ context.Context) (*protocol.EngineQuota, error) {
+	ready, label := d.isReady()
+	var accPtr *string
+	if strings.TrimSpace(label) != "" {
+		l := label
+		accPtr = &l
+	}
+	plan := protocolDisplayLabel(d.cfg.Kind)
+	return &protocol.EngineQuota{
+		Engine:       protocol.EngineID(d.cfg.ID),
+		LoggedIn:     ready,
+		AccountLabel: accPtr,
+		PlanLabel:    &plan,
+		Buckets:      []protocol.QuotaBucket{},
+	}, nil
+}
+
+func protocolDisplayLabel(kind protocol.EngineKind) string {
+	if kind == protocol.EngineKindAPIAnthropic {
+		return "Anthropic API"
+	}
+	return "OpenAI API"
+}
+
+func (d *APIEngineDriver) OpenSession(_ context.Context, opts SessionOptions) (EngineSession, error) {
+	if !d.cfg.Enabled {
+		return nil, fmt.Errorf("引擎「%s」已停用，请先在模型与引擎管理中启用", d.DisplayName())
+	}
+	secret, envVar, missing := config.ResolveAPIKey(d.cfg.APIKey)
+	if missing {
+		return nil, fmt.Errorf("缺少本机环境变量 $%s，请配置后重试", envVar)
+	}
+	if secret == "" && !config.AllowsEmptyAPIKey(d.cfg.Provider, d.cfg.BaseURL) {
+		return nil, fmt.Errorf("引擎「%s」未配置 API Key", d.DisplayName())
+	}
+
+	var sysParts []string
+	if s := strings.TrimSpace(opts.SystemAppend); s != "" {
+		sysParts = append(sysParts, s)
+	}
+	if b := strings.TrimSpace(opts.BootstrapCtx); b != "" {
+		sysParts = append(sysParts, b)
+	}
+	baseCtx, baseCancel := context.WithCancel(context.Background())
+	return &apiSession{
+		cfg:          d.cfg,
+		secret:       secret,
+		systemPrompt: strings.Join(sysParts, "\n\n"),
+		client:       newAPIHTTPClient(d.cfg.BaseURL, 0),
+		events:       make(chan protocol.AgentEvent, 256),
+		baseCtx:      baseCtx,
+		baseCancel:   baseCancel,
+		alive:        true,
+	}, nil
+}
+
+type apiSession struct {
+	mu           sync.Mutex
+	turnMu       sync.Mutex
+	cfg          config.CustomEngineConfig
+	secret       string
+	systemPrompt string
+	history      []apiChatMessage
+	client       *http.Client
+	events       chan protocol.AgentEvent
+	baseCtx      context.Context
+	baseCancel   context.CancelFunc
+	turnCancel   context.CancelFunc
+	alive        bool
+	closed       bool
+	wg           sync.WaitGroup
+}
+
+// NativeID returns empty string so restarts, interrupts, and engine switches
+// always re-bootstrap fresh 3-layer Anti-Amnesia context without duplication.
+func (s *apiSession) NativeID() string {
+	return ""
+}
+
+func (s *apiSession) Alive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.alive && !s.closed
+}
+
+func (s *apiSession) Events() <-chan protocol.AgentEvent {
+	return s.events
+}
+
+func (s *apiSession) AnswerPermission(_ context.Context, _ string, _ bool) error {
+	return nil
+}
+
+func (s *apiSession) Interrupt(_ context.Context) error {
+	s.mu.Lock()
+	cancel := s.turnCancel
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return nil
+}
+
+func (s *apiSession) Close() error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	s.alive = false
+	cancelTurn := s.turnCancel
+	cancelBase := s.baseCancel
+	s.mu.Unlock()
+
+	if cancelTurn != nil {
+		cancelTurn()
+	}
+	if cancelBase != nil {
+		cancelBase()
+	}
+	s.wg.Wait()
+	close(s.events)
+	return nil
+}
+
+func (s *apiSession) emit(ev protocol.AgentEvent) {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return
+	}
+	select {
+	case s.events <- ev:
+	case <-s.baseCtx.Done():
+	}
+}
+
+func (s *apiSession) SendPrompt(_ context.Context, text string, attachments ...PromptAttachment) error {
+	s.mu.Lock()
+	if s.closed || !s.alive {
+		s.mu.Unlock()
+		return fmt.Errorf("api session closed")
+	}
+	s.wg.Add(1)
+	s.mu.Unlock()
+
+	userMsg := buildAPIUserMessage(text, attachments)
+	turnID := fmt.Sprintf("api_%d", time.Now().UnixNano())
+
+	go func() {
+		defer s.wg.Done()
+		s.turnMu.Lock()
+		defer s.turnMu.Unlock()
+
+		turnCtx, cancel := context.WithCancel(s.baseCtx)
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			cancel()
+			return
+		}
+		s.turnCancel = cancel
+		s.history = append(s.history, userMsg)
+		s.trimHistoryLocked()
+		snapshot := make([]apiChatMessage, len(s.history))
+		copy(snapshot, s.history)
+		s.mu.Unlock()
+
+		defer func() {
+			cancel()
+			s.mu.Lock()
+			s.turnCancel = nil
+			s.mu.Unlock()
+		}()
+
+		s.emit(protocol.AgentEvent{
+			Kind:   "turn.started",
+			TurnID: turnID,
+			Engine: protocol.EngineID(s.cfg.ID),
+		})
+
+		var replyText string
+		var inTok, outTok, totalTok int
+		var err error
+
+		switch s.cfg.Kind {
+		case protocol.EngineKindAPIAnthropic:
+			replyText, inTok, outTok, totalTok, err = s.streamAnthropic(turnCtx, turnID, snapshot)
+		default:
+			replyText, inTok, outTok, totalTok, err = s.streamOpenAI(turnCtx, turnID, snapshot)
+		}
+
+		if err != nil {
+			if turnCtx.Err() != nil {
+				s.emit(protocol.AgentEvent{
+					Kind:   "turn.completed",
+					TurnID: turnID,
+					Engine: protocol.EngineID(s.cfg.ID),
+					Status: "interrupted",
+				})
+				return
+			}
+			safeMsg := config.SanitizeSecret(err.Error(), s.secret, s.cfg.APIKey)
+			s.emit(protocol.AgentEvent{
+				Kind:    "error",
+				TurnID:  turnID,
+				Engine:  protocol.EngineID(s.cfg.ID),
+				Code:    "api_error",
+				Message: safeMsg,
+			})
+			s.emit(protocol.AgentEvent{
+				Kind:   "turn.completed",
+				TurnID: turnID,
+				Engine: protocol.EngineID(s.cfg.ID),
+				Status: "failed",
+			})
+			return
+		}
+
+		if strings.TrimSpace(replyText) != "" {
+			s.mu.Lock()
+			s.history = append(s.history, apiChatMessage{Role: "assistant", Text: replyText})
+			s.trimHistoryLocked()
+			s.mu.Unlock()
+		}
+
+		ctxTokens := totalTok
+		if ctxTokens <= 0 {
+			ctxTokens = inTok + outTok
+		}
+		if ctxTokens <= 0 {
+			ctxTokens = estimateConversationTokens(s.systemPrompt, snapshot, replyText)
+		}
+		ctxWindow := s.cfg.ContextWindow
+		if ctxWindow <= 0 {
+			ctxWindow = config.DefaultContextWindowForProvider(s.cfg.Provider)
+		}
+		s.emit(protocol.AgentEvent{
+			Kind:          "usage.updated",
+			TurnID:        turnID,
+			Engine:        protocol.EngineID(s.cfg.ID),
+			InputTokens:   inTok,
+			OutputTokens:  outTok,
+			ContextTokens: ctxTokens,
+			ContextWindow: ctxWindow,
+		})
+		s.emit(protocol.AgentEvent{
+			Kind:         "turn.completed",
+			TurnID:       turnID,
+			Engine:       protocol.EngineID(s.cfg.ID),
+			Status:       "completed",
+			InputTokens:  inTok,
+			OutputTokens: outTok,
+		})
+	}()
+	return nil
+}
+
+func (s *apiSession) trimHistoryLocked() {
+	window := s.cfg.ContextWindow
+	if window <= 0 {
+		window = config.DefaultContextWindowForProvider(s.cfg.Provider)
+	}
+	budget := int(float64(window) * 0.85)
+	if budget < 4096 {
+		budget = 4096
+	}
+	for len(s.history) > 2 && estimateConversationTokens(s.systemPrompt, s.history, "") > budget {
+		s.history = s.history[1:]
+	}
+}
+
+func buildAPIUserMessage(text string, attachments []PromptAttachment) apiChatMessage {
+	msg := apiChatMessage{Role: "user", Text: text}
+	var nonImageNotes []string
+	for _, att := range attachments {
+		mime := strings.ToLower(strings.TrimSpace(att.MimeType))
+		if strings.HasPrefix(mime, "image/") {
+			b64 := strings.TrimSpace(att.DataBase64)
+			if b64 == "" && strings.TrimSpace(att.Path) != "" {
+				if raw, err := os.ReadFile(att.Path); err == nil && len(raw) > 0 && len(raw) <= apiMaxImageBytes {
+					b64 = base64.StdEncoding.EncodeToString(raw)
+				}
+			}
+			if b64 != "" {
+				msg.Images = append(msg.Images, apiChatImage{
+					MimeType:   mime,
+					DataBase64: b64,
+				})
+				continue
+			}
+		}
+		if strings.TrimSpace(att.Name) != "" {
+			nonImageNotes = append(nonImageNotes, fmt.Sprintf("[Attachment: %s (%s)]", att.Name, att.Path))
+		}
+	}
+	if len(nonImageNotes) > 0 {
+		noteBlock := strings.Join(nonImageNotes, "\n")
+		if strings.TrimSpace(msg.Text) != "" {
+			msg.Text = msg.Text + "\n\n" + noteBlock
+		} else {
+			msg.Text = noteBlock
+		}
+	}
+	return msg
+}
+
+func estimateTextTokens(s string) int {
+	if s == "" {
+		return 0
+	}
+	runes := utf8.RuneCountInString(s)
+	// Conservative approximation for mixed Chinese/English text (~2.2 runes per token).
+	tok := (runes*10 + 21) / 22
+	if tok < 1 {
+		tok = 1
+	}
+	return tok
+}
+
+func estimateConversationTokens(systemPrompt string, history []apiChatMessage, reply string) int {
+	total := estimateTextTokens(systemPrompt) + estimateTextTokens(reply)
+	for _, m := range history {
+		total += 6 + estimateTextTokens(m.Text) + len(m.Images)*512
+	}
+	return total
+}
+
+// TestAPIEngine performs a lightweight real request (15s timeout) to verify key & model reachability.
+func TestAPIEngine(ctx context.Context, cfg config.CustomEngineConfig) (int64, error) {
+	if err := config.ValidateCustomEngineConfig(&cfg); err != nil {
+		return 0, err
+	}
+	secret, envVar, missing := config.ResolveAPIKey(cfg.APIKey)
+	if missing {
+		return 0, fmt.Errorf("本机环境变量 $%s 未设置", envVar)
+	}
+	testCtx, cancel := context.WithTimeout(ctx, apiTestTimeout)
+	defer cancel()
+
+	client := newAPIHTTPClient(cfg.BaseURL, apiTestTimeout)
+	start := time.Now()
+	var err error
+	switch cfg.Kind {
+	case protocol.EngineKindAPIAnthropic:
+		err = testAnthropicEngine(testCtx, client, cfg, secret)
+	default:
+		err = testOpenAIEngine(testCtx, client, cfg, secret)
+	}
+	latencyMs := time.Since(start).Milliseconds()
+	if err != nil {
+		return latencyMs, fmt.Errorf("%s", config.SanitizeSecret(err.Error(), secret, cfg.APIKey))
+	}
+	return latencyMs, nil
+}
+
+// newAPIHTTPClient builds an HTTP client that honors macOS system proxies for remote endpoints
+// while explicitly bypassing proxies for localhost / 127.0.0.1 / ::1 (protecting Ollama).
+func newAPIHTTPClient(targetURL string, totalTimeout time.Duration) *http.Client {
+	dialer := &net.Dialer{
+		Timeout:   15 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	tr := &http.Transport{
+		DialContext:           dialer.DialContext,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+	}
+	if config.IsLocalhostURL(targetURL) {
+		tr.Proxy = nil
+	} else {
+		tr.Proxy = resolveAPIProxyFunc()
+	}
+	if totalTimeout > 0 && totalTimeout < tr.ResponseHeaderTimeout {
+		tr.ResponseHeaderTimeout = totalTimeout
+	}
+	return &http.Client{
+		Transport: tr,
+		Timeout:   totalTimeout,
+	}
+}
+
+func resolveAPIProxyFunc() func(*http.Request) (*url.URL, error) {
+	if hasProxyEnv(os.Environ()) || runtime.GOOS != "darwin" {
+		return http.ProxyFromEnvironment
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "scutil", "--proxy").Output()
+	if err != nil || len(out) == 0 {
+		return http.ProxyFromEnvironment
+	}
+	extra := parseMacOSProxy(string(out))
+	var httpProxy, httpsProxy *url.URL
+	for _, kv := range extra {
+		if strings.HasPrefix(kv, "HTTP_PROXY=") {
+			httpProxy, _ = url.Parse(strings.TrimPrefix(kv, "HTTP_PROXY="))
+		} else if strings.HasPrefix(kv, "HTTPS_PROXY=") {
+			httpsProxy, _ = url.Parse(strings.TrimPrefix(kv, "HTTPS_PROXY="))
+		}
+	}
+	if httpProxy == nil && httpsProxy == nil {
+		return http.ProxyFromEnvironment
+	}
+	return func(req *http.Request) (*url.URL, error) {
+		if req != nil && req.URL != nil && config.IsLocalhostURL(req.URL.String()) {
+			return nil, nil
+		}
+		if req != nil && req.URL != nil && req.URL.Scheme == "http" && httpProxy != nil {
+			return httpProxy, nil
+		}
+		if httpsProxy != nil {
+			return httpsProxy, nil
+		}
+		return httpProxy, nil
+	}
+}
+
+func formatAPIHTTPError(status int, bodySnippet string, secrets ...string) error {
+	clean := strings.TrimSpace(config.SanitizeSecret(bodySnippet, secrets...))
+	if len(clean) > 220 {
+		clean = clean[:220] + "…"
+	}
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		if clean != "" {
+			return fmt.Errorf("鉴权失败（HTTP %d，请检查 API Key）：%s", status, clean)
+		}
+		return fmt.Errorf("鉴权失败（HTTP %d，请检查 API Key 是否有效）", status)
+	case http.StatusNotFound:
+		if clean != "" {
+			return fmt.Errorf("接口地址或模型不存在（HTTP 404）：%s", clean)
+		}
+		return fmt.Errorf("接口地址或模型不存在（HTTP 404），请检查 Base URL 与模型名")
+	case http.StatusTooManyRequests:
+		if clean != "" {
+			return fmt.Errorf("请求频率受限或额度不足（HTTP 429）：%s", clean)
+		}
+		return fmt.Errorf("请求频率受限或额度不足（HTTP 429）")
+	default:
+		if clean != "" {
+			return fmt.Errorf("接口返回 HTTP %d：%s", status, clean)
+		}
+		return fmt.Errorf("接口返回 HTTP %d", status)
+	}
+}

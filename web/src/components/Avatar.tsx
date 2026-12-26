@@ -1,6 +1,19 @@
-import { Cloud, Laptop, Monitor, Sparkles, Terminal, ArrowUp } from 'lucide-react';
-import { ENGINE_HEX, GRADS } from '@/lib/constants';
-import type { Agent, EngineKey, Host } from '@/types/musedesk';
+import {
+  ArrowUp,
+  BrainCircuit,
+  Cloud,
+  Cpu,
+  Laptop,
+  Layers,
+  Monitor,
+  Moon,
+  Plug,
+  Server,
+  Sparkles,
+  Terminal,
+} from 'lucide-react';
+import { GRADS, toBackendEngineId, toUIEngineKey } from '@/lib/constants';
+import type { Agent, EngineInfo, EngineKey, Host } from '@/types/musedesk';
 
 export function AgentAvatar({
   name,
@@ -75,36 +88,112 @@ export function HostIcon({ kind = 'mac', size = 36 }: { kind?: Host['kind']; siz
   );
 }
 
-export function EngineLogo({ engine }: { engine: EngineKey }) {
-  if (engine === 'Claude') {
-    return (
-      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-xs">
-        <Sparkles size={16} />
-      </span>
-    );
-  }
-  if (engine === 'Codex') {
-    return (
-      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-zinc-700 to-black text-white shadow-xs">
-        <Terminal size={16} />
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-400 to-indigo-600 text-white shadow-xs">
-      <ArrowUp size={16} />
-    </span>
-  );
+function resolveVisualKey(engine: EngineKey, provider?: string): string {
+  const p = String(provider || '').trim().toLowerCase();
+  if (p) return p;
+  return toBackendEngineId(engine);
 }
 
-export function EnginePill({ engine }: { engine: EngineKey }) {
-  const hex = ENGINE_HEX[engine] || '#0071e3';
+export function EngineLogo({
+  engine,
+  provider,
+  size = 'md',
+}: {
+  engine: EngineKey;
+  provider?: string;
+  size?: 'sm' | 'md';
+}) {
+  const key = resolveVisualKey(engine, provider);
+  const boxCls = size === 'sm' ? 'h-7 w-7 rounded-lg' : 'h-8 w-8 rounded-xl';
+  const iconSize = size === 'sm' ? 14 : 16;
+
+  switch (key) {
+    case 'claude':
+      return (
+        <span className={`inline-flex ${boxCls} shrink-0 items-center justify-center bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-xs`}>
+          <Sparkles size={iconSize} />
+        </span>
+      );
+    case 'codex':
+      return (
+        <span className={`inline-flex ${boxCls} shrink-0 items-center justify-center bg-gradient-to-br from-zinc-700 to-black text-white shadow-xs`}>
+          <Terminal size={iconSize} />
+        </span>
+      );
+    case 'antigravity':
+      return (
+        <span className={`inline-flex ${boxCls} shrink-0 items-center justify-center bg-gradient-to-br from-indigo-400 to-indigo-600 text-white shadow-xs`}>
+          <ArrowUp size={iconSize} />
+        </span>
+      );
+    case 'deepseek':
+      return (
+        <span className={`inline-flex ${boxCls} shrink-0 items-center justify-center bg-gradient-to-br from-blue-500 to-blue-700 text-white shadow-xs`}>
+          <BrainCircuit size={iconSize} />
+        </span>
+      );
+    case 'kimi':
+      return (
+        <span className={`inline-flex ${boxCls} shrink-0 items-center justify-center bg-gradient-to-br from-violet-500 to-purple-700 text-white shadow-xs`}>
+          <Moon size={iconSize} />
+        </span>
+      );
+    case 'qwen':
+      return (
+        <span className={`inline-flex ${boxCls} shrink-0 items-center justify-center bg-gradient-to-br from-cyan-500 to-teal-600 text-white shadow-xs`}>
+          <Layers size={iconSize} />
+        </span>
+      );
+    case 'openai':
+      return (
+        <span className={`inline-flex ${boxCls} shrink-0 items-center justify-center bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-xs`}>
+          <Cpu size={iconSize} />
+        </span>
+      );
+    case 'anthropic':
+      return (
+        <span className={`inline-flex ${boxCls} shrink-0 items-center justify-center bg-gradient-to-br from-orange-500 to-rose-600 text-white shadow-xs`}>
+          <Sparkles size={iconSize} />
+        </span>
+      );
+    case 'ollama':
+      return (
+        <span className={`inline-flex ${boxCls} shrink-0 items-center justify-center bg-gradient-to-br from-slate-600 to-slate-800 text-white shadow-xs`}>
+          <Server size={iconSize} />
+        </span>
+      );
+    default:
+      return (
+        <span className={`inline-flex ${boxCls} shrink-0 items-center justify-center bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-xs`}>
+          <Plug size={iconSize} />
+        </span>
+      );
+  }
+}
+
+const PILL_STYLES: Record<string, string> = {
+  claude: 'bg-amber-500/14 text-[#b45309] dark:bg-amber-500/20 dark:text-[#fbbf24]',
+  codex: 'bg-emerald-500/14 text-[#047857] dark:bg-emerald-500/20 dark:text-[#34d399]',
+  antigravity: 'bg-indigo-500/14 text-[#4338ca] dark:bg-indigo-500/20 dark:text-[#a5b4fc]',
+  deepseek: 'bg-blue-500/12 text-[#1d4ed8] dark:bg-blue-500/20 dark:text-[#93c5fd]',
+  kimi: 'bg-violet-500/12 text-[#6d28d9] dark:bg-violet-500/20 dark:text-[#c4b5fd]',
+  qwen: 'bg-cyan-500/14 text-[#0e7490] dark:bg-cyan-500/20 dark:text-[#67e8f9]',
+  openai: 'bg-emerald-500/12 text-[#047857] dark:bg-emerald-500/20 dark:text-[#6ee7b7]',
+  anthropic: 'bg-orange-500/14 text-[#c2410c] dark:bg-orange-500/20 dark:text-[#fdba74]',
+  ollama: 'bg-slate-500/14 text-[#334155] dark:bg-slate-400/20 dark:text-[#e2e8f0]',
+  custom: 'bg-sky-500/14 text-[#0369a1] dark:bg-sky-500/20 dark:text-[#7dd3fc]',
+};
+
+export function EnginePill({ engine, info }: { engine: EngineKey; info?: EngineInfo }) {
+  const key = resolveVisualKey(engine, info?.provider);
+  const cls = PILL_STYLES[key] || PILL_STYLES.custom;
+  const label = info?.displayName || toUIEngineKey(engine);
   return (
     <span
-      className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
-      style={{ color: hex, backgroundColor: `${hex}22` }}
+      title={info?.model ? `${label} (${info.model})` : label}
+      className={`inline-flex max-w-[120px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[11px] font-semibold ${cls}`}
     >
-      {engine}
+      <span className="truncate">{label}</span>
     </span>
   );
 }

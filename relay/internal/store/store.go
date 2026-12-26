@@ -14,12 +14,28 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+type EngineCapabilities struct {
+	SupportsQuota    bool `json:"supportsQuota,omitempty"`
+	SupportsTools    bool `json:"supportsTools,omitempty"`
+	SupportsThinking bool `json:"supportsThinking,omitempty"`
+	SupportsVision   bool `json:"supportsVision,omitempty"`
+}
+
 type EngineInfo struct {
-	Engine       string `json:"engine"`
-	Installed    bool   `json:"installed"`
-	Version      string `json:"version,omitempty"`
-	LoggedIn     bool   `json:"loggedIn"`
-	AccountLabel string `json:"accountLabel,omitempty"`
+	Engine        string              `json:"engine"`
+	Installed     bool                `json:"installed"`
+	Version       string              `json:"version,omitempty"`
+	LoggedIn      bool                `json:"loggedIn"`
+	AccountLabel  string              `json:"accountLabel,omitempty"`
+	DisplayName   string              `json:"displayName,omitempty"`
+	Kind          string              `json:"kind,omitempty"`
+	Provider      string              `json:"provider,omitempty"`
+	Model         string              `json:"model,omitempty"`
+	AccentColor   string              `json:"accentColor,omitempty"`
+	ContextWindow int                 `json:"contextWindow,omitempty"`
+	Enabled       *bool               `json:"enabled,omitempty"`
+	Capabilities  *EngineCapabilities `json:"capabilities,omitempty"`
+	Source        string              `json:"source,omitempty"`
 }
 
 type Host struct {

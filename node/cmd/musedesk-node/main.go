@@ -175,6 +175,18 @@ func newDoctorCmd() *cobra.Command {
 					}
 				}
 			}
+			if baseDir, err := config.BaseDir(); err == nil {
+				if customList, err := config.NewEngineConfigStore(baseDir).ListPublic(); err == nil && len(customList) > 0 {
+					fmt.Printf("\nCustom API Engines (%d, ~/.musedesk/engines.json):\n", len(customList))
+					for _, ce := range customList {
+						keyDesc := ce.APIKeyPreview
+						if keyDesc == "" {
+							keyDesc = "none"
+						}
+						fmt.Printf("- %-14s kind=%-13s enabled=%-5v model=%q key=%s\n", ce.ID, ce.Kind, ce.Enabled, ce.Model, keyDesc)
+					}
+				}
+			}
 			if hub, err := skillhub.NewDefault(); err == nil {
 				sks := hub.List()
 				fmt.Printf("\nDiscovered %d local skills across ~/.agents, ~/.claude, ~/.codex\n", len(sks))

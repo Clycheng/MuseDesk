@@ -1,6 +1,15 @@
-export type EngineKey = 'Claude' | 'Codex' | 'Antigravity';
-export type BackendEngineID = 'claude' | 'codex' | 'antigravity';
+export type BuiltinEngineKey = 'Claude' | 'Codex' | 'Antigravity';
+export type EngineKey = BuiltinEngineKey | (string & {});
+export type BackendEngineID = 'claude' | 'codex' | 'antigravity' | (string & {});
+export type EngineKind = 'builtin_cli' | 'api_openai' | 'api_anthropic' | 'plugin_cli';
 export type AuthMode = 'self-hosted' | 'cloud';
+
+export interface EngineCapabilities {
+  supportsQuota?: boolean;
+  supportsTools?: boolean;
+  supportsThinking?: boolean;
+  supportsVision?: boolean;
+}
 
 export interface SessionPlan {
   tier: string;
@@ -29,12 +38,62 @@ export interface EngineInfo {
   version?: string;
   loggedIn: boolean;
   accountLabel?: string;
+  displayName?: string;
+  kind?: EngineKind;
+  provider?: string;
+  model?: string;
+  accentColor?: string;
+  contextWindow?: number;
+  enabled?: boolean;
+  capabilities?: EngineCapabilities;
+  source?: 'local' | 'org_pool' | string;
 }
 
 export interface UIEngineState {
   logged: boolean;
   installed?: boolean;
   account: string;
+  displayName?: string;
+  kind?: EngineKind;
+  provider?: string;
+  model?: string;
+  accentColor?: string;
+  contextWindow?: number;
+  enabled?: boolean;
+  capabilities?: EngineCapabilities;
+  source?: 'local' | 'org_pool' | string;
+}
+
+export interface PublicCustomEngineConfig {
+  id: string;
+  displayName: string;
+  kind: 'api_openai' | 'api_anthropic';
+  provider: string;
+  baseUrl: string;
+  model: string;
+  contextWindow: number;
+  accentColor?: string;
+  enabled: boolean;
+  source?: 'local' | 'org_pool' | string;
+  hasApiKey: boolean;
+  apiKeyPreview: string;
+  envVarMissing?: boolean;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface ApiEnginePreset {
+  provider: string;
+  labelZh: string;
+  labelEn: string;
+  kind: 'api_openai' | 'api_anthropic';
+  defaultBaseUrl: string;
+  defaultModel: string;
+  suggestedModels: string[];
+  defaultContextWindow: number;
+  accentColor: string;
+  allowEmptyKey: boolean;
+  defaultSlug: string;
 }
 
 export interface UIEngineUsage {
@@ -53,8 +112,9 @@ export interface Host {
   arch: string;
   status: 'online' | 'offline' | 'sleep' | 'waking';
   latency?: number;
-  engines: Record<EngineKey, UIEngineState>;
-  usage: Record<EngineKey, UIEngineUsage>;
+  engines: Record<string, UIEngineState>;
+  usage: Record<string, UIEngineUsage>;
+  engineCatalog?: EngineInfo[];
 }
 
 export interface AgentProfile {

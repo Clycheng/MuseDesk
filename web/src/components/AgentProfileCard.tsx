@@ -3,11 +3,12 @@ import { AlertCircle, CornerDownLeft, Pencil, PenLine, SendHorizontal, Sparkles 
 import { isProfileEmpty } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import { AgentAvatar, EnginePill } from '@/components/Avatar';
-import type { Agent, Skill } from '@/types/musedesk';
+import type { Agent, EngineInfo, Skill } from '@/types/musedesk';
 
 export interface AgentProfileCardProps {
   agent: Agent;
   variant: 'welcome' | 'drawer';
+  engineInfo?: EngineInfo;
   skills?: Skill[];
   canDirectSend?: boolean;
   disabledReason?: 'offline' | 'busy' | null;
@@ -18,6 +19,7 @@ export interface AgentProfileCardProps {
 export function AgentProfileCard({
   agent,
   variant,
+  engineInfo,
   skills = [],
   canDirectSend = true,
   disabledReason = null,
@@ -234,7 +236,7 @@ export function AgentProfileCard({
           <div className="mt-1 flex flex-wrap items-center justify-center gap-2 text-xs text-[var(--ink-2)]">
             <span>{agent.role}</span>
             <span>·</span>
-            <EnginePill engine={agent.engine} />
+            <EnginePill engine={agent.engine} info={engineInfo} />
           </div>
 
           {summary && (

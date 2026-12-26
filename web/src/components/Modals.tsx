@@ -2,18 +2,25 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, Check, ChevronDown, ChevronRight, Copy, Folder, FolderGit2, Layers, Loader2, RefreshCw, Server, Sparkles, Terminal, Trash2, Users } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, ChevronRight, Copy, Folder, FolderGit2, Layers, Loader2, Plug, RefreshCw, Server, Sparkles, Terminal, Trash2, Users } from 'lucide-react';
 import { getMuseDeskPlugins } from '@musedesk/core';
 import { api } from '@/lib/api';
 import {
   APPLE_SPRING,
+  BUILTIN_ENGINES,
   ENGINE_FULL,
-  ENGINES,
   fmtCountdown,
+  getCustomHostEngines,
+  getEngineDisplayName,
+  getEngineInfo,
+  getFirstReadyEngine,
   getRolePreset,
+  isBuiltinEngine,
+  isEngineReady,
   isProfileEmpty,
   normalizeAgentProfile,
   ROLE_PRESETS,
+  toUIEngineKey,
 } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import { BillingSlot } from '@/plugins/edition';
@@ -80,6 +87,7 @@ export function CreateAgentModal({
   creating = false,
   uiMode = 'geek',
   onSwitchToGeek,
+  onOpenEngines,
   onRefreshEngines,
   onCreate,
 }: {
@@ -95,6 +103,7 @@ export function CreateAgentModal({
   creating?: boolean;
   uiMode?: UIMode;
   onSwitchToGeek?: () => void;
+  onOpenEngines?: () => void;
   onRefreshEngines?: () => void;
   onCreate: (name: string, role: string, engine: EngineKey, workspacePath?: string, profile?: AgentProfile) => boolean | void;
 }) {
@@ -114,7 +123,7 @@ export function CreateAgentModal({
     };
   };
 
-  const preferred = (host && ENGINES.find((e) => host.engines[e]?.logged)) || 'Antigravity';
+  const preferred = getFirstReadyEngine(host) || 'Antigravity';
   const [name, setName] = useState('');
   const [nameTouched, setNameTouched] = useState(false);
   const [presetKey, setPresetKey] = useState(defaultPreset.key);
@@ -144,7 +153,7 @@ export function CreateAgentModal({
       setProfile(presetSeed(initialPreset.key));
       setProfileTouched(false);
       setProfileExpanded(false);
-      setEngine((host && ENGINES.find((e) => host.engines[e]?.logged)) || 'Antigravity');
+      setEngine(getFirstReadyEngine(host) || 'Antigravity');
       setWorkspacePath(defaultWorkspacePath || '__general__');
       setSubmitted(false);
     }
@@ -179,12 +188,24 @@ export function CreateAgentModal({
     }
   };
 
+  useEffect(() => {
+    if (!open || !host) return;
+    if (!isEngineReady(host, engine)) {
+      const firstReady = getFirstReadyEngine(host);
+      if (firstReady) setEngine(firstReady);
+    }
+  }, [open, host, engine]);
+
+  const customEngines = getCustomHostEngines(host);
   const resolvedEngine: EngineKey = isSimple
-    ? host?.engines[engine]?.logged
+    ? isEngineReady(host, engine)
       ? engine
-      : (host && ENGINES.find((e) => host.engines[e]?.logged)) || engine
+      : getFirstReadyEngine(host) || engine
     : engine;
-  const logged = host ? Boolean(host.engines[resolvedEngine]?.logged) : false;
+  const logged = isEngineReady(host, resolvedEngine);
+  const selectedEngineInfo = getEngineInfo(host, resolvedEngine);
+  const selectedIsBuiltin = isBuiltinEngine(resolvedEngine);
+  const selectedDisplayName = getEngineDisplayName(host, resolvedEngine, selectedIsBuiltin);
   const isConnecting = wsStatus === 'connecting' || wsStatus === 'reconnecting';
   const hostOnline = Boolean(host && host.status === 'online' && wsStatus === 'connected');
   const canCreate = hostOnline && !probingEngines && logged && !creating;
@@ -467,8 +488,8 @@ export function CreateAgentModal({
                           'Your computer is offline. Start MuseDesk on that machine before creating an assistant.',
                         )
                       : pick(
-                          '这台电脑尚未就绪可用的 AI 服务，需要先完成本机终端登录。',
-                          'No AI service is signed in on this computer yet. Complete local sign-in first.',
+                          '这台电脑尚未就绪可用的 AI 服务，请先完成本机终端登录或添加 API 引擎。',
+                          'No AI service is ready on this computer yet. Sign in to a local CLI or add an API engine first.',
                         )}
                 </span>
               </div>
@@ -488,18 +509,35 @@ export function CreateAgentModal({
         <div>
           <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
             <span>{pick('AI 引擎', 'AI Engine')}</span>
-            {(isConnecting || probingEngines) && (
-              <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
-                <Loader2 size={12} className="animate-spin" />
-                {isConnecting
-                  ? pick('正在连接主机…', 'Connecting to host…')
-                  : pick('正在检测三个终端…', 'Detecting CLI logins…')}
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {(isConnecting || probingEngines) && (
+                <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
+                  <Loader2 size={12} className="animate-spin" />
+                  {isConnecting
+                    ? pick('正在连接主机…', 'Connecting to host…')
+                    : pick('正在检测可用引擎…', 'Probing local engines…')}
+                </span>
+              )}
+              {onOpenEngines && customEngines.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onOpenEngines}
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent)] transition hover:bg-[var(--fill-strong)] dark:text-[#60a5fa]"
+                >
+                  <Plug size={11} />
+                  <span>{pick('管理引擎', 'Manage Engines')}</span>
+                </button>
+              )}
+            </div>
           </div>
+          {customEngines.length > 0 && (
+            <div className="mb-1 text-[11px] font-medium text-[var(--ink-3)]">
+              {pick('本地终端', 'Local CLIs')}
+            </div>
+          )}
           <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--fill)] p-1">
-            {ENGINES.map((e) => {
-              const eLogged = Boolean(host?.engines[e]?.logged);
+            {BUILTIN_ENGINES.map((e) => {
+              const eLogged = isEngineReady(host, e);
               return (
                 <button
                   key={e}
@@ -515,6 +553,42 @@ export function CreateAgentModal({
               );
             })}
           </div>
+          {customEngines.length > 0 && (
+            <div className="mt-2.5">
+              <div className="mb-1 text-[11px] font-medium text-[var(--ink-3)]">
+                {pick('自定义 API', 'Custom APIs')}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {customEngines.map((ce) => {
+                  const uiKey = toUIEngineKey(ce.engine);
+                  const ready = isEngineReady(host, ce.engine);
+                  const active = engine === uiKey;
+                  return (
+                    <button
+                      key={ce.engine}
+                      type="button"
+                      onClick={() => setEngine(uiKey)}
+                      className={`flex flex-col items-start rounded-xl px-3 py-2 text-left transition ${
+                        active
+                          ? 'bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]'
+                          : 'bg-[var(--fill-2)] hover:bg-[var(--fill)]'
+                      }`}
+                    >
+                      <div className="flex w-full items-center gap-1.5">
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ready ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
+                        <span className="truncate text-xs font-semibold text-[var(--ink)]">
+                          {ce.displayName || uiKey}
+                        </span>
+                      </div>
+                      <span className="mt-0.5 w-full truncate font-mono text-[10.5px] text-[var(--ink-3)]">
+                        {ce.model || ce.accountLabel || ce.engine}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {!host ? (
             <p className="mt-2 text-xs text-red-500">{pick('请先接入主机。', 'Please connect a host first.')}</p>
           ) : isConnecting ? (
@@ -531,11 +605,37 @@ export function CreateAgentModal({
             </p>
           ) : logged ? (
             <p className="mt-2 text-xs text-[var(--ink-2)]">
-              {pick(`运行在 ${host.name}，使用本机已登录的 ${ENGINE_FULL[engine]}。`, `Runs on ${host.name} using your local ${ENGINE_FULL[engine]} login.`)}
+              {selectedIsBuiltin
+                ? pick(
+                    `运行在 ${host.name}，使用本机已登录的 ${selectedDisplayName}。`,
+                    `Runs on ${host.name} using your local ${selectedDisplayName} login.`,
+                  )
+                : pick(
+                    `运行在 ${host.name}，使用本机配置的 ${selectedDisplayName}${selectedEngineInfo?.model ? `（${selectedEngineInfo.model}）` : ''}，支持流式对话、三层记忆与群聊接力。`,
+                    `Runs on ${host.name} via local ${selectedDisplayName}${selectedEngineInfo?.model ? ` (${selectedEngineInfo.model})` : ''}, supporting streaming chat, 3-layer memory, and group handoff.`,
+                  )}
             </p>
+          ) : !selectedIsBuiltin ? (
+            <div className="mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] p-3 text-left text-xs text-amber-800 dark:text-amber-300">
+              <span>
+                {pick(
+                  `「${selectedDisplayName}」当前已停用或缺少环境变量，请先在引擎管理中检查。`,
+                  `"${selectedDisplayName}" is disabled or missing its env var. Check engine settings first.`,
+                )}
+              </span>
+              {onOpenEngines && (
+                <button
+                  type="button"
+                  onClick={onOpenEngines}
+                  className="shrink-0 rounded-full bg-[var(--surface-solid)] px-3 py-1 font-semibold text-[var(--accent)] ring-1 ring-black/6 dark:text-[#60a5fa] dark:ring-white/10"
+                >
+                  {pick('管理引擎', 'Manage')}
+                </button>
+              )}
+            </div>
           ) : (
             (() => {
-              const noneLogged = ENGINES.every((e) => !host.engines[e]?.logged);
+              const noneLogged = getFirstReadyEngine(host) === null;
               const installCmd =
                 engine === 'Claude'
                   ? 'npm install -g @anthropic-ai/claude-code'
@@ -602,16 +702,28 @@ export function CreateAgentModal({
                       </button>
                     </div>
                   </div>
-                  {onRefreshEngines && (
-                    <button
-                      type="button"
-                      onClick={() => onRefreshEngines()}
-                      className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-solid)] text-xs font-semibold text-[var(--accent)] ring-1 ring-black/6 transition hover:bg-[var(--fill)] dark:ring-white/10"
-                    >
-                      <RefreshCw size={12} className={probingEngines ? 'animate-spin' : ''} />
-                      {pick('我已登录，立即重新检测状态', 'I’ve logged in — Re-check now')}
-                    </button>
-                  )}
+                  <div className="flex flex-col gap-1.5">
+                    {onRefreshEngines && (
+                      <button
+                        type="button"
+                        onClick={() => onRefreshEngines()}
+                        className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-solid)] text-xs font-semibold text-[var(--accent)] ring-1 ring-black/6 transition hover:bg-[var(--fill)] dark:text-[#60a5fa] dark:ring-white/10"
+                      >
+                        <RefreshCw size={12} className={probingEngines ? 'animate-spin' : ''} />
+                        {pick('我已登录，立即重新检测状态', 'I’ve logged in — Re-check now')}
+                      </button>
+                    )}
+                    {onOpenEngines && (
+                      <button
+                        type="button"
+                        onClick={onOpenEngines}
+                        className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent)] transition hover:brightness-95 dark:text-[#60a5fa]"
+                      >
+                        <Plug size={12} />
+                        <span>{pick('或添加 DeepSeek / Kimi 等 API 引擎', 'Or add DeepSeek / Kimi API engines')}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })()
@@ -1084,6 +1196,7 @@ export function HostDetailModal({
   agentCount,
   enabledSkillCount,
   onAddHost,
+  onOpenEngines,
   onRemoveHost,
 }: {
   open: boolean;
@@ -1092,8 +1205,10 @@ export function HostDetailModal({
   agentCount: number;
   enabledSkillCount: number;
   onAddHost: () => void;
+  onOpenEngines?: () => void;
   onRemoveHost: (hostId: string) => Promise<boolean>;
 }) {
+  const { pick } = useT();
   const [armed, setArmed] = useState(false);
 
   useEffect(() => {
@@ -1101,6 +1216,7 @@ export function HostDetailModal({
   }, [open]);
 
   if (!host) return null;
+  const customEngines = getCustomHostEngines(host);
 
   return (
     <ModalShell open={open} onClose={onClose} wide>
@@ -1108,40 +1224,91 @@ export function HostDetailModal({
         <HostIcon kind={host.kind} size={62} />
         <h2 className="mt-3 text-[21px] font-bold">{host.name}</h2>
         <p className="mt-1 text-sm text-[var(--ink-2)]">
-          {host.os} {host.arch} · {host.status === 'online' ? '在线' : '离线'}
+          {host.os} {host.arch} · {host.status === 'online' ? pick('在线', 'Online') : pick('离线', 'Offline')}
         </p>
       </div>
 
       <div className="mt-5">
-        <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">三个 AI 终端</div>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-[var(--ink-2)]">{pick('AI 引擎', 'AI Engines')}</span>
+          {onOpenEngines && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenEngines();
+              }}
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--accent)] transition hover:brightness-95 dark:text-[#60a5fa]"
+            >
+              <Plug size={12} />
+              <span>{pick('管理引擎', 'Manage Engines')}</span>
+            </button>
+          )}
+        </div>
         <div className="divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)]">
-          {ENGINES.map((e) => {
+          {BUILTIN_ENGINES.map((e) => {
             const en = host.engines[e];
             const hint =
               e === 'Claude'
-                ? '在本机终端执行 claude auth login 登录'
+                ? pick('在本机终端执行 claude auth login 登录', 'Run `claude auth login` on this host')
                 : e === 'Codex'
-                  ? '在本机终端执行 codex login 登录'
-                  : '在 Antigravity 应用中登录账号';
+                  ? pick('在本机终端执行 codex login 登录', 'Run `codex login` on this host')
+                  : pick('在 Antigravity 应用中登录账号', 'Sign in inside the Antigravity app');
             return (
               <div key={e} className="flex items-center gap-3 px-4 py-3">
                 <EngineLogo engine={e} />
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-semibold">{ENGINE_FULL[e]}</div>
-                  <div className="truncate text-xs text-[var(--ink-2)]">{en?.logged ? en.account || '已登录' : hint}</div>
+                  <div className="truncate text-xs text-[var(--ink-2)]">
+                    {en?.logged ? en.account || pick('已登录', 'Signed in') : hint}
+                  </div>
                 </div>
                 {en?.logged ? (
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#34c759]">
-                    <Check size={14} strokeWidth={2.8} /> 已登录
+                    <Check size={14} strokeWidth={2.8} /> {pick('已登录', 'Signed in')}
                   </span>
                 ) : (
-                  <span className="text-xs text-[var(--ink-3)]">未登录</span>
+                  <span className="text-xs text-[var(--ink-3)]">{pick('未登录', 'Signed out')}</span>
+                )}
+              </div>
+            );
+          })}
+          {customEngines.map((ce) => {
+            const ready = isEngineReady(host, ce.engine);
+            const uiKey = toUIEngineKey(ce.engine);
+            return (
+              <div key={ce.engine} className="flex items-center gap-3 px-4 py-3">
+                <EngineLogo engine={uiKey} provider={ce.provider} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-sm font-semibold">{ce.displayName || uiKey}</span>
+                    <span className="rounded-full bg-[var(--surface-solid)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink-2)]">
+                      API
+                    </span>
+                  </div>
+                  <div className="truncate font-mono text-xs text-[var(--ink-2)]">
+                    {ce.model || ce.accountLabel || ce.engine}
+                  </div>
+                </div>
+                {ready ? (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#34c759]">
+                    <Check size={14} strokeWidth={2.8} /> {pick('就绪', 'Ready')}
+                  </span>
+                ) : (
+                  <span className="text-xs text-[var(--ink-3)]">
+                    {ce.enabled === false ? pick('已停用', 'Disabled') : pick('未就绪', 'Unavailable')}
+                  </span>
                 )}
               </div>
             );
           })}
         </div>
-        <p className="mt-2 text-xs text-[var(--ink-2)]">登录态与源码仅保存在本机，服务端拿不到你的任何账号凭证。</p>
+        <p className="mt-2 text-xs text-[var(--ink-2)]">
+          {pick(
+            '登录态、API Key 与源码仅保存在本机，服务端拿不到你的任何账号凭证。',
+            'Logins, API keys, and source code stay strictly on your local computer.',
+          )}
+        </p>
       </div>
 
       <div className="mt-4 divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)] text-sm">

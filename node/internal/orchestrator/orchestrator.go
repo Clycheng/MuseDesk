@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/musedesk/musedesk/node/internal/channel"
+	"github.com/musedesk/musedesk/node/internal/config"
 	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/harvester"
 	"github.com/musedesk/musedesk/node/internal/protocol"
@@ -114,6 +115,8 @@ type Orchestrator struct {
 	dataDir          string
 	defaultWorkspace string
 	drivers          map[protocol.EngineID]driver.EngineDriver
+	engineStore      *config.EngineConfigStore
+	customOrder      []protocol.EngineID
 	skills           *skillhub.Hub
 	leases           *workspace.LeaseManager
 	store            *storage.Store
@@ -150,11 +153,16 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 	_ = os.MkdirAll(filepath.Join(dataDir, "threads"), 0o700)
 	st, _ := storage.Open(dataDir)
 	h := harvester.New(harvester.Config{DataDir: dataDir}, st)
+	if drivers == nil {
+		drivers = map[protocol.EngineID]driver.EngineDriver{}
+	}
 	o := &Orchestrator{
 		hostID:           hostID,
 		dataDir:          dataDir,
 		defaultWorkspace: defaultWorkspace,
 		drivers:          drivers,
+		engineStore:      config.NewEngineConfigStore(filepath.Dir(dataDir)),
+		customOrder:      []protocol.EngineID{},
 		skills:           skills,
 		leases:           workspace.NewLeaseManager(),
 		store:            st,
@@ -175,6 +183,9 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		fsUploads:        map[string]*pendingFSUpload{},
 		emit:             emit,
 	}
+	o.mu.Lock()
+	o.loadCustomEnginesLocked()
+	o.mu.Unlock()
 	o.restoreFromDB()
 	return o
 }
@@ -292,11 +303,11 @@ func (o *Orchestrator) RunHarvest(ctx context.Context) storage.ArchiveStats {
 }
 
 func (o *Orchestrator) DetectAll(ctx context.Context) []protocol.EngineStatus {
-	order := []protocol.EngineID{protocol.EngineClaude, protocol.EngineCodex, protocol.EngineAntigravity}
+	order, drvs := o.snapshotDrivers()
 	out := make([]protocol.EngineStatus, len(order))
 	var wg sync.WaitGroup
 	for i, id := range order {
-		drv, ok := o.drivers[id]
+		drv, ok := drvs[id]
 		if !ok {
 			continue
 		}
@@ -306,6 +317,12 @@ func (o *Orchestrator) DetectAll(ctx context.Context) []protocol.EngineStatus {
 			st, err := d.Detect(ctx)
 			if err != nil {
 				st = protocol.EngineStatus{Engine: eid}
+			}
+			if st.Engine == "" {
+				st.Engine = eid
+			}
+			if protocol.IsBuiltinEngineID(eid) {
+				st = protocol.BuiltinEngineMeta(st)
 			}
 			out[idx] = st
 		}(i, id, drv)
@@ -330,7 +347,7 @@ func (o *Orchestrator) RefreshQuotas(ctx context.Context, showProbing ...bool) [
 	}
 	if !o.probeMu.TryLock() {
 		o.emitCachedQuotas()
-	o.broadcastAccountsState()
+		o.broadcastAccountsState()
 		return nil
 	}
 	defer o.probeMu.Unlock()
@@ -341,40 +358,51 @@ func (o *Orchestrator) RefreshQuotas(ctx context.Context, showProbing ...bool) [
 	}
 
 	todayCounts := o.store.CountTodayMessagesByEngine()
-	order := []protocol.EngineID{protocol.EngineClaude, protocol.EngineCodex, protocol.EngineAntigravity}
+	order, drvs := o.snapshotDrivers()
 	results := make([]*protocol.EngineQuota, len(order))
+	customStatuses := make(map[protocol.EngineID]protocol.EngineStatus)
+	var customStatusMu sync.Mutex
 	var wg sync.WaitGroup
 	for i, id := range order {
-		drv, ok := o.drivers[id]
+		drv, ok := drvs[id]
 		if !ok {
 			continue
 		}
 		wg.Add(1)
 		go func(idx int, eid protocol.EngineID, d driver.EngineDriver) {
 			defer wg.Done()
-			activeProf := defaultProfileFor(eid)
-			if o.accounts != nil {
-				activeProf = o.accounts.activeProfile(eid)
-			}
 			var q *protocol.EngineQuota
 			var err error
-			if !activeProf.IsDefault {
-				if prober, ok := d.(driver.ProfileQuotaProber); ok {
-					envOv, _ := envOverridesForProfile(activeProf)
-					q, err = prober.ProbeProfile(ctx, envOv)
+			if protocol.IsBuiltinEngineID(eid) {
+				activeProf := defaultProfileFor(eid)
+				if o.accounts != nil {
+					activeProf = o.accounts.activeProfile(eid)
 				}
-			}
-			if q == nil && err == nil {
+				if !activeProf.IsDefault {
+					if prober, ok := d.(driver.ProfileQuotaProber); ok {
+						envOv, _ := envOverridesForProfile(activeProf)
+						q, err = prober.ProbeProfile(ctx, envOv)
+					}
+				}
+				if q == nil && err == nil {
+					q, err = d.Quota(ctx)
+				}
+				if err == nil && q != nil && o.accounts != nil {
+					o.accounts.setQuota(eid, activeProf.ID, q)
+				}
+			} else {
 				q, err = d.Quota(ctx)
+				if st, derr := d.Detect(ctx); derr == nil {
+					customStatusMu.Lock()
+					customStatuses[eid] = st
+					customStatusMu.Unlock()
+				}
 			}
 			if err == nil && q != nil {
 				if persisted := todayCounts[string(eid)]; persisted > q.TodayMessages {
 					q.TodayMessages = persisted
 				}
 				results[idx] = q
-				if o.accounts != nil {
-					o.accounts.setQuota(eid, activeProf.ID, q)
-				}
 				o.mu.Lock()
 				o.lastQuotas[eid] = q
 				o.mu.Unlock()
@@ -392,13 +420,23 @@ func (o *Orchestrator) RefreshQuotas(ctx context.Context, showProbing ...bool) [
 	o.lastQuotaAt = time.Now()
 	caps := make([]protocol.EngineStatus, 0, len(order))
 	for _, eid := range order {
+		if !protocol.IsBuiltinEngineID(eid) {
+			if st, ok := customStatuses[eid]; ok && st.Engine != "" {
+				caps = append(caps, st)
+				continue
+			}
+		}
 		if q, ok := o.lastQuotas[eid]; ok && q != nil {
-			caps = append(caps, protocol.EngineStatus{
+			st := protocol.EngineStatus{
 				Engine:       eid,
 				Installed:    true,
 				LoggedIn:     q.LoggedIn,
 				AccountLabel: q.AccountLabel,
-			})
+			}
+			if protocol.IsBuiltinEngineID(eid) {
+				st = protocol.BuiltinEngineMeta(st)
+			}
+			caps = append(caps, st)
 		}
 	}
 	if len(caps) > 0 {
@@ -799,6 +837,19 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 	case "accounts.delete":
 		aid, _ := env.Body["accountId"].(string)
 		go o.handleAccountsDelete(aid)
+
+	// --- Dynamic Custom API Engines Management (local ~/.musedesk/engines.json 0600) ---
+	case "engines.list":
+		go o.handleEnginesList(ctx)
+	case "engines.upsert":
+		body := env.Body
+		go o.handleEnginesUpsert(ctx, body)
+	case "engines.delete":
+		id, _ := env.Body["id"].(string)
+		go o.handleEnginesDelete(ctx, id)
+	case "engines.test":
+		body := env.Body
+		go o.handleEnginesTest(ctx, body)
 
 	// --- Zero-Knowledge E2EE Cross-Host Memory Sync Vault ---
 	case "sync.status":
@@ -1211,7 +1262,7 @@ func (o *Orchestrator) CreateAgentWithProfile(name, role string, engine protocol
 	if storage.IsPseudoWorkspace("", ws) {
 		wsLabel = "通用工作区（免项目绑定，全局记忆与技能已联通）"
 	}
-	welcome := MessageRecord{From: id, Engine: engine, Text: fmt.Sprintf("你好，我是%s（AI 引擎：%s）。随时可在底部切换其他引擎接力，并按需检索全部跨端历史会话。工作目录：%s", name, engineDisplayCN(string(engine)), wsLabel), TS: time.Now().UnixMilli()}
+	welcome := MessageRecord{From: id, Engine: engine, Text: fmt.Sprintf("你好，我是%s（AI 引擎：%s）。随时可在底部切换其他引擎接力，并按需检索全部跨端历史会话。工作目录：%s", name, o.engineDisplayNameLocked(engine), wsLabel), TS: time.Now().UnixMilli()}
 	t := &ThreadRecord{
 		ID: "dm-" + id, Type: "dm", Name: name, AgentID: id,
 		WorkspaceID: wsID, WorkspacePath: ws, NativeRefs: map[string]string{}, SyncedCounts: map[string]int{},
@@ -2114,7 +2165,7 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 	o.mu.Unlock()
 
 	activeAcct := defaultProfileFor(engineID)
-	if o.accounts != nil {
+	if o.accounts != nil && protocol.IsBuiltinEngineID(engineID) {
 		if fromAcct, rotatedTo := o.accounts.pickAutoRotateCandidate(engineID, curDefaultQuota); rotatedTo != nil {
 			o.evictSessionsForEngine(engineID)
 			activeAcct = *rotatedTo
@@ -2155,15 +2206,20 @@ func (o *Orchestrator) runAgentTurn(ctx context.Context, threadID, agentID, prom
 		o.mu.Unlock()
 	}()
 
+	o.mu.Lock()
 	drv, ok := o.drivers[engineID]
+	supportsTools := o.driverSupportsToolsLocked(engineID)
+	o.mu.Unlock()
 	if !ok {
 		o.sendEnv("agent.event", threadID, agentID, map[string]any{
-			"kind": "error", "code": "driver_missing", "message": "engine driver not registered: " + string(engineID),
+			"kind":    "error",
+			"code":    "driver_missing",
+			"message": "当前助手绑定的引擎已移除或停用，请先在右上角管理模型与引擎中重新配置，或切换其他可用引擎。",
 		})
 		return ""
 	}
 
-	if needsWorkspaceWriteLease(wsPath, agentName, agentRole) {
+	if supportsTools && needsWorkspaceWriteLease(wsPath, agentName, agentRole) {
 		waitedForLease := false
 		leaseCallID := ""
 		dirBase := filepath.Base(filepath.Clean(wsPath))

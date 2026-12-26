@@ -3,12 +3,15 @@ import { api } from '@/lib/api';
 import {
   blankUsage,
   EMPTY_ARCHIVE_STATS,
-  ENG_TO_UI,
+  getEngineDisplayName,
   GRADS,
+  isBuiltinEngine,
   mapEngineList,
   normalizeAgentProfile,
+  normalizeEngineCatalog,
   parseQuotaToUsage,
-  UI_TO_ENG,
+  toBackendEngineId,
+  toUIEngineKey,
 } from '@/lib/constants';
 import {
   formatMessageWithFileRefs,
@@ -518,6 +521,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             arch: rh.arch || '',
             status: rh.status || 'offline',
             engines: mapEngineList(rh.engines),
+            engineCatalog: normalizeEngineCatalog(rh.engines),
             usage: old ? old.usage : blankUsage(),
           };
         })
@@ -783,7 +787,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const ok = hostWS.send('agent.create', '', '', {
       name,
       role,
-      engine: UI_TO_ENG[engine] || 'antigravity',
+      engine: toBackendEngineId(engine) || 'antigravity',
       ...(workspacePath ? { workspacePath } : {}),
       ...(normalizedProfile ? { profile: normalizedProfile } : {}),
     });
@@ -803,9 +807,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const a = get().agents.find((x) => x.id === agentId);
     const t = get().threads.find((x) => x.id === threadId);
     if (!a || !t || a.engine === engine) return;
+    const host = get().hosts.find((h) => h.id === a.hostId) ?? null;
+    const displayName = getEngineDisplayName(host, engine);
     hostWS.send('agent.switchEngine', t.rawId || t.id, a.rawId, {
       agentId: a.rawId,
-      engine: UI_TO_ENG[engine] || 'antigravity',
+      engine: toBackendEngineId(engine) || 'antigravity',
     });
     set({
       agents: get().agents.map((x) => (x.id === agentId ? { ...x, engine } : x)),
@@ -815,13 +821,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
               ...x,
               messages: [
                 ...x.messages,
-                { id: `sys_${Date.now()}`, from: 'system', text: `${a.name} 换成了 ${engine}，历史上下文与共享文档已保留` },
+                { id: `sys_${Date.now()}`, from: 'system', text: `${a.name} 换成了 ${displayName}，历史上下文与共享文档已保留` },
               ],
             }
           : x,
       ),
     });
-    get().flash(`${a.name} 换成了 ${engine}`);
+    get().flash(`${a.name} 换成了 ${displayName}`);
   },
 
   setAgentPermission: (agentId, mode) => {
@@ -1047,7 +1053,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   adoptSession: (sessionId, targetEngine, mode) => {
     const ok = hostWS.send('archive.adopt', '', '', {
       sessionId,
-      targetEngine: UI_TO_ENG[targetEngine] || 'antigravity',
+      targetEngine: toBackendEngineId(targetEngine) || 'antigravity',
       mode,
     });
     if (!ok) {
@@ -1591,9 +1597,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
 
     if (env.type === 'host.capabilities' && Array.isArray(b.engines)) {
-      const mapped = mapEngineList(b.engines as EngineInfo[]);
+      const rawEngines = b.engines as EngineInfo[];
+      const mapped = mapEngineList(rawEngines);
+      const catalog = normalizeEngineCatalog(rawEngines);
       set({
-        hosts: get().hosts.map((h) => (h.id === hostId ? { ...h, engines: mapped } : h)),
+        hosts: get().hosts.map((h) => (h.id === hostId ? { ...h, engines: mapped, engineCatalog: catalog } : h)),
         probingEngines: false,
       });
       return;
@@ -1618,7 +1626,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           hostId,
           name: String(a.name || 'Agent'),
           role: String(a.role || '开发助手'),
-          engine: ENG_TO_UI[String(a.engine)] || 'Antigravity',
+          engine: a.engine ? toUIEngineKey(String(a.engine)) : 'Antigravity',
           grad: idx % GRADS.length,
           workspace: String(a.workspacePath || wsDefault),
           permissionMode: a.permissionMode === 'ask' ? 'ask' : 'auto',
@@ -1637,7 +1645,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         const messages: ChatMessage[] = rawMsgs.map((m, idx) => ({
           id: `${rawTid}_m_${idx}`,
           from: mapFrom(String(m.from || 'system')),
-          engine: ENG_TO_UI[String(m.engine || '')],
+          engine: m.engine ? toUIEngineKey(String(m.engine)) : undefined,
           text: String(m.text || ''),
           steps: m.steps ? String(m.steps) : undefined,
           attachments: Array.isArray(m.attachments) ? (m.attachments as MessageAttachment[]) : undefined,
@@ -1672,7 +1680,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           messages.push({
             id: liveMsgId,
             from: fullAid,
-            engine: ENG_TO_UI[String(liveTurn.engine || '')] || 'Antigravity',
+            engine: liveTurn.engine ? toUIEngineKey(String(liveTurn.engine)) : 'Antigravity',
             text: String(liveTurn.text || ''),
             workLog: parsedWorkLog,
             citations: Array.isArray(liveTurn.citations) ? (liveTurn.citations as MemoryCitation[]) : undefined,
@@ -2248,19 +2256,27 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     if (b.kind === 'quota.updated' && b.quota) {
       const q = b.quota as RawQuotaPayload;
-      const ui = ENG_TO_UI[q.engine];
+      if (!q.engine) return;
+      const ui = toUIEngineKey(q.engine);
       if (!ui) return;
       const usage = parseQuotaToUsage(q);
+      const isBuiltin = isBuiltinEngine(q.engine);
 
       set({
         probingEngines: false,
         hosts: get().hosts.map((h) => {
           if (h.id !== hostId) return h;
+          const prevEng = h.engines[ui];
           return {
             ...h,
             engines: {
               ...h.engines,
-              [ui]: { logged: Boolean(q.loggedIn), installed: true, account: q.accountLabel || (q.loggedIn ? '已登录' : '') },
+              [ui]: {
+                ...prevEng,
+                logged: Boolean(q.loggedIn),
+                installed: true,
+                account: q.accountLabel || prevEng?.model || (q.loggedIn ? (isBuiltin ? '已登录' : '就绪') : ''),
+              },
             },
             usage: {
               ...h.usage,

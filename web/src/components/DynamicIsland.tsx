@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, Loader2, RefreshCw } from 'lucide-react';
-import { APPLE_SPRING, ENGINE_HEX, ENGINES } from '@/lib/constants';
+import { Check, ChevronRight, Loader2, RefreshCw } from 'lucide-react';
+import {
+  APPLE_SPRING,
+  BUILTIN_ENGINES,
+  ENGINE_HEX,
+  getCustomHostEngines,
+  isEngineReady,
+  toUIEngineKey,
+} from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import type { WsConnectionStatus } from '@/lib/ws';
+import { EngineLogo } from '@/components/Avatar';
 import { QuotaRing } from '@/components/QuotaRing';
 import type { Agent, EngineKey, Host } from '@/types/musedesk';
 
@@ -18,6 +26,7 @@ interface DynamicIslandProps {
   onOpenAuth?: () => void;
   onOpenWizard?: () => void;
   onOpenHostDetail?: () => void;
+  onOpenEngines?: () => void;
   onOpenAccounts?: (engine?: EngineKey) => void;
   onRefreshQuota?: () => void;
   onSwapEngine?: (from: EngineKey, to: EngineKey) => void;
@@ -34,6 +43,7 @@ export function DynamicIsland({
   onOpenAuth,
   onOpenWizard,
   onOpenHostDetail,
+  onOpenEngines,
   onOpenAccounts,
   onRefreshQuota,
   onSwapEngine,
@@ -95,11 +105,14 @@ export function DynamicIsland({
 
   const waiting = host ? agents.find((a) => a.hostId === host.id && a.status === 'waiting') : undefined;
   const working = host ? agents.filter((a) => a.hostId === host.id && a.status === 'working') : [];
-  const lowEngine = host ? ENGINES.find((e) => host.engines[e]?.logged && host.usage[e].used >= 80) : undefined;
+  const customEngines = getCustomHostEngines(host);
+  const readyCustomEngines = customEngines.filter((e) => isEngineReady(host, e.engine));
+  const builtinLoggedCount = host ? BUILTIN_ENGINES.filter((e) => host.engines[e]?.logged).length : 0;
+  const lowEngine = host ? BUILTIN_ENGINES.find((e) => host.engines[e]?.logged && (host.usage[e]?.used ?? 0) >= 80) : undefined;
   const swapTarget =
     host && lowEngine
-      ? ENGINES.filter((e) => e !== lowEngine && host.engines[e]?.logged).sort(
-          (a, b) => host.usage[a].used - host.usage[b].used,
+      ? BUILTIN_ENGINES.filter((e) => e !== lowEngine && host.engines[e]?.logged).sort(
+          (a, b) => (host.usage[a]?.used ?? 0) - (host.usage[b]?.used ?? 0),
         )[0]
       : undefined;
   const lowUsers = host && lowEngine ? agents.filter((a) => a.hostId === host.id && a.engine === lowEngine) : [];
@@ -161,7 +174,7 @@ export function DynamicIsland({
         ) : probingEngines ? (
           <>
             <Loader2 size={13} className="shrink-0 animate-spin text-sky-400" />
-            <span className={compactTextClass}>{pick('正在检测三个终端…', 'Probing local engines…')}</span>
+            <span className={compactTextClass}>{pick('正在检测可用引擎…', 'Probing local engines…')}</span>
           </>
         ) : waiting ? (
           <>
@@ -186,8 +199,16 @@ export function DynamicIsland({
             <span className={`h-2 w-2 shrink-0 rounded-full ${lowEngine ? 'bg-[#ff9f0a]' : 'bg-[#30d158]'}`} />
             <span className={`${compactTextClass} text-white/75`}>
               {lowEngine
-                ? pick(`${lowEngine} 剩余 ${100 - host.usage[lowEngine].used}%`, `${lowEngine} ${100 - host.usage[lowEngine].used}% left`)
-                : pick(`${host.name} 在线`, `${host.name} online`)}
+                ? pick(
+                    `${lowEngine} 剩余 ${100 - (host.usage[lowEngine]?.used ?? 0)}%`,
+                    `${lowEngine} ${100 - (host.usage[lowEngine]?.used ?? 0)}% left`,
+                  )
+                : builtinLoggedCount === 0 && readyCustomEngines.length > 0
+                  ? pick(
+                      `${host.name} 在线 · ${readyCustomEngines.length} 个 API`,
+                      `${host.name} online · ${readyCustomEngines.length} API`,
+                    )
+                  : pick(`${host.name} 在线`, `${host.name} online`)}
             </span>
           </>
         )}
@@ -200,9 +221,9 @@ export function DynamicIsland({
                 : 'inline-flex lg:ml-0.5 lg:border-l lg:border-white/15 lg:pl-2'
             } shrink-0 items-center gap-1.5`}
           >
-            {ENGINES.map((e) => {
+            {BUILTIN_ENGINES.map((e) => {
               const logged = Boolean(host.engines[e]?.logged);
-              const rem = logged ? Math.max(0, Math.min(100, 100 - host.usage[e].used)) : 0;
+              const rem = logged ? Math.max(0, Math.min(100, 100 - (host.usage[e]?.used ?? 0))) : 0;
               const ringColor = !logged
                 ? ENGINE_HEX[e]
                 : rem <= 10
@@ -220,6 +241,14 @@ export function DynamicIsland({
                 />
               );
             })}
+            {readyCustomEngines.length > 0 && (
+              <span
+                data-testid="dynamic-island-api-badge"
+                className="inline-flex h-4 max-w-[28px] shrink-0 items-center justify-center rounded-full bg-sky-500/25 px-1 text-[10px] font-bold text-sky-300 tabular-nums"
+              >
+                +{readyCustomEngines.length}
+              </span>
+            )}
           </span>
         )}
       </button>
@@ -273,7 +302,7 @@ export function DynamicIsland({
               <div>
                 <div className="mb-2 flex items-baseline justify-between">
                   <span className="flex items-center gap-2 text-[16px] font-semibold tracking-tight">
-                    <span>{pick('AI 实时额度', 'Live AI Quotas')}</span>
+                    <span>{pick('AI 实时状态', 'Live AI Status')}</span>
                     {probingEngines && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-300">
                         <Loader2 size={11} className="animate-spin" /> {pick('检测中', 'Probing')}
@@ -289,10 +318,13 @@ export function DynamicIsland({
                         : pick('离线', 'Offline')}
                   </span>
                 </div>
+                <div className="mb-1 text-[11px] font-semibold tracking-wide text-white/45">
+                  {pick('本地订阅终端', 'Local Subscription CLIs')}
+                </div>
                 <div className="divide-y divide-white/10">
-                  {ENGINES.map((e) => {
+                  {BUILTIN_ENGINES.map((e) => {
                     const logged = host.engines[e]?.logged;
-                    const u = host.usage[e];
+                    const u = host.usage[e] || { plan: '未登录', used: 0, reset: '', today: 0 };
                     const rem = logged ? Math.max(0, Math.min(100, 100 - u.used)) : 0;
                     const ringColor = !logged
                       ? ENGINE_HEX[e]
@@ -349,6 +381,88 @@ export function DynamicIsland({
                   })}
                 </div>
 
+                {/* Custom API Engines section (distinct from subscription quota rings) */}
+                {(customEngines.length > 0 || onOpenEngines) && (
+                  <div className="mt-2.5 border-t border-white/10 pt-2.5">
+                    {customEngines.length === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpen(false);
+                          onOpenEngines?.();
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-2xl bg-white/10 px-3.5 py-2.5 text-left text-xs text-white/90 transition hover:bg-white/15"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white">
+                            {pick('自定义 API 引擎（DeepSeek / Kimi / Ollama 等）', 'Custom API Engines (DeepSeek / Kimi / Ollama…)')}
+                          </div>
+                          <div className="text-[11px] text-white/55">
+                            {pick('密钥仅存本机，支持流式对话与群聊接力', 'Keys stay local, supports streaming chat & group handoff')}
+                          </div>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-[#0a84ff] px-3 py-1 font-semibold text-white">
+                          {pick('去配置', 'Configure')}
+                        </span>
+                      </button>
+                    ) : (
+                      <div>
+                        <div className="mb-1.5 flex items-center justify-between">
+                          <span className="text-[11px] font-semibold tracking-wide text-white/45">
+                            {pick('自定义 API 引擎', 'Custom API Engines')}
+                          </span>
+                          {onOpenEngines && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpen(false);
+                                onOpenEngines();
+                              }}
+                              className="inline-flex items-center gap-0.5 text-xs font-semibold text-sky-400 hover:text-sky-300"
+                            >
+                              {pick('管理', 'Manage')}
+                              <ChevronRight size={13} />
+                            </button>
+                          )}
+                        </div>
+                        <div className="divide-y divide-white/10">
+                          {customEngines.map((ce) => {
+                            const uiKey = toUIEngineKey(ce.engine);
+                            const ready = isEngineReady(host, ce.engine);
+                            const today = host.usage[uiKey]?.today ?? 0;
+                            const protoLbl = ce.kind === 'api_anthropic' ? 'Anthropic API' : 'OpenAI API';
+                            return (
+                              <div key={ce.engine} className="flex items-center gap-3 py-2">
+                                <EngineLogo engine={uiKey} provider={ce.provider} size="sm" />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2 text-[13.5px] font-semibold">
+                                    <span className="truncate">{ce.displayName || uiKey}</span>
+                                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-white/65">
+                                      <span className={`h-1.5 w-1.5 rounded-full ${ready ? 'bg-[#30d158]' : 'bg-white/35'}`} />
+                                      {ready
+                                        ? pick('就绪', 'Ready')
+                                        : ce.enabled === false
+                                          ? pick('已停用', 'Disabled')
+                                          : pick('未就绪', 'Unavailable')}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 truncate text-[11.5px] text-white/55">
+                                    {ce.model || ce.accountLabel || protoLbl} · {protoLbl}
+                                  </div>
+                                </div>
+                                <div className="shrink-0 text-right">
+                                  <div className="text-[15px] font-semibold tabular-nums">{today}</div>
+                                  <div className="text-[10.5px] text-white/45">{pick('今日回复', 'Today')}</div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {onSwapEngine && lowEngine && swapTarget && lowUsers.length > 0 && (
                   <div className="mt-2 flex items-center justify-between gap-2 rounded-2xl bg-white/10 px-3.5 py-2.5 text-xs text-white/90">
                     <span>
@@ -392,7 +506,7 @@ export function DynamicIsland({
                 )}
 
                 <div className="mt-3 flex items-center justify-between text-[11px] text-white/45">
-                  <span>{pick('圆环表示剩余可用额度，读取自本机客户端', 'Rings show remaining local client quota')}</span>
+                  <span>{pick('圆环仅表示本地订阅额度', 'Rings show local subscription quota only')}</span>
                   {onRefreshQuota && (
                     <button
                       type="button"
@@ -401,7 +515,7 @@ export function DynamicIsland({
                       className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       <RefreshCw size={11} className={probingEngines ? 'animate-spin' : ''} />
-                      {probingEngines ? pick('检测中…', 'Refreshing…') : pick('刷新额度', 'Refresh')}
+                      {probingEngines ? pick('检测中…', 'Refreshing…') : pick('刷新状态', 'Refresh')}
                     </button>
                   )}
                 </div>

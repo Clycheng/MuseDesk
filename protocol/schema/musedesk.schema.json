@@ -6,7 +6,21 @@
   "definitions": {
     "EngineId": {
       "type": "string",
-      "enum": ["claude", "codex", "antigravity"]
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,39}$"
+    },
+    "EngineKind": {
+      "type": "string",
+      "enum": ["builtin_cli", "api_openai", "api_anthropic", "plugin_cli"]
+    },
+    "EngineCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "supportsQuota": { "type": "boolean" },
+        "supportsTools": { "type": "boolean" },
+        "supportsThinking": { "type": "boolean" },
+        "supportsVision": { "type": "boolean" }
+      }
     },
     "PermissionMode": {
       "type": "string",
@@ -65,7 +79,16 @@
         "version": { "type": ["string", "null"] },
         "binPath": { "type": ["string", "null"] },
         "loggedIn": { "type": "boolean" },
-        "accountLabel": { "type": ["string", "null"] }
+        "accountLabel": { "type": ["string", "null"] },
+        "displayName": { "type": "string" },
+        "kind": { "$ref": "#/definitions/EngineKind" },
+        "provider": { "type": "string" },
+        "model": { "type": "string" },
+        "accentColor": { "type": "string" },
+        "contextWindow": { "type": "integer", "minimum": 0 },
+        "enabled": { "type": "boolean" },
+        "capabilities": { "$ref": "#/definitions/EngineCapabilities" },
+        "source": { "type": "string", "enum": ["local", "org_pool"] }
       }
     },
     "HostInfo": {

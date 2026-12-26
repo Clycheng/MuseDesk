@@ -57,13 +57,38 @@ type EngineQuota struct {
 	Buckets       []QuotaBucket `json:"buckets"`
 }
 
+type EngineKind string
+
+const (
+	EngineKindBuiltinCLI   EngineKind = "builtin_cli"
+	EngineKindAPIOpenAI    EngineKind = "api_openai"
+	EngineKindAPIAnthropic EngineKind = "api_anthropic"
+	EngineKindPluginCLI    EngineKind = "plugin_cli"
+)
+
+type EngineCapabilities struct {
+	SupportsQuota    bool `json:"supportsQuota,omitempty"`
+	SupportsTools    bool `json:"supportsTools,omitempty"`
+	SupportsThinking bool `json:"supportsThinking,omitempty"`
+	SupportsVision   bool `json:"supportsVision,omitempty"`
+}
+
 type EngineStatus struct {
-	Engine       EngineID `json:"engine"`
-	Installed    bool     `json:"installed"`
-	Version      *string  `json:"version,omitempty"`
-	BinPath      *string  `json:"binPath,omitempty"`
-	LoggedIn     bool     `json:"loggedIn"`
-	AccountLabel *string  `json:"accountLabel,omitempty"`
+	Engine        EngineID            `json:"engine"`
+	Installed     bool                `json:"installed"`
+	Version       *string             `json:"version,omitempty"`
+	BinPath       *string             `json:"binPath,omitempty"`
+	LoggedIn      bool                `json:"loggedIn"`
+	AccountLabel  *string             `json:"accountLabel,omitempty"`
+	DisplayName   string              `json:"displayName,omitempty"`
+	Kind          EngineKind          `json:"kind,omitempty"`
+	Provider      string              `json:"provider,omitempty"`
+	Model         string              `json:"model,omitempty"`
+	AccentColor   string              `json:"accentColor,omitempty"`
+	ContextWindow int                 `json:"contextWindow,omitempty"`
+	Enabled       *bool               `json:"enabled,omitempty"`
+	Capabilities  *EngineCapabilities `json:"capabilities,omitempty"`
+	Source        string              `json:"source,omitempty"`
 }
 
 // Attachment describes a file or image attached to a chat message.

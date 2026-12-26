@@ -1,40 +1,275 @@
 import type {
   AgentProfile,
+  ApiEnginePreset,
   ArchiveStats,
   BackendEngineID,
+  BuiltinEngineKey,
   EngineInfo,
   EngineKey,
+  Host,
   RawQuotaPayload,
   RolePreset,
   UIEngineState,
   UIEngineUsage,
 } from './types';
 
-export const ENGINES: EngineKey[] = ['Claude', 'Codex', 'Antigravity'];
+export const BUILTIN_ENGINES: BuiltinEngineKey[] = ['Claude', 'Codex', 'Antigravity'];
+export const ENGINES: BuiltinEngineKey[] = BUILTIN_ENGINES;
 
-export const ENGINE_FULL: Record<EngineKey, string> = {
+export const ENGINE_FULL: Record<string, string> = {
   Claude: 'Claude Code',
   Codex: 'OpenAI Codex',
   Antigravity: 'Antigravity',
 };
 
-export const ENGINE_HEX: Record<EngineKey, string> = {
+export const ENGINE_HEX: Record<string, string> = {
   Claude: '#ff9f0a',
   Codex: '#40c8e0',
   Antigravity: '#7d7aff',
+  deepseek: '#2563eb',
+  kimi: '#7c3aed',
+  qwen: '#0891b2',
+  openai: '#059669',
+  anthropic: '#ea580c',
+  ollama: '#475569',
+  custom: '#0284c7',
 };
 
-export const ENG_TO_UI: Record<string, EngineKey> = {
+export const ENG_TO_UI: Record<string, BuiltinEngineKey> = {
   claude: 'Claude',
   codex: 'Codex',
   antigravity: 'Antigravity',
 };
 
-export const UI_TO_ENG: Record<EngineKey, BackendEngineID> = {
+export const UI_TO_ENG: Record<string, BackendEngineID> = {
   Claude: 'claude',
   Codex: 'codex',
   Antigravity: 'antigravity',
 };
+
+export const API_ENGINE_PRESETS: ApiEnginePreset[] = [
+  {
+    provider: 'deepseek',
+    labelZh: 'DeepSeek',
+    labelEn: 'DeepSeek',
+    kind: 'api_openai',
+    defaultBaseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    suggestedModels: ['deepseek-chat', 'deepseek-reasoner'],
+    defaultContextWindow: 128000,
+    accentColor: '#2563eb',
+    allowEmptyKey: false,
+    defaultSlug: 'deepseek',
+  },
+  {
+    provider: 'kimi',
+    labelZh: 'Kimi',
+    labelEn: 'Kimi',
+    kind: 'api_openai',
+    defaultBaseUrl: 'https://api.moonshot.cn/v1',
+    defaultModel: 'kimi-k2-0711-preview',
+    suggestedModels: ['kimi-k2-0711-preview', 'moonshot-v1-128k'],
+    defaultContextWindow: 128000,
+    accentColor: '#7c3aed',
+    allowEmptyKey: false,
+    defaultSlug: 'kimi',
+  },
+  {
+    provider: 'qwen',
+    labelZh: '通义千问',
+    labelEn: 'Qwen',
+    kind: 'api_openai',
+    defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    defaultModel: 'qwen-plus',
+    suggestedModels: ['qwen-plus', 'qwen-max', 'qwen3-coder-plus'],
+    defaultContextWindow: 128000,
+    accentColor: '#0891b2',
+    allowEmptyKey: false,
+    defaultSlug: 'qwen',
+  },
+  {
+    provider: 'openai',
+    labelZh: 'OpenAI',
+    labelEn: 'OpenAI',
+    kind: 'api_openai',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4.1',
+    suggestedModels: ['gpt-4.1', 'gpt-4o', 'o4-mini'],
+    defaultContextWindow: 128000,
+    accentColor: '#059669',
+    allowEmptyKey: false,
+    defaultSlug: 'openai',
+  },
+  {
+    provider: 'anthropic',
+    labelZh: 'Anthropic',
+    labelEn: 'Anthropic',
+    kind: 'api_anthropic',
+    defaultBaseUrl: 'https://api.anthropic.com',
+    defaultModel: 'claude-sonnet-4-20250514',
+    suggestedModels: ['claude-sonnet-4-20250514', 'claude-opus-4-20250514'],
+    defaultContextWindow: 200000,
+    accentColor: '#ea580c',
+    allowEmptyKey: false,
+    defaultSlug: 'anthropic',
+  },
+  {
+    provider: 'ollama',
+    labelZh: 'Ollama 本地',
+    labelEn: 'Ollama Local',
+    kind: 'api_openai',
+    defaultBaseUrl: 'http://127.0.0.1:11434/v1',
+    defaultModel: 'qwen2.5:14b',
+    suggestedModels: ['qwen2.5:14b', 'deepseek-r1:14b', 'llama3.3'],
+    defaultContextWindow: 32768,
+    accentColor: '#475569',
+    allowEmptyKey: true,
+    defaultSlug: 'ollama',
+  },
+  {
+    provider: 'custom',
+    labelZh: '自定义',
+    labelEn: 'Custom',
+    kind: 'api_openai',
+    defaultBaseUrl: '',
+    defaultModel: '',
+    suggestedModels: [],
+    defaultContextWindow: 128000,
+    accentColor: '#0284c7',
+    allowEmptyKey: false,
+    defaultSlug: 'custom-api',
+  },
+];
+
+const ENGINE_SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,39}$/;
+const BUILTIN_ID_SET = new Set(['claude', 'codex', 'antigravity']);
+
+export function toUIEngineKey(backendId: string): EngineKey {
+  const raw = String(backendId || '').trim();
+  if (!raw) return 'Antigravity';
+  const low = raw.toLowerCase();
+  if (ENG_TO_UI[low]) return ENG_TO_UI[low];
+  return low;
+}
+
+export function toBackendEngineId(uiKey: string): BackendEngineID {
+  const raw = String(uiKey || '').trim();
+  if (!raw) return 'antigravity';
+  if (UI_TO_ENG[raw]) return UI_TO_ENG[raw];
+  const low = raw.toLowerCase();
+  if (BUILTIN_ID_SET.has(low)) return low;
+  return low;
+}
+
+export function isBuiltinEngine(keyOrId: string): boolean {
+  const low = String(keyOrId || '').trim().toLowerCase();
+  return BUILTIN_ID_SET.has(low);
+}
+
+export function validateEngineSlug(slug: string): boolean {
+  const clean = String(slug || '').trim().toLowerCase();
+  return ENGINE_SLUG_RE.test(clean) && !BUILTIN_ID_SET.has(clean);
+}
+
+export function generateUniqueEngineSlug(base: string, existingIds: string[]): string {
+  const taken = new Set(existingIds.map((s) => String(s || '').trim().toLowerCase()));
+  let seed = String(base || 'custom-api')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/-+/g, '-')
+    .slice(0, 32);
+  if (seed.length < 2) seed = 'custom-api';
+  if (BUILTIN_ID_SET.has(seed)) seed = `${seed}-api`;
+  if (!taken.has(seed) && validateEngineSlug(seed)) return seed;
+  for (let i = 2; i <= 99; i++) {
+    const candidate = `${seed.slice(0, 36)}-${i}`;
+    if (!taken.has(candidate) && validateEngineSlug(candidate)) return candidate;
+  }
+  return `api-${Date.now().toString(36).slice(-6)}`;
+}
+
+export function isLocalEndpointUrl(rawUrl: string): boolean {
+  const s = String(rawUrl || '').trim();
+  if (!s) return false;
+  try {
+    const u = new URL(s);
+    const h = u.hostname.toLowerCase();
+    return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+export function getApiEnginePreset(provider: string): ApiEnginePreset | undefined {
+  const q = String(provider || '').trim().toLowerCase();
+  return API_ENGINE_PRESETS.find((p) => p.provider === q);
+}
+
+function builtinFallbackInfo(uiKey: BuiltinEngineKey, state?: UIEngineState): EngineInfo {
+  const id = UI_TO_ENG[uiKey];
+  return {
+    engine: id,
+    installed: Boolean(state?.installed ?? state?.logged),
+    loggedIn: Boolean(state?.logged),
+    accountLabel: state?.account || undefined,
+    displayName: uiKey,
+    kind: 'builtin_cli',
+    provider: id,
+    accentColor: ENGINE_HEX[uiKey],
+    contextWindow: 200000,
+    enabled: true,
+    capabilities: {
+      supportsQuota: true,
+      supportsTools: true,
+      supportsThinking: true,
+      supportsVision: true,
+    },
+    source: 'local',
+  };
+}
+
+export function normalizeEngineCatalog(list?: EngineInfo[]): EngineInfo[] {
+  const byId = new Map<string, EngineInfo>();
+  const customOrder: string[] = [];
+  for (const item of list ?? []) {
+    const id = toBackendEngineId(item.engine);
+    if (!id) continue;
+    const isBuiltin = BUILTIN_ID_SET.has(id);
+    const uiKey = toUIEngineKey(id);
+    const normalized: EngineInfo = {
+      ...item,
+      engine: id,
+      displayName: item.displayName || (isBuiltin ? uiKey : id),
+      kind: item.kind || (isBuiltin ? 'builtin_cli' : 'api_openai'),
+      provider: item.provider || (isBuiltin ? id : 'custom'),
+      accentColor: item.accentColor || ENGINE_HEX[item.provider || ''] || ENGINE_HEX[uiKey] || '#0284c7',
+      contextWindow: item.contextWindow || (isBuiltin ? 200000 : 128000),
+      enabled: item.enabled !== undefined ? item.enabled : true,
+      capabilities: item.capabilities || (
+        isBuiltin
+          ? { supportsQuota: true, supportsTools: true, supportsThinking: true, supportsVision: true }
+          : { supportsQuota: false, supportsTools: false, supportsThinking: true, supportsVision: true }
+      ),
+      source: item.source || 'local',
+    };
+    if (!isBuiltin && !byId.has(id)) {
+      customOrder.push(id);
+    }
+    byId.set(id, normalized);
+  }
+  const out: EngineInfo[] = [];
+  for (const uiKey of BUILTIN_ENGINES) {
+    const id = UI_TO_ENG[uiKey];
+    out.push(byId.get(id) ?? builtinFallbackInfo(uiKey));
+  }
+  for (const id of customOrder) {
+    const item = byId.get(id);
+    if (item) out.push(item);
+  }
+  return out;
+}
 
 export const GRADS: [string, string][] = [
   ['#64d2ff', '#0a84ff'],
@@ -451,7 +686,7 @@ export const EMPTY_ARCHIVE_STATS: ArchiveStats = {
   byEngine: {},
 };
 
-export function blankEngines(): Record<EngineKey, UIEngineState> {
+export function blankEngines(): Record<string, UIEngineState> {
   return {
     Claude: { logged: false, account: '' },
     Codex: { logged: false, account: '' },
@@ -459,7 +694,7 @@ export function blankEngines(): Record<EngineKey, UIEngineState> {
   };
 }
 
-export function blankUsage(): Record<EngineKey, UIEngineUsage> {
+export function blankUsage(): Record<string, UIEngineUsage> {
   return {
     Claude: { plan: '未登录', used: 0, reset: '', today: 0 },
     Codex: { plan: '未登录', used: 0, reset: '', today: 0 },
@@ -467,19 +702,102 @@ export function blankUsage(): Record<EngineKey, UIEngineUsage> {
   };
 }
 
-export function mapEngineList(list?: EngineInfo[]): Record<EngineKey, UIEngineState> {
+export function mapEngineList(list?: EngineInfo[]): Record<string, UIEngineState> {
   const out = blankEngines();
   (list ?? []).forEach((it) => {
-    const ui = ENG_TO_UI[it.engine];
-    if (ui) {
-      out[ui] = {
-        logged: Boolean(it.loggedIn),
-        installed: Boolean(it.installed),
-        account: it.accountLabel || (it.loggedIn ? '已登录' : ''),
-      };
-    }
+    const ui = toUIEngineKey(it.engine);
+    if (!ui) return;
+    const isBuiltin = isBuiltinEngine(it.engine);
+    out[ui] = {
+      logged: Boolean(it.loggedIn),
+      installed: Boolean(it.installed),
+      account: it.accountLabel || it.model || (it.loggedIn ? (isBuiltin ? '已登录' : '就绪') : ''),
+      displayName: it.displayName || (isBuiltin ? ui : it.engine),
+      kind: it.kind || (isBuiltin ? 'builtin_cli' : 'api_openai'),
+      provider: it.provider || (isBuiltin ? toBackendEngineId(ui) : 'custom'),
+      model: it.model,
+      accentColor: it.accentColor,
+      contextWindow: it.contextWindow,
+      enabled: it.enabled !== undefined ? it.enabled : true,
+      capabilities: it.capabilities,
+      source: it.source,
+    };
   });
   return out;
+}
+
+export function getHostEngineList(host: Host | null | undefined): EngineInfo[] {
+  if (!host) {
+    return BUILTIN_ENGINES.map((k) => builtinFallbackInfo(k));
+  }
+  if (host.engineCatalog && host.engineCatalog.length > 0) {
+    return normalizeEngineCatalog(host.engineCatalog);
+  }
+  const synthesized: EngineInfo[] = BUILTIN_ENGINES.map((k) => builtinFallbackInfo(k, host.engines?.[k]));
+  for (const [k, st] of Object.entries(host.engines ?? {})) {
+    if (isBuiltinEngine(k)) continue;
+    synthesized.push({
+      engine: toBackendEngineId(k),
+      installed: Boolean(st.installed ?? true),
+      loggedIn: Boolean(st.logged),
+      accountLabel: st.account || st.model,
+      displayName: st.displayName || k,
+      kind: st.kind || 'api_openai',
+      provider: st.provider || 'custom',
+      model: st.model,
+      accentColor: st.accentColor,
+      contextWindow: st.contextWindow || 128000,
+      enabled: st.enabled !== undefined ? st.enabled : true,
+      capabilities: st.capabilities || { supportsQuota: false, supportsTools: false, supportsThinking: true, supportsVision: true },
+      source: st.source || 'local',
+    });
+  }
+  return normalizeEngineCatalog(synthesized);
+}
+
+export function getCustomHostEngines(host: Host | null | undefined): EngineInfo[] {
+  return getHostEngineList(host).filter((e) => !isBuiltinEngine(e.engine));
+}
+
+export function getEngineInfo(host: Host | null | undefined, keyOrId: string): EngineInfo | undefined {
+  const targetId = toBackendEngineId(keyOrId);
+  return getHostEngineList(host).find((e) => toBackendEngineId(e.engine) === targetId);
+}
+
+export function isEngineReady(host: Host | null | undefined, keyOrId: string): boolean {
+  if (!host) return false;
+  const uiKey = toUIEngineKey(keyOrId);
+  const info = getEngineInfo(host, keyOrId);
+  const st = host.engines?.[uiKey];
+  if (isBuiltinEngine(keyOrId)) {
+    return Boolean(st?.logged ?? info?.loggedIn);
+  }
+  const enabled = info ? info.enabled !== false : st?.enabled !== false;
+  const logged = st !== undefined ? Boolean(st.logged) : Boolean(info?.loggedIn);
+  return enabled && logged;
+}
+
+export function getFirstReadyEngine(host: Host | null | undefined): EngineKey | null {
+  if (!host) return null;
+  for (const k of BUILTIN_ENGINES) {
+    if (isEngineReady(host, k)) return k;
+  }
+  for (const item of getCustomHostEngines(host)) {
+    if (isEngineReady(host, item.engine)) return toUIEngineKey(item.engine);
+  }
+  return null;
+}
+
+export function getEngineDisplayName(host: Host | null | undefined, keyOrId: string, full = false): string {
+  const uiKey = toUIEngineKey(keyOrId);
+  if (isBuiltinEngine(uiKey)) {
+    return full ? (ENGINE_FULL[uiKey] || uiKey) : uiKey;
+  }
+  const info = getEngineInfo(host, keyOrId);
+  if (info?.displayName) return info.displayName;
+  const st = host?.engines?.[uiKey];
+  if (st?.displayName) return st.displayName;
+  return uiKey;
 }
 
 export function fmtCountdown(expiresAtMs: number): string {
@@ -500,11 +818,12 @@ export function remainingPct(usedPct: number): number {
 }
 
 export function quotaRingColor(engine: EngineKey, logged: boolean, usedPct: number): string {
-  if (!logged) return ENGINE_HEX[engine];
+  const hex = ENGINE_HEX[engine] || '#0284c7';
+  if (!logged) return hex;
   const rem = remainingPct(usedPct);
   if (rem <= 10) return '#ff453a';
   if (rem <= 20) return '#ff9f0a';
-  return ENGINE_HEX[engine];
+  return hex;
 }
 
 export function parseQuotaToUsage(q: RawQuotaPayload): UIEngineUsage {

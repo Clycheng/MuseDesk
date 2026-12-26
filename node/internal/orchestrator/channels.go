@@ -29,7 +29,7 @@ func (o *Orchestrator) ListChannelThreads() []channel.ThreadInfo {
 		if th.Type == "dm" && th.AgentID != "" {
 			if ag, ok := o.agents[th.AgentID]; ok {
 				name = ag.Name
-				eng = engineDisplayCN(string(ag.Engine))
+				eng = o.engineDisplayNameLocked(ag.Engine)
 			}
 		}
 		if name == "" {
@@ -54,17 +54,25 @@ func (o *Orchestrator) FormatQuotasSummary() string {
 		return "暂无实时额度缓存，请在工作台点击顶部灵动岛刷新一次。"
 	}
 	var sb strings.Builder
-	for _, id := range []protocol.EngineID{protocol.EngineAntigravity, protocol.EngineCodex, protocol.EngineClaude} {
+	for _, id := range o.driverOrderLocked() {
 		q, ok := o.lastQuotas[id]
-		if !ok || q == nil || len(q.Buckets) == 0 {
+		if !ok || q == nil {
 			continue
 		}
-		b := q.Buckets[0]
-		left := 100 - b.UsedPercent
-		if left < 0 {
-			left = 0
+		if len(q.Buckets) > 0 {
+			b := q.Buckets[0]
+			left := 100 - b.UsedPercent
+			if left < 0 {
+				left = 0
+			}
+			fmt.Fprintf(&sb, "- **%s**：剩余 %.0f%%（%s）\n", o.engineDisplayNameLocked(id), left, b.Window)
+		} else if !protocol.IsBuiltinEngineID(id) {
+			state := "就绪"
+			if !q.LoggedIn {
+				state = "未就绪"
+			}
+			fmt.Fprintf(&sb, "- **%s**（API）：%s · 今日 %d 条\n", o.engineDisplayNameLocked(id), state, q.TodayMessages)
 		}
-		fmt.Fprintf(&sb, "- **%s**：剩余 %.0f%%（%s）\n", engineDisplayCN(string(id)), left, b.Window)
 	}
 	if sb.Len() == 0 {
 		return "当前暂无可展示的额度数据。"

@@ -13,7 +13,14 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { APPLE_SPRING, ENG_TO_UI, ENGINES } from '@/lib/constants';
+import {
+  APPLE_SPRING,
+  getEngineDisplayName,
+  getEngineInfo,
+  getHostEngineList,
+  isEngineReady,
+  toUIEngineKey,
+} from '@/lib/constants';
 import { EnginePill } from '@/components/Avatar';
 import { AppleSelect } from '@/components/AppleSelect';
 import type {
@@ -124,9 +131,11 @@ export function ArchiveModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, selected?.id]);
 
-  const selectedSourceUI: EngineKey = selected ? ENG_TO_UI[selected.sourceEngine] || 'Antigravity' : 'Antigravity';
-  const sourceLogged = Boolean(host?.engines[selectedSourceUI]?.logged);
-  const otherLoggedEngines = ENGINES.filter((e) => e !== selectedSourceUI && host?.engines[e]?.logged);
+  const selectedSourceUI: EngineKey = selected ? toUIEngineKey(selected.sourceEngine) : 'Antigravity';
+  const sourceLogged = isEngineReady(host, selectedSourceUI);
+  const otherLoggedEngines = getHostEngineList(host)
+    .map((e) => toUIEngineKey(e.engine))
+    .filter((e) => e !== selectedSourceUI && isEngineReady(host, e));
   const isAdopting = Boolean(selected && adoptingSessionId === selected.id);
 
   return (
@@ -249,7 +258,7 @@ export function ArchiveModal({
                   <div className="space-y-1.5">
                     {sessions.map((s) => {
                       const active = selected?.id === s.id;
-                      const uiEng = ENG_TO_UI[s.sourceEngine] || 'Antigravity';
+                      const uiEng = toUIEngineKey(s.sourceEngine);
                       return (
                         <button
                           key={s.id}
@@ -262,7 +271,7 @@ export function ArchiveModal({
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <EnginePill engine={uiEng} />
+                            <EnginePill engine={uiEng} info={getEngineInfo(host, uiEng)} />
                             <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-3)]">
                               {s.adoptedThreadId && (
                                 <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-600 dark:text-emerald-400">
@@ -311,7 +320,7 @@ export function ArchiveModal({
                   <>
                     <div className="border-b border-[var(--sep)] bg-[var(--surface-solid)] px-5 py-3.5">
                       <div className="flex items-center gap-2">
-                        <EnginePill engine={selectedSourceUI} />
+                        <EnginePill engine={selectedSourceUI} info={getEngineInfo(host, selectedSourceUI)} />
                         <h3 className="min-w-0 flex-1 truncate text-[15px] font-bold">{selected.title}</h3>
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[var(--ink-2)]">
@@ -368,22 +377,25 @@ export function ArchiveModal({
                               : `${selectedSourceUI} 未登录`}
                         </button>
 
-                        {otherLoggedEngines.map((eng) => (
-                          <button
-                            key={eng}
-                            type="button"
-                            disabled={isAdopting}
-                            onClick={() => onAdopt(selected.id, eng, 'handoff')}
-                            className="inline-flex h-9.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold transition hover:bg-[var(--fill-strong)] disabled:opacity-45"
-                          >
-                            <Sparkles size={13} className="text-[var(--accent)]" />
-                            用 {eng} 接着聊
-                          </button>
-                        ))}
+                        {otherLoggedEngines.map((eng) => {
+                          const label = getEngineDisplayName(host, eng);
+                          return (
+                            <button
+                              key={eng}
+                              type="button"
+                              disabled={isAdopting}
+                              onClick={() => onAdopt(selected.id, eng, 'handoff')}
+                              className="inline-flex h-9.5 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold transition hover:bg-[var(--fill-strong)] disabled:opacity-45"
+                            >
+                              <Sparkles size={13} className="text-[var(--accent)]" />
+                              用 {label} 接着聊
+                            </button>
+                          );
+                        })}
                       </div>
                       <p className="mt-2 text-[11px] text-[var(--ink-2)]">
                         {!sourceLogged && otherLoggedEngines.length > 0
-                          ? `${selectedSourceUI} 在本机还没有登录，你可以直接用 ${otherLoggedEngines.join(' / ')} 接着聊，保留之前的对话记录和共享文档。`
+                          ? `${selectedSourceUI} 在本机还没有登录，你可以直接用 ${otherLoggedEngines.map((e) => getEngineDisplayName(host, e)).join(' / ')} 接着聊，保留之前的对话记录和共享文档。`
                           : '原目录文件只读不改；导入后会同步到 MuseDesk 对话记录，随时可以换 AI 或拉群协作。'}
                       </p>
                     </div>
