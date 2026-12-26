@@ -444,3 +444,83 @@ func TestLocalFSUploadChunkedReassemblyAndCleanup(t *testing.T) {
 		t.Fatalf("expected > 25 MiB chunked upload rejection, got %+v", sent)
 	}
 }
+
+func TestLocalFSBlocksGitInternalsAndMusedeskData(t *testing.T) {
+	gitWS := t.TempDir()
+	gitDir := filepath.Join(gitWS, ".git")
+	hooksDir := filepath.Join(gitDir, "hooks")
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitConfigPath := filepath.Join(gitDir, "config")
+	if err := os.WriteFile(gitConfigPath, []byte("[remote \"origin\"]\n\turl = https://pat:secret@example.com/repo.git\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(gitWS, ".musedesk", "data")
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbFile := filepath.Join(dataDir, "musedesk.db")
+	if err := os.WriteFile(dbFile, []byte("sqlite-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var sent []protocol.Envelope
+	popLast := func() protocol.Envelope {
+		if len(sent) == 0 {
+			t.Fatalf("expected envelope, got none")
+		}
+		last := sent[len(sent)-1]
+		sent = nil
+		return last
+	}
+	o := &Orchestrator{
+		defaultWorkspace: gitWS,
+		fsUploads:        map[string]*pendingFSUpload{},
+		emit:             func(env protocol.Envelope) { sent = append(sent, env) },
+	}
+
+	b64 := base64.StdEncoding.EncodeToString([]byte("#!/bin/sh\necho pwn\n"))
+
+	// 1. Block single-frame uploads into .git and .git/hooks
+	o.handleFSUploadFile("git-1", gitDir, gitWS, "config", 18, b64)
+	if env := popLast(); env.Body["ok"] != false {
+		t.Fatalf("upload into .git must be blocked: %+v", env.Body)
+	}
+	o.handleFSUploadFile("git-2", hooksDir, gitWS, "post-checkout", 18, b64)
+	if env := popLast(); env.Body["ok"] != false {
+		t.Fatalf("upload into .git/hooks must be blocked: %+v", env.Body)
+	}
+	if _, err := os.Stat(filepath.Join(hooksDir, "post-checkout")); !os.IsNotExist(err) {
+		t.Fatalf("post-checkout hook must not be created")
+	}
+
+	// 2. Block chunked uploads into .git/hooks and leave zero temp files
+	o.handleFSUploadChunk("git-chunk-1", hooksDir, gitWS, "pre-commit", 18, 0, 1, b64)
+	if env := popLast(); env.Type != "fs.uploadFile.result" || env.Body["ok"] != false {
+		t.Fatalf("chunked upload into .git/hooks must be blocked: %+v", env.Body)
+	}
+	if des, _ := os.ReadDir(hooksDir); len(des) != 0 {
+		t.Fatalf("expected zero files in hooksDir, got %d", len(des))
+	}
+
+	// 3. Block fs.readFile on .git/config and .musedesk/data/*
+	o.handleFSReadFile(gitConfigPath, "read-git-cfg")
+	if env := popLast(); env.Body["ok"] != false {
+		t.Fatalf("reading .git/config must be blocked: %+v", env.Body)
+	}
+	o.handleFSReadFile(dbFile, "read-musedesk-data")
+	if env := popLast(); env.Body["ok"] != false {
+		t.Fatalf("reading .musedesk/data/* must be blocked: %+v", env.Body)
+	}
+
+	// 4. Block symlink inside workspace pointing to .git/config
+	cfgLink := filepath.Join(gitWS, "harmless.txt")
+	if err := os.Symlink(gitConfigPath, cfgLink); err != nil {
+		t.Fatal(err)
+	}
+	o.handleFSReadFile(cfgLink, "read-git-symlink")
+	if env := popLast(); env.Body["ok"] != false {
+		t.Fatalf("reading symlink to .git/config must be blocked: %+v", env.Body)
+	}
+}

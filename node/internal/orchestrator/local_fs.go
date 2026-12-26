@@ -289,7 +289,7 @@ func isGitRepoDir(rawPath string) bool {
 
 func isSensitiveUploadDir(cleanPath string) bool {
 	low := strings.TrimRight(strings.ToLower(filepath.ToSlash(cleanPath)), "/")
-	for _, seg := range []string{"/.ssh", "/.aws", "/.gnupg", "/.kube", "/.musedesk/data", "/keychains"} {
+	for _, seg := range []string{"/.ssh", "/.aws", "/.gnupg", "/.kube", "/.musedesk/data", "/.git", "/keychains"} {
 		if strings.HasSuffix(low, seg) || strings.Contains(low, seg+"/") {
 			return true
 		}
@@ -298,7 +298,7 @@ func isSensitiveUploadDir(cleanPath string) bool {
 }
 
 func isSensitiveLocalPath(cleanPath string) bool {
-	low := strings.ToLower(filepath.ToSlash(cleanPath))
+	low := strings.TrimRight(strings.ToLower(filepath.ToSlash(cleanPath)), "/")
 	base := strings.ToLower(filepath.Base(cleanPath))
 	if base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasSuffix(base, ".env") {
 		return true
@@ -314,7 +314,7 @@ func isSensitiveLocalPath(cleanPath string) bool {
 	if ext == ".pem" || ext == ".key" || ext == ".p12" || ext == ".pfx" || ext == ".kdbx" || ext == ".jks" {
 		return true
 	}
-	for _, seg := range []string{"/.ssh", "/.aws", "/.gnupg", "/.kube", "/keychains"} {
+	for _, seg := range []string{"/.ssh", "/.aws", "/.gnupg", "/.kube", "/.musedesk/data", "/.git", "/keychains"} {
 		if strings.HasSuffix(low, seg) || strings.Contains(low, seg+"/") {
 			return true
 		}
@@ -399,6 +399,10 @@ func (o *Orchestrator) handleFSReadFile(rawPath, requestID string) {
 		return
 	}
 	if isSensitiveLocalPath(clean) {
+		fail("出于安全策略，已拦截敏感凭证/密钥文件的远程读取")
+		return
+	}
+	if realPath, rerr := filepath.EvalSymlinks(clean); rerr == nil && isSensitiveLocalPath(realPath) {
 		fail("出于安全策略，已拦截敏感凭证/密钥文件的远程读取")
 		return
 	}

@@ -557,19 +557,34 @@ export function WorkspacePage() {
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
+  const formatMessagePreview = (rawText: string) => {
+    const parsed = extractUserMessageFileRefs(rawText || '');
+    if (parsed.refs.length === 0) return rawText;
+    const label =
+      parsed.refs.length === 1
+        ? `[${parsed.refs[0].name}]`
+        : pick(
+            `[${parsed.refs[0].name} 等 ${parsed.refs.length} 个文件]`,
+            `[${parsed.refs[0].name} +${parsed.refs.length - 1}]`,
+          );
+    return parsed.body ? `${label} ${parsed.body}` : label;
+  };
+
   const lastText = (t?: Thread) => {
     if (!t) return '';
     const m = [...t.messages].reverse().find((x) => x.from !== 'system');
     if (!m) return pick('暂无消息', 'No messages yet');
     const who = m.from === 'user' ? pick('我', 'You') : agentById(m.from)?.name || 'Agent';
-    return t.type === 'group' ? `${who}：${m.text}` : m.text;
+    const preview = formatMessagePreview(m.text);
+    return t.type === 'group' ? `${who}：${preview}` : preview;
   };
 
   const dmPreviewText = (t?: Thread) => {
     if (!t || isEmptyDmConversation(t)) return '';
     const m = [...t.messages].reverse().find((x) => x.from !== 'system');
     if (!m) return '';
-    return m.from === 'user' ? `${pick('我', 'You')}：${m.text}` : m.text;
+    const preview = formatMessagePreview(m.text);
+    return m.from === 'user' ? `${pick('我', 'You')}：${preview}` : preview;
   };
 
   const activeDmAgent = activeThread?.type === 'dm' ? agentById(activeThread.agentId) : undefined;
@@ -2582,30 +2597,56 @@ export function WorkspacePage() {
                     </div>
                   </div>
                   <div className="max-h-[120px] space-y-1 overflow-y-auto pr-0.5">
-                    {queuedMessages[activeThread.id].map((qm, idx) => (
-                      <div
-                        key={qm.id}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-[var(--fill-2)]/85 px-2.5 py-1.5 text-xs"
-                      >
-                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                          <span className="shrink-0 font-mono text-[10.5px] font-bold text-[var(--ink-3)]">{idx + 1}.</span>
-                          <span className="truncate text-[var(--ink)]">{qm.text}</span>
-                          {qm.attachmentCount ? (
-                            <span className="shrink-0 rounded-full bg-[var(--fill)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-2)]">
-                              📎 {qm.attachmentCount}
-                            </span>
-                          ) : null}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => removeQueuedMessage(activeThread.id, qm.id)}
-                          title={pick('撤回此排队消息', 'Cancel queued message')}
-                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--ink-3)] transition hover:bg-[var(--fill-strong)] hover:text-red-500"
+                    {queuedMessages[activeThread.id].map((qm, idx) => {
+                      const parsedQm = extractUserMessageFileRefs(qm.text || '');
+                      const hasQmRefs = parsedQm.refs.length > 0;
+                      const qmBody = hasQmRefs ? parsedQm.body : qm.text;
+                      return (
+                        <div
+                          key={qm.id}
+                          data-testid="queued-message-item"
+                          className="flex items-center justify-between gap-2 rounded-xl bg-[var(--fill-2)]/85 px-2.5 py-1.5 text-xs"
                         >
-                          <X size={11} />
-                        </button>
-                      </div>
-                    ))}
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <span className="shrink-0 font-mono text-[10.5px] font-bold text-[var(--ink-3)]">{idx + 1}.</span>
+                            {hasQmRefs && (
+                              <div className="flex shrink-0 items-center gap-1">
+                                {parsedQm.refs.slice(0, 2).map((ref) => (
+                                  <span
+                                    key={ref.path}
+                                    data-testid="queued-file-ref-badge"
+                                    title={isSimple ? ref.name : ref.path}
+                                    className="inline-flex max-w-[120px] items-center gap-1 rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-500/18 dark:text-emerald-200"
+                                  >
+                                    {renderRefFileIcon(ref, 10)}
+                                    <span className="truncate">{ref.name}</span>
+                                  </span>
+                                ))}
+                                {parsedQm.refs.length > 2 && (
+                                  <span className="shrink-0 rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-500/18 dark:text-emerald-200">
+                                    +{parsedQm.refs.length - 2}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            <span className="truncate text-[var(--ink)]">{qmBody}</span>
+                            {qm.attachmentCount ? (
+                              <span className="shrink-0 rounded-full bg-[var(--fill)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-2)]">
+                                📎 {qm.attachmentCount}
+                              </span>
+                            ) : null}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeQueuedMessage(activeThread.id, qm.id)}
+                            title={pick('撤回此排队消息', 'Cancel queued message')}
+                            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--ink-3)] transition hover:bg-[var(--fill-strong)] hover:text-red-500"
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </motion.div>
               )}
