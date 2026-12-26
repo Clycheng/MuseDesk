@@ -179,20 +179,35 @@ func TestDownloadsManifestInstallScriptsAndNodeVersion(t *testing.T) {
 	for _, needle := range []string{
 		"[string]$Pair",
 		"[string]$Code",
-		"[string]$Server",
+		"[string]$Server = '",
 		"[string]$Workspace",
 		"[string]$Name",
+		`$ProgressPreference = "SilentlyContinue"`,
 		"OSArchitecture",
 		"musedesk-node-windows-$arch.exe",
 		"attempt -le 5",
 		"$bin.old",
 		"Move-Item -Force",
 		`GetEnvironmentVariable("Path", "User")`,
+		`@($userPath -split ";" | Where-Object { $_.Trim() -ne "" })`,
+		`@($env:Path -split ";" | Where-Object { $_.Trim() -ne "" })`,
 		"Tls12",
 	} {
 		if !strings.Contains(psBody, needle) {
 			t.Fatalf("/install.ps1 missing required snippet %q", needle)
 		}
+	}
+
+	// Verify /install.ps1 sanitizes single/double quotes and CRLF in Host into a single-quoted literal
+	injReq := httptest.NewRequest(http.MethodGet, "/install.ps1", nil)
+	injReq.Host = "evil.example'$(whoami)\"\r\n"
+	injRec := httptest.NewRecorder()
+	srv.Router().ServeHTTP(injRec, injReq)
+	if injRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for injected host /install.ps1, got %d", injRec.Code)
+	}
+	if !strings.Contains(injRec.Body.String(), "[string]$Server = 'http://evil.example$(whoami)'") {
+		t.Fatalf("expected sanitized single-quoted $Server literal, got:\n%s", injRec.Body.String())
 	}
 
 	psHead, err := http.Head(ts.URL + "/install.ps1")

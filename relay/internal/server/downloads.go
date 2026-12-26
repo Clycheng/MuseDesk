@@ -271,16 +271,17 @@ fi
 }
 
 func (s *Server) handleInstallPS1(c *gin.Context) {
-	origin := strings.ReplaceAll(s.publicOrigin(c), `"`, "")
+	origin := strings.NewReplacer(`'`, "", `"`, "", "\r", "", "\n", "").Replace(s.publicOrigin(c))
 	script := fmt.Sprintf(`param(
   [string]$Pair = "",
   [string]$Code = "",
-  [string]$Server = "%s",
+  [string]$Server = '%s',
   [string]$Workspace = "",
   [string]$Name = ""
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 
 try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -352,7 +353,7 @@ $normBinDir = $binDir.TrimEnd("\")
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 $entries = @()
 if ($userPath) {
-  $entries = $userPath -split ";" | Where-Object { $_.Trim() -ne "" }
+  $entries = @($userPath -split ";" | Where-Object { $_.Trim() -ne "" })
 }
 $existsInPath = $false
 foreach ($entry in $entries) {
@@ -368,7 +369,7 @@ if (-not $existsInPath) {
 
 $procEntries = @()
 if ($env:Path) {
-  $procEntries = $env:Path -split ";" | Where-Object { $_.Trim() -ne "" }
+  $procEntries = @($env:Path -split ";" | Where-Object { $_.Trim() -ne "" })
 }
 $inProcPath = $false
 foreach ($entry in $procEntries) {
