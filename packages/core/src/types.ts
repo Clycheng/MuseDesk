@@ -159,10 +159,19 @@ export interface Thread {
   lead: string;
   workspaceId?: string;
   workspace: string;
+  isGitRepo?: boolean;
   changes: number;
   writer: string | null;
   typing: string[];
   messages: ChatMessage[];
+}
+
+export interface ReferencedLocalFile {
+  path: string;
+  name: string;
+  ext?: string;
+  size?: number;
+  isImage?: boolean;
 }
 
 export interface Skill {
@@ -246,6 +255,7 @@ export interface DocReaderState {
 
 export interface DiffState {
   loading: boolean;
+  threadId?: string;
   branch: string;
   changedFiles: string[];
   diffText: string;

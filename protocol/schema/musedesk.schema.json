@@ -135,6 +135,7 @@
         "memberAgentIds": { "type": "array", "items": { "type": "string" } },
         "leadAgentId": { "type": ["string", "null"] },
         "workspacePath": { "type": "string" },
+        "isGitRepo": { "type": "boolean" },
         "writeLeaseHolder": { "type": ["string", "null"] },
         "summary": { "type": "string" }
       }
@@ -294,8 +295,80 @@
             "command": { "const": "skill.install" },
             "source": { "type": "string" }
           }
+        },
+        {
+          "type": "object",
+          "required": ["command", "requestId", "dirPath", "fileName", "size", "dataBase64"],
+          "properties": {
+            "command": { "const": "fs.uploadFile" },
+            "requestId": { "type": "string", "minLength": 1 },
+            "dirPath": { "type": "string", "minLength": 1 },
+            "workspacePath": { "type": "string" },
+            "fileName": { "type": "string", "minLength": 1, "maxLength": 255 },
+            "size": { "type": "integer", "minimum": 1, "maximum": 26214400 },
+            "dataBase64": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["command", "requestId", "dirPath", "fileName", "totalSize", "chunkIndex", "totalChunks", "dataBase64"],
+          "properties": {
+            "command": { "const": "fs.uploadFile.chunk" },
+            "requestId": { "type": "string", "minLength": 1 },
+            "dirPath": { "type": "string", "minLength": 1 },
+            "workspacePath": { "type": "string" },
+            "fileName": { "type": "string", "minLength": 1, "maxLength": 255 },
+            "totalSize": { "type": "integer", "minimum": 1, "maximum": 26214400 },
+            "chunkIndex": { "type": "integer", "minimum": 0 },
+            "totalChunks": { "type": "integer", "minimum": 1, "maximum": 32 },
+            "dataBase64": { "type": "string" }
+          }
         }
       ]
+    },
+    "FSListResult": {
+      "type": "object",
+      "required": ["ok", "path", "entries"],
+      "additionalProperties": true,
+      "properties": {
+        "ok": { "type": "boolean" },
+        "path": { "type": "string" },
+        "parentPath": { "type": "string" },
+        "isGitRepo": { "type": "boolean" },
+        "shortcuts": { "type": "array" },
+        "entries": { "type": "array" },
+        "imageCount": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" },
+        "error": { "type": "string" }
+      }
+    },
+    "FSUploadFileAck": {
+      "type": "object",
+      "required": ["ok", "requestId", "chunkIndex"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "type": "boolean" },
+        "requestId": { "type": "string" },
+        "chunkIndex": { "type": "integer", "minimum": 0 },
+        "receivedBytes": { "type": "integer", "minimum": 0 },
+        "error": { "type": "string" }
+      }
+    },
+    "FSUploadFileResult": {
+      "type": "object",
+      "required": ["ok", "requestId"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "type": "boolean" },
+        "requestId": { "type": "string" },
+        "dirPath": { "type": "string" },
+        "savedName": { "type": "string" },
+        "savedPath": { "type": "string" },
+        "renamed": { "type": "boolean" },
+        "size": { "type": "integer", "minimum": 0 },
+        "modTimeMs": { "type": "integer", "minimum": 0 },
+        "error": { "type": "string" }
+      }
     }
   }
 }

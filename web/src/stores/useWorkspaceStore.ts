@@ -10,6 +10,12 @@ import {
   parseQuotaToUsage,
   UI_TO_ENG,
 } from '@/lib/constants';
+import {
+  formatMessageWithFileRefs,
+  MAX_UPLOAD_FILE_BYTES,
+  UPLOAD_CHUNK_BYTES,
+  UPLOAD_SINGLE_FRAME_MAX,
+} from '@/lib/workspaceFiles';
 import { hostWS, type WsConnectionStatus } from '@/lib/ws';
 import type {
   Agent,
@@ -31,6 +37,7 @@ import type {
   MessageAttachment,
   PendingAttachment,
   RawQuotaPayload,
+  ReferencedLocalFile,
   SessionEpoch,
   SharedDoc,
   Skill,
@@ -73,9 +80,21 @@ export interface LocalFSState {
   loading: boolean;
   path: string;
   parentPath: string;
+  isGitRepo?: boolean;
   shortcuts: LocalFSShortcut[];
   entries: LocalFSEntry[];
   error: string;
+}
+
+export interface UploadLocalFileResult {
+  ok: boolean;
+  dirPath?: string;
+  savedName?: string;
+  savedPath?: string;
+  renamed?: boolean;
+  size?: number;
+  modTimeMs?: number;
+  error?: string;
 }
 
 export interface LocalImageViewerState {
@@ -103,6 +122,7 @@ export interface LocalFileViewerState {
   ext: string;
   mimeType: string;
   size: number;
+  modTimeMs?: number;
   isText: boolean;
   textContent: string;
   dataUrl: string;
@@ -113,6 +133,34 @@ const pendingFileChunks: Record<
   string,
   { chunks: Array<Uint8Array<ArrayBuffer> | null>; received: number; total: number; mimeType: string }
 > = {};
+
+interface PendingUploadSession {
+  resolveResult: (res: UploadLocalFileResult) => void;
+  onAck?: (chunkIndex: number, ok: boolean, error?: string) => void;
+  timer: number;
+}
+
+const pendingUploads = new Map<string, PendingUploadSession>();
+
+function rejectAllPendingUploads(reason: string) {
+  for (const [reqId, sess] of pendingUploads.entries()) {
+    window.clearTimeout(sess.timer);
+    pendingUploads.delete(reqId);
+    sess.onAck?.(-1, false, reason);
+    sess.resolveResult({ ok: false, error: reason });
+  }
+}
+
+function arrayBufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
 
 function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   const bin = atob(b64);
@@ -201,7 +249,11 @@ interface WorkspaceStore {
 
   sendMessage: (
     text: string,
-    options?: { attachments?: PendingAttachment[]; citedSessionIds?: string[] },
+    options?: {
+      attachments?: PendingAttachment[];
+      citedSessionIds?: string[];
+      referencedFiles?: ReferencedLocalFile[];
+    },
   ) => void;
   removeQueuedMessage: (threadId: string, messageId: string) => void;
   clearThreadQueue: (threadId: string) => void;
@@ -239,10 +291,15 @@ interface WorkspaceStore {
   saveDoc: (workspaceId: string, title: string, content: string, pinned: boolean) => boolean;
   requestAttachmentPreview: (attachmentId: string) => void;
   listLocalDir: (dirPath?: string, workspacePath?: string, showHidden?: boolean) => void;
+  uploadLocalFile: (
+    dirPath: string,
+    file: File,
+    opts?: { workspacePath?: string; onProgress?: (pct: number, chunked: boolean) => void },
+  ) => Promise<UploadLocalFileResult>;
   prefetchLocalImage: (imgPath: string) => void;
   openLocalImage: (imgPath: string, gallery?: Array<{ path: string; name: string; size?: number }>) => void;
   closeLocalImage: () => void;
-  openLocalFile: (filePath: string) => void;
+  openLocalFile: (filePath: string, meta?: { size?: number; modTimeMs?: number; mimeType?: string }) => void;
   openInlineFilePreview: (file: { name: string; mimeType?: string; size?: number; textContent?: string; dataUrl: string }) => void;
   closeLocalFile: () => void;
   clearLocalImageCache: () => void;
@@ -487,7 +544,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       hostWS.connect(
         nextHostId,
         (env) => get().handleEnvelope(env),
-        (status) => set({ wsStatus: status }),
+        (status) => {
+          if (status !== 'connected') {
+            rejectAllPendingUploads('主机连接已断开，上传中断，请重连后重试');
+          }
+          set({ wsStatus: status });
+        },
       );
     }
   },
@@ -496,6 +558,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     await api.logout();
     hostWS.disconnect();
     clearHandoffTimer();
+    rejectAllPendingUploads('会话已退出，上传取消');
     set({
       user: null,
       hosts: [],
@@ -521,6 +584,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   selectHost: (hostId) => {
     clearHandoffTimer();
+    rejectAllPendingUploads('已切换主机，上传取消');
     if (!hostId) {
       hostWS.disconnect();
       set({
@@ -558,7 +622,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     hostWS.connect(
       hostId,
       (env) => get().handleEnvelope(env),
-      (status) => set({ wsStatus: status }),
+      (status) => {
+        if (status !== 'connected') {
+          rejectAllPendingUploads('主机连接已断开，上传中断，请重连后重试');
+        }
+        set({ wsStatus: status });
+      },
     );
     const h = hosts.find((x) => x.id === hostId);
     if (h) get().flash(`已切换到 ${h.name}`);
@@ -576,12 +645,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const trimmed = text.trim();
     const attachments = options?.attachments ?? [];
     const citedSessionIds = options?.citedSessionIds ?? [];
-    if (!trimmed && attachments.length === 0) return;
+    const referencedFiles = options?.referencedFiles ?? [];
+    if (!trimmed && attachments.length === 0 && referencedFiles.length === 0) return;
     const { activeThreadId, threads } = get();
     const t = threads.find((x) => x.id === activeThreadId);
     if (!t) return;
 
-    const displayText = trimmed || '请查看我发送的截图/附件并处理。';
+    const displayText =
+      referencedFiles.length > 0
+        ? formatMessageWithFileRefs(trimmed, referencedFiles)
+        : trimmed || '请查看我发送的截图/附件并处理。';
     const uiAtts: MessageAttachment[] = attachments.map((a) => ({
       id: a.id,
       name: a.name,
@@ -930,7 +1003,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   requestDiff: (threadId) => {
     const t = get().threads.find((x) => x.id === threadId);
     if (!t) return;
-    set({ diff: { loading: true, branch: '', changedFiles: [], diffText: '' } });
+    set({ diff: { loading: true, threadId: t.id, branch: '', changedFiles: [], diffText: '' } });
     hostWS.send('workspace.diff', t.rawId || t.id, '', {});
   },
 
@@ -1042,6 +1115,144 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set({ localFS: { ...get().localFS, loading: true, error: '' } });
   },
 
+  uploadLocalFile: async (dirPath, file, opts) => {
+    const cleanDir = (dirPath || '').trim();
+    if (!cleanDir) {
+      return { ok: false, error: '当前目录无效，请刷新后重试' };
+    }
+    if (!file || file.size <= 0) {
+      return { ok: false, error: `「${file?.name || '文件'}」是空文件（0 B），已跳过` };
+    }
+    if (file.size > MAX_UPLOAD_FILE_BYTES) {
+      return { ok: false, error: `「${file.name}」超过 25 MiB 上限，无法直传` };
+    }
+
+    const reqId = `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const workspacePath = opts?.workspacePath || '';
+    const onProgress = opts?.onProgress;
+
+    const armTimer = (sess: PendingUploadSession) => {
+      window.clearTimeout(sess.timer);
+      sess.timer = window.setTimeout(() => {
+        if (pendingUploads.has(reqId)) {
+          pendingUploads.delete(reqId);
+          sess.onAck?.(-1, false, '上传超时，请检查主机连接后重试');
+          sess.resolveResult({ ok: false, error: '上传超时，请检查主机连接后重试' });
+        }
+      }, 60_000);
+    };
+
+    if (file.size <= UPLOAD_SINGLE_FRAME_MAX) {
+      onProgress?.(10, false);
+      let b64 = '';
+      try {
+        const buf = await file.arrayBuffer();
+        b64 = arrayBufferToBase64(buf);
+      } catch {
+        return { ok: false, error: '读取本地文件失败' };
+      }
+      onProgress?.(45, false);
+
+      return new Promise<UploadLocalFileResult>((resolve) => {
+        const sess: PendingUploadSession = {
+          resolveResult: (res) => {
+            if (res.ok) onProgress?.(100, false);
+            resolve(res);
+          },
+          timer: 0,
+        };
+        armTimer(sess);
+        pendingUploads.set(reqId, sess);
+        const sent = hostWS.send('fs.uploadFile', '', '', {
+          requestId: reqId,
+          dirPath: cleanDir,
+          workspacePath,
+          fileName: file.name,
+          size: file.size,
+          dataBase64: b64,
+        });
+        if (!sent) {
+          window.clearTimeout(sess.timer);
+          pendingUploads.delete(reqId);
+          resolve({ ok: false, error: '主机当前未在线，无法上传文件' });
+        }
+      });
+    }
+
+    // Chunked streaming upload (> 4 MiB up to 25 MiB) with per-chunk ack backpressure
+    const totalChunks = Math.ceil(file.size / UPLOAD_CHUNK_BYTES);
+    onProgress?.(1, true);
+
+    let resolveFinal!: (res: UploadLocalFileResult) => void;
+    const finalPromise = new Promise<UploadLocalFileResult>((resolve) => {
+      resolveFinal = resolve;
+    });
+
+    const sess: PendingUploadSession = {
+      resolveResult: (res) => {
+        if (res.ok) onProgress?.(100, true);
+        resolveFinal(res);
+      },
+      timer: 0,
+    };
+    armTimer(sess);
+    pendingUploads.set(reqId, sess);
+
+    for (let idx = 0; idx < totalChunks; idx++) {
+      if (!pendingUploads.has(reqId)) {
+        return finalPromise;
+      }
+      const start = idx * UPLOAD_CHUNK_BYTES;
+      const end = Math.min(file.size, start + UPLOAD_CHUNK_BYTES);
+      let b64 = '';
+      try {
+        const buf = await file.slice(start, end).arrayBuffer();
+        b64 = arrayBufferToBase64(buf);
+      } catch {
+        window.clearTimeout(sess.timer);
+        pendingUploads.delete(reqId);
+        return { ok: false, error: '读取文件分片失败' };
+      }
+
+      const ackPromise = new Promise<{ ok: boolean; error?: string }>((resolveAck) => {
+        sess.onAck = (ackedIdx, ok, error) => {
+          if (ackedIdx === idx || !ok) {
+            sess.onAck = undefined;
+            resolveAck({ ok, error });
+          }
+        };
+      });
+
+      armTimer(sess);
+      const sent = hostWS.send('fs.uploadFile.chunk', '', '', {
+        requestId: reqId,
+        dirPath: cleanDir,
+        workspacePath,
+        fileName: file.name,
+        totalSize: file.size,
+        chunkIndex: idx,
+        totalChunks,
+        dataBase64: b64,
+      });
+      if (!sent) {
+        window.clearTimeout(sess.timer);
+        pendingUploads.delete(reqId);
+        return { ok: false, error: '主机当前未在线，上传中断' };
+      }
+
+      const ack = await ackPromise;
+      if (!ack.ok) {
+        window.clearTimeout(sess.timer);
+        pendingUploads.delete(reqId);
+        return { ok: false, error: ack.error || '上传分片被主机拒绝' };
+      }
+      const pct = Math.min(99, Math.round(((idx + 1) / totalChunks) * 100));
+      onProgress?.(pct, true);
+    }
+
+    return finalPromise;
+  },
+
   prefetchLocalImage: (imgPath) => {
     if (!imgPath) return;
     const { localImageCache, localImageLoading } = get();
@@ -1079,7 +1290,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set({ localImageViewer: emptyLocalImageViewer });
   },
 
-  openLocalFile: (filePath) => {
+  openLocalFile: (filePath, meta) => {
     const clean = filePath.trim().replace(/^file:\/\//, '').split('#')[0];
     if (!clean) return;
     const name = clean.split('/').pop() || 'File';
@@ -1092,6 +1303,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         path: clean,
         name,
         ext,
+        mimeType: meta?.mimeType || '',
+        size: meta?.size || 0,
+        modTimeMs: meta?.modTimeMs,
       },
     });
     const sent = hostWS.send('fs.readFile', '', '', { path: clean });
@@ -1104,6 +1318,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           path: clean,
           name,
           ext,
+          mimeType: meta?.mimeType || '',
+          size: meta?.size || 0,
+          modTimeMs: meta?.modTimeMs,
           error: '主机未在线，无法直读本机文件',
         },
       });
@@ -1353,6 +1570,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     if (env.type === 'host.status') {
       const online = Boolean(b.online);
+      if (!online) {
+        rejectAllPendingUploads('主机已离线，上传中断');
+      }
       set({
         hosts: get().hosts.map((h) => (h.id === hostId ? { ...h, status: online ? 'online' : 'offline' } : h)),
         probingEngines: online ? get().probingEngines : false,
@@ -1482,6 +1702,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           lead: t.leadAgentId ? `${hostId}:${String(t.leadAgentId)}` : '',
           workspaceId: t.workspaceId ? String(t.workspaceId) : undefined,
           workspace: String(t.workspacePath || wsDefault),
+          isGitRepo: typeof t.isGitRepo === 'boolean' ? t.isGitRepo : undefined,
           changes: 0,
           writer: null,
           typing,
@@ -1859,7 +2080,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           name: String(b.name || viewer.name),
           ext: String(b.ext || viewer.ext),
           mimeType,
-          size: Number(b.size || 0),
+          size: Number(b.size || viewer.size || 0),
+          modTimeMs: typeof b.modTimeMs === 'number' ? b.modTimeMs : viewer.modTimeMs,
           isText: Boolean(b.isText),
           textContent: typeof b.textContent === 'string' ? b.textContent : '',
           dataUrl,
@@ -1869,12 +2091,46 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return;
     }
 
+    if (env.type === 'fs.uploadFile.ack') {
+      const reqId = String(b.requestId || '');
+      const sess = pendingUploads.get(reqId);
+      if (sess) {
+        sess.onAck?.(Number(b.chunkIndex ?? -1), Boolean(b.ok), b.error ? String(b.error) : undefined);
+      }
+      return;
+    }
+
+    if (env.type === 'fs.uploadFile.result') {
+      const reqId = String(b.requestId || '');
+      const sess = pendingUploads.get(reqId);
+      if (sess) {
+        window.clearTimeout(sess.timer);
+        pendingUploads.delete(reqId);
+        const res: UploadLocalFileResult = {
+          ok: Boolean(b.ok),
+          dirPath: b.dirPath ? String(b.dirPath) : undefined,
+          savedName: b.savedName ? String(b.savedName) : undefined,
+          savedPath: b.savedPath ? String(b.savedPath) : undefined,
+          renamed: Boolean(b.renamed),
+          size: typeof b.size === 'number' ? b.size : undefined,
+          modTimeMs: typeof b.modTimeMs === 'number' ? b.modTimeMs : undefined,
+          error: b.error ? String(b.error) : undefined,
+        };
+        if (!res.ok) {
+          sess.onAck?.(-1, false, res.error);
+        }
+        sess.resolveResult(res);
+      }
+      return;
+    }
+
     if (env.type === 'fs.list.result') {
       set({
         localFS: {
           loading: false,
           path: String(b.path || get().localFS.path || ''),
           parentPath: String(b.parentPath || ''),
+          isGitRepo: typeof b.isGitRepo === 'boolean' ? b.isGitRepo : undefined,
           shortcuts: Array.isArray(b.shortcuts) ? (b.shortcuts as LocalFSShortcut[]) : get().localFS.shortcuts,
           entries: Array.isArray(b.entries) ? (b.entries as LocalFSEntry[]) : [],
           error: b.ok ? '' : String(b.error || '无法读取本机目录'),
@@ -1963,9 +2219,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     if (env.type === 'workspace.diff.result' && b.diff) {
       const d = b.diff as { branch?: string; changedFiles?: string[]; diffText?: string };
+      const rawTid = String(env.threadId || '');
+      const diffThreadId = rawTid ? scopedThreadKey(hostId, rawTid) : get().diff.threadId;
       set({
         diff: {
           loading: false,
+          threadId: diffThreadId,
           branch: d.branch || 'HEAD',
           changedFiles: d.changedFiles || [],
           diffText: d.diffText || '',

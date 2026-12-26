@@ -2,21 +2,42 @@ package orchestrator
 
 import (
 	"encoding/base64"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 const (
-	maxLocalImageBytes = 20 << 20  // 20 MiB max single streamed image
-	maxLocalFileBytes  = 200 << 20 // 200 MiB max streamed file via 1 MiB chunks
-	singleFrameMaxSize = 4 << 20   // files <= 4 MiB return in one frame; larger stream in chunks
-	localFileChunkSize = 1 << 20   // 1 MiB raw (~1.33 MiB base64) per WS frame
-	maxInlineTextBytes = 2 << 20   // 2 MiB max inline text preview
-	maxFSListEntries   = 300
+	maxLocalImageBytes   = 20 << 20  // 20 MiB max single streamed image
+	maxLocalFileBytes    = 200 << 20 // 200 MiB max streamed file via 1 MiB chunks
+	singleFrameMaxSize   = 4 << 20   // files <= 4 MiB return in one frame; larger stream in chunks
+	localFileChunkSize   = 1 << 20   // 1 MiB raw (~1.33 MiB base64) per WS frame
+	maxInlineTextBytes   = 2 << 20   // 2 MiB max inline text preview
+	maxFSListEntries     = 300
+	maxLocalUploadBytes  = 25 << 20 // 25 MiB hard cap for direct browser-to-node uploads
+	uploadSingleFrameMax = 4 << 20  // <= 4 MiB single frame upload
+	uploadChunkSize      = 1 << 20  // 1 MiB raw (~1.33 MiB base64) per WS upload chunk
+	maxUploadTotalChunks = 32
+	uploadSessionTTL     = 5 * time.Minute
+	uploadTmpPrefix      = ".musedesk-upload-"
 )
+
+type pendingFSUpload struct {
+	requestID   string
+	realDir     string
+	safeName    string
+	totalSize   int64
+	totalChunks int
+	nextChunk   int
+	written     int64
+	tmpPath     string
+	file        *os.File
+	updatedAt   time.Time
+}
 
 type fsShortcut struct {
 	Label string `json:"label"`
@@ -151,6 +172,9 @@ func (o *Orchestrator) handleFSList(rawPath, workspacePath string, showHidden bo
 
 	for _, de := range rawEntries {
 		name := de.Name()
+		if strings.HasPrefix(name, uploadTmpPrefix) {
+			continue
+		}
 		if !showHidden && strings.HasPrefix(name, ".") {
 			continue
 		}
@@ -227,11 +251,50 @@ func (o *Orchestrator) handleFSList(rawPath, workspacePath string, showHidden bo
 		"ok":         true,
 		"path":       target,
 		"parentPath": parent,
+		"isGitRepo":  isGitRepoDir(target),
 		"shortcuts":  shortcuts,
 		"entries":    entries,
 		"imageCount": len(images),
 		"truncated":  truncated,
 	})
+}
+
+// isGitRepoDir checks whether rawPath (or any of its ancestors, up to 32 levels) contains a .git directory or file.
+// Uses pure os.Stat with microsecond latency and zero git subprocess spawning.
+func isGitRepoDir(rawPath string) bool {
+	p := resolveLocalPath(rawPath)
+	if p == "" {
+		return false
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return false
+	}
+	cur := p
+	if !st.IsDir() {
+		cur = filepath.Dir(cur)
+	}
+	for i := 0; i < 32; i++ {
+		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return false
+}
+
+func isSensitiveUploadDir(cleanPath string) bool {
+	low := strings.TrimRight(strings.ToLower(filepath.ToSlash(cleanPath)), "/")
+	for _, seg := range []string{"/.ssh", "/.aws", "/.gnupg", "/.kube", "/.musedesk/data", "/keychains"} {
+		if strings.HasSuffix(low, seg) || strings.Contains(low, seg+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func isSensitiveLocalPath(cleanPath string) bool {
@@ -242,15 +305,17 @@ func isSensitiveLocalPath(cleanPath string) bool {
 	}
 	if base == "node.json" || base == "channels.json" || base == "credentials.json" ||
 		base == ".netrc" || base == ".npmrc" || base == ".pypirc" ||
-		base == "id_rsa" || base == "id_ed25519" || base == "id_ecdsa" || base == "id_dsa" {
+		base == "id_rsa" || base == "id_ed25519" || base == "id_ecdsa" || base == "id_dsa" ||
+		base == "authorized_keys" || base == "known_hosts" || base == ".git" ||
+		strings.HasPrefix(base, uploadTmpPrefix) {
 		return true
 	}
 	ext := strings.ToLower(filepath.Ext(base))
 	if ext == ".pem" || ext == ".key" || ext == ".p12" || ext == ".pfx" || ext == ".kdbx" || ext == ".jks" {
 		return true
 	}
-	for _, seg := range []string{"/.ssh/", "/.aws/", "/.gnupg/", "/.kube/", "/keychains/"} {
-		if strings.Contains(low, seg) {
+	for _, seg := range []string{"/.ssh", "/.aws", "/.gnupg", "/.kube", "/keychains"} {
+		if strings.HasSuffix(low, seg) || strings.Contains(low, seg+"/") {
 			return true
 		}
 	}
@@ -285,6 +350,8 @@ func fileMimeFromExt(p string) string {
 		return "application/json"
 	case ".csv":
 		return "text/csv; charset=utf-8"
+	case ".tsv":
+		return "text/tab-separated-values; charset=utf-8"
 	case ".md", ".markdown":
 		return "text/markdown; charset=utf-8"
 	case ".txt", ".log", ".go", ".ts", ".tsx", ".js", ".py", ".yaml", ".yml", ".toml", ".sql", ".sh", ".css", ".html":
@@ -478,5 +545,517 @@ func (o *Orchestrator) handleFSReadImage(rawPath, requestID string) {
 		"size":      int64(len(raw)),
 		"modTimeMs": info.ModTime().UnixMilli(),
 		"dataUrl":   dataURL,
+	})
+}
+
+func (o *Orchestrator) allowedUploadRoots() []string {
+	candidates := make([]string, 0, 12)
+	if strings.TrimSpace(o.defaultWorkspace) != "" {
+		candidates = append(candidates, o.defaultWorkspace)
+	}
+	if strings.TrimSpace(o.dataDir) != "" {
+		candidates = append(candidates, filepath.Join(filepath.Dir(o.dataDir), "general"))
+	}
+
+	o.mu.Lock()
+	for _, a := range o.agents {
+		if a != nil && strings.TrimSpace(a.WorkspacePath) != "" {
+			candidates = append(candidates, a.WorkspacePath)
+		}
+	}
+	for _, t := range o.threads {
+		if t != nil && strings.TrimSpace(t.WorkspacePath) != "" {
+			candidates = append(candidates, t.WorkspacePath)
+		}
+	}
+	o.mu.Unlock()
+
+	if o.store != nil {
+		if wsList, err := o.store.ListWorkspaces(); err == nil {
+			for _, w := range wsList {
+				if strings.TrimSpace(w.RootPath) != "" {
+					candidates = append(candidates, w.RootPath)
+				}
+			}
+		}
+	}
+
+	homeReal := ""
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if hr, rerr := filepath.EvalSymlinks(home); rerr == nil {
+			homeReal = filepath.Clean(hr)
+		} else {
+			homeReal = filepath.Clean(home)
+		}
+		candidates = append(candidates,
+			filepath.Join(home, "Desktop"),
+			filepath.Join(home, "Downloads"),
+			filepath.Join(home, "Pictures"),
+			filepath.Join(home, "Documents"),
+		)
+	}
+
+	out := make([]string, 0, len(candidates))
+	seen := map[string]bool{}
+	for _, raw := range candidates {
+		p := resolveLocalPath(raw)
+		if p == "" || !filepath.IsAbs(p) {
+			continue
+		}
+		st, err := os.Stat(p)
+		if err != nil || !st.IsDir() {
+			continue
+		}
+		realPath, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			continue
+		}
+		realPath = filepath.Clean(realPath)
+		if realPath == string(os.PathSeparator) || (homeReal != "" && realPath == homeReal) {
+			continue
+		}
+		if isSensitiveUploadDir(realPath) {
+			continue
+		}
+		if !seen[realPath] {
+			seen[realPath] = true
+			out = append(out, realPath)
+		}
+	}
+	return out
+}
+
+func isWithinAnyRoot(realDir string, roots []string) bool {
+	cleanDir := filepath.Clean(realDir)
+	sep := string(os.PathSeparator)
+	for _, root := range roots {
+		cleanRoot := filepath.Clean(root)
+		if cleanRoot == "" || cleanRoot == sep {
+			continue
+		}
+		if cleanDir == cleanRoot || strings.HasPrefix(cleanDir, cleanRoot+sep) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPathTraversalSegment(rawPath string) bool {
+	p := strings.TrimSpace(rawPath)
+	p = strings.TrimPrefix(p, "file://")
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func (o *Orchestrator) validateUploadDir(rawDir, _ string) (string, error) {
+	trimmed := strings.TrimSpace(rawDir)
+	if trimmed == "" {
+		return "", fmt.Errorf("目标目录不能为空")
+	}
+	if hasPathTraversalSegment(trimmed) {
+		return "", fmt.Errorf("出于安全策略，不允许使用包含 .. 的目录路径")
+	}
+	cleanDir := resolveLocalPath(trimmed)
+	if cleanDir == "" || !filepath.IsAbs(cleanDir) {
+		return "", fmt.Errorf("需要有效的本机目录绝对路径")
+	}
+	st, err := os.Stat(cleanDir)
+	if err != nil || !st.IsDir() {
+		return "", fmt.Errorf("目标目录不存在或不可写")
+	}
+	realDir, err := filepath.EvalSymlinks(cleanDir)
+	if err != nil {
+		return "", fmt.Errorf("无法解析目标目录真实路径")
+	}
+	realDir = filepath.Clean(realDir)
+	if isSensitiveUploadDir(realDir) {
+		return "", fmt.Errorf("出于安全策略，不允许向敏感配置目录上传文件")
+	}
+	roots := o.allowedUploadRoots()
+	if !isWithinAnyRoot(realDir, roots) {
+		return "", fmt.Errorf("出于安全策略，仅允许上传至工作区或常用个人目录（桌面/下载/图片/文稿）")
+	}
+	return realDir, nil
+}
+
+func sanitizeUploadFileName(rawName string) (string, error) {
+	name := strings.TrimSpace(rawName)
+	if name == "" || name == "." || name == ".." {
+		return "", fmt.Errorf("文件名无效")
+	}
+	if len(name) > 255 {
+		return "", fmt.Errorf("文件名过长（上限 255 字节）")
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c == '/' || c == '\\' || c == 0 || c < 0x20 || c == 0x7f {
+			return "", fmt.Errorf("文件名包含非法路径或控制字符")
+		}
+	}
+	return name, nil
+}
+
+func allocateUniqueUploadFile(realDir, safeName string) (finalPath, savedName string, renamed bool, f *os.File, err error) {
+	ext := filepath.Ext(safeName)
+	stem := strings.TrimSuffix(safeName, ext)
+	if stem == "" {
+		stem = safeName
+		ext = ""
+	}
+	for i := 0; i <= 999; i++ {
+		candName := safeName
+		if i > 0 {
+			candName = fmt.Sprintf("%s (%d)%s", stem, i, ext)
+		}
+		candPath := filepath.Join(realDir, candName)
+		if isSensitiveLocalPath(candPath) {
+			return "", "", false, nil, fmt.Errorf("出于安全策略，已拦截敏感凭证/密钥文件的上传")
+		}
+		file, openErr := os.OpenFile(candPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if openErr == nil {
+			return candPath, candName, i > 0, file, nil
+		}
+		if !os.IsExist(openErr) {
+			return "", "", false, nil, fmt.Errorf("写入目标目录失败，请检查目录权限")
+		}
+	}
+	return "", "", false, nil, fmt.Errorf("同名文件过多，请重命名后再上传")
+}
+
+func (o *Orchestrator) cleanupExpiredUploadsLocked(now time.Time) {
+	for id, sess := range o.fsUploads {
+		if sess == nil {
+			delete(o.fsUploads, id)
+			continue
+		}
+		if now.Sub(sess.updatedAt) > uploadSessionTTL {
+			if sess.file != nil {
+				_ = sess.file.Close()
+			}
+			if sess.tmpPath != "" {
+				_ = os.Remove(sess.tmpPath)
+			}
+			delete(o.fsUploads, id)
+		}
+	}
+}
+
+func (o *Orchestrator) abortUploadSessionLocked(requestID string) {
+	if o.fsUploads == nil {
+		return
+	}
+	if sess, ok := o.fsUploads[requestID]; ok {
+		if sess != nil {
+			if sess.file != nil {
+				_ = sess.file.Close()
+			}
+			if sess.tmpPath != "" {
+				_ = os.Remove(sess.tmpPath)
+			}
+		}
+		delete(o.fsUploads, requestID)
+	}
+}
+
+// handleFSUploadFile writes a single-frame (<= 4 MiB) direct upload to an allowlisted local directory.
+func (o *Orchestrator) handleFSUploadFile(requestID, dirPath, workspacePath, fileName string, declaredSize int64, dataBase64 string) {
+	fail := func(msg string) {
+		o.sendEnv("fs.uploadFile.result", "", "", map[string]any{
+			"ok":        false,
+			"requestId": requestID,
+			"error":     msg,
+		})
+	}
+	if strings.TrimSpace(requestID) == "" {
+		fail("缺少上传请求标识")
+		return
+	}
+	if declaredSize <= 0 {
+		fail("不支持上传空文件（0 B）")
+		return
+	}
+	if declaredSize > maxLocalUploadBytes {
+		fail("文件超过 25 MiB 直传上限")
+		return
+	}
+	realDir, err := o.validateUploadDir(dirPath, workspacePath)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	safeName, err := sanitizeUploadFileName(fileName)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	if isSensitiveLocalPath(filepath.Join(realDir, safeName)) {
+		fail("出于安全策略，已拦截敏感凭证/密钥文件的上传")
+		return
+	}
+	raw, err := base64.StdEncoding.DecodeString(dataBase64)
+	if err != nil {
+		fail("文件内容解码失败")
+		return
+	}
+	if len(raw) <= 0 {
+		fail("不支持上传空文件（0 B）")
+		return
+	}
+	if int64(len(raw)) > maxLocalUploadBytes {
+		fail("文件超过 25 MiB 直传上限")
+		return
+	}
+	if int64(len(raw)) != declaredSize {
+		fail("文件大小校验不一致，请重试")
+		return
+	}
+
+	finalPath, savedName, renamed, f, err := allocateUniqueUploadFile(realDir, safeName)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	if _, werr := f.Write(raw); werr != nil {
+		_ = f.Close()
+		_ = os.Remove(finalPath)
+		fail("写入本机文件失败，请检查磁盘空间与权限")
+		return
+	}
+	if cerr := f.Close(); cerr != nil {
+		_ = os.Remove(finalPath)
+		fail("保存本机文件失败")
+		return
+	}
+
+	var modTimeMs int64
+	if st, serr := os.Stat(finalPath); serr == nil {
+		modTimeMs = st.ModTime().UnixMilli()
+	}
+	o.sendEnv("fs.uploadFile.result", "", "", map[string]any{
+		"ok":        true,
+		"requestId": requestID,
+		"dirPath":   realDir,
+		"savedName": savedName,
+		"savedPath": finalPath,
+		"renamed":   renamed,
+		"size":      int64(len(raw)),
+		"modTimeMs": modTimeMs,
+	})
+}
+
+// handleFSUploadChunk receives sequential 1 MiB raw chunks for direct uploads up to 25 MiB.
+// Must be invoked serially from HandleIncoming (no concurrent goroutine per chunk) to preserve ordering.
+func (o *Orchestrator) handleFSUploadChunk(
+	requestID, dirPath, workspacePath, fileName string,
+	totalSize int64,
+	chunkIndex, totalChunks int,
+	dataBase64 string,
+) {
+	fail := func(msg string) {
+		o.fsUploadsMu.Lock()
+		o.abortUploadSessionLocked(requestID)
+		o.fsUploadsMu.Unlock()
+		o.sendEnv("fs.uploadFile.ack", "", "", map[string]any{
+			"ok":         false,
+			"requestId":  requestID,
+			"chunkIndex": chunkIndex,
+			"error":      msg,
+		})
+		o.sendEnv("fs.uploadFile.result", "", "", map[string]any{
+			"ok":        false,
+			"requestId": requestID,
+			"error":     msg,
+		})
+	}
+
+	if strings.TrimSpace(requestID) == "" {
+		fail("缺少上传请求标识")
+		return
+	}
+	if totalSize <= 0 {
+		fail("不支持上传空文件（0 B）")
+		return
+	}
+	if totalSize > maxLocalUploadBytes {
+		fail("文件超过 25 MiB 直传上限")
+		return
+	}
+	if totalChunks < 1 || totalChunks > maxUploadTotalChunks || chunkIndex < 0 || chunkIndex >= totalChunks {
+		fail("上传分片参数无效")
+		return
+	}
+	raw, err := base64.StdEncoding.DecodeString(dataBase64)
+	if err != nil {
+		fail("分片数据解码失败")
+		return
+	}
+	if len(raw) == 0 {
+		fail("不支持上传空分片")
+		return
+	}
+
+	o.fsUploadsMu.Lock()
+	if o.fsUploads == nil {
+		o.fsUploads = map[string]*pendingFSUpload{}
+	}
+	now := time.Now()
+	o.cleanupExpiredUploadsLocked(now)
+
+	var sess *pendingFSUpload
+	if chunkIndex == 0 {
+		o.abortUploadSessionLocked(requestID)
+		o.fsUploadsMu.Unlock()
+
+		realDir, verr := o.validateUploadDir(dirPath, workspacePath)
+		if verr != nil {
+			fail(verr.Error())
+			return
+		}
+		safeName, nerr := sanitizeUploadFileName(fileName)
+		if nerr != nil {
+			fail(nerr.Error())
+			return
+		}
+		if isSensitiveLocalPath(filepath.Join(realDir, safeName)) {
+			fail("出于安全策略，已拦截敏感凭证/密钥文件的上传")
+			return
+		}
+		tmpFile, terr := os.CreateTemp(realDir, uploadTmpPrefix+"*.tmp")
+		if terr != nil {
+			fail("无法在目标目录创建上传临时文件，请检查目录权限")
+			return
+		}
+		_ = os.Chmod(tmpFile.Name(), 0o600)
+		sess = &pendingFSUpload{
+			requestID:   requestID,
+			realDir:     realDir,
+			safeName:    safeName,
+			totalSize:   totalSize,
+			totalChunks: totalChunks,
+			nextChunk:   0,
+			written:     0,
+			tmpPath:     tmpFile.Name(),
+			file:        tmpFile,
+			updatedAt:   now,
+		}
+		o.fsUploadsMu.Lock()
+		o.fsUploads[requestID] = sess
+	} else {
+		var ok bool
+		sess, ok = o.fsUploads[requestID]
+		if !ok || sess == nil {
+			o.fsUploadsMu.Unlock()
+			fail("上传会话不存在或已过期，请重试")
+			return
+		}
+	}
+
+	if chunkIndex != sess.nextChunk || totalChunks != sess.totalChunks || totalSize != sess.totalSize {
+		o.fsUploadsMu.Unlock()
+		fail("上传分片顺序异常，请重试")
+		return
+	}
+	if sess.written+int64(len(raw)) > maxLocalUploadBytes || sess.written+int64(len(raw)) > sess.totalSize {
+		o.fsUploadsMu.Unlock()
+		fail("文件超过 25 MiB 直传上限")
+		return
+	}
+
+	if _, werr := sess.file.Write(raw); werr != nil {
+		o.fsUploadsMu.Unlock()
+		fail("写入分片数据失败，请检查磁盘空间与权限")
+		return
+	}
+	sess.written += int64(len(raw))
+	sess.nextChunk++
+	sess.updatedAt = now
+	receivedBytes := sess.written
+	isFinal := sess.nextChunk == sess.totalChunks
+	if isFinal {
+		delete(o.fsUploads, requestID)
+	}
+	o.fsUploadsMu.Unlock()
+
+	o.sendEnv("fs.uploadFile.ack", "", "", map[string]any{
+		"ok":            true,
+		"requestId":     requestID,
+		"chunkIndex":    chunkIndex,
+		"receivedBytes": receivedBytes,
+	})
+
+	if !isFinal {
+		return
+	}
+
+	if cerr := sess.file.Close(); cerr != nil {
+		_ = os.Remove(sess.tmpPath)
+		o.sendEnv("fs.uploadFile.result", "", "", map[string]any{
+			"ok":        false,
+			"requestId": requestID,
+			"error":     "关闭上传临时文件失败",
+		})
+		return
+	}
+	defer os.Remove(sess.tmpPath)
+
+	if sess.written != sess.totalSize {
+		o.sendEnv("fs.uploadFile.result", "", "", map[string]any{
+			"ok":        false,
+			"requestId": requestID,
+			"error":     "文件分片大小校验不一致，请重试",
+		})
+		return
+	}
+
+	finalPath, savedName, renamed, dst, aerr := allocateUniqueUploadFile(sess.realDir, sess.safeName)
+	if aerr != nil {
+		o.sendEnv("fs.uploadFile.result", "", "", map[string]any{
+			"ok":        false,
+			"requestId": requestID,
+			"error":     aerr.Error(),
+		})
+		return
+	}
+	src, serr := os.Open(sess.tmpPath)
+	if serr != nil {
+		_ = dst.Close()
+		_ = os.Remove(finalPath)
+		o.sendEnv("fs.uploadFile.result", "", "", map[string]any{
+			"ok":        false,
+			"requestId": requestID,
+			"error":     "读取上传临时文件失败",
+		})
+		return
+	}
+	copied, cpyErr := io.Copy(dst, src)
+	_ = src.Close()
+	closeErr := dst.Close()
+	if cpyErr != nil || closeErr != nil || copied != sess.written {
+		_ = os.Remove(finalPath)
+		o.sendEnv("fs.uploadFile.result", "", "", map[string]any{
+			"ok":        false,
+			"requestId": requestID,
+			"error":     "保存最终上传文件失败",
+		})
+		return
+	}
+
+	var modTimeMs int64
+	if st, statErr := os.Stat(finalPath); statErr == nil {
+		modTimeMs = st.ModTime().UnixMilli()
+	}
+	o.sendEnv("fs.uploadFile.result", "", "", map[string]any{
+		"ok":        true,
+		"requestId": requestID,
+		"dirPath":   sess.realDir,
+		"savedName": savedName,
+		"savedPath": finalPath,
+		"renamed":   renamed,
+		"size":      copied,
+		"modTimeMs": modTimeMs,
 	})
 }

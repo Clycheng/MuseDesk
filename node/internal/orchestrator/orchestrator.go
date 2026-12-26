@@ -71,6 +71,7 @@ type ThreadRecord struct {
 	LeadAgentID     string            `json:"leadAgentId,omitempty"`
 	WorkspaceID     string            `json:"workspaceId,omitempty"`
 	WorkspacePath   string            `json:"workspacePath"`
+	IsGitRepo       *bool             `json:"isGitRepo,omitempty"`
 	NativeRefs      map[string]string `json:"nativeRefs,omitempty"`
 	SyncedCounts    map[string]int    `json:"syncedCounts,omitempty"`
 	SourceSessionID string            `json:"sourceSessionId,omitempty"`
@@ -135,6 +136,8 @@ type Orchestrator struct {
 	runningSchedules map[string]bool
 	channelBridge    *channel.Bridge
 	syncMu           sync.Mutex
+	fsUploadsMu      sync.Mutex
+	fsUploads        map[string]*pendingFSUpload
 	syncServerURL    string
 	syncHostName     string
 	syncDeviceToken  string
@@ -169,6 +172,7 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		turnCancels:      map[string]context.CancelFunc{},
 		permIndex:        map[string]driver.EngineSession{},
 		lastQuotas:       map[protocol.EngineID]*protocol.EngineQuota{},
+		fsUploads:        map[string]*pendingFSUpload{},
 		emit:             emit,
 	}
 	o.restoreFromDB()
@@ -716,6 +720,24 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		rawPath, _ := env.Body["path"].(string)
 		reqID, _ := env.Body["requestId"].(string)
 		go o.handleFSReadFile(rawPath, strings.TrimSpace(reqID))
+	case "fs.uploadFile":
+		reqID, _ := env.Body["requestId"].(string)
+		dirPath, _ := env.Body["dirPath"].(string)
+		wsPath, _ := env.Body["workspacePath"].(string)
+		fileName, _ := env.Body["fileName"].(string)
+		sizeF, _ := env.Body["size"].(float64)
+		dataB64, _ := env.Body["dataBase64"].(string)
+		go o.handleFSUploadFile(strings.TrimSpace(reqID), dirPath, wsPath, fileName, int64(sizeF), dataB64)
+	case "fs.uploadFile.chunk":
+		reqID, _ := env.Body["requestId"].(string)
+		dirPath, _ := env.Body["dirPath"].(string)
+		wsPath, _ := env.Body["workspacePath"].(string)
+		fileName, _ := env.Body["fileName"].(string)
+		totalSizeF, _ := env.Body["totalSize"].(float64)
+		chunkIdxF, _ := env.Body["chunkIndex"].(float64)
+		totalChunksF, _ := env.Body["totalChunks"].(float64)
+		dataB64, _ := env.Body["dataBase64"].(string)
+		o.handleFSUploadChunk(strings.TrimSpace(reqID), dirPath, wsPath, fileName, int64(totalSizeF), int(chunkIdxF), int(totalChunksF), dataB64)
 	case "channels.status":
 		go o.handleChannelsStatus()
 	case "channels.feishu.save":
@@ -1037,6 +1059,12 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 	threads := make([]*ThreadRecord, 0, len(o.threads))
 	for _, t := range o.threads {
 		cp := *t
+		ws := t.WorkspacePath
+		if ws == "" {
+			ws = o.defaultWorkspace
+		}
+		isGit := isGitRepoDir(ws)
+		cp.IsGitRepo = &isGit
 		threads = append(threads, &cp)
 	}
 	activeTurns := make([]liveTurnSnapshot, 0, len(o.liveTurns))
@@ -1195,8 +1223,11 @@ func (o *Orchestrator) CreateAgentWithProfile(name, role string, engine protocol
 	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: welcome.From, Engine: string(welcome.Engine), Text: welcome.Text, TS: welcome.TS})
 	agentSnap := *a
 	agentSnap.Profile = protocol.CloneAgentProfile(a.Profile)
+	threadSnap := *t
+	isGit := isGitRepoDir(t.WorkspacePath)
+	threadSnap.IsGitRepo = &isGit
 	o.mu.Unlock()
-	o.sendEnv("agent.created", t.ID, a.ID, map[string]any{"agent": &agentSnap, "thread": t})
+	o.sendEnv("agent.created", t.ID, a.ID, map[string]any{"agent": &agentSnap, "thread": &threadSnap})
 	return a
 }
 
@@ -1250,8 +1281,11 @@ func (o *Orchestrator) CreateGroup(name string, members []string, leadID string,
 	o.threads[id] = t
 	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, Name: t.Name, Members: t.Members, LeadAgentID: t.LeadAgentID, WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath, NativeRefs: t.NativeRefs, SyncedCounts: t.SyncedCounts})
 	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
+	threadSnap := *t
+	isGit := isGitRepoDir(t.WorkspacePath)
+	threadSnap.IsGitRepo = &isGit
 	o.mu.Unlock()
-	o.sendEnv("group.created", t.ID, "", map[string]any{"thread": t})
+	o.sendEnv("group.created", t.ID, "", map[string]any{"thread": &threadSnap})
 	return t
 }
 

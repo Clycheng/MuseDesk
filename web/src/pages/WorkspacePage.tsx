@@ -14,9 +14,13 @@ import {
   Cloud,
   Copy,
   Eye,
+  FileCode2,
   FileDiff,
+  FileSpreadsheet,
+  FileText,
   Folder,
   FolderGit2,
+  FolderOpen,
   Globe,
   Hash,
   History,
@@ -30,6 +34,7 @@ import {
   Paperclip,
   Pin,
   Plus,
+  Presentation,
   Search,
   Server,
   Settings,
@@ -81,7 +86,13 @@ import {
   saveUIMode,
   type UIMode,
 } from '@/lib/uiMode';
-import type { Agent, ArchivedSession, ChatMessage, PendingAttachment, Thread } from '@/types/musedesk';
+import {
+  extractUserMessageFileRefs,
+  getFileVisualKind,
+  isLocalImageExt,
+  MAX_REFERENCED_FILES,
+} from '@/lib/workspaceFiles';
+import type { Agent, ArchivedSession, ChatMessage, PendingAttachment, ReferencedLocalFile, Thread } from '@/types/musedesk';
 
 function isAutoWelcomeMessage(thread: Thread, m: ChatMessage): boolean {
   if (thread.type !== 'dm' || m.from !== thread.agentId) return false;
@@ -231,6 +242,7 @@ export function WorkspacePage() {
     threadMemories,
     handoffLoading,
     listLocalDir,
+    uploadLocalFile,
     openLocalImage,
     closeLocalImage,
     openLocalFile,
@@ -253,6 +265,7 @@ export function WorkspacePage() {
   const [input, setInput] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const [citedSessions, setCitedSessions] = useState<ArchivedSession[]>([]);
+  const [referencedFiles, setReferencedFiles] = useState<ReferencedLocalFile[]>([]);
   const [citeOpen, setCiteOpen] = useState(false);
   const [citeQuery, setCiteQuery] = useState('');
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
@@ -357,6 +370,19 @@ export function WorkspacePage() {
   }, [activeThread, agents]);
 
   const activeHostOnline = activeHost?.status === 'online';
+  const activeThreadIsGitRepo = useMemo(() => {
+    if (!activeThread) return false;
+    if (activeThread.isGitRepo === false) return false;
+    if (diff.threadId === activeThread.id && diff.branch === 'none') return false;
+    return true;
+  }, [activeThread, diff.threadId, diff.branch]);
+  const showGitDiffEntry = !isSimple && Boolean(activeHost) && Boolean(activeThread) && activeThreadIsGitRepo;
+
+  useEffect(() => {
+    if (!showGitDiffEntry && diffOpen) {
+      setDiffOpen(false);
+    }
+  }, [showGitDiffEntry, diffOpen]);
 
   useEffect(() => {
     if (showMemory && activeThread && wsStatus === 'connected') {
@@ -600,19 +626,98 @@ export function WorkspacePage() {
   };
 
   const handleSend = () => {
-    if (!input.trim() && pendingAttachments.length === 0) return;
+    if (!input.trim() && pendingAttachments.length === 0 && referencedFiles.length === 0) return;
     autoFollowRef.current = true;
     setShowScrollBottom(false);
     sendMessage(input, {
       attachments: pendingAttachments,
       citedSessionIds: citedSessions.map((s) => s.id),
+      referencedFiles,
     });
     setInput('');
     setPendingAttachments([]);
     setCitedSessions([]);
+    setReferencedFiles([]);
     setMentionOpen(false);
     setCiteOpen(false);
     requestAnimationFrame(() => scrollToBottom(true));
+  };
+
+  const handleCiteFile = (incoming: ReferencedLocalFile | ReferencedLocalFile[]) => {
+    if (!activeThread) {
+      flash(pick('请先选择一个对话', 'Select a conversation first'));
+      return;
+    }
+    const items = (Array.isArray(incoming) ? incoming : [incoming]).filter((f) => Boolean(f?.path));
+    if (items.length === 0) return;
+
+    const existingPaths = new Set(referencedFiles.map((x) => x.path));
+    const uniqueNew = items.filter((f) => !existingPaths.has(f.path));
+
+    const closeOverlaysAndFocus = () => {
+      closeLocalFile();
+      closeLocalImage();
+      setMediaOpen(false);
+      clearLocalImageCache();
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) el.focus();
+      });
+    };
+
+    if (uniqueNew.length === 0) {
+      closeOverlaysAndFocus();
+      flash(pick('已在待引用列表中', 'Already cited in composer'));
+      return;
+    }
+
+    const remainingSlots = MAX_REFERENCED_FILES - referencedFiles.length;
+    if (remainingSlots <= 0) {
+      flash(
+        pick(
+          `单条消息最多引用 ${MAX_REFERENCED_FILES} 个文件，请先移除部分引用`,
+          `You can cite up to ${MAX_REFERENCED_FILES} files per message`,
+        ),
+      );
+      return;
+    }
+
+    const toAdd = uniqueNew.slice(0, remainingSlots);
+    setReferencedFiles((prev) => {
+      const seen = new Set(prev.map((x) => x.path));
+      const merged = [...prev];
+      for (const item of toAdd) {
+        if (!seen.has(item.path) && merged.length < MAX_REFERENCED_FILES) {
+          seen.add(item.path);
+          merged.push(item);
+        }
+      }
+      return merged;
+    });
+
+    closeOverlaysAndFocus();
+    if (uniqueNew.length > remainingSlots) {
+      flash(
+        pick(
+          `已引用 ${toAdd.length} 个文件（单条消息上限 ${MAX_REFERENCED_FILES} 个）`,
+          `Cited ${toAdd.length} file(s) (max ${MAX_REFERENCED_FILES} per message)`,
+        ),
+      );
+    } else if (toAdd.length === 1) {
+      flash(pick(`已引用「${toAdd[0].name}」`, `Cited "${toAdd[0].name}"`));
+    } else {
+      flash(pick(`已引用 ${toAdd.length} 个文件`, `Cited ${toAdd.length} files`));
+    }
+  };
+
+  const renderRefFileIcon = (file: ReferencedLocalFile, size = 12) => {
+    if (file.isImage || isLocalImageExt(file.ext || file.name)) return <ImageIcon size={size} className="shrink-0" />;
+    const kind = getFileVisualKind(file.ext || file.name);
+    if (kind === 'spreadsheet') return <FileSpreadsheet size={size} className="shrink-0" />;
+    if (kind === 'presentation') return <Presentation size={size} className="shrink-0" />;
+    if (kind === 'html') return <Globe size={size} className="shrink-0" />;
+    if (kind === 'code' || kind === 'other') return <FileCode2 size={size} className="shrink-0" />;
+    return <FileText size={size} className="shrink-0" />;
   };
 
   const handlePinConstraint = (rawText: string) => {
@@ -1468,15 +1573,19 @@ export function WorkspacePage() {
             {activeHost && (
               <button
                 type="button"
+                data-testid="topbar-workspace-files-btn"
                 onClick={() => {
                   setMediaOpen(true);
                   listLocalDir('', activeThread?.workspace || '', false);
                 }}
-                title={pick('本机文件：浏览电脑上的图片和文件（云端 0 存储按需直读）', 'Local Files: Browse local files & images (0 cloud storage)')}
-                aria-label={pick('本机文件', 'Local Files')}
+                title={pick(
+                  '工作区文件：浏览、上传并引用电脑上的文件（云端不落盘）',
+                  'Workspace Files: browse, upload, and cite local files (zero cloud storage)',
+                )}
+                aria-label={pick('工作区文件', 'Workspace Files')}
                 className="hidden h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-0 text-xs font-semibold whitespace-nowrap transition hover:bg-[var(--fill-strong)] lg:inline-flex xl:w-auto xl:px-2.5"
               >
-                <ImageIcon size={14} className="shrink-0 text-sky-500" />
+                <FolderOpen size={14} className="shrink-0 text-sky-500" />
                 <span className="hidden xl:inline">{pick('文件', 'Files')}</span>
               </button>
             )}
@@ -1501,9 +1610,10 @@ export function WorkspacePage() {
               </button>
             )}
 
-            {!isSimple && activeHost && activeThread && (
+            {showGitDiffEntry && activeThread && (
               <button
                 type="button"
+                data-testid="topbar-diff-btn"
                 onClick={() => {
                   requestDiff(activeThread.id);
                   setDiffOpen(true);
@@ -1561,6 +1671,7 @@ export function WorkspacePage() {
                     >
                       <button
                         type="button"
+                        data-testid="mobile-more-files-btn"
                         onClick={() => {
                           setMobileMoreOpen(false);
                           setMediaOpen(true);
@@ -1568,8 +1679,8 @@ export function WorkspacePage() {
                         }}
                         className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
                       >
-                        <ImageIcon size={14} className="shrink-0 text-sky-500" />
-                        <span>{pick('本机文件', 'Local Files')}</span>
+                        <FolderOpen size={14} className="shrink-0 text-sky-500" />
+                        <span>{pick('工作区文件', 'Workspace Files')}</span>
                       </button>
 
                       <button
@@ -1608,9 +1719,10 @@ export function WorkspacePage() {
                         </button>
                       )}
 
-                      {!isSimple && activeThread && (
+                      {showGitDiffEntry && activeThread && (
                         <button
                           type="button"
+                          data-testid="mobile-more-diff-btn"
                           onClick={() => {
                             setMobileMoreOpen(false);
                             requestDiff(activeThread.id);
@@ -1982,6 +2094,9 @@ export function WorkspacePage() {
                   }
                   if (m.from === 'user') {
                     const hasAtts = Boolean(m.attachments && m.attachments.length > 0);
+                    const parsedRefs = extractUserMessageFileRefs(m.text || '');
+                    const hasFileRefs = parsedRefs.refs.length > 0;
+                    const displayBody = hasFileRefs ? parsedRefs.body : m.text;
                     return (
                       <motion.div
                         key={m.id}
@@ -2007,21 +2122,42 @@ export function WorkspacePage() {
                                 onOpenFile={openInlineFilePreview}
                               />
                             )}
-                            {m.text && (
+                            {hasFileRefs && (
+                              <div className={`flex flex-wrap gap-1.5 ${hasAtts ? 'px-1.5 pt-1' : ''} ${displayBody ? 'mb-1.5' : ''}`}>
+                                {parsedRefs.refs.map((ref) => (
+                                  <button
+                                    key={ref.path}
+                                    type="button"
+                                    data-testid="message-file-ref-pill"
+                                    title={isSimple ? ref.name : ref.path}
+                                    onClick={() =>
+                                      ref.isImage || isLocalImageExt(ref.ext || ref.name)
+                                        ? openLocalImage(ref.path)
+                                        : openLocalFile(ref.path)
+                                    }
+                                    className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-white/18 px-2.5 py-1 text-xs font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/28"
+                                  >
+                                    {renderRefFileIcon(ref, 12)}
+                                    <span className="max-w-[200px] truncate">{ref.name}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            {displayBody && (
                               <div
                                 className={`text-[15px] leading-relaxed whitespace-pre-wrap ${
                                   hasAtts ? 'px-1.5 pt-0.5 pb-1' : ''
                                 }`}
                               >
-                                {renderMessageText(m.text)}
+                                {renderMessageText(displayBody)}
                               </div>
                             )}
                           </div>
-                          {!isSimple && m.text && m.text.trim() && (
+                          {!isSimple && (displayBody || m.text) && (displayBody || m.text).trim() && (
                             <div className="absolute right-2 -bottom-3 z-10 opacity-75 transition-opacity duration-150 md:pointer-events-none md:opacity-0 md:group-hover/bubble:pointer-events-auto md:group-hover/bubble:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
                               <button
                                 type="button"
-                                onClick={() => handlePinConstraint(m.text)}
+                                onClick={() => handlePinConstraint(displayBody || m.text)}
                                 title="固定为「必须遵守」记忆（新开一轮时永久保留）"
                                 className="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-2 text-[11px] font-medium text-[var(--ink-2)] shadow-xs backdrop-blur-md transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                               >
@@ -2480,9 +2616,9 @@ export function WorkspacePage() {
                 dragActive ? 'border-[var(--accent)] ring-4 ring-[var(--accent-soft)]' : 'border-[var(--sep)]'
               }`}
             >
-              {/* Pending screenshots / files + manually cited sessions */}
+              {/* Pending screenshots / files + manually cited sessions + referenced local workspace files */}
               <AnimatePresence>
-                {(pendingAttachments.length > 0 || citedSessions.length > 0) && (
+                {(pendingAttachments.length > 0 || citedSessions.length > 0 || referencedFiles.length > 0) && (
                   <motion.div
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: 'auto' }}
@@ -2491,6 +2627,30 @@ export function WorkspacePage() {
                     className="mb-2 flex flex-wrap items-center gap-2 overflow-hidden px-1"
                   >
                     <AnimatePresence mode="popLayout">
+                      {referencedFiles.map((rf) => (
+                        <motion.span
+                          layout
+                          key={rf.path}
+                          data-testid="composer-file-ref-chip"
+                          initial={{ opacity: 0, scale: 0.85 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 0.8 }}
+                          transition={APPLE_SPRING}
+                          title={isSimple ? rf.name : rf.path}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-400/25 dark:bg-emerald-500/15 dark:text-emerald-200"
+                        >
+                          {renderRefFileIcon(rf, 12)}
+                          <span className="max-w-[168px] truncate">{rf.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => setReferencedFiles((prev) => prev.filter((x) => x.path !== rf.path))}
+                            aria-label={pick('移除引用文件', 'Remove cited file')}
+                            className="ml-0.5 rounded-full hover:opacity-70"
+                          >
+                            <X size={11} />
+                          </button>
+                        </motion.span>
+                      ))}
                       {pendingAttachments.map((att) => (
                         <motion.div
                           layout
@@ -2760,15 +2920,15 @@ export function WorkspacePage() {
                   })()}
 
                   <motion.button
-                    whileHover={{ scale: input.trim() || pendingAttachments.length > 0 ? 1.04 : 1 }}
+                    whileHover={{ scale: input.trim() || pendingAttachments.length > 0 || referencedFiles.length > 0 ? 1.04 : 1 }}
                     whileTap={{ scale: 0.92 }}
                     transition={APPLE_SPRING}
                     type="button"
                     onClick={handleSend}
-                    disabled={!input.trim() && pendingAttachments.length === 0}
+                    disabled={!input.trim() && pendingAttachments.length === 0 && referencedFiles.length === 0}
                     aria-label="发送"
                     className={`inline-flex h-8.5 items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition ${
-                      input.trim() || pendingAttachments.length > 0
+                      input.trim() || pendingAttachments.length > 0 || referencedFiles.length > 0
                         ? 'bg-[var(--accent)] text-white shadow-sm hover:brightness-110'
                         : 'bg-[var(--fill)] text-[var(--ink-3)]'
                     }`}
@@ -3002,12 +3162,30 @@ export function WorkspacePage() {
         error={localFS.error}
         imageCache={localImageCache}
         imageLoading={localImageLoading}
+        uiMode={uiMode}
+        isGitRepo={activeThread?.isGitRepo ?? localFS.isGitRepo}
+        hostOnline={Boolean(activeHost?.status === 'online' && wsStatus === 'connected')}
+        canCite={Boolean(activeThread)}
+        hasTopOverlay={localFileViewer.open || localImageViewer.open}
+        onCiteFile={handleCiteFile}
+        onUploadFile={(dirPath, file, onProgress) =>
+          uploadLocalFile(dirPath, file, {
+            workspacePath: activeThread?.workspace || '',
+            onProgress,
+          })
+        }
         onNavigate={(dir, hidden) => listLocalDir(dir || '', activeThread?.workspace || '', Boolean(hidden))}
         onOpenImage={(p, list) => openLocalImage(p, list)}
-        onOpenFile={(p) => openLocalFile(p)}
+        onOpenFile={(p, meta) => openLocalFile(p, meta)}
       />
 
-      <LocalFilePreviewModal viewer={localFileViewer} onClose={closeLocalFile} />
+      <LocalFilePreviewModal
+        viewer={localFileViewer}
+        onClose={closeLocalFile}
+        uiMode={uiMode}
+        canCite={Boolean(activeThread)}
+        onCiteFile={handleCiteFile}
+      />
 
       <LocalImageLightbox
         open={localImageViewer.open}
@@ -3016,6 +3194,9 @@ export function WorkspacePage() {
         error={localImageViewer.error}
         imageCache={localImageCache}
         imageLoading={localImageLoading}
+        uiMode={uiMode}
+        canCite={Boolean(activeThread)}
+        onCiteFile={handleCiteFile}
         onSelectPath={(nextPath) => openLocalImage(nextPath, localImageViewer.list)}
         onClose={closeLocalImage}
       />
