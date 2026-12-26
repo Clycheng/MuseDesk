@@ -103,6 +103,7 @@
         "arch": { "type": "string" },
         "status": { "type": "string", "enum": ["online", "sleep", "offline"] },
         "latencyMs": { "type": "integer", "minimum": 0 },
+        "nodeVersion": { "type": "string", "maxLength": 64 },
         "engines": {
           "type": "array",
           "items": { "$ref": "#/definitions/EngineStatus" }

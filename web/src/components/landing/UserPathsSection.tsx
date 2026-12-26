@@ -388,7 +388,10 @@ export function UserPathsSection({ onJumpToDeploy }: UserPathsSectionProps) {
 
               <div className="mt-6 border-t border-black/6 pt-4 dark:border-white/10">
                 <p className="text-[12.5px] text-[var(--ink-2)]">
-                  {pick('个人非商用免费 · 支持 macOS 与 Linux', 'Free for personal noncommercial use · macOS & Linux')}
+                  {pick(
+                    '个人非商用免费 · 支持 macOS / Linux / Windows',
+                    'Free for personal noncommercial use · macOS / Linux / Windows',
+                  )}
                 </p>
                 <div className="mt-4 flex flex-wrap items-center gap-2.5">
                   <Link

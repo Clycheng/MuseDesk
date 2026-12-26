@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Check, Copy, Loader2, RefreshCw } from 'lucide-react';
+import { Check, Copy, Loader2, RefreshCw, Terminal } from 'lucide-react';
 import { api } from '@/lib/api';
 import { APPLE_SPRING, fmtCountdown } from '@/lib/constants';
+import { copyTextWithFallback } from '@/lib/contact';
+import { useT } from '@/lib/i18n';
+import { detectDefaultInstallPlatform, resolveInstallCommand, type InstallPlatform } from '@/lib/installPlatform';
+import { InstallPlatformTabs } from '@/components/InstallPlatformTabs';
 import type { PairCodeResponse, User } from '@/types/musedesk';
 
 interface OnboardingGuideProps {
@@ -12,24 +16,47 @@ interface OnboardingGuideProps {
 }
 
 export function OnboardingGuide({ user, onHostDetected }: OnboardingGuideProps) {
+  const { pick } = useT();
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
   const [pair, setPair] = useState<PairCodeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [platform, setPlatform] = useState<InstallPlatform>(() => detectDefaultInstallPlatform());
   const [copied, setCopied] = useState(false);
+  const [copyFallback, setCopyFallback] = useState(false);
+  const [copyAnnouncement, setCopyAnnouncement] = useState('');
   const [countdown, setCountdown] = useState('10:00');
+  const copyTimerRef = useRef<number | null>(null);
+
+  const resetCopyState = useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopied(false);
+    setCopyFallback(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const fetchPairCode = useCallback(async () => {
     setLoading(true);
     setError('');
+    resetCopyState();
     const r = await api.createPairCode();
     setLoading(false);
     if (!r.ok || !r.data.code) {
-      setError(r.data.message || '获取配对码失败，请点击重试');
+      setError(r.data.message || pickRef.current('获取配对码失败', 'Failed to generate pair code'));
       return;
     }
     setPair(r.data);
     setCountdown(fmtCountdown(r.data.expiresAt));
-  }, []);
+  }, [resetCopyState]);
 
   useEffect(() => {
     void fetchPairCode();
@@ -58,12 +85,38 @@ export function OnboardingGuide({ user, onHostDetected }: OnboardingGuideProps) 
     return () => window.clearInterval(id);
   }, [pair, onHostDetected]);
 
-  const handleCopy = () => {
-    if (!pair) return;
-    navigator.clipboard?.writeText(pair.command).catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
+  const origin =
+    typeof window !== 'undefined' && window.location.origin.startsWith('http')
+      ? window.location.origin
+      : 'https://musedesk.cc';
+
+  const activeCommand = pair
+    ? resolveInstallCommand(platform, pair.command, pair.windowsCommand, origin, pair.code)
+    : '';
+
+  const handlePlatformChange = (next: InstallPlatform) => {
+    setPlatform(next);
+    resetCopyState();
   };
+
+  const handleCopy = async () => {
+    if (!activeCommand) return;
+    const ok = await copyTextWithFallback(activeCommand);
+    if (!ok) {
+      setCopyFallback(true);
+      return;
+    }
+    setCopyFallback(false);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    setCopied(true);
+    setCopyAnnouncement(pick('已复制安装命令', 'Install command copied'));
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopied(false);
+      copyTimerRef.current = null;
+    }, 1600);
+  };
+
+  const displayName = user.displayName || user.email;
 
   return (
     <motion.div
@@ -74,26 +127,37 @@ export function OnboardingGuide({ user, onHostDetected }: OnboardingGuideProps) 
     >
       <div className="flex flex-col items-center gap-2 pb-1 text-center">
         <span className="rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-semibold text-[var(--accent)]">
-          新账号引导 · 0 预设脏数据
+          {pick('快速接入本机', 'Quick Host Setup')}
         </span>
         <h1 className="text-[clamp(24px,3.2vw,32px)] font-bold tracking-tight">
-          欢迎，{user.displayName || user.email}
+          {pick(`欢迎，${displayName}`, `Welcome, ${displayName}`)}
         </h1>
         <p className="max-w-[48ch] text-[15px] text-[var(--ink-2)]">
-          你的工作台已干净就绪。只需 3 步把你的电脑接进来，就能在任意浏览器统一指挥 Claude Code、Codex 与Antigravity。
+          {pick(
+            '你的工作台已就绪。按下面 3 步把电脑接进来，就能在任意浏览器统一管理 Claude Code、Codex 与 Antigravity。',
+            'Your workbench is ready. Connect your computer in 3 steps to run Claude Code, Codex, and Antigravity from any browser.',
+          )}
         </p>
       </div>
 
       {/* Step 1: Live Real Pair Code */}
-      <div className="rounded-[26px] border border-[var(--accent)]/35 bg-[var(--surface-solid)] p-6 shadow-[0_24px_54px_-22px_rgba(0,0,0,0.18)]">
+      <div
+        data-testid="onboarding-pair-card"
+        className="rounded-[26px] border border-[var(--accent)]/35 bg-[var(--surface-solid)] p-6 shadow-[0_24px_54px_-22px_rgba(0,0,0,0.18)]"
+      >
         <div className="flex items-start gap-3.5">
           <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-sm font-bold text-white shadow-[0_6px_14px_-6px_var(--accent)]">
             1
           </span>
           <div>
-            <h2 className="text-[16.5px] font-bold tracking-tight">在你的电脑上运行一行配对命令</h2>
+            <h2 className="text-[16.5px] font-bold tracking-tight">
+              {pick('在你的电脑上运行一行配对命令', 'Run one pairing command on your computer')}
+            </h2>
             <p className="mt-0.5 text-[13.5px] text-[var(--ink-2)]">
-              打开 Mac 或 Linux「终端」粘贴运行，自动下载 6MB 单文件客户端并建立加密通道。
+              {pick(
+                '支持 macOS、Linux 与 Windows，自动下载本机节点程序并建立加密通道。',
+                'Supports macOS, Linux, and Windows. Downloads the local node binary and opens an encrypted channel.',
+              )}
             </p>
           </div>
         </div>
@@ -101,7 +165,8 @@ export function OnboardingGuide({ user, onHostDetected }: OnboardingGuideProps) 
         <div className="mt-4 space-y-3 sm:pl-11">
           {loading ? (
             <div className="flex items-center gap-2.5 rounded-2xl bg-[#14161f] px-4 py-3.5 font-mono text-xs text-zinc-400">
-              <Loader2 size={14} className="animate-spin" /> 正在生成一次性配对命令…
+              <Loader2 size={14} className="animate-spin" />{' '}
+              {pick('正在生成一次性配对命令…', 'Generating a one-time pairing command…')}
             </div>
           ) : error ? (
             <div className="flex items-center justify-between rounded-2xl bg-red-500/10 px-4 py-3 text-xs text-red-500">
@@ -111,44 +176,98 @@ export function OnboardingGuide({ user, onHostDetected }: OnboardingGuideProps) 
                 onClick={fetchPairCode}
                 className="rounded-full bg-[var(--accent)] px-3 py-1 font-semibold text-white"
               >
-                重试
+                {pick('重试', 'Retry')}
               </button>
             </div>
           ) : (
             pair && (
               <>
+                <div>
+                  <InstallPlatformTabs variant="app" value={platform} onChange={handlePlatformChange} />
+                </div>
+
                 <div className="flex items-start gap-3 rounded-2xl bg-[#14161f] p-3.5 font-mono text-[12.5px] leading-relaxed text-zinc-100 shadow-md">
-                  <code className="min-w-0 flex-1 break-words whitespace-pre-wrap">
-                    <span className="text-zinc-500">$ </span>
-                    {pair.command}
+                  <code
+                    data-testid="install-command-code"
+                    data-platform={platform}
+                    className="min-w-0 flex-1 break-all whitespace-pre-wrap"
+                  >
+                    {platform === 'windows' ? (
+                      <span data-testid="install-command-prompt" aria-hidden="true" className="select-none text-sky-400">
+                        {'PS> '}
+                      </span>
+                    ) : (
+                      <span data-testid="install-command-prompt" aria-hidden="true" className="select-none text-zinc-400">
+                        {'$ '}
+                      </span>
+                    )}
+                    {activeCommand}
                   </code>
                   <button
                     type="button"
+                    data-testid="install-command-copy"
                     onClick={handleCopy}
                     className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 font-sans text-xs font-semibold transition ${
                       copied ? 'bg-[#30d158] text-black' : 'bg-white/15 text-white hover:bg-white/25'
                     }`}
                   >
                     {copied ? <Check size={13} /> : <Copy size={13} />}
-                    {copied ? '已复制' : '复制'}
+                    {copied ? pick('已复制', 'Copied') : pick('复制', 'Copy')}
                   </button>
                 </div>
+                <span className="sr-only" aria-live="polite">
+                  {copyAnnouncement}
+                </span>
+
+                {platform === 'windows' ? (
+                  <p
+                    data-testid="install-windows-hint"
+                    className="flex items-start gap-1.5 text-xs leading-relaxed text-[var(--ink-2)]"
+                  >
+                    <Terminal size={13} className="mt-0.5 shrink-0" />
+                    <span>
+                      {pick(
+                        '按 Win + X 打开「终端」或「PowerShell」粘贴运行（请勿使用旧版 CMD）。',
+                        'Press Win + X, open Terminal or PowerShell, then paste and run (not Command Prompt).',
+                      )}
+                    </span>
+                  </p>
+                ) : (
+                  <p className="flex items-start gap-1.5 text-xs leading-relaxed text-[var(--ink-2)]">
+                    <Terminal size={13} className="mt-0.5 shrink-0" />
+                    <span>
+                      {pick('打开「终端」粘贴并按回车运行。', 'Open Terminal, paste the command, and press Enter.')}
+                    </span>
+                  </p>
+                )}
+
+                {copyFallback && (
+                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                    {pick(
+                      '当前浏览器限制自动复制，请手动选中上方命令复制。',
+                      'Clipboard access is unavailable here. Please select and copy the command above manually.',
+                    )}
+                  </p>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-2)]">
                   <span className="inline-flex items-center gap-2 font-medium text-[var(--accent)]">
                     <Loader2 size={13} className="animate-spin" />
-                    正在等待主机上线（每 2 秒自动检测）
+                    {pick('正在等待主机上线（每 2 秒自动检测）', 'Waiting for host to come online (checking every 2s)')}
                   </span>
                   <span className="inline-flex items-center gap-2">
                     <span className="font-mono">
-                      配对码 <b>{pair.code}</b> · {countdown} 后失效
+                      {pick('配对码 ', 'Pair code ')}
+                      <b>{pair.code}</b>
+                      {' · '}
+                      {pick(`${countdown} 后失效`, `expires in ${countdown}`)}
                     </span>
                     <button
                       type="button"
                       onClick={fetchPairCode}
                       className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"
                     >
-                      <RefreshCw size={11} /> 换一个
+                      <RefreshCw size={11} /> {pick('换一个', 'Refresh')}
                     </button>
                   </span>
                 </div>
@@ -156,7 +275,10 @@ export function OnboardingGuide({ user, onHostDetected }: OnboardingGuideProps) 
             )
           )}
           <p className="text-xs text-[var(--ink-2)]">
-            只需要 443 端口出站，不用配端口映射或 VPN；源代码和各家 AI 的登录凭证都留在你本机。
+            {pick(
+              '只需 443 端口出站，不用配端口映射或 VPN；代码和各家 AI 的登录凭证都留在本机。',
+              'Uses outbound port 443 only—no port forwarding or VPN needed. Code and AI logins stay on your machine.',
+            )}
           </p>
         </div>
       </div>
@@ -168,9 +290,14 @@ export function OnboardingGuide({ user, onHostDetected }: OnboardingGuideProps) 
             2
           </span>
           <div>
-            <h2 className="text-[16px] font-bold">自动识别本机三个终端与真实额度</h2>
+            <h2 className="text-[16px] font-bold">
+              {pick('自动识别本机 AI 终端与真实额度', 'Auto-detect local AI CLIs and live quotas')}
+            </h2>
             <p className="mt-0.5 text-[13.5px] text-[var(--ink-2)]">
-              主机上线后自动探测本机已登录状态，顶部灵动岛实时展示真实余量，无需填任何 API Key。
+              {pick(
+                '主机上线后自动检测已登录状态，顶部状态栏实时展示余量，无需填写 API Key。',
+                'Detects signed-in CLIs automatically once connected and displays live usage without storing API keys.',
+              )}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               {['Claude Code', 'OpenAI Codex', 'Antigravity'].map((name) => (
@@ -194,22 +321,27 @@ export function OnboardingGuide({ user, onHostDetected }: OnboardingGuideProps) 
             3
           </span>
           <div>
-            <h2 className="text-[16px] font-bold">创建第一个 Agent，或拉群协同写代码</h2>
+            <h2 className="text-[16px] font-bold">
+              {pick('创建第一个 Agent，或建群协作处理任务', 'Create your first Agent or start a group chat')}
+            </h2>
             <p className="mt-0.5 text-[13.5px] text-[var(--ink-2)]">
-              随时切换底层引擎且继承共享上下文；在左下角「全局技能」装一次 Skill，三个终端同时生效。
+              {pick(
+                '支持随时切换引擎并保留共享上下文；在左下角「全局技能」安装一次，所有终端同步生效。',
+                'Switch engines anytime while keeping shared context; install global skills once to sync across terminals.',
+              )}
             </p>
           </div>
         </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-center gap-3 py-2 text-xs text-[var(--ink-2)]">
-        <span>想先看看接好之后的效果？</span>
+        <span>{pick('想先看看接好之后的效果？', 'Want a preview first?')}</span>
         <Link to="/demo" className="font-semibold text-[var(--accent)] hover:underline">
-          打开交互演示 →
+          {pick('打开交互演示 →', 'Open Live Demo →')}
         </Link>
         <span>·</span>
         <Link to="/" className="font-semibold text-[var(--accent)] hover:underline">
-          返回官网介绍
+          {pick('返回官网介绍', 'Back to Homepage')}
         </Link>
       </div>
     </motion.div>

@@ -330,7 +330,7 @@ func (o *Orchestrator) handleEnginesDelete(ctx context.Context, id string) {
 	if len(caps) == 0 {
 		caps = o.DetectAll(ctx)
 	}
-	o.sendEnv("host.capabilities", "", "", map[string]any{"engines": caps})
+	o.sendHostCapabilities(caps)
 	if len(affectedIDs) > 0 {
 		o.handleSync(ctx)
 	}
@@ -431,7 +431,7 @@ func (o *Orchestrator) broadcastEngineCapabilitiesAndQuota(ctx context.Context, 
 	if len(caps) == 0 {
 		caps = o.DetectAll(ctx)
 	}
-	o.sendEnv("host.capabilities", "", "", map[string]any{"engines": caps})
+	o.sendHostCapabilities(caps)
 	if q != nil {
 		o.sendEnv("agent.event", "", "", map[string]any{
 			"kind":  "quota.updated",

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -34,11 +35,13 @@ type Config struct {
 }
 
 type Server struct {
-	cfg     Config
-	store   *store.Store
-	hub     *relay.Hub
-	webFS   fs.FS
-	upgrader websocket.Upgrader
+	cfg         Config
+	store       *store.Store
+	hub         *relay.Hub
+	webFS       fs.FS
+	upgrader    websocket.Upgrader
+	digestMu    sync.Mutex
+	digestCache map[string]cachedDigest
 }
 
 func New(cfg Config, st *store.Store, webFS fs.FS) *Server {
@@ -65,7 +68,13 @@ func (s *Server) Router() *gin.Engine {
 
 	r.GET("/healthz", s.handleHealth)
 	r.GET("/install.sh", s.handleInstallScript)
-	r.GET("/downloads/:filename", s.handleDownload)
+	r.HEAD("/install.sh", s.handleInstallScript)
+	r.GET("/install.ps1", s.handleInstallPS1)
+	r.HEAD("/install.ps1", s.handleInstallPS1)
+	r.GET("/downloads/manifest.json", s.handleDownloadManifest)
+	r.HEAD("/downloads/manifest.json", s.handleDownloadManifest)
+	r.GET("/downloads/:filename", s.handleDownloadBinary)
+	r.HEAD("/downloads/:filename", s.handleDownloadBinary)
 
 	// Open-Source Self-Hosted Token Auth (zero user accounts, zero billing)
 	r.GET("/api/session", s.handleSession)
@@ -239,21 +248,23 @@ func (s *Server) handleCreatePairCode(c *gin.Context) {
 	}
 	origin := s.publicOrigin(c)
 	c.JSON(http.StatusCreated, gin.H{
-		"code":      pc.Code,
-		"expiresAt": pc.ExpiresAt,
-		"command":   fmt.Sprintf("curl -fsSL %s/install.sh | sh -s -- --server %s --code %s", origin, origin, pc.Code),
+		"code":           pc.Code,
+		"expiresAt":      pc.ExpiresAt,
+		"command":        fmt.Sprintf("curl -fsSL %s/install.sh | sh -s -- --server %s --code %s", origin, origin, pc.Code),
+		"windowsCommand": fmt.Sprintf("& ([scriptblock]::Create((irm %s/install.ps1))) -Server %s -Pair %s", origin, origin, pc.Code),
 	})
 }
 
 func (s *Server) handleClaimHost(c *gin.Context) {
 	var body struct {
-		Code      string             `json:"code"`
-		Name      string             `json:"name"`
-		Kind      string             `json:"kind"`
-		OS        string             `json:"os"`
-		Arch      string             `json:"arch"`
-		PublicKey string             `json:"publicKey"`
-		Engines   []store.EngineInfo `json:"engines"`
+		Code        string             `json:"code"`
+		Name        string             `json:"name"`
+		Kind        string             `json:"kind"`
+		OS          string             `json:"os"`
+		Arch        string             `json:"arch"`
+		PublicKey   string             `json:"publicKey"`
+		NodeVersion string             `json:"nodeVersion"`
+		Engines     []store.EngineInfo `json:"engines"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "invalid body"})
@@ -298,6 +309,7 @@ func (s *Server) handleClaimHost(c *gin.Context) {
 		Arch:            body.Arch,
 		PublicKey:       body.PublicKey,
 		DeviceTokenHash: store.HashToken(deviceToken),
+		NodeVersion:     sanitizeNodeVersion(body.NodeVersion),
 		Engines:         body.Engines,
 		LastSeenAt:      now,
 		CreatedAt:       createdAt,
@@ -423,11 +435,12 @@ func (s *Server) handleHostWS(c *gin.Context) {
 		var env struct {
 			Type string `json:"type"`
 			Body struct {
-				Engines []store.EngineInfo `json:"engines"`
+				Engines     []store.EngineInfo `json:"engines"`
+				NodeVersion string             `json:"nodeVersion"`
 			} `json:"body"`
 		}
 		if json.Unmarshal(raw, &env) == nil && env.Type == "host.capabilities" && len(env.Body.Engines) > 0 {
-			_ = s.store.UpdateHostEngines(p.HostID, env.Body.Engines)
+			_ = s.store.UpdateHostCapabilities(p.HostID, env.Body.Engines, sanitizeNodeVersion(env.Body.NodeVersion))
 		}
 		s.hub.BroadcastToClients(p.HostID, raw)
 	})
@@ -450,76 +463,12 @@ func (s *Server) handleClientWS(c *gin.Context) {
 	})
 }
 
-func (s *Server) handleInstallScript(c *gin.Context) {
-	origin := s.publicOrigin(c)
-	script := fmt.Sprintf(`#!/usr/bin/env sh
-set -eu
-SERVER="%s"
-CODE=""
-WORKSPACE=""
-HOST_NAME=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --server) SERVER="${2:-}"; shift 2 ;;
-    --code|--pair) CODE="${2:-}"; shift 2 ;;
-    --workspace) WORKSPACE="${2:-}"; shift 2 ;;
-    --name) HOST_NAME="${2:-}"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-OS=$(uname -s | tr '[:upper:]' '[:lower:]')
-ARCH=$(uname -m)
-case "$ARCH" in
-  x86_64|amd64) ARCH="amd64" ;;
-  arm64|aarch64) ARCH="arm64" ;;
-  *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
-esac
-mkdir -p "$HOME/.musedesk/bin"
-BIN="$HOME/.musedesk/bin/musedesk-node"
-TMP_BIN="${BIN}.tmp.$$"
-trap 'rm -f "$TMP_BIN"' EXIT
-curl -fsSL "$SERVER/downloads/musedesk-node-$OS-$ARCH" -o "$TMP_BIN"
-chmod +x "$TMP_BIN"
-if [ "$OS" = "darwin" ]; then
-  xattr -d com.apple.quarantine "$TMP_BIN" >/dev/null 2>&1 || true
-  if command -v codesign >/dev/null 2>&1; then
-    codesign --force --sign - "$TMP_BIN" >/dev/null 2>&1 || true
-  fi
-fi
-mv -f "$TMP_BIN" "$BIN"
-trap - EXIT
-echo "Installed $BIN"
-if [ -n "$CODE" ]; then
-  set -- pair --server "$SERVER" --code "$CODE"
-  if [ -n "$WORKSPACE" ]; then
-    set -- "$@" --workspace "$WORKSPACE"
-  fi
-  if [ -n "$HOST_NAME" ]; then
-    set -- "$@" --name "$HOST_NAME"
-  fi
-  exec "$BIN" "$@"
-fi
-"$BIN" doctor
-`, origin)
-	c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(script))
-}
-
-func (s *Server) handleDownload(c *gin.Context) {
-	name := filepath.Base(c.Param("filename"))
-	if !strings.HasPrefix(name, "musedesk-node-") {
-		c.Status(http.StatusNotFound)
-		return
-	}
-	p := filepath.Join(s.cfg.DownloadsDir, name)
-	if _, err := os.Stat(p); err != nil {
-		c.Status(http.StatusNotFound)
-		return
-	}
-	c.File(p)
-}
-
 func (s *Server) handleSPA(c *gin.Context) {
 	p := c.Request.URL.Path
+	if strings.HasPrefix(p, "/downloads/") || strings.HasPrefix(c.Request.URL.RawPath, "/downloads/") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_file", "message": "invalid binary name"})
+		return
+	}
 	if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/ws/") {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return

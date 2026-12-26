@@ -30,7 +30,10 @@ RUN go mod tidy && go test -v ./... \
  && CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/downloads/musedesk-node-darwin-arm64  ./cmd/musedesk-node \
  && CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/downloads/musedesk-node-darwin-amd64  ./cmd/musedesk-node \
  && CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/downloads/musedesk-node-linux-amd64   ./cmd/musedesk-node \
- && CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/downloads/musedesk-node-linux-arm64   ./cmd/musedesk-node
+ && CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/downloads/musedesk-node-linux-arm64   ./cmd/musedesk-node \
+ && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/downloads/musedesk-node-windows-amd64.exe ./cmd/musedesk-node \
+ && CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/downloads/musedesk-node-windows-arm64.exe ./cmd/musedesk-node \
+ && sed -n 's/^const version = "\([^"]*\)"/\1/p' ./cmd/musedesk-node/main.go > /out/downloads/VERSION
 
 # Stage 4: Minimal self-hosted runtime
 FROM alpine:3.22

@@ -4,7 +4,13 @@ import { motion, useScroll, useSpring, useTransform } from 'framer-motion';
 import { ArrowDown, Check, Copy, Github, Mail, Sparkles, Terminal } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
 import { CONTACT_EMAIL, buildContactMailto, copyTextWithFallback } from '@/lib/contact';
+import {
+  buildFallbackWindowsCommand,
+  detectDefaultInstallPlatform,
+  type InstallPlatform,
+} from '@/lib/installPlatform';
 import { HeroLiveDemo } from '@/components/HeroLiveDemo';
+import { InstallPlatformTabs } from '@/components/InstallPlatformTabs';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { UserPathsSection } from '@/components/landing/UserPathsSection';
 import { CoreFlowScene } from '@/components/landing/CoreFlowScene';
@@ -65,8 +71,11 @@ export function LandingPage() {
   const [mood, setMood] = useState<Mood>('blue');
   const [barAway, setBarAway] = useState(false);
   const [installTab, setInstallTab] = useState<'host' | 'selfhost'>('host');
+  const [installPlatform, setInstallPlatform] = useState<InstallPlatform>(() => detectDefaultInstallPlatform());
   const [deployHighlight, setDeployHighlight] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copyFallback, setCopyFallback] = useState(false);
+  const [copyAnnouncement, setCopyAnnouncement] = useState('');
   const [footerEmailCopied, setFooterEmailCopied] = useState(false);
   const [footerCopyStatus, setFooterCopyStatus] = useState('');
   const footerRef = useRef<HTMLElement>(null);
@@ -137,16 +146,42 @@ export function LandingPage() {
       ? window.location.origin
       : 'https://musedesk.cc';
 
+  const resetCopyState = useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopied(false);
+    setCopyFallback(false);
+  }, []);
+
   const installCmd =
     installTab === 'host'
-      ? `curl -fsSL ${origin}/install.sh | sh -s -- --pair YOUR_PAIR_CODE`
+      ? installPlatform === 'windows'
+        ? buildFallbackWindowsCommand(origin, 'YOUR_PAIR_CODE')
+        : `curl -fsSL ${origin}/install.sh | sh -s -- --pair YOUR_PAIR_CODE`
       : 'git clone https://github.com/Clycheng/MuseDesk.git && cd MuseDesk/deploy && cp .env.example .env && docker compose up -d';
+
+  const handleSelectInstallTab = (nextTab: 'host' | 'selfhost') => {
+    setInstallTab(nextTab);
+    resetCopyState();
+  };
+
+  const handleSelectInstallPlatform = (nextPlatform: InstallPlatform) => {
+    setInstallPlatform(nextPlatform);
+    resetCopyState();
+  };
 
   const handleCopy = async () => {
     const ok = await copyTextWithFallback(installCmd);
-    if (!ok) return;
+    if (!ok) {
+      setCopyFallback(true);
+      return;
+    }
+    setCopyFallback(false);
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     setCopied(true);
+    setCopyAnnouncement(pick('已复制安装命令', 'Install command copied'));
     copyTimerRef.current = window.setTimeout(() => {
       setCopied(false);
       copyTimerRef.current = null;
@@ -167,6 +202,7 @@ export function LandingPage() {
 
   const jumpToDeploy = useCallback((tab: 'host' | 'selfhost') => {
     setInstallTab(tab);
+    resetCopyState();
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -441,8 +477,8 @@ export function LandingPage() {
                 </h2>
                 <p className="mt-3 max-w-[44ch] text-[16px] leading-relaxed text-[var(--ink-2)]">
                   {pick(
-                    '运行一条安装命令就能把 Mac 或 Linux 主机配对到工作台；也可以克隆开源仓库，用 Docker Compose 完整部署到自己的服务器上。',
-                    'Run one command to pair your Mac or Linux workstation, or clone the open-source repository and run the full stack on your own server with Docker Compose.',
+                    '运行一条安装命令就能把 macOS、Linux 或 Windows 主机配对到工作台；也可以克隆开源仓库，用 Docker Compose 完整部署到自己的服务器上。',
+                    'Run one command to pair your macOS, Linux, or Windows workstation, or clone the open-source repository and run the full stack on your own server with Docker Compose.',
                   )}
                 </p>
 
@@ -469,18 +505,19 @@ export function LandingPage() {
 
               {/* Command Card */}
               <div
+                data-testid="landing-deploy-card"
                 className={`rounded-[28px] p-5 shadow-[0_24px_60px_-28px_rgba(12,18,34,0.2)] transition-shadow duration-300 motion-reduce:transition-none sm:p-6 ${
                   deployHighlight ? 'ring-2 ring-[var(--mood-accent)]' : ''
                 }`}
                 style={{ background: 'var(--mood-surface)' }}
               >
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="md-segs" role="tablist" aria-label={pick('部署方式', 'Install mode')}>
                     <button
                       type="button"
                       role="tab"
                       aria-selected={installTab === 'host'}
-                      onClick={() => setInstallTab('host')}
+                      onClick={() => handleSelectInstallTab('host')}
                       className="md-seg"
                     >
                       {pick('连接本机节点', 'Connect Host')}
@@ -489,36 +526,89 @@ export function LandingPage() {
                       type="button"
                       role="tab"
                       aria-selected={installTab === 'selfhost'}
-                      onClick={() => setInstallTab('selfhost')}
+                      onClick={() => handleSelectInstallTab('selfhost')}
                       className="md-seg"
                     >
                       {pick('私有化部署', 'Self-Host')}
                     </button>
                   </div>
 
-                  <span className="inline-flex items-center gap-1.5 font-mono text-[12px] text-[var(--ink-2)]">
-                    <Terminal size={13} />
-                    macOS / Linux
-                  </span>
+                  {installTab === 'host' ? (
+                    <InstallPlatformTabs
+                      variant="landing"
+                      value={installPlatform}
+                      onChange={handleSelectInstallPlatform}
+                    />
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[12px] text-[var(--ink-2)]">
+                      <Terminal size={13} />
+                      Docker Compose
+                    </span>
+                  )}
                 </div>
 
                 <div className="relative mt-4 rounded-2xl bg-[#0d1018] p-4 pr-22 font-mono text-[13px] leading-relaxed text-slate-100">
-                  <code className="block break-all">{installCmd}</code>
+                  <code
+                    data-testid="install-command-code"
+                    data-platform={installTab === 'host' ? installPlatform : 'unix'}
+                    className="block break-all whitespace-pre-wrap"
+                  >
+                    {installTab === 'host' && installPlatform === 'windows' ? (
+                      <span data-testid="install-command-prompt" aria-hidden="true" className="select-none text-sky-400">
+                        {'PS> '}
+                      </span>
+                    ) : (
+                      <span data-testid="install-command-prompt" aria-hidden="true" className="select-none text-zinc-400">
+                        {'$ '}
+                      </span>
+                    )}
+                    {installCmd}
+                  </code>
                   <button
                     type="button"
+                    data-testid="install-command-copy"
                     onClick={handleCopy}
-                    className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-xl bg-white/12 px-3 py-1.5 font-sans text-[12px] font-semibold text-white transition hover:bg-white/20"
+                    className={`absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-sans text-[12px] font-semibold transition ${
+                      copied ? 'bg-[#30d158] text-black' : 'bg-white/15 text-white hover:bg-white/25'
+                    }`}
                   >
                     {copied ? <Check size={13} /> : <Copy size={13} />}
                     <span>{copied ? pick('已复制', 'Copied') : pick('复制', 'Copy')}</span>
                   </button>
                 </div>
+                <span className="sr-only" aria-live="polite">
+                  {copyAnnouncement}
+                </span>
+
+                {installTab === 'host' && installPlatform === 'windows' && (
+                  <p
+                    data-testid="install-windows-hint"
+                    className="mt-3 flex items-start gap-1.5 text-[12.5px] leading-relaxed text-[var(--ink-2)]"
+                  >
+                    <Terminal size={13} className="mt-0.5 shrink-0" />
+                    <span>
+                      {pick(
+                        '按 Win + X 打开「终端」或「PowerShell」粘贴运行（请勿使用旧版 CMD）。',
+                        'Press Win + X, open Terminal or PowerShell, then paste and run (not Command Prompt).',
+                      )}
+                    </span>
+                  </p>
+                )}
+
+                {copyFallback && (
+                  <p className="mt-2 text-[12.5px] text-amber-600 dark:text-amber-400">
+                    {pick(
+                      '当前浏览器限制自动复制，请手动选中上方命令复制。',
+                      'Clipboard access is unavailable here. Please select and copy the command above manually.',
+                    )}
+                  </p>
+                )}
 
                 <p className="mt-3.5 text-[13px] leading-relaxed text-[var(--ink-2)]">
                   {installTab === 'host'
                     ? pick(
-                        '安装脚本只下载 6 MB 静态程序，仅使用 443 出站连接，不开启任何公网入站端口。',
-                        'Installs a 6 MB static binary using outbound HTTPS :443 only—no public ports or inbound firewall rules.',
+                        '安装脚本会下载单个静态程序，仅使用 443 端口出站连接，不开启任何公网入站端口。',
+                        'Downloads a single static binary using outbound HTTPS :443 only—no public ports or inbound firewall rules.',
                       )
                     : pick(
                         '包含 Go 中继服务与 React 工作台，可通过 MUSEDESK_ACCESS_TOKEN 单独使用，无需注册账号。',

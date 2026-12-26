@@ -304,13 +304,14 @@ func newPairCmd() *cobra.Command {
 			}
 
 			payload, _ := json.Marshal(map[string]any{
-				"code":      strings.TrimSpace(code),
-				"name":      cfg.HostName,
-				"kind":      kind,
-				"os":        runtime.GOOS,
-				"arch":      runtime.GOARCH,
-				"publicKey": cfg.PublicKeyHex,
-				"engines":   engines,
+				"code":        strings.TrimSpace(code),
+				"name":        cfg.HostName,
+				"kind":        kind,
+				"os":          runtime.GOOS,
+				"arch":        runtime.GOARCH,
+				"publicKey":   cfg.PublicKeyHex,
+				"nodeVersion": version,
+				"engines":     engines,
 			})
 			resp, err := http.Post(cfg.ServerURL+"/api/hosts/claim", "application/json", bytes.NewReader(payload))
 			if err != nil {
@@ -399,6 +400,7 @@ func startDaemon(cfg *config.NodeConfig) error {
 			}
 		},
 	)
+	orch.SetNodeVersion(version)
 	defer orch.Close()
 	if err := orch.StartIPC(); err != nil {
 		slog.Warn("failed to start local a2a ipc bridge", "err", err)

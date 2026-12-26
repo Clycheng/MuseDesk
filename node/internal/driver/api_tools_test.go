@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -322,8 +321,7 @@ func TestRunCommandTimeoutAndInterruptReapProcessGroup(t *testing.T) {
 	if rawPID, err := os.ReadFile(pidFile); err == nil {
 		if pid, perr := strconv.Atoi(strings.TrimSpace(string(rawPID))); perr == nil && pid > 0 {
 			time.Sleep(100 * time.Millisecond)
-			if err := syscall.Kill(pid, 0); err == nil {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+			if testProcessAliveAndForceKill(pid) {
 				t.Fatalf("child process %d survived process group timeout kill", pid)
 			}
 		}
@@ -349,8 +347,7 @@ func TestRunCommandTimeoutAndInterruptReapProcessGroup(t *testing.T) {
 	if rawPID, err := os.ReadFile(pidFile2); err == nil {
 		if pid, perr := strconv.Atoi(strings.TrimSpace(string(rawPID))); perr == nil && pid > 0 {
 			time.Sleep(100 * time.Millisecond)
-			if err := syscall.Kill(pid, 0); err == nil {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+			if testProcessAliveAndForceKill(pid) {
 				t.Fatalf("child process %d survived interrupt kill", pid)
 			}
 		}

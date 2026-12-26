@@ -113,6 +113,7 @@ export interface Host {
   arch: string;
   status: 'online' | 'offline' | 'sleep' | 'waking';
   latency?: number;
+  nodeVersion?: string;
   engines: Record<string, UIEngineState>;
   usage: Record<string, UIEngineUsage>;
   engineCatalog?: EngineInfo[];
@@ -381,6 +382,7 @@ export interface PairCodeResponse {
   code: string;
   expiresAt: number;
   command: string;
+  windowsCommand?: string;
 }
 
 export interface WsEnvelope {
@@ -401,6 +403,7 @@ export interface ApiHostDTO {
   os: string;
   arch: string;
   status: 'online' | 'offline';
+  nodeVersion?: string;
   engines?: EngineInfo[];
 }
 

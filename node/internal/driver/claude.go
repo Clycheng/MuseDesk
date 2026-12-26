@@ -9,12 +9,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
@@ -176,6 +178,8 @@ type claudeSession struct {
 	events                     chan protocol.AgentEvent
 	eventsMu                   sync.RWMutex
 	eventsClosed               bool
+	turnMu                     sync.Mutex
+	activeTurnID               string
 	sessionID                  string
 	bootstrap                  string
 	usedBoot                   bool
@@ -258,6 +262,85 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 	}
 	go s.readLoop(stdout)
 	return s, nil
+}
+
+// NewClaudePipeSession creates a claudeSession backed by caller-provided pipes.
+// Used by offline unit and orchestrator queue regression tests without invoking the claude binary.
+func NewClaudePipeSession(d *ClaudeDriver, stdin io.WriteCloser, stdout io.Reader, opts SessionOptions) EngineSession {
+	if d == nil {
+		d = NewClaudeDriver()
+	}
+	s := &claudeSession{
+		driver:    d,
+		stdin:     stdin,
+		events:    make(chan protocol.AgentEvent, 128),
+		done:      make(chan struct{}),
+		sessionID: opts.ResumeID,
+		bootstrap: opts.BootstrapCtx,
+		usedBoot:  opts.ResumeID != "",
+	}
+	go s.readLoop(stdout)
+	return s
+}
+
+func truncateRunes(s string, max int) string {
+	if max <= 0 || utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	rs := []rune(s)
+	if max == 1 {
+		return string(rs[:1])
+	}
+	return string(rs[:max-1]) + "…"
+}
+
+func formatClaudeToolSummary(name string, input map[string]any) string {
+	cleanName := strings.TrimSpace(name)
+	if cleanName == "" {
+		cleanName = "Tool"
+	}
+	if len(input) == 0 {
+		return cleanName
+	}
+	strVal := func(keys ...string) string {
+		for _, k := range keys {
+			if raw, ok := input[k]; ok {
+				if v, ok := raw.(string); ok && strings.TrimSpace(v) != "" {
+					return strings.TrimSpace(v)
+				}
+			}
+		}
+		return ""
+	}
+	switch cleanName {
+	case "Bash":
+		if cmd := strVal("command"); cmd != "" {
+			norm := strings.Join(strings.Fields(cmd), " ")
+			if norm != "" {
+				return cleanName + ": " + truncateRunes(norm, 80)
+			}
+		}
+	case "Read", "Edit", "Write":
+		if fp := strVal("file_path", "path"); fp != "" {
+			base := path.Base(strings.ReplaceAll(fp, "\\", "/"))
+			if base != "" && base != "." && base != "/" {
+				return cleanName + ": " + truncateRunes(base, 60)
+			}
+		}
+	case "Glob", "Grep":
+		if pat := strVal("pattern"); pat != "" {
+			return cleanName + ": " + truncateRunes(strings.Join(strings.Fields(pat), " "), 60)
+		}
+	case "WebFetch":
+		if u := strVal("url"); u != "" {
+			return cleanName + ": " + truncateRunes(u, 60)
+		}
+	case "WebSearch":
+		if q := strVal("query"); q != "" {
+			return cleanName + ": " + truncateRunes(strings.Join(strings.Fields(q), " "), 60)
+		}
+	}
+	return cleanName
 }
 
 func (s *claudeSession) writeJSON(v any) error {
@@ -355,12 +438,14 @@ func (s *claudeSession) readLoop(r io.Reader) {
 			Message    *struct {
 				Usage   *claudeUsage `json:"usage"`
 				Content []struct {
-					Type   string         `json:"type"`
-					Text   string         `json:"text"`
-					ID     string         `json:"id"`
-					Name   string         `json:"name"`
-					Input  map[string]any `json:"input"`
-					Source *struct {
+					Type      string         `json:"type"`
+					Text      string         `json:"text"`
+					ID        string         `json:"id"`
+					Name      string         `json:"name"`
+					Input     map[string]any `json:"input"`
+					ToolUseID string         `json:"tool_use_id"`
+					IsError   bool           `json:"is_error"`
+					Source    *struct {
 						Type      string `json:"type"`
 						MediaType string `json:"media_type"`
 						Data      string `json:"data"`
@@ -377,7 +462,9 @@ func (s *claudeSession) readLoop(r io.Reader) {
 			continue
 		}
 		if ev.SessionID != "" {
+			s.turnMu.Lock()
 			s.sessionID = ev.SessionID
+			s.turnMu.Unlock()
 		}
 		switch ev.Type {
 		case "system":
@@ -398,7 +485,12 @@ func (s *claudeSession) readLoop(r io.Reader) {
 							s.emit(protocol.AgentEvent{Kind: "message.delta", Delta: blk.Text})
 						}
 					case "tool_use":
-						s.emit(protocol.AgentEvent{Kind: "tool.started", CallID: blk.ID, Name: blk.Name, Summary: blk.Name})
+						s.emit(protocol.AgentEvent{
+							Kind:    "tool.started",
+							CallID:  blk.ID,
+							Name:    blk.Name,
+							Summary: formatClaudeToolSummary(blk.Name, blk.Input),
+						})
 					case "image":
 						if blk.Source != nil && blk.Source.Data != "" {
 							mime := blk.Source.MediaType
@@ -437,6 +529,19 @@ func (s *claudeSession) readLoop(r io.Reader) {
 						ContextTokens: ctxTokens,
 						ContextWindow: s.rememberContextWindow(ev.ModelUsage),
 					})
+				}
+			}
+		case "user":
+			if ev.Message != nil {
+				for _, blk := range ev.Message.Content {
+					if blk.Type == "tool_result" && blk.ToolUseID != "" {
+						ok := !blk.IsError
+						s.emit(protocol.AgentEvent{
+							Kind:   "tool.completed",
+							CallID: blk.ToolUseID,
+							OK:     &ok,
+						})
+					}
 				}
 			}
 		case "control_request":
@@ -495,9 +600,16 @@ func (s *claudeSession) readLoop(r io.Reader) {
 				st = "failed"
 				s.emit(protocol.AgentEvent{Kind: "error", Code: "claude_error", Message: ev.Result})
 			}
+			s.turnMu.Lock()
+			turnID := s.activeTurnID
+			s.activeTurnID = ""
+			s.turnMu.Unlock()
+			if turnID == "" {
+				turnID = fmt.Sprintf("turn_%d", time.Now().UnixNano())
+			}
 			doneEv := protocol.AgentEvent{
 				Kind:   "turn.completed",
-				TurnID: fmt.Sprintf("turn_%d", time.Now().UnixNano()),
+				TurnID: turnID,
 				Engine: protocol.EngineClaude,
 				Status: st,
 			}
@@ -519,7 +631,7 @@ func (s *claudeSession) emit(ev protocol.AgentEvent) {
 		return
 	}
 	switch ev.Kind {
-	case "context.compacted", "usage.updated", "turn.completed", "permission.requested", "error":
+	case "context.compacted", "usage.updated", "turn.started", "turn.completed", "tool.started", "tool.completed", "permission.requested", "error":
 		t := time.NewTimer(200 * time.Millisecond)
 		defer t.Stop()
 		select {
@@ -535,7 +647,11 @@ func (s *claudeSession) emit(ev protocol.AgentEvent) {
 	}
 }
 
-func (s *claudeSession) NativeID() string { return s.sessionID }
+func (s *claudeSession) NativeID() string {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	return s.sessionID
+}
 
 func writeClaudeMCPConfig(cfgs []MCPServerConfig) string {
 	if len(cfgs) == 0 {
@@ -597,8 +713,13 @@ func (s *claudeSession) SendPrompt(_ context.Context, text string, attachments .
 		s.usedBoot = true
 	}
 	turnID := fmt.Sprintf("turn_%d", time.Now().UnixNano())
+	s.turnMu.Lock()
+	s.activeTurnID = turnID
+	s.turnMu.Unlock()
 	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: turnID, Engine: protocol.EngineClaude})
-	s.driver.todayMessages.Add(1)
+	if s.driver != nil {
+		s.driver.todayMessages.Add(1)
+	}
 
 	var content any = text
 	var blocks []map[string]any
@@ -627,13 +748,21 @@ func (s *claudeSession) SendPrompt(_ context.Context, text string, attachments .
 		blocks = append(blocks, map[string]any{"type": "text", "text": text})
 		content = blocks
 	}
-	return s.writeJSON(map[string]any{
+	if err := s.writeJSON(map[string]any{
 		"type": "user",
 		"message": map[string]any{
 			"role":    "user",
 			"content": content,
 		},
-	})
+	}); err != nil {
+		s.turnMu.Lock()
+		if s.activeTurnID == turnID {
+			s.activeTurnID = ""
+		}
+		s.turnMu.Unlock()
+		return err
+	}
+	return nil
 }
 
 func (s *claudeSession) AnswerPermission(_ context.Context, requestID string, allow bool) error {

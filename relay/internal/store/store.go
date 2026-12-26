@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -47,6 +48,7 @@ type Host struct {
 	PublicKey       string       `json:"publicKey"`
 	DeviceTokenHash string       `json:"-"`
 	Status          string       `json:"status"`
+	NodeVersion     string       `json:"nodeVersion,omitempty"`
 	Engines         []EngineInfo `json:"engines"`
 	LastSeenAt      int64        `json:"lastSeenAt"`
 	CreatedAt       int64        `json:"createdAt"`
@@ -91,6 +93,7 @@ CREATE TABLE IF NOT EXISTS hosts (
   arch TEXT NOT NULL,
   public_key TEXT NOT NULL DEFAULT '',
   device_token_hash TEXT NOT NULL,
+  node_version TEXT NOT NULL DEFAULT '',
   engines_json TEXT NOT NULL DEFAULT '[]',
   last_seen_at INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
@@ -111,6 +114,7 @@ CREATE TABLE IF NOT EXISTS skills (
 		_ = db.Close()
 		return nil, err
 	}
+	_, _ = db.Exec(`ALTER TABLE hosts ADD COLUMN node_version TEXT NOT NULL DEFAULT ''`)
 	return &Store{db: db}, nil
 }
 
@@ -167,25 +171,28 @@ func (s *Store) ConsumePairCode(code string) (bool, error) {
 
 func (s *Store) SaveHost(h Host) error {
 	engJSON, _ := json.Marshal(h.Engines)
+	nv := strings.TrimSpace(h.NodeVersion)
 	_, err := s.db.Exec(`
-INSERT INTO hosts(id, name, kind, os, arch, public_key, device_token_hash, engines_json, last_seen_at, created_at)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO hosts(id, name, kind, os, arch, public_key, device_token_hash, node_version, engines_json, last_seen_at, created_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   name=excluded.name,
   kind=excluded.kind,
   os=excluded.os,
   arch=excluded.arch,
   public_key=excluded.public_key,
+  device_token_hash=excluded.device_token_hash,
+  node_version=CASE WHEN excluded.node_version <> '' THEN excluded.node_version ELSE hosts.node_version END,
   engines_json=excluded.engines_json,
   last_seen_at=excluded.last_seen_at`,
-		h.ID, h.Name, h.Kind, h.OS, h.Arch, h.PublicKey, h.DeviceTokenHash, string(engJSON), h.LastSeenAt, h.CreatedAt,
+		h.ID, h.Name, h.Kind, h.OS, h.Arch, h.PublicKey, h.DeviceTokenHash, nv, string(engJSON), h.LastSeenAt, h.CreatedAt,
 	)
 	return err
 }
 
 func (s *Store) ListHosts() ([]Host, error) {
 	out := make([]Host, 0)
-	rows, err := s.db.Query(`SELECT id, name, kind, os, arch, public_key, device_token_hash, engines_json, last_seen_at, created_at FROM hosts ORDER BY created_at ASC`)
+	rows, err := s.db.Query(`SELECT id, name, kind, os, arch, public_key, device_token_hash, node_version, engines_json, last_seen_at, created_at FROM hosts ORDER BY created_at ASC`)
 	if err != nil {
 		return out, err
 	}
@@ -193,7 +200,7 @@ func (s *Store) ListHosts() ([]Host, error) {
 	for rows.Next() {
 		var h Host
 		var engJSON string
-		if rows.Scan(&h.ID, &h.Name, &h.Kind, &h.OS, &h.Arch, &h.PublicKey, &h.DeviceTokenHash, &engJSON, &h.LastSeenAt, &h.CreatedAt) == nil {
+		if rows.Scan(&h.ID, &h.Name, &h.Kind, &h.OS, &h.Arch, &h.PublicKey, &h.DeviceTokenHash, &h.NodeVersion, &engJSON, &h.LastSeenAt, &h.CreatedAt) == nil {
 			_ = json.Unmarshal([]byte(engJSON), &h.Engines)
 			if h.Engines == nil {
 				h.Engines = []EngineInfo{}
@@ -207,8 +214,8 @@ func (s *Store) ListHosts() ([]Host, error) {
 func (s *Store) GetHost(id string) (*Host, error) {
 	var h Host
 	var engJSON string
-	err := s.db.QueryRow(`SELECT id, name, kind, os, arch, public_key, device_token_hash, engines_json, last_seen_at, created_at FROM hosts WHERE id = ?`, id).
-		Scan(&h.ID, &h.Name, &h.Kind, &h.OS, &h.Arch, &h.PublicKey, &h.DeviceTokenHash, &engJSON, &h.LastSeenAt, &h.CreatedAt)
+	err := s.db.QueryRow(`SELECT id, name, kind, os, arch, public_key, device_token_hash, node_version, engines_json, last_seen_at, created_at FROM hosts WHERE id = ?`, id).
+		Scan(&h.ID, &h.Name, &h.Kind, &h.OS, &h.Arch, &h.PublicKey, &h.DeviceTokenHash, &h.NodeVersion, &engJSON, &h.LastSeenAt, &h.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -223,7 +230,16 @@ func (s *Store) GetHost(id string) (*Host, error) {
 }
 
 func (s *Store) UpdateHostEngines(id string, engines []EngineInfo) error {
+	return s.UpdateHostCapabilities(id, engines, "")
+}
+
+func (s *Store) UpdateHostCapabilities(id string, engines []EngineInfo, nodeVersion string) error {
 	engJSON, _ := json.Marshal(engines)
+	nv := strings.TrimSpace(nodeVersion)
+	if nv != "" {
+		_, err := s.db.Exec(`UPDATE hosts SET engines_json = ?, node_version = ?, last_seen_at = ? WHERE id = ?`, string(engJSON), nv, time.Now().UnixMilli(), id)
+		return err
+	}
 	_, err := s.db.Exec(`UPDATE hosts SET engines_json = ?, last_seen_at = ? WHERE id = ?`, string(engJSON), time.Now().UnixMilli(), id)
 	return err
 }

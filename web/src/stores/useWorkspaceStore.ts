@@ -604,6 +604,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             os: rh.os || '',
             arch: rh.arch || '',
             status: rh.status || 'offline',
+            nodeVersion: rh.nodeVersion || old?.nodeVersion,
             engines: mapEngineList(rh.engines),
             engineCatalog: normalizeEngineCatalog(rh.engines),
             usage: old ? old.usage : blankUsage(),
@@ -1754,8 +1755,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       const rawEngines = b.engines as EngineInfo[];
       const mapped = mapEngineList(rawEngines);
       const catalog = normalizeEngineCatalog(rawEngines);
+      const nv = typeof b.nodeVersion === 'string' ? b.nodeVersion.trim() : '';
       set({
-        hosts: get().hosts.map((h) => (h.id === hostId ? { ...h, engines: mapped, engineCatalog: catalog } : h)),
+        hosts: get().hosts.map((h) =>
+          h.id === hostId ? { ...h, engines: mapped, engineCatalog: catalog, nodeVersion: nv || h.nodeVersion } : h,
+        ),
         probingEngines: false,
       });
       return;

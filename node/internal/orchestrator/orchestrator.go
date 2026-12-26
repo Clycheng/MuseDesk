@@ -116,6 +116,7 @@ type Orchestrator struct {
 	harvestMu        sync.Mutex
 	queueMu          sync.Mutex
 	hostID           string
+	nodeVersion      string
 	dataDir          string
 	defaultWorkspace string
 	drivers          map[protocol.EngineID]driver.EngineDriver
@@ -497,7 +498,7 @@ func (o *Orchestrator) RefreshQuotas(ctx context.Context, showProbing ...bool) [
 	}
 	o.mu.Unlock()
 	if len(caps) > 0 {
-		o.sendEnv("host.capabilities", "", "", map[string]any{"engines": caps})
+		o.sendHostCapabilities(caps)
 	}
 
 	var out []*protocol.EngineQuota
@@ -507,6 +508,23 @@ func (o *Orchestrator) RefreshQuotas(ctx context.Context, showProbing ...bool) [
 		}
 	}
 	return out
+}
+
+func (o *Orchestrator) SetNodeVersion(v string) {
+	o.mu.Lock()
+	o.nodeVersion = strings.TrimSpace(v)
+	o.mu.Unlock()
+}
+
+func (o *Orchestrator) sendHostCapabilities(caps []protocol.EngineStatus) {
+	o.mu.Lock()
+	nv := o.nodeVersion
+	o.mu.Unlock()
+	body := map[string]any{"engines": caps}
+	if nv != "" {
+		body["nodeVersion"] = nv
+	}
+	o.sendEnv("host.capabilities", "", "", body)
 }
 
 func (o *Orchestrator) emitCachedQuotas() {
@@ -525,7 +543,7 @@ func (o *Orchestrator) emitCachedQuotas() {
 	caps := append([]protocol.EngineStatus(nil), o.lastEngines...)
 	o.mu.Unlock()
 	if len(caps) > 0 {
-		o.sendEnv("host.capabilities", "", "", map[string]any{"engines": caps})
+		o.sendHostCapabilities(caps)
 	}
 	for _, q := range cached {
 		o.sendEnv("agent.event", "", "", map[string]any{
