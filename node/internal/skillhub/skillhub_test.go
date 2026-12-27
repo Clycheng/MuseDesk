@@ -108,7 +108,15 @@ func TestEmbeddedOfficial15ZeroScriptSkillsAndThreeLayerIsolation(t *testing.T) 
 			t.Fatalf("embedded skill[%d] = %q, want %q", i, assets[i].ID, want)
 		}
 		lower := strings.ToLower(string(assets[i].Content))
-		for _, forbidden := range []string{"/users/", "xiaolei", "unitpulse", "tripalink"} {
+		forbiddenTokens := []string{"/users/", "/home/", `c:\users\`, "file:///", "sk-", "ghp_"}
+		if extra := strings.TrimSpace(os.Getenv("MUSEDESK_FORBIDDEN_SKILL_TOKENS")); extra != "" {
+			for _, tok := range strings.Split(extra, ",") {
+				if t := strings.ToLower(strings.TrimSpace(tok)); t != "" {
+					forbiddenTokens = append(forbiddenTokens, t)
+				}
+			}
+		}
+		for _, forbidden := range forbiddenTokens {
 			if strings.Contains(lower, forbidden) {
 				t.Fatalf("official skill %q contains forbidden private token %q", want, forbidden)
 			}

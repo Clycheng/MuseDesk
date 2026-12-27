@@ -1,37 +1,39 @@
-# Contributing to MuseDesk / 参与贡献
+# Contributing to MuseDesk
 
-Thank you for your interest in contributing to **MuseDesk**! We welcome bug fixes, engine driver improvements, UI/UX refinements, and documentation enhancements.
+Welcome! Keep contributions clean, modular, and mechanically verified before opening a PR.
 
-感谢你关注并愿意参与 **MuseDesk** 的共建！欢迎提交 Bug 修复、AI 引擎驱动增强、前端体验优化以及文档改进。
+## 1. One-Command Verification (`make check`)
 
----
-
-## Development Setup / 本地开发
+Install dependencies once (`cd web && npm install`) and ensure `go` (1.24+) and `golangci-lint` (v2) are installed, then run from the repository root:
 
 ```bash
-# 1. Frontend (React 19 + TypeScript + Vite 6 + Tailwind v4)
-cd web && npm install && npm run dev
-
-# 2. Cloud server (Go 1.26 + Gin + GORM)
-cd cloud && go test -v ./... && go run ./cmd/musedesk-server
-
-# 3. Host daemon (Go 1.26 + Cobra + SQLite)
-cd node && go test -v ./... && go run ./cmd/musedesk-node doctor
+make check
 ```
 
----
+`make check` executes the exact CI gate chain:
+1. **Biome** lint check (`web/` + `packages/core/`)
+2. **`packages/core`** contract tests
+3. **`web`** TypeScript check (`tsc --noEmit`), **Vitest** unit tests, and production `vite build`
+4. **`golangci-lint`** incremental check (`--new-from-rev`) on `node/` and `relay/`
+5. **Go `-race`** tests (`go vet` + `go test -race ./...`) on `node/` and `relay/`
+6. **File-size ratchet** (`scripts/size-ratchet.mjs`)
 
-## Contributor License Agreement (CLA) / 贡献者许可协议
+For parallel local worktrees, use `scripts/wt-gate.sh` to enforce isolated `MUSEDESK_HOME`, strict ports, and `flock` memory protection.
 
-By submitting a Pull Request, patch, issue comment containing code, or any other contribution ("Contribution") to this repository, you agree to the following terms:
+## 2. Directory Boundaries for New Code
 
-向本仓库提交 Pull Request、补丁或任何代码/文档贡献（以下称“贡献”）即表示你同意以下条款：
+- `packages/core/`: Platform-agnostic protocol types, wire mappers, and pure state/attention logic shared across Web and Mobile (zero DOM/React dependencies).
+- `web/src/features/<domain>/`: Feature-scoped React UI, modals, and drawers (keep `WorkspacePage.tsx` layout-only and avoid adding business logic to legacy god-files).
+- `web/src/stores/slices/`: Domain-scoped Zustand store slices.
+- `node/internal/<domain>/`: Focused Go packages/files by domain (`orchestrator/`, `storage/`, `driver/`, `memorymcp/`, `skillhub/`).
+- `relay/`: Self-hosted WebSocket relay (do not mix cloud billing or node runtime logic here).
 
-1. **Ownership & Authority（原创与授权资格）**：You represent that your Contribution is your original work (or you have sufficient legal rights to submit it), and that submitting it does not violate any third-party intellectual property rights or employment agreements.
-2. **Broad Dual-Licensing Grant（双向及商业发行授权）**：You retain copyright ownership of your Contribution, and you hereby grant the MuseDesk copyright holder (**Clycheng / MuseDesk**) a **perpetual, worldwide, non-exclusive, irrevocable, royalty-free, transferable, and sublicensable copyright and patent license** to use, reproduce, modify, distribute, and relicense your Contribution under:
-   - the repository's public license ([PolyForm Noncommercial License 1.0.0](./LICENSE)),
-   - any future open-source or source-available license chosen by the project, and
-   - **proprietary / commercial licenses** (including MuseDesk Cloud and Enterprise editions).
-3. **No Obligation（无合并义务）**：Submitting a Contribution does not obligate the maintainers to accept or merge it.
+## 3. File-Size & Test Redlines
 
-> If you are contributing on behalf of an employer, please ensure you have authorization from your employer before submitting a Pull Request.
+- **Legacy giant files (`scripts/size-ratchet.json`)**: Strictly **ratchet-down only** (`actual <= baseline`). When splitting a file, lower its baseline in the same PR.
+- **New non-test files**: TS/TSX soft warn at **400** lines, hard fail at **600** lines; Go soft warn at **500** lines, hard fail at **700** lines.
+- **Tests required**: Any new state machine, protocol/wire mapper, store slice, permission boundary, or parser must ship with automated in-repo tests (`Vitest` / `node:test` / `go test -race`).
+
+## Contributor License Agreement (CLA)
+
+By submitting a Contribution (PR, patch, or code comment), you confirm that you have the right to submit it and grant **Clycheng / MuseDesk** a perpetual, worldwide, non-exclusive, irrevocable, royalty-free, transferable, and sublicensable copyright and patent license to use, modify, distribute, and relicense it under this repository's [LICENSE](./LICENSE), future open-source/source-available licenses, and commercial editions (MuseDesk Cloud / Enterprise).

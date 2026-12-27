@@ -8,43 +8,70 @@ on:
 
 jobs:
   node-go:
-    name: Node Daemon (Go Tests & Build)
+    name: Node Daemon (golangci-lint, -race Tests & Build)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: node
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
-      - run: go mod tidy && go test -v ./...
+      - uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2
+          working-directory: node
+          args: >-
+            --config ../.golangci.yml
+            --new-from-rev=${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before || 'HEAD') }}
+      - run: go vet ./... && go test -race -count=1 ./...
       - run: CGO_ENABLED=0 go build -trimpath ./cmd/musedesk-node
 
   relay-go:
-    name: Self-Hosted Relay (Go Tests & Build)
+    name: Self-Hosted Relay (golangci-lint, -race Tests & Build)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: relay
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
-      - run: go mod tidy && go test -v ./...
+      - uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2
+          working-directory: relay
+          args: >-
+            --config ../.golangci.yml
+            --new-from-rev=${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before || 'HEAD') }}
+      - run: go vet ./... && go test -race -count=1 ./...
       - run: CGO_ENABLED=0 go build -trimpath ./cmd/musedesk-relay
 
-  web-build:
-    name: Web PWA (TypeScript & Vite Build)
+  web-and-gates:
+    name: Web PWA, Core Contracts, Biome, Vitest & Size Ratchet
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --no-audit --no-fund
-      - run: npm run build
+      - name: Install web dependencies
+        working-directory: web
+        run: npm install --no-audit --no-fund
+      - name: Biome lint check
+        run: ./web/node_modules/.bin/biome check --config-path .
+      - name: Packages core contract tests
+        run: node --experimental-strip-types --test packages/core/tests/*.test.ts
+      - name: Web typecheck, Vitest & production build
+        working-directory: web
+        run: npm run typecheck && npm run test && npm run build
+      - name: File-size ratchet check
+        run: node scripts/size-ratchet.mjs

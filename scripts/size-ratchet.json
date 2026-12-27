@@ -1,0 +1,40 @@
+{
+  "limits": {
+    "ts": {
+      "warn": 400,
+      "max": 600
+    },
+    "go": {
+      "warn": 500,
+      "max": 700
+    },
+    "godFileCeiling": 1500
+  },
+  "exemptPatterns": [
+    "\\.test\\.(ts|tsx)$",
+    "\\.spec\\.(ts|tsx)$",
+    "_test\\.go$",
+    "\\.d\\.ts$",
+    "^packages/core/tests/",
+    "^mobile/",
+    "(^|/)i18n\\.ts$",
+    "(^|/)constants\\.ts$",
+    "(^|/)curatedEmployees\\.ts$"
+  ],
+  "baselines": {
+    "web/src/pages/WorkspacePage.tsx": 5986,
+    "web/src/stores/useWorkspaceStore.ts": 5223,
+    "node/internal/orchestrator/orchestrator.go": 4042,
+    "web/src/components/Modals.tsx": 3024,
+    "web/src/components/EnginesModal.tsx": 2710,
+    "web/src/components/TalentStudio.tsx": 2175,
+    "node/internal/orchestrator/memory_engine.go": 2094,
+    "node/internal/driver/api_tools.go": 2090,
+    "web/src/components/LocalMediaDrawer.tsx": 2073,
+    "node/internal/orchestrator/platform_admin.go": 2045,
+    "node/internal/orchestrator/workflow.go": 1923,
+    "web/src/components/Drawers.tsx": 1761,
+    "node/cmd/musedesk-node/main.go": 1681,
+    "node/internal/storage/sqlite.go": 1565
+  }
+}
