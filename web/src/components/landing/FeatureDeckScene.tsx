@@ -88,12 +88,12 @@ export function FeatureDeckScene() {
     {
       title: pick('按角色分头跑，在群里一起合', 'Real multi-agent group threads'),
       desc: pick(
-        '把负责架构、前端、后端和测试的 Agent 拉进同一个群。需要谁干活就 @ 谁，每一步改动和输出都在群里清清楚楚。',
-        'Bring architecture, frontend, backend, and QA agents into one thread. Mention the right role to pick up each step with full visibility.',
+        '把负责架构、研发、审查和测试的 AI 员工拉进同一个群，也可以让平台秘书经你确认后批量搭好团队。需要谁接手就 @ 谁，每步改动都在群里留痕。',
+        'Bring architecture, engineering, review, and QA agents into one thread—or let the Platform Secretary spin up a team behind your approval card. Mention a role to hand off each step in plain view.',
       ),
       icon: Users,
       tag: pick('群聊协同', 'Group Thread'),
-      footnote: pick('多角色接力推进 · 共享同一份工作记忆', 'Multi-role handoffs · Shared working memory'),
+      footnote: pick('支持审批后批量建员工建群 · 群内多角色接力', 'Approval-gated batch team setup · Multi-role handoffs'),
     },
     {
       title: pick('日常活放手跑，危险步等你拍板', 'Human approval for sensitive commands'),
@@ -108,32 +108,32 @@ export function FeatureDeckScene() {
     {
       title: pick('换个 AI 接着干，不用从头讲一遍', 'Switch AI mid-task without repeating context'),
       desc: pick(
-        'Claude 写完界面限流了，在同一个聊天框里直接切成 Codex 或 Antigravity。系统自动补上刚聊过的新对话和关键规矩，立刻接着写。',
-        'Hit a rate limit on Claude mid-task? Switch to Codex or Antigravity inside the same chat—recent turns and rules carry over automatically.',
+        'Claude 限流了，在同一聊天框直接切成 Codex、Antigravity、DeepSeek / Kimi 等兼容 API，或本机任意插件 CLI。系统自动补上刚聊过的新对话和规矩，立刻接着干。',
+        'Hit a rate limit on Claude? Switch to Codex, Antigravity, DeepSeek/Kimi compatible APIs, or any local plugin CLI in the same chat—recent turns and rules carry over automatically.',
       ),
       icon: RefreshCw,
       tag: pick('引擎热切', 'Hot Swap'),
-      footnote: pick('只补刚聊过的新对话 · 背景和改动都在', 'Carries only new turns · Full context stays intact'),
+      footnote: pick('支持内置 CLI、兼容 API 与本机插件 CLI · 只补增量对话', 'Built-in CLIs, compatible APIs & plugin CLIs · Delta context sync'),
     },
     {
-      title: pick('旧对话一搜即回，好技能一装通用', 'Unified local history & global Skills'),
+      title: pick('多空间硬隔离，中文检索一搜即回', 'Isolated workspaces & instant memory search'),
       desc: pick(
-        '自动整理本机已有的 Claude Code、Codex 和 Antigravity 历史对话，搜个关键词就能找回原话；技能装一次，三个终端一起生效。',
-        'Index existing Claude Code, Codex, and Antigravity sessions locally for instant lookup, and install a Skill once to activate it across all three engines.',
+        '一台电脑可建多个独立工作空间，公私项目的记忆、文档与通知严格分开、互不串味。内置双通道 FTS5 中文检索，历史记录可查可删，技能一次安装即可在各引擎间复用。',
+        'Keep work and personal projects strictly separated across isolated workspaces—memories, docs, and alerts never mix. Search history in Chinese or English via dual-channel FTS5, delete entries anytime, and reuse Skills across engines.',
       ),
       icon: BookOpen,
-      tag: pick('记忆与技能', 'History & Skills'),
-      footnote: pick('本机 SQLite FTS5 按需召回 · 技能一次安装三端生效', 'Local SQLite FTS5 retrieval · Install Skills once'),
+      tag: pick('隔离与记忆', 'Isolation & Memory'),
+      footnote: pick('多空间硬隔离防串味 · 双通道 FTS5 检索 · 记忆可见可删', 'Hard workspace isolation · Dual-channel FTS5 · Inspect & delete memories'),
     },
     {
-      title: pick('微信飞书随时连，开源也能自己搭', 'WeChat & Feishu channels plus self-hosting'),
+      title: pick('全平台原地升级，多端随时连', 'In-place upgrades & multi-channel control'),
       desc: pick(
-        '除了电脑网页和手机浏览器，还支持个人微信 ClawBot 扫码直连和飞书 / Lark 长连接；开源版自带 Docker Compose，可以直接部署在自己的服务器上。',
-        'Control your machine from web, mobile, WeChat ClawBot QR link, or Feishu/Lark WebSocket—or self-host the open-source stack with Docker Compose.',
+        '支持 macOS、Linux 与 Windows 原生运行，节点可在网页一键原地升级，保留本机配置与数据。电脑网页、手机、微信 ClawBot 与飞书都能直连，也支持 Docker Compose 开源自部署。',
+        'Runs natively on macOS, Linux, and Windows with one-click in-place upgrades that keep your local config and data intact. Connect from web, mobile, WeChat ClawBot, or Feishu/Lark—or self-host with Docker Compose.',
       ),
       icon: Globe,
       tag: pick('远程与私有化', 'Channels & Deploy'),
-      footnote: pick('纯出站 443 加密通道 · 源码与密钥始终留在本机', 'Outbound :443 TLS only · Source & keys stay local'),
+      footnote: pick('全平台网页一键原地升级 · 纯出站 443 通道 · 数据与密钥留本机', 'One-click in-place upgrades · Outbound :443 only · Data stays local'),
     },
   ];
 
@@ -260,7 +260,7 @@ export function FeatureDeckScene() {
               </span>
             </div>
             <div className="flex items-center justify-between rounded-xl px-3.5 py-3 text-[13px]" style={{ background: 'var(--mood-surface)' }}>
-              <span className="font-semibold text-[var(--ink)]">OpenAI Codex</span>
+              <span className="font-semibold text-[var(--ink)]">{pick('Codex / DeepSeek / 插件 CLI', 'Codex / DeepSeek / Plugin CLI')}</span>
               <span className="font-mono text-[11.5px] text-emerald-600 dark:text-emerald-400">
                 {pick('直接接续跑完测试 ✓', 'Resumed & passed tests ✓')}
               </span>
@@ -271,14 +271,14 @@ export function FeatureDeckScene() {
         {idx === 3 && (
           <div className="space-y-2.5 rounded-2xl p-4" style={{ background: 'var(--mood-block)' }}>
             <div className="rounded-xl px-3.5 py-2.5 font-mono text-[12px] text-[var(--ink-2)]" style={{ background: 'var(--mood-surface)' }}>
-              search: &quot;context canceled&quot; → 3 matched local sessions
+              {pick('当前空间检索：“工作区隔离” → 命中 3 条记录', 'scoped search: "workspace isolation" → 3 matched sessions')}
             </div>
             <div className="grid grid-cols-2 gap-2.5 text-[12.5px]">
               {[
-                { name: 'oil-tone', sub: pick('全局文案规范 · 3 端已同步', 'Copywriting · Synced to 3 CLIs') },
-                { name: 'cangjie', sub: pick('知识蒸馏技能 · 3 端已同步', 'Distillation · Synced to 3 CLIs') },
-                { name: 'ux-writing', sub: pick('界面微文案 · 3 端已同步', 'UI Microcopy · Synced to 3 CLIs') },
-                { name: 'frontend-design', sub: pick('视觉与排版 · 3 端已同步', 'Visual System · Synced to 3 CLIs') },
+                { name: 'oil-tone', sub: pick('全局文案规范 · 多引擎通用', 'Copywriting · All engines') },
+                { name: 'cangjie', sub: pick('知识蒸馏技能 · 多引擎通用', 'Distillation · All engines') },
+                { name: 'ux-writing', sub: pick('界面微文案 · 多引擎通用', 'UI Microcopy · All engines') },
+                { name: 'frontend-design', sub: pick('视觉与排版 · 多引擎通用', 'Visual System · All engines') },
               ].map((sk) => (
                 <div key={sk.name} className="rounded-xl p-3" style={{ background: 'var(--mood-surface)' }}>
                   <div className="font-mono font-bold text-[var(--ink)]">{sk.name}</div>
@@ -295,7 +295,7 @@ export function FeatureDeckScene() {
               {[
                 { name: pick('微信 ClawBot', 'WeChat ClawBot'), note: pick('腾讯 iLink 扫码直连，出门随时发消息', 'QR link via Tencent iLink for mobile chat') },
                 { name: pick('飞书 / Lark 长连接', 'Feishu / Lark WS'), note: pick('官方 WebSocket 接入，无需公网 IP', 'Official WebSocket, no public IP needed') },
-                { name: 'HTTPS :443', note: pick('纯出站加密连接，本机零入站端口', 'Outbound TLS only, zero open ports') },
+                { name: pick('网页一键原地升级', 'One-Click Upgrade'), note: pick('macOS / Linux / Windows 原地更新，保留本机配置与数据', 'In-place update across macOS, Linux & Windows, keeping local data') },
                 { name: 'Docker Compose', note: pick('开源自托管一键部署到自有服务器', 'One-command open-source self-hosting') },
               ].map((ch) => (
                 <div key={ch.name} className="rounded-xl p-3" style={{ background: 'var(--mood-surface)' }}>

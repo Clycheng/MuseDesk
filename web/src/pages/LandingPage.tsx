@@ -222,27 +222,45 @@ export function LandingPage() {
 
   const changelog = [
     {
-      ver: 'v0.5.9',
-      date: '2026-12-24',
+      ver: 'v0.6.7',
+      date: '2026-12-27',
       items: [
-        pick('修复长任务中断时可能误伤同会话其它消息的问题，避免连续报错。', 'Fixed cancellation scope so stopping one run no longer aborts sibling turns.'),
-        pick('补齐流式分片顺序与队列标识校验，高并发回复不再串行或丢字。', 'Hardened delta ordering and queue IDs under concurrent agent replies.'),
+        pick(
+          '上线多空间硬隔离，一台电脑里公私项目的记忆、共享文档与跨会话通知严格分开，互不串味。',
+          'Added hard multi-workspace isolation so memories, shared docs, and cross-thread alerts stay strictly separated per project.',
+        ),
+        pick(
+          '升级本地 SQLite FTS5 双通道中文检索，侧栏支持直接查看、筛选与删除已存工作记忆。',
+          'Upgraded local SQLite FTS5 search for Chinese and English, with a sidebar to inspect, filter, and delete saved memories.',
+        ),
       ],
     },
     {
-      ver: 'v0.5.8',
-      date: '2026-12-23',
+      ver: 'v0.6.6',
+      date: '2026-12-27',
       items: [
-        pick('重整记忆抽屉界面与操作文案，直接展示必须遵守、已定方案与相关文件。', 'Redesigned the Memory Drawer with clear labels for locked rules, decisions, and hot files.'),
-        pick('支持群聊多 Agent 并行回复，优化桌面端与移动端排版适配。', 'Enabled parallel multi-agent replies and refined desktop/mobile spacing.'),
+        pick(
+          '上线平台秘书，经你确认审批卡片即可批量创建 AI 员工与项目群，省去逐项手动配置。',
+          'Launched the Platform Secretary to batch-create AI agents and project threads behind explicit approval cards.',
+        ),
+        pick(
+          '加固群聊并发稳定性：拦截误触发艾特、补齐可续费阶段检查点，并支持一键导出脱敏诊断包。',
+          'Hardened group concurrency with mention guards, renewable checkpoints, and one-click redacted diagnostic exports.',
+        ),
       ],
     },
     {
-      ver: 'v0.5.7',
-      date: '2026-12-21',
+      ver: 'v0.6.0 – v0.6.5',
+      date: '2026-12-25 – 12-26',
       items: [
-        pick('上线端到端加密跨主机工作记忆同步库，换电脑也能带着记忆继续干活。', 'Added end-to-end encrypted cross-host working memory sync vault.'),
-        pick('支持 78% 上下文安全点自动交接，长对话切换新窗口后保留核心规则。', 'Added 78% safe-point handoff so long sessions carry core rules into fresh windows.'),
+        pick(
+          '打通 DeepSeek / Kimi 等兼容 API 与任意本机插件 CLI，补齐 Windows 原生支持与网页一键原地升级。',
+          'Added DeepSeek/Kimi compatible APIs and custom plugin CLIs alongside native Windows support and one-click in-place upgrades.',
+        ),
+        pick(
+          '上线 AI 员工创生、自动化项目群与单机防多账号串库保护，支持消息分级提醒与快速标已读。',
+          'Shipped AI agent onboarding, automated project threads, single-host account isolation, and tiered unread alerts.',
+        ),
       ],
     },
   ];
@@ -357,8 +375,8 @@ export function LandingPage() {
                   className="mt-5 max-w-[44ch] text-[clamp(16.5px,1.6vw,19px)] leading-relaxed text-[var(--ink-2)]"
                 >
                   {pick(
-                    '面向个人与小团队的云端 AI 工作台。不想折腾服务器或命令行，可以直接联系我们配好主机、模型池和账号上手使用；电脑里已有 Claude Code、Codex 或 Antigravity，免费接入本机就能跨端统一管理，长对话留住规矩，代码和密钥仍留在本机。',
-                    'A cloud AI workbench for individuals and small teams. Prefer zero setup? Email us to configure your host, model pool, and accounts. Already using Claude Code, Codex, or Antigravity? Connect your machine for free to work across devices while code and keys stay local.',
+                    '面向个人与小团队的云端 AI 工作台。不想折腾服务器或命令行，可直接联系我们配好主机、模型池和账号上手使用；本机接入免费支持 Claude Code、Codex、Antigravity，也支持 DeepSeek / Kimi 等兼容 API 与本机插件 CLI，长对话留住规矩，代码和密钥仍留在本机。',
+                    'A cloud AI workbench for individuals and small teams. Prefer zero setup? Email us to configure your host, model pool, and accounts. Connect your own machine for free with Claude Code, Codex, Antigravity, DeepSeek/Kimi compatible APIs, or local plugin CLIs—while code and keys stay local.',
                   )}
                 </motion.p>
 
@@ -394,7 +412,7 @@ export function LandingPage() {
                 >
                   {[
                     locale === 'zh-CN' ? '支持个人与企业代配上手' : 'Managed Setup for Solo & Teams',
-                    locale === 'zh-CN' ? '免费连本机 Claude / Codex / Antigravity' : 'Free Local Claude / Codex / Antigravity',
+                    locale === 'zh-CN' ? '免费连本机 CLI、兼容 API 与插件引擎' : 'Local CLIs, Compatible APIs & Plugins',
                     locale === 'zh-CN' ? '支持开源 Docker 自部署' : 'Open-Source Docker Self-Host',
                   ].map((pill) => (
                     <span
