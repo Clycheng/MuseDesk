@@ -1,0 +1,25 @@
+{
+  "name": "MuseDesk — 远程 AI 开发工作台",
+  "short_name": "MuseDesk",
+  "description": "在手机与桌面浏览器中，统一远程指挥本机 Claude Code、Codex 与 Antigravity。",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0d132b",
+  "theme_color": "#0d132b",
+  "icons": [
+    {
+      "src": "/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

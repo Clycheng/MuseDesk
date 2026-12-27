@@ -1,0 +1,36 @@
+services:
+  relay:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+      args:
+        VITE_CONTACT_EMAIL: ${VITE_CONTACT_EMAIL:-support@musedesk.cc}
+    restart: unless-stopped
+    environment:
+      MUSEDESK_LISTEN: ":8080"
+      MUSEDESK_DATA_DIR: "/data"
+      MUSEDESK_ACCESS_TOKEN: ${MUSEDESK_ACCESS_TOKEN:-}
+      MUSEDESK_PUBLIC_URL: ${MUSEDESK_PUBLIC_URL:-}
+      MUSEDESK_SECURE_COOKIES: ${MUSEDESK_SECURE_COOKIES:-true}
+    volumes:
+      - relay_data:/data
+
+  caddy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    depends_on:
+      - relay
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      MUSEDESK_DOMAIN: ${MUSEDESK_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  relay_data:
+  caddy_data:
+  caddy_config:

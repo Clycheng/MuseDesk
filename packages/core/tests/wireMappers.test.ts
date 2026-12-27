@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  extractRelayMaxTurnsFromWire,
+  mapDiagnosticsReportFromWire,
+} from '../src/wireMappers.ts';
+
+test('mapDiagnosticsReportFromWire preserves Go DiagnosticsReport schema fields verbatim', () => {
+  // 100% isomorphic to Go `node/internal/diagnostics.Report` JSON output.
+  const goWirePayload = {
+    schemaVersion: 1,
+    generatedAt: '2026-12-27T13:30:00Z',
+    source: 'node_live',
+    nodeVersion: '0.6.6',
+    os: 'darwin',
+    arch: 'arm64',
+    goVersion: 'go1.24.0',
+    uptimeSec: 420,
+    serverHost: 'musedesk.cc',
+    engines: [
+      {
+        id: 'claude',
+        displayName: 'Claude Code',
+        kind: 'builtin_cli',
+        installed: true,
+        ready: true,
+        enabled: true,
+        version: '1.0.50',
+      },
+      {
+        id: 'volc-custom',
+        displayName: 'Volc Ark',
+        kind: 'api_openai',
+        installed: true,
+        ready: true,
+        enabled: true,
+        model: 'doubao-pro',
+        apiKeyStatus: 'configured',
+      },
+    ],
+    runtime: {
+      agentCount: 6,
+      threadCount: 12,
+      activeSessionCount: 3,
+      evictedIdleSessions: 5,
+      activeWorkflowCount: 1,
+      pausedRelayCheckpoints: 2,
+      sqliteSizeBytes: 245760,
+      sqliteWritable: true,
+    },
+    recentErrors: [
+      {
+        ts: 1766842200000,
+        component: 'agent.event',
+        code: 'provider_err',
+        message: 'auth failed [REDACTED] path=~/repo',
+      },
+    ],
+  };
+
+  const mapped = mapDiagnosticsReportFromWire(goWirePayload);
+  assert.ok(mapped, 'expected non-null DiagnosticsReport');
+  assert.equal(mapped.runtime.agentCount, 6);
+  assert.equal(mapped.runtime.threadCount, 12);
+  assert.equal(mapped.runtime.activeSessionCount, 3);
+  assert.equal(mapped.runtime.evictedIdleSessions, 5);
+  assert.equal(mapped.runtime.activeWorkflowCount, 1);
+  assert.equal(mapped.runtime.pausedRelayCheckpoints, 2);
+  assert.equal(mapped.runtime.sqliteSizeBytes, 245760);
+  assert.equal(mapped.runtime.sqliteWritable, true);
+
+  assert.equal(mapped.recentErrors.length, 1);
+  assert.equal(mapped.recentErrors[0].ts, 1766842200000);
+  assert.equal(mapped.recentErrors[0].component, 'agent.event');
+  assert.equal(mapped.recentErrors[0].code, 'provider_err');
+  assert.equal(mapped.recentErrors[0].message, 'auth failed [REDACTED] path=~/repo');
+});
+
+test('extractRelayMaxTurnsFromWire reads Go relayMaxTurns and supports legacy maxTurns fallback', () => {
+  // Primary Go/Schema key: `group.relayLimit.updated` -> { threadId, relayMaxTurns }
+  assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', relayMaxTurns: 15 }), 15);
+  assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', relayMaxTurns: 8 }), 8);
+  // Fallback compatibility
+  assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', maxTurns: 15 }), 15);
+  // Invalid values ignored
+  assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', relayMaxTurns: 0 }), undefined);
+  assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1' }), undefined);
+});

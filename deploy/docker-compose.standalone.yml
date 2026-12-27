@@ -1,0 +1,23 @@
+# MuseDesk Open-Source Self-Hosted Deployment
+# Zero user accounts, zero billing — just set MUSEDESK_ACCESS_TOKEN and go.
+services:
+  relay:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+      args:
+        VITE_CONTACT_EMAIL: ${VITE_CONTACT_EMAIL:-support@musedesk.cc}
+    restart: unless-stopped
+    ports:
+      - "${MUSEDESK_BIND:-127.0.0.1}:${MUSEDESK_PORT:-18320}:8080"
+    environment:
+      MUSEDESK_LISTEN: ":8080"
+      MUSEDESK_DATA_DIR: "/data"
+      MUSEDESK_ACCESS_TOKEN: ${MUSEDESK_ACCESS_TOKEN:-}
+      MUSEDESK_PUBLIC_URL: ${MUSEDESK_PUBLIC_URL:-}
+      MUSEDESK_SECURE_COOKIES: ${MUSEDESK_SECURE_COOKIES:-false}
+    volumes:
+      - relay_data:/data
+
+volumes:
+  relay_data:

@@ -1,0 +1,29 @@
+# OS & Editor
+.DS_Store
+.vscode/
+.idea/
+
+# Secrets & Env
+.env
+.env.local
+*.pem
+*.key
+
+# Node / Web
+node_modules/
+dist/
+.vite/
+
+# Go / Rust
+bin/
+target/
+*.exe
+*.test
+*.out
+
+# Local Data
+*.db
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.log
