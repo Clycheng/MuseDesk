@@ -40,7 +40,7 @@ func TestCreateAgentWithOptionsCustomGreeting(t *testing.T) {
 		emitted = append(emitted, env)
 		mu.Unlock()
 	})
-	defer o.Close()
+	defer func() { _ = o.Close() }()
 
 	// 1. Custom greeting persisted as first DM message.
 	a1 := o.CreateAgentWithOptions(CreateAgentOptions{
@@ -100,7 +100,7 @@ func TestGenesisEndToEndConfirmPersistsZeroScriptAgentSkill(t *testing.T) {
 			}
 		}
 	})
-	defer o.Close()
+	defer func() { _ = o.Close() }()
 
 	calls := 0
 	o.SetGenesisInvoker(func(_ context.Context, _ protocol.EngineID, _, _ string) (string, error) {
@@ -237,7 +237,7 @@ func TestGenesisSingleFlightUpgradeMutexAndZeroOrphanCancel(t *testing.T) {
 			gotUpgradeBusy = true
 		}
 	})
-	defer o.Close()
+	defer func() { _ = o.Close() }()
 
 	o.SetGenesisInvoker(func(ctx context.Context, _ protocol.EngineID, _, _ string) (string, error) {
 		select {
@@ -383,7 +383,7 @@ func TestInvokeEngineIsolatedDeniesPermissionRequests(t *testing.T) {
 	o := New("host_perm", filepath.Join(home, "data"), ws, map[protocol.EngineID]driver.EngineDriver{
 		protocol.EngineClaude: drv,
 	}, nil, func(protocol.Envelope) {})
-	defer o.Close()
+	defer func() { _ = o.Close() }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -419,7 +419,7 @@ func TestGenesisAct1FailureEmitsErrorAndCachesNoFakeDraft(t *testing.T) {
 			}
 		}
 	})
-	defer o.Close()
+	defer func() { _ = o.Close() }()
 
 	o.SetGenesisInvoker(func(_ context.Context, _ protocol.EngineID, _, _ string) (string, error) {
 		return "", os.ErrPermission

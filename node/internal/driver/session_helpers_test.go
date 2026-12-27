@@ -1,7 +1,6 @@
 package driver
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -62,29 +61,12 @@ func TestBoundedTailBufferConcurrencyAndTruncation(t *testing.T) {
 	}
 }
 
-type writeCaptureCloser struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (w *writeCaptureCloser) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.buf.Write(p)
-}
-func (w *writeCaptureCloser) Close() error { return nil }
-func (w *writeCaptureCloser) String() string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.buf.String()
-}
-
 func TestCodexAndAgySessionsInjectSystemAppendOnFirstPrompt(t *testing.T) {
 	t.Run("codexSession injects SystemAppend once", func(t *testing.T) {
 		inR, inW := io.Pipe()
 		outR, outW := io.Pipe()
-		defer inR.Close()
-		defer outR.Close()
+		defer func() { _ = inR.Close() }()
+		defer func() { _ = outR.Close() }()
 
 		var capturedPrompts []string
 		var mu sync.Mutex
@@ -127,7 +109,7 @@ func TestCodexAndAgySessionsInjectSystemAppendOnFirstPrompt(t *testing.T) {
 			systemAppend: "SYSTEM_SCHEMA_XYZ",
 		}
 		go s.readLoop(outR)
-		defer s.Close()
+		defer func() { _ = s.Close() }()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -154,8 +136,8 @@ func TestCodexAndAgySessionsInjectSystemAppendOnFirstPrompt(t *testing.T) {
 	t.Run("agySession injects SystemAppend once", func(t *testing.T) {
 		inR, inW := io.Pipe()
 		outR, outW := io.Pipe()
-		defer inR.Close()
-		defer outR.Close()
+		defer func() { _ = inR.Close() }()
+		defer func() { _ = outR.Close() }()
 
 		gotCh := make(chan string, 2)
 		go func() {
@@ -195,7 +177,7 @@ func TestCodexAndAgySessionsInjectSystemAppendOnFirstPrompt(t *testing.T) {
 			systemAppend: "AGY_SYSTEM_SCHEMA_ABC",
 		}
 		go s.readLoop(outR)
-		defer s.Close()
+		defer func() { _ = s.Close() }()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -221,7 +203,7 @@ func TestCodexReadLoopSurfacesTurnCompletedErrorMessage(t *testing.T) {
 		done:   make(chan struct{}),
 	}
 	go s.readLoop(pr)
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 
 	_, _ = pw.Write([]byte(`{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"id":"turn_err_1","status":"failed","error":{"message":"usage limit reached"}}}}` + "\n"))
 	_ = pw.Close()

@@ -60,13 +60,8 @@ import { GenesisTheaterStage } from '@/components/genesis/GenesisTheaterStage';
 import { syncGreetingWithName } from '@/components/genesis/genesisStageHelpers';
 
 type StudioView =
-  | 'browse'
-  | 'preset-detail'
-  | 'specialize-setup'
-  | 'quick-onboarding'
-  | 'genesis-stage'
-  | 'genesis-review'
-  | 'import-code';
+  | 'browse' | 'preset-detail' | 'specialize-setup' | 'quick-onboarding'
+  | 'genesis-stage' | 'genesis-review' | 'import-code';
 
 export interface TalentStudioProps {
   variant: 'embedded' | 'modal';
@@ -598,14 +593,13 @@ export function TalentStudio({
       skillRefs,
       boundSkills: finalOfficialIds,
     };
-    const syncedGreeting = syncGreetingWithName(d.greeting, d.name, trimmedName);
     const ok = onConfirmGenesis({
       genesisId: genesisSession.genesisId,
       name: trimmedName,
       role: trimmedRole,
       engine: readyEngine || undefined,
       workspacePath: defaultWorkspacePath,
-      greeting: syncedGreeting,
+      greeting: syncGreetingWithName(d.greeting, d.name, trimmedName),
       profile,
       includeCustomSkill: finalIncludeCustomSkill && Boolean(d.customSkill),
     });
