@@ -1,0 +1,190 @@
+import { motion } from 'framer-motion';
+import { History, Pin, Sparkles } from 'lucide-react';
+import { APPLE_SPRING, getEngineInfo } from '@/lib/constants';
+import { useT } from '@/lib/i18n';
+import type { UIMode } from '@/lib/uiMode';
+import { AIBadge } from '@/components/AIBadge';
+import { AttachmentGallery } from '@/components/AttachmentGallery';
+import { AgentAvatar, EnginePill } from '@/components/Avatar';
+import { MarkdownBody } from '@/components/MarkdownBody';
+import { PlatformAdminPlanCard, PlatformAdminReceiptCard } from '@/components/PlatformAdminCards';
+import { parseLegacySteps, WorkLogCard } from '@/components/WorkLogCard';
+import { ApprovalMessageCard } from '@/features/chat/ApprovalMessageCard';
+import { RelayReceiptList } from '@/features/chat/RelayMessageCard';
+import type { Agent, ChatMessage, Host, Thread } from '@/types/musedesk';
+
+export interface AgentMessageRowProps {
+  message: ChatMessage;
+  origIdx: number;
+  cont: boolean;
+  sender: Agent | undefined;
+  activeHost: Host;
+  activeThread: Thread;
+  hostAgentNames: string[];
+  threads: Thread[];
+  uiMode: UIMode;
+  isSimple: boolean;
+  isApprovalExpanded: boolean;
+  attachmentCache: Record<string, string>;
+  attachmentTextCache: Record<string, string>;
+  attachmentLoading: Record<string, boolean>;
+  onToggleApprovalExpand: () => void;
+  onRequestAttachmentPreview: (attachmentId: string) => void;
+  onOpenLightbox: (url: string) => void;
+  onOpenInlineFilePreview: (file: { name: string; mimeType?: string; size?: number; textContent?: string; dataUrl: string }) => void;
+  onOpenLocalImage: (path: string) => void;
+  onOpenLocalFile: (path: string) => void;
+  onPinConstraint: (text: string) => void;
+  onJumpThread: (threadId: string) => void;
+  onJumpToAttentionThread: (threadId: string) => void;
+  onSwitchToGeek: () => void;
+  onAnswerPermission: (threadId: string, msgIndex: number, allow: boolean, trustTarget?: boolean) => void;
+}
+
+export function AgentMessageRow({
+  message: m,
+  origIdx,
+  cont,
+  sender,
+  activeHost,
+  activeThread,
+  hostAgentNames,
+  threads,
+  uiMode,
+  isSimple,
+  isApprovalExpanded,
+  attachmentCache,
+  attachmentTextCache,
+  attachmentLoading,
+  onToggleApprovalExpand,
+  onRequestAttachmentPreview,
+  onOpenLightbox,
+  onOpenInlineFilePreview,
+  onOpenLocalImage,
+  onOpenLocalFile,
+  onPinConstraint,
+  onJumpThread,
+  onJumpToAttentionThread,
+  onSwitchToGeek,
+  onAnswerPermission,
+}: AgentMessageRowProps) {
+  const { pick } = useT();
+  const eng = m.engine || sender?.engine || 'Antigravity';
+  const workLogEntries = m.workLog && m.workLog.length > 0 ? m.workLog : parseLegacySteps(m.steps);
+
+  return (
+    <motion.div
+      data-testid="agent-message-item"
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      className={`flex w-full min-w-0 flex-col items-start gap-1.5 hover:z-10 ${cont ? '-mt-2' : ''}`}
+    >
+      {!cont && (
+        <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-2)]">
+          <AgentAvatar name={sender?.name || 'A'} grad={sender?.grad || 0} size={24} />
+          <span className="font-semibold text-[var(--ink)]">{sender?.name || (isSimple ? pick('成员', 'Member') : 'Agent')}</span>
+          {isSimple && sender && <AIBadge />}
+          {!isSimple && <EnginePill engine={eng} info={getEngineInfo(activeHost, eng)} />}
+          {activeThread.type === 'group' && activeThread.lead === sender?.id && (
+            <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold">{pick('组长', 'Lead')}</span>
+          )}
+        </div>
+      )}
+      <div className="flex w-full min-w-0 flex-col items-start gap-1.5">
+        {m.citations && m.citations.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {m.citations.map((c, cIdx) => (
+              <motion.span
+                key={`${c.kind}-${c.id}-${cIdx}`}
+                initial={{ opacity: 0, scale: 0.88, y: 4 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={{ ...APPLE_SPRING, delay: cIdx * 0.05 }}
+                title={c.summary || c.title}
+                className={`pill-sheen inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${
+                  c.kind === 'skill'
+                    ? 'bg-violet-500/12 text-violet-600 dark:text-violet-300'
+                    : 'bg-sky-500/12 text-sky-600 dark:text-sky-300'
+                }`}
+              >
+                {c.kind === 'skill' ? <Sparkles size={11} /> : <History size={11} />}
+                {c.title}
+              </motion.span>
+            ))}
+          </div>
+        )}
+        {(workLogEntries.length > 0 || Boolean(m.thought)) && (
+          <WorkLogCard
+            entries={workLogEntries}
+            thought={m.thought}
+            streaming={Boolean(m.streaming)}
+            hasFinalText={Boolean(m.text && m.text.trim())}
+            uiMode={uiMode}
+            onSwitchToGeek={onSwitchToGeek}
+          />
+        )}
+        {m.attachments && m.attachments.length > 0 && (
+          <AttachmentGallery
+            attachments={m.attachments}
+            variant="agent"
+            cache={attachmentCache}
+            textCache={attachmentTextCache}
+            loadingIds={attachmentLoading}
+            onRequestPreview={onRequestAttachmentPreview}
+            onOpenLightbox={onOpenLightbox}
+            onOpenFile={onOpenInlineFilePreview}
+          />
+        )}
+        {m.text && (
+          <div className="group/bubble relative max-w-full">
+            <div className="max-w-full overflow-hidden rounded-[20px] rounded-tl-md bg-[var(--bubble-in)] px-4 py-3 shadow-xs ring-1 ring-black/5 dark:ring-white/8">
+              <MarkdownBody
+                text={m.text}
+                agentNames={hostAgentNames}
+                onOpenLocalImage={onOpenLocalImage}
+                onOpenLocalFile={onOpenLocalFile}
+              />
+            </div>
+            {!m.streaming && m.text.trim() && (
+              <div className="absolute -bottom-3 left-2 z-10 opacity-75 transition-opacity duration-150 md:pointer-events-none md:opacity-0 md:group-hover/bubble:pointer-events-auto md:group-hover/bubble:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
+                <button
+                  type="button"
+                  data-testid="save-message-memory-btn"
+                  onClick={() => onPinConstraint(m.text)}
+                  title="存为当前空间长期规则（永久保留且严格隔离在当前空间）"
+                  className="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-2 text-[11px] font-medium text-[var(--ink-2)] shadow-xs backdrop-blur-md transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                >
+                  <Pin size={10.5} />
+                  <span>存为空间规则</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {m.relayReceipts && m.relayReceipts.length > 0 && (
+          <RelayReceiptList receipts={m.relayReceipts} threads={threads} isSimple={isSimple} onJumpThread={onJumpThread} />
+        )}
+        {m.adminReceipts && m.adminReceipts.length > 0 && (
+          <div className="mt-1 flex w-full max-w-[min(580px,94%)] flex-col gap-1.5">
+            {m.adminReceipts.map((rcpt) => (
+              <PlatformAdminReceiptCard key={rcpt.id} receipt={rcpt} threads={threads} onJumpToThread={onJumpToAttentionThread} />
+            ))}
+          </div>
+        )}
+        {m.approval?.kind === 'platform_admin_plan' && (
+          <PlatformAdminPlanCard
+            approval={m.approval}
+            uiMode={uiMode}
+            onAnswer={(allow) => onAnswerPermission(activeThread.id, origIdx, allow, false)}
+          />
+        )}
+        <ApprovalMessageCard
+          message={m}
+          isSimple={isSimple}
+          isOpen={isApprovalExpanded}
+          onToggleExpand={onToggleApprovalExpand}
+          onAnswer={(allow, trustTarget) => onAnswerPermission(activeThread.id, origIdx, allow, trustTarget)}
+        />
+      </div>
+    </motion.div>
+  );
+}

@@ -1,0 +1,360 @@
+import { GRADS, normalizeAgentProfile, toUIEngineKey } from '@/lib/constants';
+import { hostWS } from '@/lib/ws';
+import { buildReadCursor, reconcileReadStateOnHostSync } from '@musedesk/core';
+import {
+  loadHostReadState,
+  loadHostSelectedWorkspaceId,
+  saveHostReadState,
+  scopedThreadKey,
+  streamingMsgId,
+  viewerState,
+} from '@/stores/slices/storeHelpers';
+import { reconcileSelectedWorkspaceId } from '@/features/sidebar/workspaceScope';
+import {
+  mapRelayCheckpointFromWire,
+  mapRelayMetaFromWire,
+  mapRelayReceiptsFromWire,
+  mapWireSkill,
+  mapWorkflowFromWire,
+  mapWorkflowMetaFromWire,
+  mergeContextHealth,
+  mergeSkills,
+} from '@/stores/slices/wireMappers';
+import { mapAdminPlanPreviewFromWire, mapAdminReceiptsFromWire } from '@/stores/slices/adminMappers';
+import type { QueuedMessageItem, StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
+import type {
+  Agent,
+  AgentProfile,
+  ArchiveStats,
+  ChatMessage,
+  ContextHealth,
+  MemoryCitation,
+  MessageAttachment,
+  SharedDoc,
+  Skill,
+  Thread,
+  ThreadMemoryState,
+  WorkLogEntry,
+  WorkspaceInfo,
+} from '@/types/musedesk';
+
+export function handleHostStateEnvelope(
+  hostId: string,
+  b: Record<string, unknown>,
+  set: StoreSet,
+  get: StoreGet,
+): void {
+  const wsDefault = String(b.workspace || '主机工作区');
+  const rawAgents = (b.agents as Array<Record<string, unknown>>) || [];
+  const rawThreads = (b.threads as Array<Record<string, unknown>>) || [];
+  const rawActiveTurns = (b.activeTurns as Array<Record<string, unknown>>) || [];
+  const activeByThread = new Map<string, Record<string, unknown>>();
+  for (const turn of rawActiveTurns) {
+    const tRawId = String(turn.threadId || '');
+    if (tRawId) activeByThread.set(tRawId, turn);
+  }
+
+  const newAgents: Agent[] = rawAgents.map((a, idx) => {
+    const parsedProfile = normalizeAgentProfile(a.profile as AgentProfile | undefined);
+    const rawTrusted = Array.isArray(a.trustedRelayTargets)
+      ? (a.trustedRelayTargets as unknown[])
+          .map((tid) => String(tid || '').trim())
+          .filter(Boolean)
+          .map((tid) => scopedThreadKey(hostId, tid))
+      : [];
+    return {
+      id: `${hostId}:${String(a.id)}`,
+      rawId: String(a.id),
+      hostId,
+      name: String(a.name || 'Agent'),
+      role: String(a.role || '开发助手'),
+      engine: a.engine ? toUIEngineKey(String(a.engine)) : 'Antigravity',
+      grad: typeof parsedProfile?.grad === 'number' ? parsedProfile.grad % GRADS.length : idx % GRADS.length,
+      workspace: String(a.workspacePath || wsDefault),
+      permissionMode:
+        a.permissionMode === 'ask' ? 'ask' : a.permissionMode === 'readonly' ? 'readonly' : 'auto',
+      status: (a.status as Agent['status']) || 'idle',
+      ...(parsedProfile ? { profile: parsedProfile } : {}),
+      ...(rawTrusted.length > 0 ? { trustedRelayTargets: rawTrusted } : {}),
+      ...(a.isPlatformAdmin ? { isPlatformAdmin: true } : {}),
+    };
+  });
+
+  const prevThreadsById = new Map(get().threads.map((th) => [th.id, th]));
+  const rawActiveAdminPerms = Array.isArray(b.activeAdminPermissions)
+    ? (b.activeAdminPermissions as Array<Record<string, unknown>>)
+    : [];
+  const activeAdminPermsByThread = new Map<string, Array<Record<string, unknown>>>();
+  for (const perm of rawActiveAdminPerms) {
+    const ptid = String(perm.threadId || '').trim();
+    if (!ptid) continue;
+    const arr = activeAdminPermsByThread.get(ptid) ?? [];
+    arr.push(perm);
+    activeAdminPermsByThread.set(ptid, arr);
+  }
+
+  const newThreads: Thread[] = rawThreads.map((t) => {
+    const mapFrom = (f: string) => (f === 'user' || f === 'system' || f === 'relay' ? f : `${hostId}:${f}`);
+    const rawTid = String(t.id);
+    const fullTid = `${hostId}:${rawTid}`;
+    const rawMsgs = (t.messages as Array<Record<string, unknown>>) || [];
+    const messages: ChatMessage[] = rawMsgs.map((m, idx) => {
+      const relayMeta = mapRelayMetaFromWire(hostId, m.relayMeta);
+      const relayReceipts = mapRelayReceiptsFromWire(hostId, m.relayReceipts);
+      const adminReceipts = mapAdminReceiptsFromWire(hostId, m.adminReceipts);
+      const workflowMeta = mapWorkflowMetaFromWire(m.workflowMeta);
+      return {
+        id: `${rawTid}_m_${idx}`,
+        from: mapFrom(String(m.from || 'system')),
+        engine: m.engine ? toUIEngineKey(String(m.engine)) : undefined,
+        text: String(m.text || ''),
+        steps: m.steps ? String(m.steps) : undefined,
+        attachments: Array.isArray(m.attachments) ? (m.attachments as MessageAttachment[]) : undefined,
+        citations: Array.isArray(m.citations) ? (m.citations as MemoryCitation[]) : undefined,
+        ...(relayMeta ? { relayMeta } : {}),
+        ...(relayReceipts ? { relayReceipts } : {}),
+        ...(adminReceipts ? { adminReceipts } : {}),
+        ...(workflowMeta ? { workflowMeta } : {}),
+        ...(typeof m.clientMsgId === 'string' && m.clientMsgId ? { clientMsgId: m.clientMsgId } : {}),
+        ...(typeof m.needsUserAction === 'boolean' ? { needsUserAction: m.needsUserAction } : {}),
+        ...(typeof m.ts === 'number' && m.ts > 0 ? { ts: m.ts } : {}),
+      };
+    });
+
+    const typing: string[] = [];
+    const liveTurn = activeByThread.get(rawTid);
+    if (liveTurn && liveTurn.agentId) {
+      const fullAid = `${hostId}:${String(liveTurn.agentId)}`;
+      typing.push(fullAid);
+      const streamKey = `${fullTid}:${fullAid}`;
+      const liveMsgId = streamingMsgId[streamKey] || `live_${rawTid}_${String(liveTurn.startedAt || Date.now())}`;
+      streamingMsgId[streamKey] = liveMsgId;
+      let parsedWorkLog: WorkLogEntry[] | undefined;
+      if (typeof liveTurn.steps === 'string' && liveTurn.steps.trim().startsWith('[')) {
+        try {
+          const arr = JSON.parse(liveTurn.steps) as Array<Record<string, unknown>>;
+          if (Array.isArray(arr) && arr.length > 0) {
+            parsedWorkLog = arr.map((s, i) => ({
+              id: String(s.id || `step_${i}`),
+              name: String(s.name || 'tool'),
+              summary: String(s.summary || s.name || ''),
+              status: (s.status as WorkLogEntry['status']) || 'running',
+              ts: Number(s.ts || Date.now()),
+            }));
+          }
+        } catch {
+          // ignore malformed steps JSON
+        }
+      }
+      const liveReceipts = mapRelayReceiptsFromWire(hostId, liveTurn.relayReceipts);
+      const liveAdminReceipts = mapAdminReceiptsFromWire(hostId, liveTurn.adminReceipts);
+      messages.push({
+        id: liveMsgId,
+        from: fullAid,
+        engine: liveTurn.engine ? toUIEngineKey(String(liveTurn.engine)) : 'Antigravity',
+        text: String(liveTurn.text || ''),
+        workLog: parsedWorkLog,
+        citations: Array.isArray(liveTurn.citations) ? (liveTurn.citations as MemoryCitation[]) : undefined,
+        ...(liveReceipts ? { relayReceipts: liveReceipts } : {}),
+        ...(liveAdminReceipts ? { adminReceipts: liveAdminReceipts } : {}),
+        streaming: true,
+      });
+    } else {
+      const prev = prevThreadsById.get(fullTid);
+      const prevStreaming = prev?.messages.find((m) => m.streaming);
+      const agentWorking =
+        prevStreaming &&
+        newAgents.some((a) => a.id === prevStreaming.from && (a.status === 'working' || a.status === 'waiting'));
+      if (prevStreaming && agentWorking) {
+        typing.push(prevStreaming.from);
+        messages.push(prevStreaming);
+      }
+    }
+
+    const pendingAdminPerms = activeAdminPermsByThread.get(rawTid);
+    if (pendingAdminPerms && pendingAdminPerms.length > 0) {
+      for (const perm of pendingAdminPerms) {
+        const reqId = String(perm.requestId || '').trim();
+        if (!reqId) continue;
+        if (messages.some((m) => m.approval?.reqId === reqId)) continue;
+        const rawAid = String(perm.agentId || t.agentId || '');
+        const fullAid = rawAid ? `${hostId}:${rawAid}` : '';
+        const permAgent = newAgents.find((a) => a.id === fullAid);
+        const preview = mapAdminPlanPreviewFromWire(perm.adminPlanPreview);
+        messages.push({
+          id: `perm_sync_${reqId}`,
+          from: fullAid || (t.agentId ? `${hostId}:${String(t.agentId)}` : 'system'),
+          engine: permAgent?.engine || 'Antigravity',
+          text: '',
+          approval: {
+            reqId,
+            kind: 'platform_admin_plan',
+            cmd: String(perm.summary || preview?.summary || ''),
+            done: false,
+            ...(preview ? { adminPlanPreview: preview } : {}),
+          },
+          ts: typeof perm.createdAt === 'number' && perm.createdAt > 0 ? perm.createdAt : Date.now(),
+        });
+      }
+    }
+
+    const prevThreadForAdmin = prevThreadsById.get(fullTid);
+    if (prevThreadForAdmin) {
+      const allAdminReceiptReqIds = new Set<string>();
+      for (const msg of messages) {
+        for (const rcpt of msg.adminReceipts ?? []) {
+          if (rcpt.requestId) allAdminReceiptReqIds.add(rcpt.requestId);
+        }
+      }
+      for (const pm of prevThreadForAdmin.messages) {
+        if (pm.approval?.kind !== 'platform_admin_plan') continue;
+        const reqId = pm.approval.reqId || '';
+        if (reqId && messages.some((m) => m.approval?.reqId === reqId)) continue;
+        if (pm.approval.done) {
+          messages.push(pm);
+        } else if (reqId && allAdminReceiptReqIds.has(reqId)) {
+          messages.push({
+            ...pm,
+            approval: { ...pm.approval, done: true, decision: 'approved' },
+          });
+        } else if (
+          liveTurn ||
+          newAgents.some((a) => a.id === pm.from && (a.status === 'working' || a.status === 'waiting')) ||
+          (typeof pm.ts === 'number' && Date.now() - pm.ts < 60_000)
+        ) {
+          messages.push(pm);
+        }
+      }
+    }
+
+    const workflow = mapWorkflowFromWire(hostId, t.workflow);
+    const wireRelayMaxTurns = typeof t.relayMaxTurns === 'number' && t.relayMaxTurns > 0 ? t.relayMaxTurns : undefined;
+    const wireRelayCheckpoint = mapRelayCheckpointFromWire(t.relayCheckpoint);
+    const relayCheckpoint =
+      wireRelayCheckpoint !== undefined
+        ? wireRelayCheckpoint
+        : prevThreadForAdmin && prevThreadForAdmin.relayCheckpoint !== undefined
+          ? null
+          : undefined;
+
+    return {
+      id: fullTid,
+      rawId: rawTid,
+      hostId,
+      type: (t.type as 'dm' | 'group') || 'dm',
+      name: String(t.name || ''),
+      agentId: t.agentId ? `${hostId}:${String(t.agentId)}` : '',
+      members: ((t.members as string[]) || []).map((m) => `${hostId}:${m}`),
+      lead: t.leadAgentId ? `${hostId}:${String(t.leadAgentId)}` : '',
+      workspaceId: t.workspaceId ? String(t.workspaceId) : undefined,
+      workspace: String(t.workspacePath || wsDefault),
+      isGitRepo: typeof t.isGitRepo === 'boolean' ? t.isGitRepo : undefined,
+      changes: 0,
+      writer: null,
+      typing,
+      ...(workflow ? { workflow } : {}),
+      ...(wireRelayMaxTurns ? { relayMaxTurns: wireRelayMaxTurns } : {}),
+      ...(relayCheckpoint !== undefined ? { relayCheckpoint } : {}),
+      messages,
+    };
+  });
+
+  const mergedAgents = [...get().agents.filter((a) => a.hostId !== hostId), ...newAgents];
+  const mergedThreads = [...get().threads.filter((t) => t.hostId !== hostId), ...newThreads];
+  const curActive = get().activeThreadId;
+  const pendingTid = get().pendingSelectThreadId;
+  const pendingHit = pendingTid && get().activeHostId === hostId && mergedThreads.some((t) => t.id === pendingTid);
+  const stillValid = curActive && mergedThreads.some((t) => t.id === curActive && t.hostId === get().activeHostId);
+  const first =
+    mergedThreads.find((t) => t.type === 'group' && t.hostId === hostId) ??
+    mergedThreads.find((t) => t.hostId === hostId) ??
+    null;
+
+  const patch: Partial<WorkspaceStore> = {
+    agents: mergedAgents,
+    threads: mergedThreads,
+    creatingAgent: false,
+    activeThreadId: pendingHit
+      ? pendingTid
+      : get().activeHostId === hostId && !stillValid
+        ? first
+          ? first.id
+          : null
+        : curActive,
+    ...(pendingHit ? { pendingSelectThreadId: null } : {}),
+  };
+  if (Array.isArray(b.workspaces)) {
+    const nextWorkspaces = b.workspaces as WorkspaceInfo[];
+    patch.workspaces = nextWorkspaces;
+    if (get().activeHostId === hostId) {
+      const currentSelected = get().selectedWorkspaceId;
+      const candidate =
+        currentSelected && currentSelected !== 'all'
+          ? currentSelected
+          : loadHostSelectedWorkspaceId(hostId);
+      patch.selectedWorkspaceId = reconcileSelectedWorkspaceId(candidate, nextWorkspaces);
+    }
+  }
+  if (b.archiveStats && typeof b.archiveStats === 'object') patch.archiveStats = b.archiveStats as ArchiveStats;
+  if (Array.isArray(b.docs)) patch.sharedDocs = b.docs as SharedDoc[];
+  if (Array.isArray(b.skills)) {
+    const localSkills = (b.skills as unknown[]).map(mapWireSkill).filter((x): x is Skill => x !== null);
+    const cloudOnly = get().skills.filter((s) => s.source !== 'official' && !s.mountedEngines);
+    patch.skills = mergeSkills(cloudOnly, localSkills);
+  }
+  if (b.queuedMessages && typeof b.queuedMessages === 'object') {
+    const nextQueues: Record<string, QueuedMessageItem[]> = {};
+    for (const [k, v] of Object.entries(get().queuedMessages)) {
+      if (!k.startsWith(`${hostId}:`)) nextQueues[k] = v;
+    }
+    for (const [rawTid, rawItems] of Object.entries(b.queuedMessages as Record<string, unknown>)) {
+      if (Array.isArray(rawItems) && rawItems.length > 0) {
+        nextQueues[`${hostId}:${rawTid}`] = rawItems as QueuedMessageItem[];
+      }
+    }
+    patch.queuedMessages = nextQueues;
+  }
+  if (b.contextHealth && typeof b.contextHealth === 'object') {
+    const nextMemories: Record<string, ThreadMemoryState> = { ...get().threadMemories };
+    for (const [rawTid, rawHealth] of Object.entries(b.contextHealth as Record<string, unknown>)) {
+      if (!rawTid || !rawHealth || typeof rawHealth !== 'object') continue;
+      const fullTid = scopedThreadKey(hostId, rawTid);
+      const existing = nextMemories[fullTid];
+      nextMemories[fullTid] = {
+        threadId: rawTid,
+        items: existing?.items ?? [],
+        epochs: existing?.epochs ?? [],
+        health: mergeContextHealth(rawTid, existing?.health, rawHealth as Partial<ContextHealth>),
+      };
+    }
+    patch.threadMemories = nextMemories;
+  }
+
+  if (get().activeHostId === hostId) {
+    const userId = get().user?.id;
+    const hostKey = `${userId || 'self-hosted'}:${hostId}`;
+    const alreadyHydrated = get().readStateHydratedHostKey === hostKey;
+    const baseLoaded = alreadyHydrated
+      ? { map: get().readState, persisted: true }
+      : loadHostReadState(userId, hostId);
+    const reconciled = reconcileReadStateOnHostSync(newThreads, baseLoaded.map, baseLoaded.persisted);
+    const resolvedActiveTid = patch.activeThreadId as string | null;
+    const readingActive =
+      Boolean(resolvedActiveTid) &&
+      viewerState.visible &&
+      (typeof document === 'undefined' || !document.hidden) &&
+      viewerState.atBottom;
+    if (resolvedActiveTid && readingActive) {
+      const activeT = newThreads.find((t) => t.id === resolvedActiveTid);
+      if (activeT) {
+        reconciled[resolvedActiveTid] = buildReadCursor(activeT);
+      }
+    }
+    saveHostReadState(userId, hostId, reconciled);
+    patch.readState = reconciled;
+    patch.readStateHydratedHostKey = hostKey;
+  }
+
+  set(patch);
+  hostWS.send('agent.genesis.status', '', '', {});
+}

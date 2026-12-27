@@ -1,0 +1,294 @@
+import { mapEngineList, normalizeEngineCatalog } from '@/lib/constants';
+import { compareSemver, isUpgradeBusyPhase, type NodeUpgradeState } from '@/lib/nodeUpgrade';
+import { hostWS } from '@/lib/ws';
+import { reconcileCommittedUserMessages } from '@musedesk/core';
+import {
+  clearGenesisWatchdog,
+  clearHandoffTimer,
+  clearUpgradeFallbackTimer,
+  rejectAllPendingUploads,
+  scopedThreadKey,
+} from '@/stores/slices/storeHelpers';
+import {
+  makeDefaultContextHealth,
+  mapWireSkill,
+  mergeContextHealth,
+  mergeSkills,
+} from '@/stores/slices/wireMappers';
+import { handleGenesisEnvelope } from '@/stores/slices/wsDispatchGenesis';
+import { handleHostStateEnvelope } from '@/stores/slices/wsDispatchHostState';
+import { handleFsAndArchiveEnvelope } from '@/stores/slices/wsDispatchFs';
+import { handleEntityAndWorkspaceEnvelope } from '@/stores/slices/wsDispatchWorkspace';
+import { handleAgentEventEnvelope } from '@/stores/slices/wsDispatchAgentEvent';
+import type { QueuedMessageItem, StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
+import type {
+  ContextHealth,
+  EngineInfo,
+  InjectedDocSummary,
+  MemoryItem,
+  SessionEpoch,
+  Skill,
+} from '@/types/musedesk';
+
+export type WsDispatchSlice = Pick<WorkspaceStore, 'handleEnvelope'>;
+
+export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchSlice {
+  return {
+    handleEnvelope: (env) => {
+      const hostId = env.hostId || hostWS.currentHostId();
+      const b = (env.body ?? {}) as Record<string, unknown>;
+
+      let pluginHandled = false;
+      if (typeof window !== 'undefined') {
+        const ev = new CustomEvent('musedesk:ws-envelope', { detail: env, cancelable: true });
+        pluginHandled = !window.dispatchEvent(ev);
+      }
+
+      if (env.type === 'error') {
+        if (!pluginHandled) get().flash(String(b.message || b.code || '操作未完成'));
+        return;
+      }
+
+      if (env.type === 'host.status') {
+        const online = Boolean(b.online);
+        if (!online) {
+          rejectAllPendingUploads('主机已离线，上传中断');
+          clearGenesisWatchdog(hostId);
+        }
+        set({
+          hosts: get().hosts.map((h) => (h.id === hostId ? { ...h, status: online ? 'online' : 'offline' } : h)),
+          probingEngines: online ? get().probingEngines : false,
+        });
+        if (online) {
+          const h = get().hosts.find((x) => x.id === hostId);
+          if (h) get().flash(`${h.name} 已在线`);
+          hostWS.send('host.sync', '', '', {});
+        }
+        return;
+      }
+
+      if (env.type === 'host.probing') {
+        set({ probingEngines: Boolean(b.probing) });
+        return;
+      }
+
+      if (handleGenesisEnvelope(env, hostId, b, set, get)) return;
+
+      if (env.type === 'node.upgrade.progress') {
+        clearUpgradeFallbackTimer(hostId);
+        const stage = String(b.stage || '').trim();
+        const code = typeof b.code === 'string' ? b.code.trim() : '';
+        const targetVersion = typeof b.targetVersion === 'string' ? b.targetVersion.trim() : undefined;
+        const currentVersion = typeof b.currentVersion === 'string' ? b.currentVersion.trim() : undefined;
+        const percent = typeof b.percent === 'number' ? b.percent : undefined;
+        const activeTurns = typeof b.activeTurns === 'number' ? b.activeTurns : undefined;
+        const message = typeof b.message === 'string' ? b.message : undefined;
+        const prev = get().nodeUpgrades[hostId];
+
+        let phase: NodeUpgradeState['phase'] = prev?.phase ?? 'checking';
+        if (stage === 'checking' || stage === 'downloading' || stage === 'verifying' || stage === 'restarting' || stage === 'completed') {
+          phase = stage;
+        } else if (stage === 'failed') {
+          phase = code === 'busy_active_turns' ? 'busy' : code === 'upgrade_in_progress' ? 'downloading' : 'error';
+        }
+        set({
+          nodeUpgrades: {
+            ...get().nodeUpgrades,
+            [hostId]: {
+              phase,
+              targetVersion: targetVersion || prev?.targetVersion,
+              currentVersion: currentVersion || prev?.currentVersion,
+              percent: percent !== undefined ? percent : prev?.percent,
+              activeTurns,
+              code: code || undefined,
+              message,
+              updatedAt: Date.now(),
+            },
+          },
+        });
+        return;
+      }
+
+      if (env.type === 'skills.updated') {
+        if (Array.isArray(b.skills)) {
+          const localSkills = (b.skills as unknown[]).map(mapWireSkill).filter((x): x is Skill => x !== null);
+          const cloudOnly = get().skills.filter((s) => s.source !== 'official' && !s.mountedEngines);
+          set({ skills: mergeSkills(cloudOnly, localSkills) });
+        }
+        return;
+      }
+
+      if (env.type === 'host.capabilities') {
+        const hasEngines = Array.isArray(b.engines);
+        const rawEngines = hasEngines ? (b.engines as EngineInfo[]) : null;
+        const mapped = rawEngines ? mapEngineList(rawEngines) : null;
+        const catalog = rawEngines ? normalizeEngineCatalog(rawEngines) : null;
+        const nv = typeof b.nodeVersion === 'string' ? b.nodeVersion.trim() : '';
+        const prevUpgrade = get().nodeUpgrades[hostId];
+        let nextUpgrades = get().nodeUpgrades;
+        if (
+          nv &&
+          prevUpgrade &&
+          isUpgradeBusyPhase(prevUpgrade.phase) &&
+          (!prevUpgrade.targetVersion || compareSemver(nv, prevUpgrade.targetVersion) >= 0)
+        ) {
+          clearUpgradeFallbackTimer(hostId);
+          nextUpgrades = {
+            ...nextUpgrades,
+            [hostId]: {
+              ...prevUpgrade,
+              phase: 'completed',
+              currentVersion: nv,
+              targetVersion: nv,
+              percent: 100,
+              updatedAt: Date.now(),
+            },
+          };
+        }
+        set({
+          hosts: get().hosts.map((h) =>
+            h.id === hostId
+              ? { ...h, ...(mapped ? { engines: mapped } : {}), ...(catalog ? { engineCatalog: catalog } : {}), nodeVersion: nv || h.nodeVersion }
+              : h,
+          ),
+          nodeUpgrades: nextUpgrades,
+          ...(hasEngines ? { probingEngines: false } : {}),
+        });
+        return;
+      }
+
+      if (env.type === 'host.state') {
+        handleHostStateEnvelope(hostId, b, set, get);
+        return;
+      }
+
+      if (env.type === 'memory.state') {
+        const stateObj = (b.state && typeof b.state === 'object' ? b.state : b) as Record<string, unknown>;
+        const rawTid = String(b.threadId || stateObj.threadId || env.threadId || '');
+        if (rawTid) {
+          const fullTid = scopedThreadKey(hostId, rawTid);
+          const prev = get().threadMemories[fullTid];
+          const items = Array.isArray(stateObj.items) ? (stateObj.items as MemoryItem[]) : prev?.items ?? [];
+          const epochs = Array.isArray(stateObj.epochs) ? (stateObj.epochs as SessionEpoch[]) : prev?.epochs ?? [];
+          const injectedDocs = Array.isArray(stateObj.injectedDocs)
+            ? (stateObj.injectedDocs as InjectedDocSummary[])
+            : prev?.injectedDocs;
+          const workspaceId = typeof stateObj.workspaceId === 'string' ? stateObj.workspaceId : prev?.workspaceId;
+          const health =
+            stateObj.health && typeof stateObj.health === 'object'
+              ? mergeContextHealth(rawTid, prev?.health, stateObj.health as Partial<ContextHealth>)
+              : prev?.health ?? makeDefaultContextHealth(rawTid);
+          set({
+            threadMemories: {
+              ...get().threadMemories,
+              [fullTid]: {
+                threadId: rawTid,
+                ...(workspaceId ? { workspaceId } : {}),
+                items,
+                epochs,
+                health,
+                ...(injectedDocs ? { injectedDocs } : {}),
+              },
+            },
+          });
+        }
+        return;
+      }
+
+      if (env.type === 'context.health') {
+        const healthObj = (b.health && typeof b.health === 'object' ? b.health : b) as Record<string, unknown>;
+        const rawTid = String(b.threadId || healthObj.threadId || env.threadId || '');
+        if (rawTid) {
+          const fullTid = scopedThreadKey(hostId, rawTid);
+          const prev = get().threadMemories[fullTid];
+          set({
+            threadMemories: {
+              ...get().threadMemories,
+              [fullTid]: {
+                threadId: rawTid,
+                items: prev?.items ?? [],
+                epochs: prev?.epochs ?? [],
+                health: mergeContextHealth(rawTid, prev?.health, healthObj as Partial<ContextHealth>),
+              },
+            },
+          });
+        }
+        return;
+      }
+
+      if (env.type === 'memory.handoff.result') {
+        const rawTid = String(b.threadId || env.threadId || '');
+        if (rawTid) {
+          const fullTid = scopedThreadKey(hostId, rawTid);
+          clearHandoffTimer(fullTid);
+          clearHandoffTimer(rawTid);
+          const nextLoading = { ...get().handoffLoading, [fullTid]: false };
+          if (b.state && typeof b.state === 'object') {
+            const st = b.state as Record<string, unknown>;
+            const prev = get().threadMemories[fullTid];
+            set({
+              handoffLoading: nextLoading,
+              threadMemories: {
+                ...get().threadMemories,
+                [fullTid]: {
+                  threadId: rawTid,
+                  items: Array.isArray(st.items) ? (st.items as MemoryItem[]) : prev?.items ?? [],
+                  epochs: Array.isArray(st.epochs) ? (st.epochs as SessionEpoch[]) : prev?.epochs ?? [],
+                  health:
+                    st.health && typeof st.health === 'object'
+                      ? mergeContextHealth(rawTid, prev?.health, st.health as Partial<ContextHealth>)
+                      : prev?.health ?? makeDefaultContextHealth(rawTid),
+                },
+              },
+            });
+          } else {
+            set({ handoffLoading: nextLoading });
+          }
+        } else {
+          clearHandoffTimer();
+          set({ handoffLoading: {} });
+        }
+        get().flash(b.ok ? '已整理记忆，保留重点并开启新一轮对话' : `整理失败：${String(b.error || b.message || '未知错误')}`);
+        return;
+      }
+
+      if (env.type === 'thread.queue.updated') {
+        const rawTid = String(b.threadId || env.threadId || '');
+        if (rawTid) {
+          const fullTid = `${hostId}:${rawTid}`;
+          const items = Array.isArray(b.items) ? (b.items as QueuedMessageItem[]) : [];
+          set({ queuedMessages: { ...get().queuedMessages, [fullTid]: items } });
+        }
+        return;
+      }
+
+      if (env.type === 'thread.userMessages.committed') {
+        const rawTid = String(b.threadId || env.threadId || '');
+        const rawMsgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>) : [];
+        if (rawTid && rawMsgs.length > 0) {
+          const fullTid = `${hostId}:${rawTid}`;
+          const targetThread = get().threads.find((t) => t.id === fullTid);
+          if (targetThread) {
+            const prevQueue = get().queuedMessages[fullTid] || [];
+            const res = reconcileCommittedUserMessages(targetThread.messages, prevQueue, rawMsgs);
+            const patch: Partial<WorkspaceStore> = {};
+            if (res.messagesChanged) {
+              patch.threads = get().threads.map((t) => (t.id === fullTid ? { ...t, messages: res.nextMessages } : t));
+            }
+            if (res.queueChanged) {
+              patch.queuedMessages = { ...get().queuedMessages, [fullTid]: res.nextQueue };
+            }
+            if (patch.threads || patch.queuedMessages) set(patch);
+          }
+        }
+        return;
+      }
+
+      if (handleFsAndArchiveEnvelope(env, hostId, b, set, get)) return;
+      if (handleEntityAndWorkspaceEnvelope(env, hostId, b, set, get)) return;
+
+      if (env.type !== 'agent.event') return;
+      handleAgentEventEnvelope(env, hostId, b, set, get);
+    },
+  };
+}
