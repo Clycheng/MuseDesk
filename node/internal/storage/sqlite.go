@@ -304,7 +304,7 @@ CREATE INDEX IF NOT EXISTS idx_platform_admin_audit_ts ON platform_admin_audit_l
 
 	s := &Store{db: db}
 	s.initFTSTables()
-	if err := s.initMemoryTables(); err != nil {
+	if err := s.initExtraTables(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

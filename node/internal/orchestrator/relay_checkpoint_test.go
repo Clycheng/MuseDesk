@@ -104,8 +104,11 @@ func TestFreeGroupDefault8TurnCheckpointRestartContinueAndStop(t *testing.T) {
 	a1 := orch1.CreateAgent("负责人A", "Lead", protocol.EngineAntigravity)
 	a2 := orch1.CreateAgent("开发B", "Dev", protocol.EngineCodex)
 	grp := orch1.CreateGroup("自由协作群", []string{a1.ID, a2.ID}, a1.ID)
+	if err := orch1.SetGroupRelayLimit(grp.ID, 8); err != nil {
+		t.Fatalf("SetGroupRelayLimit(8): %v", err)
+	}
 
-	// 1. Default 8-turn limit pauses cleanly after 8 actual executed turns (4A + 4B).
+	// 1. Explicit 8-turn limit pauses cleanly after 8 actual executed turns (4A + 4B).
 	orch1.HandleUserMessage(context.Background(), grp.ID, "启动长讨论")
 
 	mu.Lock()

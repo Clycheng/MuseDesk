@@ -16,6 +16,7 @@ import (
 	"github.com/musedesk/musedesk/node/internal/diagnostics"
 	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/protocol"
+	"github.com/musedesk/musedesk/node/internal/storage"
 )
 
 const (
@@ -264,30 +265,35 @@ func enqueueOrMergeRelayStep(queue []relayStep, targetAgentID, senderName, reply
 }
 
 // buildRelayExcerpt produces a zero-LLM single-line summary excerpt (<= maxRunes) from a reply.
+// It preserves filenames/commands inside inline backticks and skips pure section headers.
 func buildRelayExcerpt(text string, maxRunes int) string {
 	if maxRunes <= 0 {
 		maxRunes = maxRelayExcerptRunes
 	}
-	cleaned := stripNonMentionMarkdown(text)
+	cleaned := cleanRelayExcerptText(text)
 	lines := strings.Split(cleaned, "\n")
+	var firstHeaderFallback string
 	for _, rawLine := range lines {
-		line := strings.TrimSpace(rawLine)
-		if line == "" {
+		trimmed := strings.TrimSpace(rawLine)
+		if trimmed == "" || mdHorizontalRuleRe.MatchString(trimmed) || mdTableSepLineRe.MatchString(trimmed) {
 			continue
 		}
-		if mdHorizontalRuleRe.MatchString(line) || mdTableSepLineRe.MatchString(line) {
+		norm := normalizeExcerptLine(trimmed)
+		if norm == "" {
 			continue
 		}
-		line = mdHeadingPrefixRe.ReplaceAllString(line, "")
-		line = mdListPrefixRe.ReplaceAllString(line, "")
-		line = strings.TrimSpace(strings.Trim(line, "|"))
-		line = strings.Join(strings.Fields(line), " ")
-		if line == "" {
+		if isPureSectionHeaderLine(trimmed) {
+			if firstHeaderFallback == "" {
+				firstHeaderFallback = norm
+			}
 			continue
 		}
-		return diagnostics.TruncateRunes(line, maxRunes)
+		return diagnostics.TruncateRunes(norm, maxRunes)
 	}
-	fallback := strings.Join(strings.Fields(strings.TrimSpace(text)), " ")
+	if firstHeaderFallback != "" {
+		return diagnostics.TruncateRunes(firstHeaderFallback, maxRunes)
+	}
+	fallback := normalizeExcerptLine(strings.ReplaceAll(text, "`", ""))
 	return diagnostics.TruncateRunes(fallback, maxRunes)
 }
 
@@ -297,6 +303,11 @@ func (o *Orchestrator) effectiveGroupRelayLimit(threadID string) int {
 			return n
 		}
 	}
+	runRow, hasRun := o.getOrInitThreadRunRow(threadID)
+	if hasRun && runRow.RunMode == storage.RunModeExecution {
+		// Execution groups disable the 8/15-turn mid-run brake (governed by StallNoProgressTurns & 30-turn safety valve).
+		return 0
+	}
 	o.mu.Lock()
 	th := o.threads[threadID]
 	var maxTurns int
@@ -304,10 +315,10 @@ func (o *Orchestrator) effectiveGroupRelayLimit(threadID string) int {
 		maxTurns = th.RelayMaxTurns
 	}
 	o.mu.Unlock()
-	if maxTurns == protocol.DeepDiscussGroupRelayTurns {
-		return protocol.DeepDiscussGroupRelayTurns
+	if maxTurns == protocol.DefaultGroupRelayTurns {
+		return protocol.DefaultGroupRelayTurns
 	}
-	return protocol.DefaultGroupRelayTurns
+	return DiscussionDefaultRelayTurns
 }
 
 func (o *Orchestrator) clearRelayCheckpointLocked(th *ThreadRecord) bool {
@@ -349,10 +360,16 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 	isFreeGroup := th != nil && th.Type == "group" && th.Workflow == nil
 	o.mu.Unlock()
 
+	runRow, hasRun := o.getOrInitThreadRunRow(threadID)
+	isExecutionMode := hasRun && runRow.RunMode == storage.RunModeExecution
 	if roundLimit < 0 {
 		roundLimit = o.effectiveGroupRelayLimit(threadID)
 	}
 	executedTurns := initialExecutedTurns
+	var lastSpeakerID, lastSpeakerName, lastReplyText string
+	var lastTurnEnd string
+	var lastCompleted bool
+	var anyProgress bool
 
 	// Rolling summary ordered by most recent speakers (up to 5 items).
 	summaryList := make([]protocol.RelaySummaryItem, 0, maxRelaySummaryItems)
@@ -393,55 +410,23 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 		if ctx.Err() != nil {
 			return
 		}
-		if isFreeGroup && roundLimit > 0 && executedTurns >= roundLimit {
-			pendingSteps := make([]protocol.RelayPendingStep, 0, len(queue))
-			pendingNames := make([]string, 0, len(queue))
-			seenPendingName := map[string]bool{}
-			o.mu.Lock()
-			for _, st := range queue {
-				pendingSteps = append(pendingSteps, protocol.RelayPendingStep{
-					AgentID: st.agentID,
-					Prompt:  st.prompt,
-					Hop:     st.hop,
-				})
-				name := st.agentID
-				if a, ok := o.agents[st.agentID]; ok && a != nil && strings.TrimSpace(a.Name) != "" {
-					name = strings.TrimSpace(a.Name)
-				}
-				if !seenPendingName[name] {
-					seenPendingName[name] = true
-					pendingNames = append(pendingNames, name)
-				}
-			}
-			cp := &protocol.RelayCheckpoint{
-				Status:            protocol.RelayCheckpointPaused,
-				RoundLimit:        roundLimit,
-				ExecutedTurns:     executedTurns,
-				NextContinueBonus: protocol.DefaultRelayContinueBonus,
-				PendingQueue:      pendingSteps,
-				PendingAgentNames: pendingNames,
-				SummaryItems:      append([]protocol.RelaySummaryItem(nil), summaryList...),
-				PausedAt:          time.Now().UnixMilli(),
-			}
-			if curTh, ok := o.threads[threadID]; ok && curTh != nil {
-				curTh.RelayCheckpoint = cp
-				o.persistThreadLocked(curTh)
-			}
-			o.mu.Unlock()
-
-			o.broadcastRelayCheckpointUpdated(threadID, cp)
+		if isFreeGroup && isExecutionMode && executedTurns >= ExecutionSafetyValveTurns {
+			reason := fmt.Sprintf("单任务连续执行已达 %d 轮安全阀上限，已自动暂停防暗循环。", ExecutionSafetyValveTurns)
+			o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusStalled, reason)
 			o.sendEnv("agent.event", threadID, "", map[string]any{
-				"kind":    "error",
-				"code":    "relay_limit_reached",
-				"message": fmt.Sprintf("群聊自动接力已执行 %d 轮并暂停，等待你确认是否继续。", executedTurns),
+				"kind": "error", "code": "runtime_safety_valve", "message": reason,
 			})
+			return
+		}
+		if isFreeGroup && !isExecutionMode && roundLimit > 0 && executedTurns >= roundLimit {
+			o.pauseFreeGroupAtCheckpoint(threadID, queue, roundLimit, executedTurns, summaryList)
 			return
 		}
 
 		step := queue[0]
 		queue = queue[1:]
 
-		replyText := o.runAgentTurnWithMeta(ctx, threadID, step.agentID, step.prompt, step.attachments, step.citedSessionIDs, meta)
+		replyText, madeProgress := o.runAgentTurnWithProgress(ctx, threadID, step.agentID, step.prompt, step.attachments, step.citedSessionIDs, meta)
 		if replyText == "" || ctx.Err() != nil {
 			continue
 		}
@@ -460,9 +445,34 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 		o.mu.Unlock()
 
 		recordSummary(step.agentID, senderName, replyText)
+		lastSpeakerID = step.agentID
+		lastSpeakerName = senderName
+		lastReplyText = replyText
+		lastTurnEnd = parseTurnEndSignal(replyText)
+		lastCompleted = hasCompletionMarker(replyText)
 
-		if hasCompletionMarker(replyText) {
+		if lastCompleted || lastTurnEnd == "done" {
+			o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusCompleted, "")
 			return
+		}
+		if lastTurnEnd == "await_user" {
+			o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusAwaitingApproval, "等待用户确认或补充指示")
+			return
+		}
+		if madeProgress {
+			anyProgress = true
+		}
+		if isFreeGroup && isExecutionMode {
+			if madeProgress {
+				_ = o.recordThreadRunProgress(threadID, true)
+			} else if (!meta.IsWatchdogNudge || executedTurns != 1) && o.recordThreadRunProgress(threadID, false) >= StallNoProgressTurns {
+				reason := fmt.Sprintf("连续 %d 轮无实质推进（无文件改动/工具交付/阶段跃迁），已自动暂停等待介入。", StallNoProgressTurns)
+				o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusStalled, reason)
+				o.sendEnv("agent.event", threadID, "", map[string]any{
+					"kind": "error", "code": "runtime_stalled", "message": reason,
+				})
+				return
+			}
 		}
 		if len(next) > 0 {
 			for _, mid := range next {
@@ -470,6 +480,81 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 			}
 		}
 	}
+
+	if ctx.Err() != nil {
+		return
+	}
+	if meta.IsWatchdogNudge && !anyProgress && lastTurnEnd == "" && !lastCompleted {
+		o.clearActiveTurnPreserveRunning(threadID)
+		return
+	}
+	o.finalizeOrThrowbackChain(ctx, threadID, isFreeGroup, lastSpeakerID, lastSpeakerName, lastReplyText, executedTurns, roundLimit, summaryList, meta)
+}
+
+func (o *Orchestrator) pauseFreeGroupAtCheckpoint(threadID string, queue []relayStep, roundLimit, executedTurns int, summaryList []protocol.RelaySummaryItem) {
+	pendingSteps := make([]protocol.RelayPendingStep, 0, len(queue))
+	pendingNames := make([]string, 0, len(queue))
+	seenPendingName := map[string]bool{}
+	o.mu.Lock()
+	for _, st := range queue {
+		pendingSteps = append(pendingSteps, protocol.RelayPendingStep{AgentID: st.agentID, Prompt: st.prompt, Hop: st.hop})
+		name := st.agentID
+		if a, ok := o.agents[st.agentID]; ok && a != nil && strings.TrimSpace(a.Name) != "" {
+			name = strings.TrimSpace(a.Name)
+		}
+		if !seenPendingName[name] {
+			seenPendingName[name] = true
+			pendingNames = append(pendingNames, name)
+		}
+	}
+	cp := &protocol.RelayCheckpoint{
+		Status:            protocol.RelayCheckpointPaused,
+		RoundLimit:        roundLimit,
+		ExecutedTurns:     executedTurns,
+		NextContinueBonus: protocol.DefaultRelayContinueBonus,
+		PendingQueue:      pendingSteps,
+		PendingAgentNames: pendingNames,
+		SummaryItems:      append([]protocol.RelaySummaryItem(nil), summaryList...),
+		PausedAt:          time.Now().UnixMilli(),
+	}
+	if curTh, ok := o.threads[threadID]; ok && curTh != nil {
+		curTh.RelayCheckpoint = cp
+		o.persistThreadLocked(curTh)
+	}
+	o.mu.Unlock()
+
+	o.broadcastRelayCheckpointUpdated(threadID, cp)
+	o.finalizeThreadRunIfNotShutdown(context.Background(), threadID, storage.RunStatusAwaitingApproval, fmt.Sprintf("讨论已执行 %d 轮并暂停等待确认", executedTurns))
+	o.sendEnv("agent.event", threadID, "", map[string]any{
+		"kind":    "error",
+		"code":    "relay_limit_reached",
+		"message": fmt.Sprintf("群聊自动接力已执行 %d 轮并暂停，等待你确认是否继续。", executedTurns),
+	})
+}
+
+func (o *Orchestrator) finalizeOrThrowbackChain(
+	ctx context.Context,
+	threadID string,
+	isFreeGroup bool,
+	lastSpeakerID, lastSpeakerName, lastReplyText string,
+	executedTurns, roundLimit int,
+	summaryList []protocol.RelaySummaryItem,
+	meta a2aTurnMeta,
+) {
+	if isFreeGroup && lastSpeakerID != "" {
+		o.mu.Lock()
+		th := o.threads[threadID]
+		leadID := ""
+		if th != nil && th.LeadAgentID != "" && o.agents[th.LeadAgentID] != nil {
+			leadID = th.LeadAgentID
+		}
+		o.mu.Unlock()
+		if leadID != "" && lastSpeakerID != leadID && meta.BrokenChainNudges < MaxBrokenChainNudges {
+			o.scheduleBrokenChainThrowback(threadID, leadID, lastSpeakerName, lastReplyText, executedTurns, roundLimit, summaryList, meta.BrokenChainNudges)
+			return
+		}
+	}
+	o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusIdle, "")
 }
 
 // HandleRelayCheckpointAction handles user "continue" or "stop" decisions on a paused free-group checkpoint.
@@ -510,7 +595,13 @@ func (o *Orchestrator) HandleRelayCheckpointAction(ctx context.Context, threadID
 	o.mu.Unlock()
 
 	o.broadcastRelayCheckpointUpdated(threadID, nil)
-	if action == "stop" || len(validSteps) == 0 {
+	if action == "stop" {
+		o.persistUserStopped(threadID, "用户已停止继续讨论")
+		return
+	}
+	o.clearUserStoppedLatch(threadID)
+	if len(validSteps) == 0 {
+		o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusIdle, "")
 		return
 	}
 	o.startResumedRelayWorker(ctx, threadID, cp, validSteps)
@@ -548,18 +639,24 @@ func (o *Orchestrator) startResumedRelayWorker(ctx context.Context, threadID str
 		nextLimit = 0
 	}
 
-	go func() {
+	if !o.spawnBG(func() {
+		runCtx, cancelBase := o.withBaseContext(ctx)
+		defer cancelBase()
 		thMu := o.getThreadTurnMutex(threadID)
 		thMu.Lock()
-		turnCtx, cancel := context.WithCancel(ctx)
+		turnCtx, cancel := context.WithCancel(runCtx)
 		gen := o.setTurnCancel(threadID, cancel)
 		o.dispatchChainWithCheckpoint(turnCtx, threadID, steps, initialExecuted, nextLimit, seedSummary, a2aTurnMeta{TriggerMode: "user"})
 		cancel()
 		o.clearTurnCancelIfMatch(threadID, gen)
 		thMu.Unlock()
 
-		o.drainPendingQueueTail(ctx, threadID)
-	}()
+		o.drainPendingQueueTail(runCtx, threadID)
+	}) {
+		o.queueMu.Lock()
+		q.running = false
+		o.queueMu.Unlock()
+	}
 }
 
 // SetGroupRelayLimit switches a free group's relay checkpoint threshold between 8 (standard) and 15 (deep discussion).
