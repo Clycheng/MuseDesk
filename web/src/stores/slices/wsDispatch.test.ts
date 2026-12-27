@@ -285,6 +285,7 @@ describe('wsDispatch envelope handling', () => {
     expect(useWorkspaceStore.getState().creatingGroup).toBe(false);
     expect(useWorkspaceStore.getState().createGroupError).toBe('Not enough members');
 
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws_removed' });
     dispatch({
       type: 'workspaces.updated',
       hostId: 'h1',
@@ -293,5 +294,6 @@ describe('wsDispatch envelope handling', () => {
       },
     });
     expect(useWorkspaceStore.getState().workspaces.map((w) => w.id)).toEqual(['ws_beta']);
+    expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('all');
   });
 });

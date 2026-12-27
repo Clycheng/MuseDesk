@@ -22,7 +22,7 @@
     "(^|/)curatedEmployees\\.ts$"
   ],
   "baselines": {
-    "web/src/pages/WorkspacePage.tsx": 2037,
+    "web/src/pages/WorkspacePage.tsx": 2028,
     "web/src/stores/useWorkspaceStore.ts": 1173,
     "node/internal/orchestrator/orchestrator.go": 4042,
     "web/src/components/Modals.tsx": 6,

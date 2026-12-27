@@ -65,7 +65,7 @@ import {
   threadLastTs,
 } from '@/features/chat/chatHelpers';
 import { WorkspaceSidebar } from '@/features/sidebar/WorkspaceSidebar';
-import { matchesSelectedWorkspace } from '@/features/sidebar/workspaceScope';
+import { filterWorkspaceAgents, matchesSelectedWorkspace } from '@/features/sidebar/workspaceScope';
 import { ChatHeaderBar } from '@/features/chat/ChatHeaderBar';
 import { EmptyDmWelcomeView, OfflineHostState, OnlineEmptyHostState } from '@/features/chat/ChatEmptyStates';
 import { ChatMessageFeed } from '@/features/chat/ChatMessageFeed';
@@ -425,19 +425,10 @@ export function WorkspacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [threads, activeHost, selectedWorkspaceId, workspaces, search],
   );
-  const filteredAgents = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return hostAgents.filter(
-      (a) =>
-        matchesWorkspace(a.workspace) &&
-        (!q ||
-          a.name.toLowerCase().includes(q) ||
-          a.role.toLowerCase().includes(q) ||
-          (a.profile?.summary || '').toLowerCase().includes(q) ||
-          (a.profile?.strengths || []).some((s) => s.toLowerCase().includes(q))),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hostAgents, selectedWorkspaceId, workspaces, search]);
+  const filteredAgents = useMemo(
+    () => filterWorkspaceAgents(hostAgents, threads, selectedWorkspaceId, workspaces, search),
+    [hostAgents, threads, selectedWorkspaceId, workspaces, search],
+  );
   const activeDocsWorkspaceId = activeThread?.workspaceId || selectedWorkspaceId || 'all';
   const visibleDocsCount = useMemo(() => {
     if (!activeDocsWorkspaceId || activeDocsWorkspaceId === 'all') return sharedDocs.length;

@@ -1,3 +1,4 @@
+import { reconcileSelectedWorkspaceId } from '@/features/sidebar/workspaceScope';
 import { showDesktopNotification } from '@/lib/browserNotifications';
 import { GRADS, normalizeAgentProfile } from '@/lib/constants';
 import { useI18nStore } from '@/lib/i18n';
@@ -279,7 +280,16 @@ export function handleEntityAndWorkspaceEnvelope(
   }
 
   if (env.type === 'workspaces.updated' && Array.isArray(b.workspaces)) {
-    set({ workspaces: b.workspaces as WorkspaceInfo[] });
+    const nextWorkspaces = b.workspaces as WorkspaceInfo[];
+    if (get().activeHostId === hostId) {
+      const nextSelected = reconcileSelectedWorkspaceId(get().selectedWorkspaceId, nextWorkspaces);
+      if (nextSelected !== get().selectedWorkspaceId) {
+        saveHostSelectedWorkspaceId(hostId, nextSelected);
+      }
+      set({ workspaces: nextWorkspaces, selectedWorkspaceId: nextSelected });
+    } else {
+      set({ workspaces: nextWorkspaces });
+    }
     return true;
   }
 

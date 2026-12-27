@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  filterWorkspaceAgents,
   findBestMatchingWorkspace,
   GENERAL_WORKSPACE_ID,
   isPathWithinWorkspaceRoot,
@@ -9,7 +10,7 @@ import {
   reconcileSelectedWorkspaceId,
   selectedWorkspaceStorageKey,
 } from '@/features/sidebar/workspaceScope';
-import type { WorkspaceInfo } from '@/types/musedesk';
+import type { Agent, Thread, WorkspaceInfo } from '@/types/musedesk';
 
 const workspaces: WorkspaceInfo[] = [
   { id: 'ws_shared', name: 'Shared', rootPath: '/Users/dev/.musedesk/general', sessionCount: 0, docCount: 0, lastActiveAt: 0 },
@@ -53,5 +54,57 @@ describe('workspaceScope isolation helpers', () => {
     expect(reconcileSelectedWorkspaceId(GENERAL_WORKSPACE_ID, workspaces)).toBe(GENERAL_WORKSPACE_ID);
     expect(reconcileSelectedWorkspaceId('ws_deleted', workspaces)).toBe('all');
     expect(selectedWorkspaceStorageKey('host-1')).toBe('musedesk.selectedWorkspace.v1:host-1');
+  });
+
+  it('filters host agents using DM thread workspaceId before path fallback', () => {
+    const makeAgent = (id: string, name: string, workspace: string): Agent => ({
+      id,
+      rawId: id,
+      hostId: 'h1',
+      name,
+      role: 'Engineer',
+      engine: 'codex',
+      grad: 0,
+      workspace,
+      status: 'idle',
+    });
+    const makeDm = (agentId: string, workspaceId: string, workspace: string): Thread => ({
+      id: `dm-${agentId}`,
+      rawId: `dm-${agentId}`,
+      hostId: 'h1',
+      type: 'dm',
+      name: agentId,
+      agentId,
+      members: [agentId],
+      lead: agentId,
+      workspace,
+      workspaceId,
+      changes: 0,
+      writer: null,
+      typing: [],
+      messages: [],
+    });
+
+    const hostAgents = [
+      // Agent path points to general, but DM thread is explicitly bound to ws_app
+      makeAgent('a_bound', 'Bound App Dev', '/Users/dev/.musedesk/general'),
+      // Agent path points to /code/app, but DM thread is explicitly bound to __general__
+      makeAgent('a_general', 'General Secretary', '/code/app'),
+      // Agent without a DM thread falls back to exact path prefix matching
+      makeAgent('a_v2', 'App V2 Dev', '/code/app-v2/src'),
+    ];
+    const threads = [
+      makeDm('a_bound', 'ws_app', '/Users/dev/.musedesk/general'),
+      makeDm('a_general', GENERAL_WORKSPACE_ID, '/code/app'),
+    ];
+
+    expect(filterWorkspaceAgents(hostAgents, threads, 'ws_app', workspaces, '').map((a) => a.id)).toEqual(['a_bound']);
+    expect(filterWorkspaceAgents(hostAgents, threads, GENERAL_WORKSPACE_ID, workspaces, '').map((a) => a.id)).toEqual([
+      'a_general',
+    ]);
+    expect(filterWorkspaceAgents(hostAgents, threads, 'ws_app_v2', workspaces, '').map((a) => a.id)).toEqual(['a_v2']);
+    expect(filterWorkspaceAgents(hostAgents, threads, 'all', workspaces, 'secretary').map((a) => a.id)).toEqual([
+      'a_general',
+    ]);
   });
 });

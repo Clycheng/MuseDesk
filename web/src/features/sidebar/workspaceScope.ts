@@ -1,4 +1,4 @@
-import type { WorkspaceInfo } from '@/types/musedesk';
+import type { Agent, Thread, WorkspaceInfo } from '@/types/musedesk';
 
 export const GENERAL_WORKSPACE_ID = '__general__';
 
@@ -95,4 +95,29 @@ export function reconcileSelectedWorkspaceId(
 
 export function selectedWorkspaceStorageKey(hostId: string): string {
   return `musedesk.selectedWorkspace.v1:${hostId}`;
+}
+
+export function filterWorkspaceAgents(
+  hostAgents: Agent[],
+  threads: Thread[],
+  selectedWorkspaceId: string,
+  workspaces: WorkspaceInfo[],
+  search: string,
+): Agent[] {
+  const dmWorkspaceByAgentId = new Map<string, string | undefined>();
+  for (const t of threads) {
+    if (t.type === 'dm' && t.agentId && !dmWorkspaceByAgentId.has(t.agentId)) {
+      dmWorkspaceByAgentId.set(t.agentId, t.workspaceId);
+    }
+  }
+  const q = search.trim().toLowerCase();
+  return hostAgents.filter(
+    (a) =>
+      matchesSelectedWorkspace(selectedWorkspaceId, workspaces, a.workspace, dmWorkspaceByAgentId.get(a.id)) &&
+      (!q ||
+        a.name.toLowerCase().includes(q) ||
+        a.role.toLowerCase().includes(q) ||
+        (a.profile?.summary || '').toLowerCase().includes(q) ||
+        (a.profile?.strengths || []).some((s) => s.toLowerCase().includes(q))),
+  );
 }
