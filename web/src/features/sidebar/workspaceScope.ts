@@ -1,0 +1,98 @@
+import type { WorkspaceInfo } from '@/types/musedesk';
+
+export const GENERAL_WORKSPACE_ID = '__general__';
+
+export function normalizeWorkspacePath(path?: string): string {
+  const trimmed = (path || '').trim();
+  if (!trimmed) return '';
+  if (trimmed === '/' || /^[A-Za-z]:[\\/]?$/.test(trimmed)) return trimmed;
+  return trimmed.replace(/[\\/]+$/, '');
+}
+
+export function isPathWithinWorkspaceRoot(wsPath?: string, rootPath?: string): boolean {
+  const target = normalizeWorkspacePath(wsPath);
+  const root = normalizeWorkspacePath(rootPath);
+  if (!target || !root) return false;
+  if (target === root) return true;
+  if (root === '/') return target.startsWith('/');
+  return target.startsWith(`${root}/`) || target.startsWith(`${root}\\`);
+}
+
+export function isRealNamedWorkspace(w: WorkspaceInfo): boolean {
+  return Boolean(w.id && w.id !== 'ws_shared' && w.id !== GENERAL_WORKSPACE_ID);
+}
+
+export function findBestMatchingWorkspace(
+  wsPath: string | undefined,
+  workspaces: WorkspaceInfo[],
+): WorkspaceInfo | null {
+  const target = normalizeWorkspacePath(wsPath);
+  if (!target) return null;
+  let best: WorkspaceInfo | null = null;
+  let bestLen = -1;
+  for (const w of workspaces) {
+    if (!isRealNamedWorkspace(w)) continue;
+    const root = normalizeWorkspacePath(w.rootPath);
+    if (!root || !isPathWithinWorkspaceRoot(target, root)) continue;
+    if (root.length > bestLen) {
+      best = w;
+      bestLen = root.length;
+    }
+  }
+  return best;
+}
+
+export function matchesSelectedWorkspace(
+  selectedWorkspaceId: string,
+  workspaces: WorkspaceInfo[],
+  wsPath?: string,
+  wsId?: string,
+): boolean {
+  const sel = (selectedWorkspaceId || 'all').trim();
+  if (!sel || sel === 'all') return true;
+
+  const realById = new Map<string, WorkspaceInfo>();
+  for (const w of workspaces) {
+    if (isRealNamedWorkspace(w)) {
+      realById.set(w.id, w);
+    }
+  }
+
+  const cleanWsId = (wsId || '').trim();
+
+  if (sel === GENERAL_WORKSPACE_ID) {
+    if (cleanWsId === GENERAL_WORKSPACE_ID || cleanWsId === 'ws_shared') return true;
+    if (cleanWsId && realById.has(cleanWsId)) return false;
+    return findBestMatchingWorkspace(wsPath, workspaces) === null;
+  }
+
+  const activeWs = realById.get(sel);
+  if (!activeWs) return true;
+
+  if (cleanWsId) {
+    if (cleanWsId === activeWs.id) return true;
+    if (cleanWsId === GENERAL_WORKSPACE_ID || cleanWsId === 'ws_shared' || realById.has(cleanWsId)) {
+      return false;
+    }
+  }
+
+  const best = findBestMatchingWorkspace(wsPath, workspaces);
+  return best?.id === activeWs.id;
+}
+
+export function reconcileSelectedWorkspaceId(
+  persistedId: string | null | undefined,
+  workspaces: WorkspaceInfo[],
+): string {
+  const clean = (persistedId || '').trim();
+  if (!clean || clean === 'all') return 'all';
+  if (clean === GENERAL_WORKSPACE_ID) return GENERAL_WORKSPACE_ID;
+  if (workspaces.some((w) => isRealNamedWorkspace(w) && w.id === clean)) {
+    return clean;
+  }
+  return 'all';
+}
+
+export function selectedWorkspaceStorageKey(hostId: string): string {
+  return `musedesk.selectedWorkspace.v1:${hostId}`;
+}

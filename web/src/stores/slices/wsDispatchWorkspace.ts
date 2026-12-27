@@ -1,0 +1,319 @@
+import { showDesktopNotification } from '@/lib/browserNotifications';
+import { GRADS, normalizeAgentProfile } from '@/lib/constants';
+import { useI18nStore } from '@/lib/i18n';
+import { hostWS } from '@/lib/ws';
+import {
+  buildDesensitizedNotification,
+  extractRelayMaxTurnsFromWire,
+  mapDiagnosticsReportFromWire,
+} from '@musedesk/core';
+import {
+  clearCompletionTimer,
+  clearCreateGroupTimer,
+  clearDiagnosticsTimer,
+  getNotificationLang,
+  resolveThreadDisplayName,
+  saveHostSelectedWorkspaceId,
+  scopedThreadKey,
+  shouldPushBrowserNotification,
+  viewerState,
+} from '@/stores/slices/storeHelpers';
+import {
+  buildClearedThreadMemory,
+  mapRelayCheckpointFromWire,
+  mapWorkflowFromWire,
+  mapWorkflowMetaFromWire,
+} from '@/stores/slices/wireMappers';
+import type { StoreGet, StoreSet } from '@/stores/slices/types';
+import type { AgentProfile, WorkspaceInfo, WsEnvelope } from '@/types/musedesk';
+
+export function handleEntityAndWorkspaceEnvelope(
+  env: WsEnvelope,
+  hostId: string,
+  b: Record<string, unknown>,
+  set: StoreSet,
+  get: StoreGet,
+): boolean {
+  if (env.type === 'thread.cleared') {
+    set({ creatingAgent: false });
+    const rawTid = String(b.threadId || env.threadId || '');
+    if (rawTid) {
+      const fullTid = scopedThreadKey(hostId, rawTid);
+      const prevMem = get().threadMemories[fullTid];
+      set({ threadMemories: { ...get().threadMemories, [fullTid]: buildClearedThreadMemory(rawTid, prevMem) } });
+      get().fetchThreadMemory(fullTid);
+    }
+    hostWS.send('host.sync', '', '', {});
+    return true;
+  }
+
+  if (env.type === 'agent.created') {
+    if (b.source === 'platform_admin') {
+      hostWS.send('host.sync', '', '', {});
+      return true;
+    }
+    const rawThread = b.thread as Record<string, unknown> | undefined;
+    const rawTid = String(env.threadId || rawThread?.id || '');
+    const isCreatingGroup = get().creatingGroup;
+    set({
+      creatingAgent: false,
+      ...(rawTid && !isCreatingGroup ? { pendingSelectThreadId: `${hostId}:${rawTid}` } : {}),
+    });
+    hostWS.send('host.sync', '', '', {});
+    return true;
+  }
+
+  if (env.type === 'agent.updated' && b.agent && typeof b.agent === 'object') {
+    const a = b.agent as Record<string, unknown>;
+    const rawAid = String(a.id || env.agentId || '');
+    if (rawAid) {
+      const fullAid = `${hostId}:${rawAid}`;
+      const nextTrusted = Array.isArray(a.trustedRelayTargets)
+        ? (a.trustedRelayTargets as unknown[]).map((tid) => String(tid || '').trim()).filter(Boolean).map((tid) => scopedThreadKey(hostId, tid))
+        : undefined;
+      const parsedProfile = a.profile !== undefined ? normalizeAgentProfile(a.profile as AgentProfile | undefined) : undefined;
+      set({
+        creatingAgent: false,
+        agents: get().agents.map((x) =>
+          x.id === fullAid
+            ? {
+                ...x,
+                ...(a.name ? { name: String(a.name) } : {}),
+                ...(a.role ? { role: String(a.role) } : {}),
+                ...(a.permissionMode === 'ask' || a.permissionMode === 'readonly' || a.permissionMode === 'auto'
+                  ? { permissionMode: a.permissionMode }
+                  : {}),
+                ...(a.profile !== undefined ? { profile: parsedProfile } : {}),
+                ...(typeof parsedProfile?.grad === 'number' ? { grad: parsedProfile.grad % GRADS.length } : {}),
+                ...(nextTrusted !== undefined ? { trustedRelayTargets: nextTrusted } : {}),
+                ...(typeof a.isPlatformAdmin === 'boolean' ? { isPlatformAdmin: a.isPlatformAdmin } : {}),
+              }
+            : x,
+        ),
+      });
+    }
+    hostWS.send('host.sync', '', '', {});
+    return true;
+  }
+
+  if (env.type === 'relay.checkpoint.updated') {
+    const rawTid = String(b.threadId || env.threadId || '');
+    const fullTid = rawTid ? scopedThreadKey(hostId, rawTid) : '';
+    if (fullTid) {
+      const nextCp = b.checkpoint ? (mapRelayCheckpointFromWire(b.checkpoint) ?? null) : null;
+      set({ threads: get().threads.map((t) => (t.id === fullTid ? { ...t, relayCheckpoint: nextCp } : t)) });
+      if (
+        nextCp?.status === 'paused' &&
+        viewerState.visible &&
+        (typeof document === 'undefined' || !document.hidden) &&
+        get().activeThreadId === fullTid &&
+        viewerState.atBottom
+      ) {
+        get().markThreadRead(fullTid);
+      }
+    }
+    return true;
+  }
+
+  if (env.type === 'group.relayLimit.updated') {
+    const rawTid = String(b.threadId || env.threadId || '');
+    const fullTid = rawTid ? scopedThreadKey(hostId, rawTid) : '';
+    const maxTurns = extractRelayMaxTurnsFromWire(b);
+    if (fullTid && maxTurns) {
+      set({ threads: get().threads.map((t) => (t.id === fullTid ? { ...t, relayMaxTurns: maxTurns } : t)) });
+    }
+    return true;
+  }
+
+  if (env.type === 'host.diagnostics.result') {
+    clearDiagnosticsTimer(hostId);
+    const prev = get().hostDiagnosticsByHostId[hostId];
+    if (b.ok === false || !b.report) {
+      set({
+        hostDiagnosticsByHostId: {
+          ...get().hostDiagnosticsByHostId,
+          [hostId]: { ...prev, status: 'error', error: String(b.error || 'diagnostics_failed'), updatedAt: Date.now() },
+        },
+      });
+      return true;
+    }
+    const report = mapDiagnosticsReportFromWire(b.report);
+    set({
+      hostDiagnosticsByHostId: {
+        ...get().hostDiagnosticsByHostId,
+        [hostId]: report
+          ? { status: 'ready', report, updatedAt: Date.now() }
+          : { ...prev, status: 'error', error: 'invalid_report', updatedAt: Date.now() },
+      },
+    });
+    return true;
+  }
+
+  if (env.type === 'workflow.updated') {
+    const rawTid = String(b.threadId || env.threadId || '');
+    const fullTid = rawTid ? scopedThreadKey(hostId, rawTid) : '';
+    const nextWf = mapWorkflowFromWire(hostId, b.workflow);
+    const rawMetaUpdates = Array.isArray(b.messageMetaUpdates) ? (b.messageMetaUpdates as Array<Record<string, unknown>>) : [];
+    if (fullTid && nextWf) {
+      const prevWfStatus = get().threads.find((t) => t.id === fullTid)?.workflow?.status;
+      set({
+        threads: get().threads.map((t) => {
+          if (t.id !== fullTid) return t;
+          let nextMessages = t.messages;
+          if (rawMetaUpdates.length > 0) {
+            nextMessages = [...t.messages];
+            for (const upd of rawMetaUpdates) {
+              const rawFrom = String(upd.from || '');
+              const fullFrom = rawFrom === 'user' || rawFrom === 'system' || rawFrom === 'relay' ? rawFrom : `${hostId}:${rawFrom}`;
+              const ts = typeof upd.ts === 'number' ? upd.ts : 0;
+              const parsedMeta = mapWorkflowMetaFromWire(upd.workflowMeta);
+              if (!parsedMeta) continue;
+              let idx = -1;
+              if (ts > 0) {
+                for (let i = nextMessages.length - 1; i >= 0; i--) {
+                  const m = nextMessages[i];
+                  if (m.from === fullFrom && m.ts && Math.abs(m.ts - ts) <= 2000) {
+                    idx = i;
+                    break;
+                  }
+                }
+              }
+              if (idx < 0) {
+                for (let i = nextMessages.length - 1; i >= 0; i--) {
+                  const m = nextMessages[i];
+                  if (m.from === fullFrom && !m.streaming) {
+                    idx = i;
+                    break;
+                  }
+                }
+              }
+              if (idx >= 0) nextMessages[idx] = { ...nextMessages[idx], workflowMeta: parsedMeta };
+            }
+          }
+          return { ...t, workflow: nextWf, messages: nextMessages };
+        }),
+      });
+      if (prevWfStatus !== nextWf.status && (nextWf.status === 'waiting_approval' || nextWf.status === 'blocked')) {
+        clearCompletionTimer(fullTid);
+        if (get().notifyLevel !== 'mute' && shouldPushBrowserNotification()) {
+          const freshThread = get().threads.find((t) => t.id === fullTid);
+          const payload = buildDesensitizedNotification(
+            'workflow_gate',
+            resolveThreadDisplayName(freshThread, get().agents),
+            undefined,
+            getNotificationLang(),
+          );
+          showDesktopNotification({ ...payload, tag: `musedesk-thread-${fullTid}` }, () =>
+            get().requestJumpToThread(fullTid, 'workflow_gate'),
+          );
+        }
+      }
+    }
+    return true;
+  }
+
+  if (env.type === 'group.create.failed') {
+    clearCreateGroupTimer();
+    const isZh = useI18nStore.getState().locale === 'zh-CN';
+    const errMsg =
+      String(b.error || '').trim() ||
+      (isZh ? '组建项目群失败，请检查提示后重试' : 'Failed to create group. Check the details and try again.');
+    set({ creatingGroup: false, createGroupError: errMsg });
+    return true;
+  }
+
+  if (
+    env.type === 'group.created' ||
+    env.type === 'group.updated' ||
+    env.type === 'agent.updated' ||
+    env.type === 'agent.deleted' ||
+    env.type === 'group.deleted'
+  ) {
+    if (env.type === 'group.created') {
+      if (b.source === 'platform_admin') {
+        hostWS.send('host.sync', '', '', {});
+        return true;
+      }
+      clearCreateGroupTimer();
+      const rawTid =
+        b.thread && typeof b.thread === 'object'
+          ? String((b.thread as Record<string, unknown>).id || env.threadId || '')
+          : String(env.threadId || '');
+      set({
+        creatingAgent: false,
+        creatingGroup: false,
+        createGroupError: null,
+        ...(rawTid ? { pendingSelectThreadId: scopedThreadKey(hostId, rawTid) } : {}),
+      });
+      hostWS.send('host.sync', '', '', {});
+      return true;
+    }
+    set({ creatingAgent: false });
+    hostWS.send('host.sync', '', '', {});
+    return true;
+  }
+
+  if (env.type === 'workspace.diff.result' && b.diff) {
+    const d = b.diff as { branch?: string; changedFiles?: string[]; diffText?: string };
+    const rawTid = String(env.threadId || '');
+    const diffThreadId = rawTid ? scopedThreadKey(hostId, rawTid) : get().diff.threadId;
+    set({
+      diff: {
+        loading: false,
+        threadId: diffThreadId,
+        branch: d.branch || 'HEAD',
+        changedFiles: d.changedFiles || [],
+        diffText: d.diffText || '',
+      },
+    });
+    return true;
+  }
+
+  if (env.type === 'workspace.commit.result') {
+    const ok = Boolean(b.ok);
+    get().flash(ok ? '代码已在主机提交' : `提交失败：${String(b.error || '')}`);
+    if (ok && get().activeThreadId) {
+      set({ threads: get().threads.map((t) => (t.id === get().activeThreadId ? { ...t, changes: 0 } : t)) });
+    }
+    return true;
+  }
+
+  if (env.type === 'workspaces.updated' && Array.isArray(b.workspaces)) {
+    set({ workspaces: b.workspaces as WorkspaceInfo[] });
+    return true;
+  }
+
+  if (env.type === 'workspace.updateConfig.result') {
+    get().flash(Boolean(b.ok) ? '已保存空间隔离与身份设置' : `保存失败：${String(b.error || '')}`);
+    return true;
+  }
+
+  if (env.type === 'workspace.create.result') {
+    if (Boolean(b.ok)) {
+      const ws = b.workspace as WorkspaceInfo | undefined;
+      const copied = typeof b.copiedStyle === 'number' ? b.copiedStyle : 0;
+      if (ws?.id) {
+        saveHostSelectedWorkspaceId(hostId, ws.id);
+        set({ selectedWorkspaceId: ws.id });
+      }
+      get().flash(copied > 0 ? `已创建隔离空间，并单向复制 ${copied} 条沟通风格规则` : '已创建隔离空间');
+    } else {
+      get().flash(`创建空间失败：${String(b.error || '')}`);
+    }
+    return true;
+  }
+
+  if (env.type === 'workspace.copyStyle.result') {
+    const copied = typeof b.copied === 'number' ? b.copied : 0;
+    get().flash(
+      Boolean(b.ok)
+        ? copied > 0
+          ? `已单向复制 ${copied} 条沟通风格规则快照（与原空间零联动）`
+          : '来源空间暂无可复制的沟通风格规则'
+        : `复制风格快照失败：${String(b.error || '')}`,
+    );
+    return true;
+  }
+
+  return false;
+}

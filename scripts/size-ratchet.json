@@ -22,10 +22,10 @@
     "(^|/)curatedEmployees\\.ts$"
   ],
   "baselines": {
-    "web/src/pages/WorkspacePage.tsx": 5986,
-    "web/src/stores/useWorkspaceStore.ts": 5223,
+    "web/src/pages/WorkspacePage.tsx": 2037,
+    "web/src/stores/useWorkspaceStore.ts": 1173,
     "node/internal/orchestrator/orchestrator.go": 4042,
-    "web/src/components/Modals.tsx": 3024,
+    "web/src/components/Modals.tsx": 6,
     "web/src/components/EnginesModal.tsx": 2710,
     "web/src/components/TalentStudio.tsx": 2175,
     "node/internal/orchestrator/memory_engine.go": 2094,
@@ -33,7 +33,7 @@
     "web/src/components/LocalMediaDrawer.tsx": 2073,
     "node/internal/orchestrator/platform_admin.go": 2045,
     "node/internal/orchestrator/workflow.go": 1923,
-    "web/src/components/Drawers.tsx": 1761,
+    "web/src/components/Drawers.tsx": 2,
     "node/cmd/musedesk-node/main.go": 1681,
     "node/internal/storage/sqlite.go": 1565
   }
