@@ -765,7 +765,9 @@ func (o *Orchestrator) HandleWorkflowAction(ctx context.Context, threadID, actio
 		return
 	}
 	o.markStartupRecoveryHandled(threadID)
-
+	if action != "cancel" {
+		o.clearUserStoppedLatch(threadID)
+	}
 	launch := func() *workflowLaunchSpec {
 		wfMu := o.workflowCmdLock(threadID)
 		wfMu.Lock()
@@ -802,7 +804,6 @@ func (o *Orchestrator) HandleWorkflowAction(ctx context.Context, threadID, actio
 			o.persistThreadLocked(th)
 			snap := protocol.CloneWorkflowState(wf)
 			o.mu.Unlock()
-
 			o.broadcastWorkflowUpdated(threadID, snap, nil)
 			return &workflowLaunchSpec{runGen: runGen}
 
@@ -829,7 +830,6 @@ func (o *Orchestrator) HandleWorkflowAction(ctx context.Context, threadID, actio
 			o.persistThreadLocked(th)
 			snap := protocol.CloneWorkflowState(wf)
 			o.mu.Unlock()
-
 			o.broadcastWorkflowUpdated(threadID, snap, nil)
 			return &workflowLaunchSpec{runGen: runGen}
 
@@ -868,7 +868,6 @@ func (o *Orchestrator) HandleWorkflowAction(ctx context.Context, threadID, actio
 					o.persistThreadLocked(th)
 					snap := protocol.CloneWorkflowState(wf)
 					o.mu.Unlock()
-
 					o.broadcastWorkflowUpdated(threadID, snap, nil)
 					return &workflowLaunchSpec{runGen: runGen}
 				}
@@ -914,7 +913,6 @@ func (o *Orchestrator) HandleWorkflowAction(ctx context.Context, threadID, actio
 			o.persistThreadLocked(th)
 			snap := protocol.CloneWorkflowState(wf)
 			o.mu.Unlock()
-
 			o.broadcastWorkflowUpdated(threadID, snap, nil)
 			return &workflowLaunchSpec{
 				runGen:           runGen,
@@ -953,9 +951,10 @@ func (o *Orchestrator) HandleWorkflowAction(ctx context.Context, threadID, actio
 			o.persistThreadLocked(th)
 			snap := protocol.CloneWorkflowState(th.Workflow)
 			o.mu.Unlock()
-
 			o.broadcastWorkflowUpdated(threadID, snap, nil)
 			return nil
+		case "skip":
+			return o.handleWorkflowSkipAction(threadID)
 		}
 		return nil
 	}()
@@ -966,6 +965,7 @@ func (o *Orchestrator) HandleWorkflowAction(ctx context.Context, threadID, actio
 }
 
 func (o *Orchestrator) handleWorkflowUserMessage(ctx context.Context, threadID, text string, opts SendOptions) {
+	o.clearUserStoppedLatch(threadID)
 	launch := func() *workflowLaunchSpec {
 		wfMu := o.workflowCmdLock(threadID)
 		wfMu.Lock()

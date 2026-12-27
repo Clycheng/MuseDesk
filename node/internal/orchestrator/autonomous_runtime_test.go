@@ -55,6 +55,12 @@ func (d *autoMockDriver) OpenSession(_ context.Context, opts driver.SessionOptio
 	}, nil
 }
 
+func testThreadScope(o *Orchestrator, threadID string) string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.resolveThreadWorkspaceIDLocked(o.threads[threadID])
+}
+
 func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -85,10 +91,11 @@ func TestAutonomousCrashRecoveryNoSideEffectAndUserStoppedZeroWakeup(t *testing.
 	if err := o1.SetThreadRunMode(execGrp.ID, storage.RunModeExecution); err != nil {
 		t.Fatalf("SetThreadRunMode: %v", err)
 	}
+	execScope := testThreadScope(o1, execGrp.ID)
 	// Seed running + has_side_effect=0 and 2 FIFO pending_queue items directly in SQLite (simulating mid-run crash).
 	if err := o1.Store().UpsertThreadRun(storage.ThreadRunRow{
 		ThreadID:        execGrp.ID,
-		WorkspaceID:     execGrp.WorkspaceID,
+		WorkspaceID:     execScope,
 		RunMode:         storage.RunModeExecution,
 		Status:          storage.RunStatusRunning,
 		ActiveAgentID:   a1.ID,
@@ -101,11 +108,11 @@ func TestAutonomousCrashRecoveryNoSideEffectAndUserStoppedZeroWakeup(t *testing.
 	p1, _ := json.Marshal(persistedQueuePayload{Text: "FIFO消息一：实现核心逻辑", ClientMsgID: "c_1"})
 	p2, _ := json.Marshal(persistedQueuePayload{Text: "FIFO消息二：补齐单测", ClientMsgID: "c_2"})
 	_ = o1.Store().EnqueuePendingMessage(storage.PendingQueueRow{
-		ID: "qm_1", ThreadID: execGrp.ID, WorkspaceID: execGrp.WorkspaceID,
+		ID: "qm_1", ThreadID: execGrp.ID, WorkspaceID: execScope,
 		ClientMsgID: "c_1", PayloadJSON: string(p1), TriggerMode: "user", CreatedAt: 1000,
 	})
 	_ = o1.Store().EnqueuePendingMessage(storage.PendingQueueRow{
-		ID: "qm_2", ThreadID: execGrp.ID, WorkspaceID: execGrp.WorkspaceID,
+		ID: "qm_2", ThreadID: execGrp.ID, WorkspaceID: execScope,
 		ClientMsgID: "c_2", PayloadJSON: string(p2), TriggerMode: "user", CreatedAt: 2000,
 	})
 
@@ -170,11 +177,11 @@ func TestAutonomousCrashRecoveryNoSideEffectAndUserStoppedZeroWakeup(t *testing.
 	}
 
 	waitUntil(t, 2*time.Second, "pending_queue drained in SQLite", func() bool {
-		rem, _ := o2.Store().ListPendingQueue(execGrp.ID, execGrp.WorkspaceID)
+		rem, _ := o2.Store().ListPendingQueue(execGrp.ID, testThreadScope(o2, execGrp.ID))
 		return len(rem) == 0
 	})
 
-	stoppedRow, _ := o2.Store().GetThreadRun(stoppedGrp.ID, stoppedGrp.WorkspaceID)
+	stoppedRow, _ := o2.Store().GetThreadRun(stoppedGrp.ID, testThreadScope(o2, stoppedGrp.ID))
 	if stoppedRow == nil || stoppedRow.Status != storage.RunStatusUserStopped {
 		t.Fatalf("expected stoppedGrp to remain user_stopped, got %+v", stoppedRow)
 	}
@@ -198,7 +205,7 @@ func TestAutonomousCrashRecoverySideEffectGuardAndSystemRestrictions(t *testing.
 
 		_ = o1.Store().UpsertThreadRun(storage.ThreadRunRow{
 			ThreadID:        grp.ID,
-			WorkspaceID:     grp.WorkspaceID,
+			WorkspaceID:     testThreadScope(o1, grp.ID),
 			RunMode:         storage.RunModeExecution,
 			Status:          storage.RunStatusRunning,
 			ActiveAgentID:   dev.ID,
@@ -259,7 +266,7 @@ func TestAutonomousCrashRecoverySideEffectGuardAndSystemRestrictions(t *testing.
 		if len(agents) != 1 || !strings.HasSuffix(agents[0], ":"+lead.ID) {
 			t.Fatalf("expected only lead agent to inspect (never replay dev %s), got %v", dev.ID, agents)
 		}
-		row, _ := o2.Store().GetThreadRun(grp.ID, grp.WorkspaceID)
+		row, _ := o2.Store().GetThreadRun(grp.ID, testThreadScope(o2, grp.ID))
 		if row == nil || row.Status != storage.RunStatusAwaitingApproval {
 			t.Fatalf("expected awaiting_approval after REQUIRE_APPROVAL, got %+v", row)
 		}
@@ -279,12 +286,12 @@ func TestAutonomousCrashRecoverySideEffectGuardAndSystemRestrictions(t *testing.
 		dmID := "dm-" + dev.ID
 
 		_ = o1.Store().UpsertThreadRun(storage.ThreadRunRow{
-			ThreadID: grp.ID, WorkspaceID: grp.WorkspaceID, RunMode: storage.RunModeExecution,
+			ThreadID: grp.ID, WorkspaceID: testThreadScope(o1, grp.ID), RunMode: storage.RunModeExecution,
 			Status: storage.RunStatusRunning, ActiveAgentID: dev.ID, HasSideEffect: true,
 			StallTimeoutSec: 900, LastProgressAt: time.Now().UnixMilli(),
 		})
 		_ = o1.Store().UpsertThreadRun(storage.ThreadRunRow{
-			ThreadID: dmID, WorkspaceID: o1.getThread(dmID).WorkspaceID, RunMode: storage.RunModeExecution,
+			ThreadID: dmID, WorkspaceID: testThreadScope(o1, dmID), RunMode: storage.RunModeExecution,
 			Status: storage.RunStatusRunning, ActiveAgentID: dev.ID, HasSideEffect: true,
 			StallTimeoutSec: 900, LastProgressAt: time.Now().UnixMilli(),
 		})
@@ -325,7 +332,7 @@ func TestAutonomousCrashRecoverySideEffectGuardAndSystemRestrictions(t *testing.
 			return sawDMCard && len(groupPrompts) >= 2
 		})
 
-		dmRow, _ := o2.Store().GetThreadRun(dmID, o2.getThread(dmID).WorkspaceID)
+		dmRow, _ := o2.Store().GetThreadRun(dmID, testThreadScope(o2, dmID))
 		if dmRow == nil || dmRow.Status != storage.RunStatusAwaitingApproval {
 			t.Fatalf("expected DM without lead to go straight to awaiting_approval, got %+v", dmRow)
 		}
@@ -460,7 +467,7 @@ func TestAutonomousDualTrackStoppingExcerptBrokenChainAndWatchdog(t *testing.T) 
 		if gotTurns != ExecutionSafetyValveTurns {
 			t.Fatalf("expected execution mode to run past 8 & 15 and halt at %d safety valve, got %d", ExecutionSafetyValveTurns, gotTurns)
 		}
-		row, _ := o.Store().GetThreadRun(grp.ID, grp.WorkspaceID)
+		row, _ := o.Store().GetThreadRun(grp.ID, testThreadScope(o, grp.ID))
 		if row == nil || row.Status != storage.RunStatusStalled {
 			t.Fatalf("expected stalled status at safety valve, got %+v", row)
 		}
@@ -500,7 +507,7 @@ func TestAutonomousDualTrackStoppingExcerptBrokenChainAndWatchdog(t *testing.T) 
 		if turns != StallNoProgressTurns {
 			t.Fatalf("expected execution mode to stall after %d no-progress turns, got %d", StallNoProgressTurns, turns)
 		}
-		row, _ := o.Store().GetThreadRun(grp.ID, grp.WorkspaceID)
+		row, _ := o.Store().GetThreadRun(grp.ID, testThreadScope(o, grp.ID))
 		if row == nil || row.Status != storage.RunStatusStalled {
 			t.Fatalf("expected stalled status, got %+v", row)
 		}
@@ -658,10 +665,11 @@ func TestAutonomousDualTrackStoppingExcerptBrokenChainAndWatchdog(t *testing.T) 
 		dev := o.CreateAgent("值守开发", "Dev", protocol.EngineClaude, wsDir)
 		grp := o.CreateGroup("守夜群", []string{lead.ID, dev.ID}, lead.ID, wsDir)
 
+		grpScope := testThreadScope(o, grp.ID)
 		baseTime := time.Now()
 		_ = o.Store().UpsertThreadRun(storage.ThreadRunRow{
 			ThreadID:        grp.ID,
-			WorkspaceID:     grp.WorkspaceID,
+			WorkspaceID:     grpScope,
 			RunMode:         storage.RunModeExecution,
 			Status:          storage.RunStatusRunning,
 			ActiveAgentID:   dev.ID,
@@ -685,27 +693,31 @@ func TestAutonomousDualTrackStoppingExcerptBrokenChainAndWatchdog(t *testing.T) 
 		if acted := o.RunWatchdogTick(context.Background(), baseTime.Add(65*time.Second)); acted != 1 {
 			t.Fatalf("expected 1 acted on 1st timeout, got %d", acted)
 		}
-		waitUntil(t, 2*time.Second, "1st watchdog nudge", func() bool {
+		waitUntil(t, 2*time.Second, "1st watchdog nudge settled", func() bool {
 			mu.Lock()
-			defer mu.Unlock()
-			return nudgeCalls == 1
+			calls := nudgeCalls
+			mu.Unlock()
+			row, _ := o.Store().GetThreadRun(grp.ID, grpScope)
+			return calls == 1 && row != nil && row.Status == storage.RunStatusRunning && row.ActiveTurnID == ""
 		})
 
 		// 3. Second timeout tick (> 60s after 1st nudge): 2nd nudge
 		if acted := o.RunWatchdogTick(context.Background(), baseTime.Add(135*time.Second)); acted != 1 {
 			t.Fatalf("expected 1 acted on 2nd timeout, got %d", acted)
 		}
-		waitUntil(t, 2*time.Second, "2nd watchdog nudge", func() bool {
+		waitUntil(t, 2*time.Second, "2nd watchdog nudge settled", func() bool {
 			mu.Lock()
-			defer mu.Unlock()
-			return nudgeCalls == 2
+			calls := nudgeCalls
+			mu.Unlock()
+			row, _ := o.Store().GetThreadRun(grp.ID, grpScope)
+			return calls == 2 && row != nil && row.Status == storage.RunStatusRunning && row.ActiveTurnID == ""
 		})
 
 		// 4. Third timeout tick (> 60s after 2nd nudge, noProgressTurns == 2): transitions to stalled!
 		if acted := o.RunWatchdogTick(context.Background(), baseTime.Add(205*time.Second)); acted != 1 {
 			t.Fatalf("expected 1 acted on 3rd timeout (stall transition), got %d", acted)
 		}
-		row, _ := o.Store().GetThreadRun(grp.ID, grp.WorkspaceID)
+		row, _ := o.Store().GetThreadRun(grp.ID, grpScope)
 		if row == nil || row.Status != storage.RunStatusStalled {
 			t.Fatalf("expected thread transitioned to stalled after 2 nudges, got %+v", row)
 		}
@@ -747,21 +759,23 @@ func TestAutonomousRuntimeWSHandlersAndHostState(t *testing.T) {
 		o.HandleIncoming(context.Background(), raw)
 	}
 
+	grpScope := testThreadScope(o, grp.ID)
+
 	// 1. runtime.setMode -> execution
 	sendCmd("runtime.setMode", map[string]any{"runMode": "execution"})
-	if row, _ := o.Store().GetThreadRun(grp.ID, grp.WorkspaceID); row == nil || row.RunMode != storage.RunModeExecution {
+	if row, _ := o.Store().GetThreadRun(grp.ID, grpScope); row == nil || row.RunMode != storage.RunModeExecution {
 		t.Fatalf("expected execution mode after runtime.setMode, got %+v", row)
 	}
 
 	// 2. runtime.stop -> user_stopped + clears pending_queue
 	_ = o.Store().EnqueuePendingMessage(storage.PendingQueueRow{
-		ID: "qm_stop_1", ThreadID: grp.ID, WorkspaceID: grp.WorkspaceID,
+		ID: "qm_stop_1", ThreadID: grp.ID, WorkspaceID: grpScope,
 		PayloadJSON: `{"text":"should be cleared"}`, CreatedAt: 100,
 	})
 	sendCmd("runtime.stop", map[string]any{})
 	waitUntil(t, 2*time.Second, "runtime.stop persisted user_stopped", func() bool {
-		row, _ := o.Store().GetThreadRun(grp.ID, grp.WorkspaceID)
-		rem, _ := o.Store().ListPendingQueue(grp.ID, grp.WorkspaceID)
+		row, _ := o.Store().GetThreadRun(grp.ID, grpScope)
+		rem, _ := o.Store().ListPendingQueue(grp.ID, grpScope)
 		return row != nil && row.Status == storage.RunStatusUserStopped && len(rem) == 0
 	})
 
@@ -780,35 +794,35 @@ func TestAutonomousRuntimeWSHandlersAndHostState(t *testing.T) {
 
 	// 4. runtime.clearStall resets stalled thread to idle
 	_ = o.Store().UpsertThreadRun(storage.ThreadRunRow{
-		ThreadID: grp.ID, WorkspaceID: grp.WorkspaceID, RunMode: storage.RunModeExecution,
+		ThreadID: grp.ID, WorkspaceID: grpScope, RunMode: storage.RunModeExecution,
 		Status: storage.RunStatusStalled, NoProgressTurns: 2, PausedReason: "stalled",
 	})
 	sendCmd("runtime.clearStall", map[string]any{})
 	waitUntil(t, 2*time.Second, "runtime.clearStall resets to idle", func() bool {
-		row, _ := o.Store().GetThreadRun(grp.ID, grp.WorkspaceID)
+		row, _ := o.Store().GetThreadRun(grp.ID, grpScope)
 		return row != nil && row.Status == storage.RunStatusIdle && row.NoProgressTurns == 0
 	})
 
 	// 5. runtime.resume(action="skip") transitions awaiting_approval to idle
 	_ = o.Store().UpsertThreadRun(storage.ThreadRunRow{
-		ThreadID: grp.ID, WorkspaceID: grp.WorkspaceID, RunMode: storage.RunModeExecution,
+		ThreadID: grp.ID, WorkspaceID: grpScope, RunMode: storage.RunModeExecution,
 		Status: storage.RunStatusAwaitingApproval, HasSideEffect: true, PausedReason: "need check",
 	})
 	sendCmd("runtime.resume", map[string]any{"action": "skip"})
 	waitUntil(t, 2*time.Second, "runtime.resume skip clears awaiting_approval", func() bool {
-		row, _ := o.Store().GetThreadRun(grp.ID, grp.WorkspaceID)
+		row, _ := o.Store().GetThreadRun(grp.ID, grpScope)
 		return row != nil && row.Status == storage.RunStatusIdle && !row.HasSideEffect
 	})
 
 	// 6. Legacy turn.interrupt also persists user_stopped and clears pending_queue
 	_ = o.Store().EnqueuePendingMessage(storage.PendingQueueRow{
-		ID: "qm_intr_1", ThreadID: grp.ID, WorkspaceID: grp.WorkspaceID,
+		ID: "qm_intr_1", ThreadID: grp.ID, WorkspaceID: grpScope,
 		PayloadJSON: `{"text":"must clear on interrupt"}`, CreatedAt: 200,
 	})
 	sendCmd("turn.interrupt", map[string]any{})
 	waitUntil(t, 2*time.Second, "turn.interrupt persists user_stopped and clears queue", func() bool {
-		row, _ := o.Store().GetThreadRun(grp.ID, grp.WorkspaceID)
-		rem, _ := o.Store().ListPendingQueue(grp.ID, grp.WorkspaceID)
+		row, _ := o.Store().GetThreadRun(grp.ID, grpScope)
+		rem, _ := o.Store().ListPendingQueue(grp.ID, grpScope)
 		return row != nil && row.Status == storage.RunStatusUserStopped && len(rem) == 0
 	})
 }
@@ -866,7 +880,7 @@ func TestSideEffectToolClassificationAndWorkflowSystemRecovery(t *testing.T) {
 		o1.persistThreadLocked(th)
 		o1.mu.Unlock()
 		_ = o1.Store().UpsertThreadRun(storage.ThreadRunRow{
-			ThreadID: th.ID, WorkspaceID: th.WorkspaceID, RunMode: storage.RunModeExecution,
+			ThreadID: th.ID, WorkspaceID: testThreadScope(o1, th.ID), RunMode: storage.RunModeExecution,
 			Status: storage.RunStatusRunning, ActiveAgentID: th.Workflow.Steps[0].AgentID,
 			HasSideEffect: false, StallTimeoutSec: storage.DefaultStallTimeoutSec, LastProgressAt: time.Now().UnixMilli(),
 		})
@@ -899,7 +913,7 @@ func TestSideEffectToolClassificationAndWorkflowSystemRecovery(t *testing.T) {
 		defer func() { _ = o2.Close() }()
 
 		waitUntil(t, 4*time.Second, "recovered workflow reaches completed in thread_runs", func() bool {
-			row, _ := o2.Store().GetThreadRun(th.ID, th.WorkspaceID)
+			row, _ := o2.Store().GetThreadRun(th.ID, testThreadScope(o2, th.ID))
 			return row != nil && row.Status == storage.RunStatusCompleted
 		})
 

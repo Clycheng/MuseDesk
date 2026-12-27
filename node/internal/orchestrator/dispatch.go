@@ -63,6 +63,7 @@ func (o *Orchestrator) getThreadTurnMutex(threadID string) *sync.Mutex {
 }
 
 func (o *Orchestrator) HandleUserMessageWithOptions(ctx context.Context, threadID, text string, opts SendOptions) {
+	o.clearUserStoppedLatch(threadID)
 	o.markStartupRecoveryHandled(threadID)
 	o.cancelBrokenChainTimer(threadID)
 	// Serialize turns strictly per thread (FIFO) so concurrent user follow-ups never
@@ -421,6 +422,7 @@ func (o *Orchestrator) runAgentTurnWithProgress(ctx context.Context, threadID, a
 		return "", false
 	}
 	wsPath, wsID := o.ensureTurnWorkspace(threadID, agentID, prep.wsPath, prep.wsID)
+	runScope := o.resolveEffectiveScope(wsID, wsPath)
 	activeAcct := o.selectTurnAccount(threadID, prep.engineID, prep.curDefaultQuota)
 	syncKey := threadSyncKey(prep.threadType, agentID, prep.engineID, activeAcct.ID)
 
@@ -472,7 +474,9 @@ func (o *Orchestrator) runAgentTurnWithProgress(ctx context.Context, threadID, a
 	turnState, liveSnap, unregisterTurn := o.registerActiveTurn(threadID, agentID, prep.engineID, meta, turnStartedAt)
 	defer unregisterTurn()
 	if !meta.SkipRunRecord {
-		o.onTurnStartRuntime(threadID, wsID, agentID, turnState.TurnID)
+		if !o.onTurnStartRuntime(ctx, threadID, runScope, agentID, turnState.TurnID, meta.IsWatchdogNudge) {
+			return "", false
+		}
 	}
 
 	var sent bool
@@ -482,7 +486,7 @@ func (o *Orchestrator) runAgentTurnWithProgress(ctx context.Context, threadID, a
 	}
 	onSideEffect := func() {
 		if !meta.SkipRunRecord {
-			o.markTurnSideEffect(threadID, wsID)
+			o.markTurnSideEffect(threadID, runScope)
 		}
 	}
 	res := o.collectTurnEvents(ctx, threadID, wsID, wsPath, agentID, prep.engineID, sess, liveSnap, turnStartedAt, turnCitations, onSideEffect)

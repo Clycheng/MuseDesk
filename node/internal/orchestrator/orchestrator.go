@@ -208,13 +208,7 @@ type Orchestrator struct {
 	evictedIdleSessions    atomic.Int64
 	recentErrors           *diagnostics.ErrorRing
 	reaperDone             chan struct{}
-	startupRecoveryPending map[string]bool
-	workflowRecoverySystem map[string]bool
-	brokenChainGen         map[string]uint64
-	brokenChainCancels     map[string]context.CancelFunc
-	recoveryDelay          time.Duration
-	brokenChainDelay       time.Duration
-	watchdogInterval       time.Duration
+	auto                   autonomousState
 	seq                    atomic.Uint64
 	emit                   func(protocol.Envelope)
 }
@@ -268,13 +262,7 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		workflowTurnUpdates: map[string]*workflowTurnCapture{},
 		startedAt:              time.Now(),
 		recentErrors:           diagnostics.NewErrorRing(diagnostics.MaxRecentErrors),
-		startupRecoveryPending: map[string]bool{},
-		workflowRecoverySystem: map[string]bool{},
-		brokenChainGen:         map[string]uint64{},
-		brokenChainCancels:     map[string]context.CancelFunc{},
-		recoveryDelay:          DefaultRecoveryDelay,
-		brokenChainDelay:       DefaultBrokenChainDelay,
-		watchdogInterval:       DefaultWatchdogInterval,
+		auto:                   newAutonomousState(),
 		emit:                   emit,
 	}
 	o.mu.Lock()

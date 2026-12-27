@@ -369,6 +369,7 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 	var lastSpeakerID, lastSpeakerName, lastReplyText string
 	var lastTurnEnd string
 	var lastCompleted bool
+	var anyProgress bool
 
 	// Rolling summary ordered by most recent speakers (up to 5 items).
 	summaryList := make([]protocol.RelaySummaryItem, 0, maxRelaySummaryItems)
@@ -458,10 +459,13 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 			o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusAwaitingApproval, "等待用户确认或补充指示")
 			return
 		}
+		if madeProgress {
+			anyProgress = true
+		}
 		if isFreeGroup && isExecutionMode {
 			if madeProgress {
 				_ = o.recordThreadRunProgress(threadID, true)
-			} else if o.recordThreadRunProgress(threadID, false) >= StallNoProgressTurns {
+			} else if (!meta.IsWatchdogNudge || executedTurns != 1) && o.recordThreadRunProgress(threadID, false) >= StallNoProgressTurns {
 				reason := fmt.Sprintf("连续 %d 轮无实质推进（无文件改动/工具交付/阶段跃迁），已自动暂停等待介入。", StallNoProgressTurns)
 				o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusStalled, reason)
 				o.sendEnv("agent.event", threadID, "", map[string]any{
@@ -478,6 +482,10 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 	}
 
 	if ctx.Err() != nil {
+		return
+	}
+	if meta.IsWatchdogNudge && !anyProgress && lastTurnEnd == "" && !lastCompleted {
+		o.clearActiveTurnPreserveRunning(threadID)
 		return
 	}
 	o.finalizeOrThrowbackChain(ctx, threadID, isFreeGroup, lastSpeakerID, lastSpeakerName, lastReplyText, executedTurns, roundLimit, summaryList, meta)
@@ -588,16 +596,10 @@ func (o *Orchestrator) HandleRelayCheckpointAction(ctx context.Context, threadID
 
 	o.broadcastRelayCheckpointUpdated(threadID, nil)
 	if action == "stop" {
-		if row, ok := o.getOrInitThreadRunRow(threadID); ok {
-			row.Status = storage.RunStatusUserStopped
-			row.ActiveAgentID = ""
-			row.ActiveTurnID = ""
-			row.HasSideEffect = false
-			row.PausedReason = "用户已停止继续讨论"
-			o.saveAndBroadcastThreadRun(row)
-		}
+		o.persistUserStopped(threadID, "用户已停止继续讨论")
 		return
 	}
+	o.clearUserStoppedLatch(threadID)
 	if len(validSteps) == 0 {
 		o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusIdle, "")
 		return

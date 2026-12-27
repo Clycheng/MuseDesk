@@ -154,3 +154,51 @@ func TestPendingQueueFIFOAndWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("expected 0 remaining after clear, got %+v", items)
 	}
 }
+
+func TestThreadRunsGeneralNormalizationAndConditionalUpdate(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	// Empty workspace_id MUST normalize to __general__ (never bypass isolation).
+	if err := st.UpsertThreadRun(ThreadRunRow{
+		ThreadID:    "g_gen",
+		WorkspaceID: "",
+		RunMode:     RunModeExecution,
+		Status:      RunStatusRunning,
+	}); err != nil {
+		t.Fatalf("UpsertThreadRun general failed: %v", err)
+	}
+	// Querying with "" or GeneralWorkspaceID both hit __general__, while another workspace MUST miss.
+	row, err := st.GetThreadRun("g_gen", GeneralWorkspaceID)
+	if err != nil || row == nil || row.WorkspaceID != GeneralWorkspaceID {
+		t.Fatalf("expected __general__ normalized row, got %+v err=%v", row, err)
+	}
+	if cross, err := st.GetThreadRun("g_gen", "ws_other"); err != nil || cross != nil {
+		t.Fatalf("expected nil on cross-workspace lookup, got %+v err=%v", cross, err)
+	}
+	// MarkThreadRunSideEffect with GeneralWorkspaceID MUST update the normalized row.
+	if err := st.MarkThreadRunSideEffect("g_gen", GeneralWorkspaceID); err != nil {
+		t.Fatalf("MarkThreadRunSideEffect general failed: %v", err)
+	}
+	row, _ = st.GetThreadRun("g_gen", GeneralWorkspaceID)
+	if row == nil || !row.HasSideEffect {
+		t.Fatalf("expected HasSideEffect=true for general workspace, got %+v", row)
+	}
+	// UpdateThreadRunIfStatus MUST refuse to overwrite user_stopped with a stale running snapshot.
+	row.Status = RunStatusUserStopped
+	_ = st.UpsertThreadRun(*row)
+	stale := *row
+	stale.Status = RunStatusStalled
+	updated, err := st.UpdateThreadRunIfStatus(stale, RunStatusRunning)
+	if err != nil || updated {
+		t.Fatalf("expected UpdateThreadRunIfStatus=false when status changed to user_stopped, got updated=%v err=%v", updated, err)
+	}
+	after, _ := st.GetThreadRun("g_gen", GeneralWorkspaceID)
+	if after == nil || after.Status != RunStatusUserStopped {
+		t.Fatalf("expected status preserved as user_stopped, got %+v", after)
+	}
+}

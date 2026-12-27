@@ -115,6 +115,8 @@ CREATE TABLE IF NOT EXISTS pending_queue (
 );
 CREATE INDEX IF NOT EXISTS idx_pending_queue_thread ON pending_queue(thread_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_pending_queue_ws ON pending_queue(workspace_id, thread_id, created_at ASC);
+UPDATE thread_runs SET workspace_id = '__general__' WHERE workspace_id = '' OR workspace_id = 'ws_shared';
+UPDATE pending_queue SET workspace_id = '__general__' WHERE workspace_id = '' OR workspace_id = 'ws_shared';
 `
 	_, err := s.db.Exec(ddl)
 	return err
@@ -128,7 +130,7 @@ func (s *Store) UpsertThreadRun(row ThreadRunRow) error {
 	if row.ThreadID == "" {
 		return fmt.Errorf("thread_id required")
 	}
-	row.WorkspaceID = strings.TrimSpace(row.WorkspaceID)
+	row.WorkspaceID = NormalizeWorkspaceScope(row.WorkspaceID)
 	row.RunMode = NormalizeRunMode(row.RunMode)
 	row.Status = NormalizeRunStatus(row.Status)
 	if row.StallTimeoutSec < 0 {
@@ -181,36 +183,65 @@ func scanThreadRun(scanner interface{ Scan(...any) error }) (*ThreadRunRow, erro
 	return &r, nil
 }
 
-// GetThreadRun retrieves a thread_runs row enforcing workspace_id isolation when workspaceID is non-empty.
+// GetThreadRun retrieves a thread_runs row strictly scoped to normalized workspaceID.
 func (s *Store) GetThreadRun(threadID, workspaceID string) (*ThreadRunRow, error) {
 	if s == nil || s.db == nil {
 		return nil, nil
 	}
 	threadID = strings.TrimSpace(threadID)
-	workspaceID = strings.TrimSpace(workspaceID)
 	if threadID == "" {
 		return nil, nil
 	}
-	var q string
-	var args []any
-	if workspaceID != "" {
-		q = `SELECT thread_id, workspace_id, run_mode, status, active_agent_id, active_turn_id,
-			has_side_effect, no_progress_turns, stall_timeout_sec, last_progress_at,
-			last_nudge_at, paused_reason, updated_at
-			FROM thread_runs WHERE thread_id=? AND workspace_id=?`
-		args = []any{threadID, workspaceID}
-	} else {
-		q = `SELECT thread_id, workspace_id, run_mode, status, active_agent_id, active_turn_id,
-			has_side_effect, no_progress_turns, stall_timeout_sec, last_progress_at,
-			last_nudge_at, paused_reason, updated_at
-			FROM thread_runs WHERE thread_id=?`
-		args = []any{threadID}
-	}
-	row, err := scanThreadRun(s.db.QueryRow(q, args...))
+	workspaceID = NormalizeWorkspaceScope(workspaceID)
+	const q = `SELECT thread_id, workspace_id, run_mode, status, active_agent_id, active_turn_id,
+		has_side_effect, no_progress_turns, stall_timeout_sec, last_progress_at,
+		last_nudge_at, paused_reason, updated_at
+		FROM thread_runs WHERE thread_id=? AND workspace_id=?`
+	row, err := scanThreadRun(s.db.QueryRow(q, threadID, workspaceID))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	return row, err
+}
+
+// UpdateThreadRunIfStatus atomically updates thread_runs only when the current DB status matches expectedStatus.
+func (s *Store) UpdateThreadRunIfStatus(row ThreadRunRow, expectedStatus string) (bool, error) {
+	if s == nil || s.db == nil {
+		return false, nil
+	}
+	row.ThreadID = strings.TrimSpace(row.ThreadID)
+	if row.ThreadID == "" {
+		return false, fmt.Errorf("thread_id required")
+	}
+	row.WorkspaceID = NormalizeWorkspaceScope(row.WorkspaceID)
+	row.RunMode = NormalizeRunMode(row.RunMode)
+	row.Status = NormalizeRunStatus(row.Status)
+	expectedStatus = NormalizeRunStatus(expectedStatus)
+	if row.StallTimeoutSec < 0 {
+		row.StallTimeoutSec = DefaultStallTimeoutSec
+	}
+	if row.UpdatedAt == 0 {
+		row.UpdatedAt = time.Now().UnixMilli()
+	}
+	hasSE := 0
+	if row.HasSideEffect {
+		hasSE = 1
+	}
+	res, err := s.db.Exec(`UPDATE thread_runs SET
+		run_mode=?, status=?, active_agent_id=?, active_turn_id=?,
+		has_side_effect=?, no_progress_turns=?, stall_timeout_sec=?,
+		last_progress_at=?, last_nudge_at=?, paused_reason=?, updated_at=?
+		WHERE thread_id=? AND workspace_id=? AND status=?`,
+		row.RunMode, row.Status, row.ActiveAgentID, row.ActiveTurnID,
+		hasSE, row.NoProgressTurns, row.StallTimeoutSec,
+		row.LastProgressAt, row.LastNudgeAt, row.PausedReason, row.UpdatedAt,
+		row.ThreadID, row.WorkspaceID, expectedStatus,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // ListThreadRuns lists thread_runs rows, strictly filtered by workspace_id when non-empty.
@@ -222,6 +253,7 @@ func (s *Store) ListThreadRuns(workspaceID string) ([]ThreadRunRow, error) {
 	var rows *sql.Rows
 	var err error
 	if workspaceID != "" {
+		workspaceID = NormalizeWorkspaceScope(workspaceID)
 		rows, err = s.db.Query(`SELECT thread_id, workspace_id, run_mode, status, active_agent_id, active_turn_id,
 			has_side_effect, no_progress_turns, stall_timeout_sec, last_progress_at,
 			last_nudge_at, paused_reason, updated_at
@@ -271,27 +303,20 @@ func (s *Store) ListRunningThreadRuns() ([]ThreadRunRow, error) {
 	return out, rows.Err()
 }
 
-// MarkThreadRunSideEffect atomically persists has_side_effect=1 for an active turn.
+// MarkThreadRunSideEffect atomically persists has_side_effect=1 for an active turn, strictly scoped by workspaceID.
 func (s *Store) MarkThreadRunSideEffect(threadID, workspaceID string) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
 	threadID = strings.TrimSpace(threadID)
-	workspaceID = strings.TrimSpace(workspaceID)
 	if threadID == "" {
 		return nil
 	}
+	workspaceID = NormalizeWorkspaceScope(workspaceID)
 	now := time.Now().UnixMilli()
-	if workspaceID != "" {
-		_, err := s.db.Exec(
-			`UPDATE thread_runs SET has_side_effect=1, last_progress_at=?, updated_at=? WHERE thread_id=? AND workspace_id=?`,
-			now, now, threadID, workspaceID,
-		)
-		return err
-	}
 	_, err := s.db.Exec(
-		`UPDATE thread_runs SET has_side_effect=1, last_progress_at=?, updated_at=? WHERE thread_id=?`,
-		now, now, threadID,
+		`UPDATE thread_runs SET has_side_effect=1, last_progress_at=?, updated_at=? WHERE thread_id=? AND workspace_id=?`,
+		now, now, threadID, workspaceID,
 	)
 	return err
 }
@@ -310,7 +335,7 @@ func (s *Store) EnqueuePendingMessage(row PendingQueueRow) error {
 	}
 	row.ID = strings.TrimSpace(row.ID)
 	row.ThreadID = strings.TrimSpace(row.ThreadID)
-	row.WorkspaceID = strings.TrimSpace(row.WorkspaceID)
+	row.WorkspaceID = NormalizeWorkspaceScope(row.WorkspaceID)
 	if row.ID == "" || row.ThreadID == "" {
 		return fmt.Errorf("id and thread_id required")
 	}
@@ -344,26 +369,36 @@ func scanPendingQueueRows(rows *sql.Rows) ([]PendingQueueRow, error) {
 	return out, rows.Err()
 }
 
-// ListPendingQueue returns queued items for threadID in strict FIFO order,
-// enforcing workspace_id isolation when workspaceID is non-empty.
+// UpdatePendingMessagePayload updates payload_json for a queued row (used to mark idempotent commit state).
+func (s *Store) UpdatePendingMessagePayload(threadID, workspaceID, id, payloadJSON string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	threadID = strings.TrimSpace(threadID)
+	id = strings.TrimSpace(id)
+	if threadID == "" || id == "" {
+		return nil
+	}
+	workspaceID = NormalizeWorkspaceScope(workspaceID)
+	_, err := s.db.Exec(
+		`UPDATE pending_queue SET payload_json=? WHERE thread_id=? AND workspace_id=? AND id=?`,
+		payloadJSON, threadID, workspaceID, id,
+	)
+	return err
+}
+
+// ListPendingQueue returns queued items for threadID in strict FIFO order, strictly scoped by normalized workspaceID.
 func (s *Store) ListPendingQueue(threadID, workspaceID string) ([]PendingQueueRow, error) {
 	if s == nil || s.db == nil {
 		return nil, nil
 	}
 	threadID = strings.TrimSpace(threadID)
-	workspaceID = strings.TrimSpace(workspaceID)
 	if threadID == "" {
 		return nil, nil
 	}
-	var rows *sql.Rows
-	var err error
-	if workspaceID != "" {
-		rows, err = s.db.Query(`SELECT id, thread_id, workspace_id, client_msg_id, payload_json, trigger_mode, created_at
-			FROM pending_queue WHERE thread_id=? AND workspace_id=? ORDER BY created_at ASC, rowid ASC`, threadID, workspaceID)
-	} else {
-		rows, err = s.db.Query(`SELECT id, thread_id, workspace_id, client_msg_id, payload_json, trigger_mode, created_at
-			FROM pending_queue WHERE thread_id=? ORDER BY created_at ASC, rowid ASC`, threadID)
-	}
+	workspaceID = NormalizeWorkspaceScope(workspaceID)
+	rows, err := s.db.Query(`SELECT id, thread_id, workspace_id, client_msg_id, payload_json, trigger_mode, created_at
+		FROM pending_queue WHERE thread_id=? AND workspace_id=? ORDER BY created_at ASC, rowid ASC`, threadID, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -383,19 +418,16 @@ func (s *Store) ListAllPendingQueues() ([]PendingQueueRow, error) {
 	return scanPendingQueueRows(rows)
 }
 
-// DeletePendingMessages deletes specific consumed queue items by id, scoped to threadID and optional workspaceID.
+// DeletePendingMessages deletes specific consumed queue items by id, strictly scoped to threadID and normalized workspaceID.
 func (s *Store) DeletePendingMessages(threadID, workspaceID string, ids []string) error {
 	if s == nil || s.db == nil || len(ids) == 0 {
 		return nil
 	}
 	threadID = strings.TrimSpace(threadID)
-	workspaceID = strings.TrimSpace(workspaceID)
+	workspaceID = NormalizeWorkspaceScope(workspaceID)
 	placeholders := make([]string, 0, len(ids))
 	args := make([]any, 0, len(ids)+2)
-	args = append(args, threadID)
-	if workspaceID != "" {
-		args = append(args, workspaceID)
-	}
+	args = append(args, threadID, workspaceID)
 	for _, id := range ids {
 		id = strings.TrimSpace(id)
 		if id == "" {
@@ -407,28 +439,21 @@ func (s *Store) DeletePendingMessages(threadID, workspaceID string, ids []string
 	if len(placeholders) == 0 {
 		return nil
 	}
-	q := `DELETE FROM pending_queue WHERE thread_id=? AND id IN (` + strings.Join(placeholders, ",") + `)`
-	if workspaceID != "" {
-		q = `DELETE FROM pending_queue WHERE thread_id=? AND workspace_id=? AND id IN (` + strings.Join(placeholders, ",") + `)`
-	}
+	q := `DELETE FROM pending_queue WHERE thread_id=? AND workspace_id=? AND id IN (` + strings.Join(placeholders, ",") + `)`
 	_, err := s.db.Exec(q, args...)
 	return err
 }
 
-// ClearPendingQueue deletes all queued rows for threadID, scoped to optional workspaceID.
+// ClearPendingQueue deletes all queued rows for threadID, strictly scoped to normalized workspaceID.
 func (s *Store) ClearPendingQueue(threadID, workspaceID string) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
 	threadID = strings.TrimSpace(threadID)
-	workspaceID = strings.TrimSpace(workspaceID)
 	if threadID == "" {
 		return nil
 	}
-	if workspaceID != "" {
-		_, err := s.db.Exec(`DELETE FROM pending_queue WHERE thread_id=? AND workspace_id=?`, threadID, workspaceID)
-		return err
-	}
-	_, err := s.db.Exec(`DELETE FROM pending_queue WHERE thread_id=?`, threadID)
+	workspaceID = NormalizeWorkspaceScope(workspaceID)
+	_, err := s.db.Exec(`DELETE FROM pending_queue WHERE thread_id=? AND workspace_id=?`, threadID, workspaceID)
 	return err
 }

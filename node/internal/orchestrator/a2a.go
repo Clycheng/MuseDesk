@@ -34,6 +34,7 @@ type a2aTurnMeta struct {
 	VisitedThreads    []string
 	ReadOnlyOverride  bool
 	SkipRunRecord     bool
+	IsWatchdogNudge   bool
 	BrokenChainNudges int
 }
 

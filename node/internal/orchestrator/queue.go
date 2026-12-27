@@ -21,6 +21,7 @@ type QueuedMessage struct {
 	AttachmentCount int                  `json:"attachmentCount,omitempty"`
 	CitedSessionIDs []string             `json:"citedSessionIds,omitempty"`
 	EnqueuedAt      int64                `json:"enqueuedAt"`
+	Committed       bool                 `json:"-"`
 }
 
 type threadQueue struct {
@@ -42,11 +43,16 @@ func (o *Orchestrator) EnqueueUserMessage(ctx context.Context, threadID, text st
 	if strings.TrimSpace(text) == "" && len(opts.Attachments) == 0 {
 		return
 	}
+	o.clearUserStoppedLatch(threadID)
 	o.markStartupRecoveryHandled(threadID)
 	o.clearWorkflowRecoverySystem(threadID)
 	o.cancelBrokenChainTimer(threadID)
 	if o.isWorkflowThread(threadID) {
-		go o.handleWorkflowUserMessage(ctx, threadID, strings.TrimSpace(text), opts)
+		o.spawnBG(func() {
+			runCtx, cancel := o.withBaseContext(ctx)
+			defer cancel()
+			o.handleWorkflowUserMessage(runCtx, threadID, strings.TrimSpace(text), opts)
+		})
 		return
 	}
 	// Implicit clear #1: user sends a new message in a free group with a paused checkpoint.
@@ -84,7 +90,15 @@ func (o *Orchestrator) EnqueueUserMessage(ctx context.Context, threadID, text st
 	if !q.running && len(q.pending) == 0 {
 		q.running = true
 		o.queueMu.Unlock()
-		go o.runThreadQueueWorker(ctx, threadID, []QueuedMessage{item})
+		if !o.spawnBG(func() {
+			runCtx, cancel := o.withBaseContext(ctx)
+			defer cancel()
+			o.runThreadQueueWorker(runCtx, threadID, []QueuedMessage{item})
+		}) {
+			o.queueMu.Lock()
+			q.running = false
+			o.queueMu.Unlock()
+		}
 		return
 	}
 	q.pending = append(q.pending, item)
@@ -202,6 +216,10 @@ func (o *Orchestrator) executeTurnBatchWithMeta(ctx context.Context, threadID st
 	var committedRecords []MessageRecord
 	consumedIDs := make([]string, 0, len(batch))
 
+	o.mu.Lock()
+	wsID := o.resolveThreadWorkspaceIDLocked(o.threads[threadID])
+	o.mu.Unlock()
+
 	for _, item := range batch {
 		consumedIDs = append(consumedIDs, item.ID)
 		savedAtts, promptAtts := o.persistIncomingAttachments(item.Attachments)
@@ -209,15 +227,20 @@ func (o *Orchestrator) executeTurnBatchWithMeta(ctx context.Context, threadID st
 		if displayText == "" && len(savedAtts) > 0 {
 			displayText = "请查看我发送的截图/附件并处理。"
 		}
-		rec := MessageRecord{
-			From:        "user",
-			Text:        displayText,
-			Attachments: savedAtts,
-			ClientMsgID: item.ClientMsgID,
-			TS:          time.Now().UnixMilli(),
+		alreadyAppended := item.Committed || o.hasCommittedQueuedUserMessage(threadID, item.ClientMsgID, displayText, item.EnqueuedAt, meta.TriggerMode == TriggerModeSystem)
+		if !alreadyAppended {
+			rec := MessageRecord{
+				From:        "user",
+				Text:        displayText,
+				Attachments: savedAtts,
+				ClientMsgID: item.ClientMsgID,
+				TS:          time.Now().UnixMilli(),
+			}
+			o.appendMessage(threadID, rec)
+			committedRecords = append(committedRecords, rec)
+			item.Committed = true
+			o.markPendingQueueItemCommitted(threadID, wsID, item)
 		}
-		o.appendMessage(threadID, rec)
-		committedRecords = append(committedRecords, rec)
 		displayTexts = append(displayTexts, displayText)
 
 		for _, pa := range promptAtts {
@@ -270,11 +293,11 @@ func (o *Orchestrator) executeTurnBatchWithMeta(ctx context.Context, threadID st
 	}()
 
 	o.dispatchChainWithMeta(turnCtx, threadID, combinedPrompt, recipients, 0, allPromptAtts, allCited, meta)
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && turnCtx.Err() == nil {
 		o.mu.Lock()
-		wsID := o.resolveThreadWorkspaceIDLocked(o.threads[threadID])
+		curWS := o.resolveThreadWorkspaceIDLocked(o.threads[threadID])
 		o.mu.Unlock()
-		o.deletePendingQueueItems(threadID, wsID, consumedIDs)
+		o.deletePendingQueueItems(threadID, curWS, consumedIDs)
 	}
 }
 
