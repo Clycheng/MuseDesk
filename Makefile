@@ -42,17 +42,30 @@ lint-go:
 		exit 1; \
 	fi
 	@BASE_REV="$${LINT_BASE_REV:-}"; \
-	if [ -z "$$BASE_REV" ] && [ -n "$${GITHUB_BASE_REF:-}" ] && git rev-parse --verify "origin/$${GITHUB_BASE_REF}" >/dev/null 2>&1; then \
-		BASE_REV="origin/$${GITHUB_BASE_REF}"; \
-	elif [ -z "$$BASE_REV" ] && git rev-parse --verify origin/main >/dev/null 2>&1; then \
-		if [ "$$(git rev-parse HEAD)" != "$$(git rev-parse origin/main)" ]; then \
-			BASE_REV="origin/main"; \
-		elif git rev-parse --verify HEAD~1 >/dev/null 2>&1 && [ -z "$$(git status --porcelain)" ]; then \
+	if [ -n "$$BASE_REV" ] && ! git rev-parse --verify "$$BASE_REV^{commit}" >/dev/null 2>&1; then \
+		echo "[lint-go] Invalid LINT_BASE_REV=$$BASE_REV" >&2; \
+		exit 1; \
+	fi; \
+	if [ -z "$$BASE_REV" ] && [ -n "$${GITHUB_BASE_REF:-}" ] && git rev-parse --verify "origin/$${GITHUB_BASE_REF}^{commit}" >/dev/null 2>&1; then \
+		BASE_REV="$$(git merge-base "origin/$${GITHUB_BASE_REF}" HEAD 2>/dev/null || echo "origin/$${GITHUB_BASE_REF}")"; \
+	elif [ -z "$$BASE_REV" ] && git rev-parse --verify "origin/main^{commit}" >/dev/null 2>&1; then \
+		HEAD_SHA="$$(git rev-parse HEAD)"; \
+		ORIGIN_SHA="$$(git rev-parse origin/main)"; \
+		if [ "$$HEAD_SHA" != "$$ORIGIN_SHA" ]; then \
+			MB="$$(git merge-base origin/main HEAD 2>/dev/null || true)"; \
+			if [ -n "$$MB" ] && [ "$$MB" != "$$HEAD_SHA" ]; then \
+				BASE_REV="$$MB"; \
+			elif [ -z "$$(git status --porcelain)" ] && git rev-parse --verify HEAD~1 >/dev/null 2>&1; then \
+				BASE_REV="HEAD~1"; \
+			else \
+				BASE_REV="HEAD"; \
+			fi; \
+		elif [ -z "$$(git status --porcelain)" ] && git rev-parse --verify HEAD~1 >/dev/null 2>&1; then \
 			BASE_REV="HEAD~1"; \
 		else \
 			BASE_REV="HEAD"; \
 		fi; \
-	elif [ -z "$$BASE_REV" ] && git rev-parse --verify HEAD~1 >/dev/null 2>&1; then \
+	elif [ -z "$$BASE_REV" ] && [ -z "$$(git status --porcelain)" ] && git rev-parse --verify HEAD~1 >/dev/null 2>&1; then \
 		BASE_REV="HEAD~1"; \
 	elif [ -z "$$BASE_REV" ] && git rev-parse --verify HEAD >/dev/null 2>&1; then \
 		BASE_REV="HEAD"; \

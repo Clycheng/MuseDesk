@@ -74,23 +74,32 @@ run_cloud_overlay_check() {
     return 0
   fi
   echo "[wt-gate] Running musedesk-cloud web-pro overlay build & zero-admin-leak check..."
-  local tmp_overlay
-  tmp_overlay="$(mktemp -d "${TMPDIR:-/tmp}/musedesk-cloud-overlay.XXXXXX")"
-  trap 'rm -rf "${tmp_overlay}"' RETURN
-  mkdir -p "${tmp_overlay}/web"
-  ln -s "${REPO_ROOT}/packages" "${tmp_overlay}/packages"
-  cp -R "${REPO_ROOT}/web/." "${tmp_overlay}/web/"
-  rm -rf "${tmp_overlay}/web/dist" "${tmp_overlay}/web/node_modules"
-  ln -s "${REPO_ROOT}/web/node_modules" "${tmp_overlay}/web/node_modules"
-  cp -R "${CLOUD_REPO}/web-pro/." "${tmp_overlay}/web/"
-  (cd "${tmp_overlay}/web" && npx tsc --noEmit && npm run build)
-  local leak_cnt
-  leak_cnt="$( (grep -rlE "admin\.musedesk\.cc|/api/admin/|AdminLoginPage|AdminDashboard" "${tmp_overlay}/web/dist" 2>/dev/null || true) | wc -l | tr -d ' ' )"
+  WT_TMP_OVERLAY="$(mktemp -d "${TMPDIR:-/tmp}/musedesk-cloud-overlay.XXXXXX")"
+  trap 'if [ -n "${WT_TMP_OVERLAY:-}" ] && [ -d "${WT_TMP_OVERLAY}" ]; then rm -rf "${WT_TMP_OVERLAY}"; fi' EXIT INT TERM
+  mkdir -p "${WT_TMP_OVERLAY}/web"
+  ln -s "${REPO_ROOT}/packages" "${WT_TMP_OVERLAY}/packages"
+  cp -R "${REPO_ROOT}/web/." "${WT_TMP_OVERLAY}/web/"
+  rm -rf "${WT_TMP_OVERLAY}/web/dist" "${WT_TMP_OVERLAY}/web/node_modules"
+  ln -s "${REPO_ROOT}/web/node_modules" "${WT_TMP_OVERLAY}/web/node_modules"
+  cp -R "${CLOUD_REPO}/web-pro/." "${WT_TMP_OVERLAY}/web/"
+  (cd "${WT_TMP_OVERLAY}/web" && npx tsc --noEmit && npm run build)
+  if [ ! -d "${WT_TMP_OVERLAY}/web/dist" ] || [ -z "$(find "${WT_TMP_OVERLAY}/web/dist" -type f)" ]; then
+    echo "[wt-gate] FAILED: cloud overlay build produced no dist artifacts!" >&2
+    return 1
+  fi
+  local leak_files leak_cnt
+  leak_files="$(grep -rlE "admin\.musedesk\.cc|/api/admin/|AdminLoginPage|AdminDashboard|AdminConsole" "${WT_TMP_OVERLAY}/web/dist" || true)"
+  leak_cnt=0
+  if [ -n "${leak_files}" ]; then
+    leak_cnt="$(printf '%s\n' "${leak_files}" | wc -l | tr -d ' ')"
+  fi
   echo "[wt-gate] CLOUD_OVERLAY_PUBLIC_ADMIN_LEAK_COUNT=${leak_cnt}"
   if [ "${leak_cnt}" -ne 0 ]; then
     echo "[wt-gate] FAILED: detected admin leakage in public cloud overlay bundle!" >&2
     return 1
   fi
+  rm -rf "${WT_TMP_OVERLAY}"
+  WT_TMP_OVERLAY=""
 }
 
 case "${1:-check}" in
@@ -104,16 +113,16 @@ case "${1:-check}" in
     ;;
   vite-port-check)
     # Smoke-test Vite with strictPort: true on VITE_PORT; exits non-zero immediately if port is busy.
-    run_with_flock bash -c "cd '${REPO_ROOT}/web' && npx vite --host 127.0.0.1 --port '${VITE_PORT}' --strictPort"
+    run_with_flock env REPO_ROOT="${REPO_ROOT}" VITE_PORT="${VITE_PORT}" bash -c 'set -euo pipefail; cd "${REPO_ROOT}/web" && npx vite --host 127.0.0.1 --port "${VITE_PORT}" --strictPort'
     ;;
   cloud-overlay)
-    run_with_flock bash -c "$(declare -f run_cloud_overlay_check); REPO_ROOT='${REPO_ROOT}'; CLOUD_REPO='${CLOUD_REPO}'; run_cloud_overlay_check"
+    run_with_flock env REPO_ROOT="${REPO_ROOT}" CLOUD_REPO="${CLOUD_REPO}" bash -c "set -euo pipefail; $(declare -f run_cloud_overlay_check); run_cloud_overlay_check"
     ;;
   check)
     echo "[wt-gate] MUSEDESK_HOME=${MUSEDESK_HOME} VITE_PORT=${VITE_PORT} LOCK_FILE=${LOCK_FILE}"
-    run_with_flock bash -c "set -euo pipefail; cd '${REPO_ROOT}' && make check"
+    run_with_flock env REPO_ROOT="${REPO_ROOT}" bash -c 'set -euo pipefail; cd "${REPO_ROOT}" && make check'
     if [ "${WT_SKIP_CLOUD_OVERLAY:-0}" != "1" ]; then
-      run_with_flock bash -c "$(declare -f run_cloud_overlay_check); REPO_ROOT='${REPO_ROOT}'; CLOUD_REPO='${CLOUD_REPO}'; run_cloud_overlay_check"
+      run_with_flock env REPO_ROOT="${REPO_ROOT}" CLOUD_REPO="${CLOUD_REPO}" bash -c "set -euo pipefail; $(declare -f run_cloud_overlay_check); run_cloud_overlay_check"
     fi
     echo "[wt-gate] ALL WORKTREE GATES PASSED"
     ;;

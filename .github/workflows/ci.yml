@@ -20,13 +20,28 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
+      - name: Resolve lint base revision
+        id: base-rev
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${BASE_REF}" ]; then
+            REV="$(git merge-base "origin/${BASE_REF}" HEAD 2>/dev/null || echo "origin/${BASE_REF}")"
+          elif [ -n "${BEFORE_SHA}" ] && [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            REV="${BEFORE_SHA}"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            REV="HEAD~1"
+          else
+            REV="HEAD"
+          fi
+          echo "rev=${REV}" >> "$GITHUB_OUTPUT"
       - uses: golangci/golangci-lint-action@v7
         with:
           version: v2
           working-directory: node
-          args: >-
-            --config ../.golangci.yml
-            --new-from-rev=${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before || 'HEAD') }}
+          args: --config ../.golangci.yml --new-from-rev=${{ steps.base-rev.outputs.rev }}
       - run: go vet ./... && go test -race -count=1 ./...
       - run: CGO_ENABLED=0 go build -trimpath ./cmd/musedesk-node
 
@@ -43,13 +58,28 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
+      - name: Resolve lint base revision
+        id: base-rev
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${BASE_REF}" ]; then
+            REV="$(git merge-base "origin/${BASE_REF}" HEAD 2>/dev/null || echo "origin/${BASE_REF}")"
+          elif [ -n "${BEFORE_SHA}" ] && [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            REV="${BEFORE_SHA}"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            REV="HEAD~1"
+          else
+            REV="HEAD"
+          fi
+          echo "rev=${REV}" >> "$GITHUB_OUTPUT"
       - uses: golangci/golangci-lint-action@v7
         with:
           version: v2
           working-directory: relay
-          args: >-
-            --config ../.golangci.yml
-            --new-from-rev=${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before || 'HEAD') }}
+          args: --config ../.golangci.yml --new-from-rev=${{ steps.base-rev.outputs.rev }}
       - run: go vet ./... && go test -race -count=1 ./...
       - run: CGO_ENABLED=0 go build -trimpath ./cmd/musedesk-relay
 
@@ -65,7 +95,7 @@ jobs:
           node-version: '22'
       - name: Install web dependencies
         working-directory: web
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Biome lint check
         run: ./web/node_modules/.bin/biome check --config-path .
       - name: Packages core contract tests
@@ -74,4 +104,19 @@ jobs:
         working-directory: web
         run: npm run typecheck && npm run test && npm run build
       - name: File-size ratchet check
-        run: node scripts/size-ratchet.mjs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${BASE_REF}" ]; then
+            RATCHET_BASE_REV="$(git merge-base "origin/${BASE_REF}" HEAD 2>/dev/null || echo "origin/${BASE_REF}")"
+          elif [ -n "${BEFORE_SHA}" ] && [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            RATCHET_BASE_REV="${BEFORE_SHA}"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            RATCHET_BASE_REV="HEAD~1"
+          else
+            RATCHET_BASE_REV="HEAD"
+          fi
+          export RATCHET_BASE_REV
+          node scripts/size-ratchet.mjs

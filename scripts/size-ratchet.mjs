@@ -60,19 +60,45 @@ function gitOutput(args) {
   }
 }
 
+function isValidCommit(rev) {
+  return Boolean(rev && gitOutput(['rev-parse', '--verify', `${rev}^{commit}`]));
+}
+
+function isWorkingTreeClean() {
+  return gitOutput(['status', '--porcelain']) === '';
+}
+
 function detectBaseRev() {
-  if (process.env.RATCHET_BASE_REV) return process.env.RATCHET_BASE_REV.trim();
+  const envBase = process.env.RATCHET_BASE_REV?.trim();
+  if (envBase && isValidCommit(envBase)) return envBase;
+
   if (process.env.GITHUB_BASE_REF) {
     const candidate = `origin/${process.env.GITHUB_BASE_REF}`;
-    if (gitOutput(['rev-parse', '--verify', candidate])) return candidate;
+    if (isValidCommit(candidate)) {
+      const mb = gitOutput(['merge-base', candidate, 'HEAD']);
+      if (mb) return mb;
+      return candidate;
+    }
   }
-  if (gitOutput(['rev-parse', '--verify', 'origin/main'])) {
-    const mb = gitOutput(['merge-base', 'origin/main', 'HEAD']);
-    if (mb) return mb;
-    return 'origin/main';
+
+  const headSha = gitOutput(['rev-parse', 'HEAD']);
+  const originMainSha = gitOutput(['rev-parse', '--verify', 'origin/main^{commit}']);
+  if (headSha && originMainSha) {
+    if (headSha !== originMainSha) {
+      const mb = gitOutput(['merge-base', 'origin/main', 'HEAD']);
+      if (mb && mb !== headSha) return mb;
+    }
+    if (isWorkingTreeClean() && isValidCommit('HEAD~1')) {
+      return 'HEAD~1';
+    }
+    return 'HEAD';
   }
-  if (gitOutput(['rev-parse', '--verify', 'HEAD~1'])) {
+
+  if (isWorkingTreeClean() && isValidCommit('HEAD~1')) {
     return 'HEAD~1';
+  }
+  if (isValidCommit('HEAD')) {
+    return 'HEAD';
   }
   return '';
 }
