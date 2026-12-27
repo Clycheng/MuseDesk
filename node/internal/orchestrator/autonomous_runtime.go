@@ -157,6 +157,68 @@ func (o *Orchestrator) broadcastRecoveryCard(row storage.ThreadRunRow, leadName,
 	})
 }
 
+func (o *Orchestrator) setUserStoppedLatch(threadID string) {
+	o.auto.runtimeMu.Lock()
+	if o.auto.userStoppedLatch == nil {
+		o.auto.userStoppedLatch = map[string]bool{}
+	}
+	o.auto.userStoppedLatch[threadID] = true
+	o.auto.runtimeMu.Unlock()
+}
+
+func (o *Orchestrator) clearUserStoppedLatch(threadID string) {
+	threadID = strings.TrimSpace(threadID)
+	if threadID == "" {
+		return
+	}
+	var broadcastRow *storage.ThreadRunRow
+	o.auto.runtimeMu.Lock()
+	if o.auto.userStoppedLatch != nil {
+		delete(o.auto.userStoppedLatch, threadID)
+	}
+	if row, ok := o.getOrInitThreadRunRow(threadID); ok && row.Status == storage.RunStatusUserStopped {
+		row.Status = storage.RunStatusIdle
+		row.PausedReason = ""
+		row.ActiveAgentID = ""
+		row.ActiveTurnID = ""
+		row.HasSideEffect = false
+		saved := o.persistThreadRunRow(row)
+		broadcastRow = &saved
+	}
+	o.auto.runtimeMu.Unlock()
+	if broadcastRow != nil {
+		o.broadcastRuntimeState(*broadcastRow)
+	}
+}
+
+func (o *Orchestrator) isUserStoppedLatched(threadID string) bool {
+	o.auto.runtimeMu.Lock()
+	latched := o.auto.userStoppedLatch != nil && o.auto.userStoppedLatch[threadID]
+	o.auto.runtimeMu.Unlock()
+	return latched
+}
+
+func (o *Orchestrator) persistUserStopped(threadID, reason string) {
+	o.auto.runtimeMu.Lock()
+	if o.auto.userStoppedLatch == nil {
+		o.auto.userStoppedLatch = map[string]bool{}
+	}
+	o.auto.userStoppedLatch[threadID] = true
+	row, ok := o.getOrInitThreadRunRow(threadID)
+	if !ok {
+		o.auto.runtimeMu.Unlock()
+		return
+	}
+	row.Status = storage.RunStatusUserStopped
+	row.ActiveAgentID = ""
+	row.ActiveTurnID = ""
+	row.HasSideEffect = false
+	row.PausedReason = reason
+	saved := o.persistThreadRunRow(row)
+	o.auto.runtimeMu.Unlock()
+	o.broadcastRuntimeState(saved)
+}
+
 func (o *Orchestrator) markStartupRecoveryHandled(threadID string) {
 	o.mu.Lock()
 	if o.auto.startupRecoveryPending != nil {
@@ -204,6 +266,8 @@ func (o *Orchestrator) markTurnSideEffect(threadID, wsID string) {
 	if threadID == "" {
 		return
 	}
+	o.auto.runtimeMu.Lock()
+	defer o.auto.runtimeMu.Unlock()
 	scope := strings.TrimSpace(wsID)
 	if scope == "" {
 		o.mu.Lock()

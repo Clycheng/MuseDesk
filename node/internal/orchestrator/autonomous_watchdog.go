@@ -62,51 +62,6 @@ func (o *Orchestrator) withBaseContext(ctx context.Context) (context.Context, co
 	}
 }
 
-func (o *Orchestrator) setUserStoppedLatch(threadID string) {
-	o.auto.runtimeMu.Lock()
-	if o.auto.userStoppedLatch == nil {
-		o.auto.userStoppedLatch = map[string]bool{}
-	}
-	o.auto.userStoppedLatch[threadID] = true
-	o.auto.runtimeMu.Unlock()
-}
-
-func (o *Orchestrator) clearUserStoppedLatch(threadID string) {
-	o.auto.runtimeMu.Lock()
-	if o.auto.userStoppedLatch != nil {
-		delete(o.auto.userStoppedLatch, threadID)
-	}
-	o.auto.runtimeMu.Unlock()
-}
-
-func (o *Orchestrator) isUserStoppedLatched(threadID string) bool {
-	o.auto.runtimeMu.Lock()
-	latched := o.auto.userStoppedLatch != nil && o.auto.userStoppedLatch[threadID]
-	o.auto.runtimeMu.Unlock()
-	return latched
-}
-
-func (o *Orchestrator) persistUserStopped(threadID, reason string) {
-	o.auto.runtimeMu.Lock()
-	if o.auto.userStoppedLatch == nil {
-		o.auto.userStoppedLatch = map[string]bool{}
-	}
-	o.auto.userStoppedLatch[threadID] = true
-	row, ok := o.getOrInitThreadRunRow(threadID)
-	if !ok {
-		o.auto.runtimeMu.Unlock()
-		return
-	}
-	row.Status = storage.RunStatusUserStopped
-	row.ActiveAgentID = ""
-	row.ActiveTurnID = ""
-	row.HasSideEffect = false
-	row.PausedReason = reason
-	saved := o.persistThreadRunRow(row)
-	o.auto.runtimeMu.Unlock()
-	o.broadcastRuntimeState(saved)
-}
-
 // parseTurnEndSignal extracts explicit TURN_END: done | await_user outside fenced/inline code.
 func parseTurnEndSignal(replyText string) string {
 	cleaned := stripNonMentionMarkdown(replyText)
@@ -553,11 +508,15 @@ func (o *Orchestrator) clearWorkflowRecoverySystem(threadID string) {
 	o.mu.Unlock()
 }
 
-func (o *Orchestrator) workflowTurnMeta(threadID string) a2aTurnMeta {
+func (o *Orchestrator) isWorkflowRecoverySystem(threadID string) bool {
 	o.mu.Lock()
 	isSys := o.auto.workflowRecoverySystem != nil && o.auto.workflowRecoverySystem[threadID]
 	o.mu.Unlock()
-	if isSys {
+	return isSys
+}
+
+func (o *Orchestrator) workflowTurnMeta(threadID string) a2aTurnMeta {
+	if o.isWorkflowRecoverySystem(threadID) {
 		return a2aTurnMeta{TriggerMode: TriggerModeSystem, HopCount: 1}
 	}
 	return a2aTurnMeta{TriggerMode: "user"}
@@ -577,6 +536,9 @@ func (o *Orchestrator) resumeWorkflowAsSystem(ctx context.Context, threadID stri
 	o.spawnBG(func() {
 		runCtx, cancel := o.withBaseContext(ctx)
 		defer cancel()
+		if runCtx.Err() != nil || o.isUserStoppedLatched(threadID) || !o.isWorkflowRecoverySystem(threadID) {
+			return
+		}
 		o.HandleWorkflowAction(runCtx, threadID, "retry")
 	})
 }

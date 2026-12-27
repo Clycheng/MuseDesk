@@ -765,7 +765,7 @@ func (o *Orchestrator) HandleWorkflowAction(ctx context.Context, threadID, actio
 		return
 	}
 	o.markStartupRecoveryHandled(threadID)
-	if action != "cancel" {
+	if action != "cancel" && !o.isWorkflowRecoverySystem(threadID) {
 		o.clearUserStoppedLatch(threadID)
 	}
 	launch := func() *workflowLaunchSpec {

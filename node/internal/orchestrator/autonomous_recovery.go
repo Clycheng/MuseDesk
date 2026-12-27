@@ -367,6 +367,8 @@ func (o *Orchestrator) drainRecoveredPendingQueue(ctx context.Context, threadID,
 	}
 	q.running = true
 	q.pending = nil
+	q.activeBatchIDs = queuedMessageIDs(batch)
+	q.steered = false
 	o.queueMu.Unlock()
 
 	o.sendEnv("thread.queue.updated", threadID, "", map[string]any{
@@ -381,6 +383,8 @@ func (o *Orchestrator) drainRecoveredPendingQueue(ctx context.Context, threadID,
 	}) {
 		o.queueMu.Lock()
 		q.running = false
+		q.activeBatchIDs = nil
+		q.steered = false
 		o.queueMu.Unlock()
 		return false
 	}

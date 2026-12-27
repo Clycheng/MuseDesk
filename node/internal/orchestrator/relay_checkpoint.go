@@ -639,18 +639,24 @@ func (o *Orchestrator) startResumedRelayWorker(ctx context.Context, threadID str
 		nextLimit = 0
 	}
 
-	go func() {
+	if !o.spawnBG(func() {
+		runCtx, cancelBase := o.withBaseContext(ctx)
+		defer cancelBase()
 		thMu := o.getThreadTurnMutex(threadID)
 		thMu.Lock()
-		turnCtx, cancel := context.WithCancel(ctx)
+		turnCtx, cancel := context.WithCancel(runCtx)
 		gen := o.setTurnCancel(threadID, cancel)
 		o.dispatchChainWithCheckpoint(turnCtx, threadID, steps, initialExecuted, nextLimit, seedSummary, a2aTurnMeta{TriggerMode: "user"})
 		cancel()
 		o.clearTurnCancelIfMatch(threadID, gen)
 		thMu.Unlock()
 
-		o.drainPendingQueueTail(ctx, threadID)
-	}()
+		o.drainPendingQueueTail(runCtx, threadID)
+	}) {
+		o.queueMu.Lock()
+		q.running = false
+		o.queueMu.Unlock()
+	}
 }
 
 // SetGroupRelayLimit switches a free group's relay checkpoint threshold between 8 (standard) and 15 (deep discussion).

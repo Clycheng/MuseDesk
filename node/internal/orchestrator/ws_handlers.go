@@ -54,7 +54,13 @@ func (o *Orchestrator) handleIncomingCore(ctx context.Context, env protocol.Enve
 	case "queue.clear":
 		o.ClearThreadQueue(resolveEnvelopeThreadID(env))
 	case "queue.steerNow":
-		go o.SteerThreadNow(ctx, resolveEnvelopeThreadID(env))
+		if tid := resolveEnvelopeThreadID(env); tid != "" {
+			o.spawnBG(func() {
+				runCtx, cancel := o.withBaseContext(ctx)
+				defer cancel()
+				o.SteerThreadNow(runCtx, tid)
+			})
+		}
 	case "permission.answer":
 		reqID, _ := env.Body["requestId"].(string)
 		allow, _ := env.Body["allow"].(bool)
@@ -64,7 +70,11 @@ func (o *Orchestrator) handleIncomingCore(ctx context.Context, env protocol.Enve
 		_ = o.ClearThread(ctx, resolveEnvelopeThreadID(env))
 	case "turn.interrupt":
 		if tid := resolveEnvelopeThreadID(env); tid != "" {
-			go o.HandleRuntimeStop(ctx, tid)
+			o.spawnBG(func() {
+				runCtx, cancel := o.withBaseContext(ctx)
+				defer cancel()
+				o.HandleRuntimeStop(runCtx, tid)
+			})
 		}
 	case "host.diagnostics":
 		reqID, _ := env.Body["requestId"].(string)
@@ -208,10 +218,19 @@ func (o *Orchestrator) handleIncomingGroupAndWorkflow(ctx context.Context, env p
 		action, _ := env.Body["action"].(string)
 		tid := resolveEnvelopeThreadID(env)
 		o.clearWorkflowRecoverySystem(tid)
-		go o.HandleWorkflowAction(ctx, tid, action)
+		o.spawnBG(func() {
+			runCtx, cancel := o.withBaseContext(ctx)
+			defer cancel()
+			o.HandleWorkflowAction(runCtx, tid, action)
+		})
 	case "relay.checkpoint.action":
 		action, _ := env.Body["action"].(string)
-		go o.HandleRelayCheckpointAction(ctx, resolveEnvelopeThreadID(env), action)
+		tid := resolveEnvelopeThreadID(env)
+		o.spawnBG(func() {
+			runCtx, cancel := o.withBaseContext(ctx)
+			defer cancel()
+			o.HandleRelayCheckpointAction(runCtx, tid, action)
+		})
 	case "group.setRelayLimit":
 		maxTurns := 0
 		switch v := env.Body["maxTurns"].(type) {

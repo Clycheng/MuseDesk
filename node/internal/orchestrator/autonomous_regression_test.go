@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -617,6 +619,407 @@ func TestRegressionPendingQueueRecoveryIdempotentAppendAndTurnCancel(t *testing.
 		rem, err := o.Store().ListPendingQueue(grp.ID, grpScope)
 		if err != nil || len(rem) != 1 {
 			t.Fatalf("expected uncompleted pending_queue item preserved when turnCtx cancelled, got len=%d err=%v", len(rem), err)
+		}
+	})
+}
+
+// Regression 7 (Round-2 P0): Stopping a thread via HandleRuntimeStop, turn.interrupt,
+// relay checkpoint stop, or workflow cancel MUST:
+//  1. persist user_stopped so node restart produces strictly 0 automatic wakeups;
+//  2. immediately unlock SQLite user_stopped when the user sends a new message (both before
+//     and after restart), actually invoking the AI driver and advancing thread_runs status.
+func TestRegressionStopThenResumeNewUserMessage(t *testing.T) {
+	t.Run("dm_stop_and_turn_interrupt_unlock_before_and_after_restart", func(t *testing.T) {
+		t.Setenv("MUSEDESK_RECOVERY_DELAY_MS", "40")
+		dataDir := t.TempDir()
+		wsDir := t.TempDir()
+
+		var calls1 atomic.Int32
+		turn1Entered := make(chan struct{}, 2)
+		drv1 := &autoMockDriver{
+			id: protocol.EngineClaude,
+			onPrompt: func(ctx context.Context, prompt string, _ driver.SessionOptions, evCh chan protocol.AgentEvent) {
+				calls1.Add(1)
+				if strings.Contains(prompt, "阻塞任务") {
+					select {
+					case turn1Entered <- struct{}{}:
+					default:
+					}
+					<-ctx.Done()
+					return
+				}
+				evCh <- protocol.AgentEvent{Kind: "message.delta", Delta: "已恢复收到新消息：" + prompt}
+				evCh <- protocol.AgentEvent{Kind: "turn.completed", Status: "completed"}
+			},
+		}
+		o1 := New("h_reg_r2_p0_dm", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
+			protocol.EngineClaude: drv1,
+		}, nil, nil)
+		ag := o1.CreateAgent("止停测试助手", "Dev", protocol.EngineClaude, wsDir)
+		dmID := "dm-" + ag.ID
+		dmScope := testThreadScope(o1, dmID)
+
+		// 1) Start a turn and stop via HandleRuntimeStop -> SQLite becomes user_stopped.
+		o1.EnqueueUserMessage(context.Background(), dmID, "阻塞任务1", SendOptions{})
+		select {
+		case <-turn1Entered:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for initial turn")
+		}
+		o1.HandleRuntimeStop(context.Background(), dmID)
+		rowStopped, err := o1.Store().GetThreadRun(dmID, dmScope)
+		if err != nil || rowStopped == nil || rowStopped.Status != storage.RunStatusUserStopped {
+			t.Fatalf("expected user_stopped after HandleRuntimeStop, got %+v err=%v", rowStopped, err)
+		}
+
+		// 2) Send a new user message BEFORE restart -> MUST unlock user_stopped and invoke driver.
+		o1.EnqueueUserMessage(context.Background(), dmID, "重启前的新指令", SendOptions{})
+		waitUntil(t, 3*time.Second, "new message after HandleRuntimeStop gets real AI reply", func() bool {
+			o1.mu.Lock()
+			defer o1.mu.Unlock()
+			for _, m := range o1.threads[dmID].Messages {
+				if m.From == ag.ID && strings.Contains(m.Text, "已恢复收到新消息") {
+					return true
+				}
+			}
+			return false
+		})
+		waitUntil(t, 2*time.Second, "thread_runs leaves user_stopped after before-restart reply", func() bool {
+			r, _ := o1.Store().GetThreadRun(dmID, dmScope)
+			return r != nil && r.Status == storage.RunStatusIdle
+		})
+
+		// 3) Trigger stop via WS turn.interrupt -> persists user_stopped, then restart node.
+		rawStop, _ := json.Marshal(protocol.Envelope{Type: "turn.interrupt", ThreadID: dmID})
+		o1.HandleIncoming(context.Background(), rawStop)
+		waitUntil(t, 2*time.Second, "turn.interrupt persists user_stopped", func() bool {
+			r, _ := o1.Store().GetThreadRun(dmID, dmScope)
+			return r != nil && r.Status == storage.RunStatusUserStopped
+		})
+		_ = o1.Close()
+
+		// 4) Restart node: MUST trigger 0 automatic wakeups.
+		var calls2 atomic.Int32
+		drv2 := &autoMockDriver{
+			id: protocol.EngineClaude,
+			onPrompt: func(_ context.Context, prompt string, _ driver.SessionOptions, evCh chan protocol.AgentEvent) {
+				calls2.Add(1)
+				evCh <- protocol.AgentEvent{Kind: "message.delta", Delta: "重启后已解锁响应：" + prompt}
+				evCh <- protocol.AgentEvent{Kind: "turn.completed", Status: "completed"}
+			},
+		}
+		o2 := New("h_reg_r2_p0_dm", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
+			protocol.EngineClaude: drv2,
+		}, nil, nil)
+		defer func() { _ = o2.Close() }()
+
+		time.Sleep(150 * time.Millisecond)
+		if got := calls2.Load(); got != 0 {
+			t.Fatalf("expected 0 automatic wakeups after restart of user_stopped thread, got %d", got)
+		}
+
+		// 5) Send a new user message AFTER restart -> MUST unlock user_stopped and get AI reply.
+		o2.EnqueueUserMessage(context.Background(), dmID, "重启后的新指令", SendOptions{})
+		waitUntil(t, 3*time.Second, "new message after restart unlocks user_stopped and replies", func() bool {
+			if calls2.Load() < 1 {
+				return false
+			}
+			o2.mu.Lock()
+			defer o2.mu.Unlock()
+			for _, m := range o2.threads[dmID].Messages {
+				if m.From == ag.ID && strings.Contains(m.Text, "重启后已解锁响应") {
+					return true
+				}
+			}
+			return false
+		})
+		waitUntil(t, 2*time.Second, "thread_runs returns to idle after post-restart reply", func() bool {
+			r, _ := o2.Store().GetThreadRun(dmID, dmScope)
+			return r != nil && r.Status == storage.RunStatusIdle
+		})
+	})
+
+	t.Run("checkpoint_stop_and_workflow_cancel_unlock_before_and_after_restart", func(t *testing.T) {
+		t.Setenv("MUSEDESK_RECOVERY_DELAY_MS", "40")
+		dataDir := t.TempDir()
+		wsDir := t.TempDir()
+
+		var calls1 atomic.Int32
+		drv1 := &autoMockDriver{
+			id: protocol.EngineClaude,
+			onPrompt: func(_ context.Context, prompt string, _ driver.SessionOptions, evCh chan protocol.AgentEvent) {
+				calls1.Add(1)
+				evCh <- protocol.AgentEvent{Kind: "message.delta", Delta: "检查点重启前回复：" + prompt + "\nTURN_END: done"}
+				evCh <- protocol.AgentEvent{Kind: "turn.completed", Status: "completed"}
+			},
+		}
+		o1 := New("h_reg_r2_p0_wf", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
+			protocol.EngineClaude: drv1,
+		}, nil, nil)
+
+		// A) Free-group relay checkpoint stop -> new user message MUST unlock.
+		a1 := o1.CreateAgent("群组长", "Lead", protocol.EngineClaude, wsDir)
+		a2 := o1.CreateAgent("群成员", "Dev", protocol.EngineClaude, wsDir)
+		grp := o1.CreateGroup("检查点停止恢复群", []string{a1.ID, a2.ID}, a1.ID, wsDir)
+		grpScope := testThreadScope(o1, grp.ID)
+		o1.mu.Lock()
+		o1.threads[grp.ID].RelayCheckpoint = &protocol.RelayCheckpoint{
+			Status: protocol.RelayCheckpointPaused,
+			PendingQueue: []protocol.RelayPendingStep{
+				{AgentID: a2.ID, Prompt: "继续讨论", Hop: 1},
+			},
+		}
+		o1.persistThreadLocked(o1.threads[grp.ID])
+		o1.mu.Unlock()
+
+		o1.HandleRelayCheckpointAction(context.Background(), grp.ID, "stop")
+		if r, _ := o1.Store().GetThreadRun(grp.ID, grpScope); r == nil || r.Status != storage.RunStatusUserStopped {
+			t.Fatalf("expected user_stopped after checkpoint stop, got %+v", r)
+		}
+		o1.EnqueueUserMessage(context.Background(), grp.ID, "检查点停止后发新消息", SendOptions{})
+		waitUntil(t, 3*time.Second, "free group replies after checkpoint stop", func() bool {
+			return calls1.Load() >= 1
+		})
+		waitUntil(t, 2*time.Second, "free group finishes turn and drains pending_queue", func() bool {
+			r, _ := o1.Store().GetThreadRun(grp.ID, grpScope)
+			qRows, _ := o1.Store().ListPendingQueue(grp.ID, grpScope)
+			return r != nil && (r.Status == storage.RunStatusCompleted || r.Status == storage.RunStatusIdle) && len(qRows) == 0
+		})
+
+		// B) Workflow cancel -> persist user_stopped -> restart (0 wakeups) -> new user message restarts workflow!
+		wf := o1.CreateGroupWithWorkflow("取消恢复流水线", nil, "", wsDir, workflowCreateInput{
+			Goal:     "测试取消后恢复",
+			GateMode: protocol.WorkflowGateAuto,
+			Steps: []workflowStepCreateInput{
+				{StepID: "s1", Title: "起草", PresetID: "p1"},
+				{StepID: "s2", Title: "收尾", PresetID: "p2"},
+			},
+		}, []workflowAutoHireInput{
+			{PresetID: "p1", Name: "流水线员工1", Role: "PM"},
+			{PresetID: "p2", Name: "流水线员工2", Role: "Dev"},
+		})
+		wfScope := testThreadScope(o1, wf.ID)
+		o1.HandleWorkflowAction(context.Background(), wf.ID, "cancel")
+		if r, _ := o1.Store().GetThreadRun(wf.ID, wfScope); r == nil || r.Status != storage.RunStatusUserStopped {
+			t.Fatalf("expected user_stopped after workflow cancel, got %+v", r)
+		}
+		_ = o1.Close()
+
+		var calls2 atomic.Int32
+		drv2 := &autoMockDriver{
+			id: protocol.EngineClaude,
+			onPrompt: func(_ context.Context, _ string, _ driver.SessionOptions, evCh chan protocol.AgentEvent) {
+				calls2.Add(1)
+				evCh <- protocol.AgentEvent{Kind: "message.delta", Delta: "新一轮流水线步骤已完成。"}
+				evCh <- protocol.AgentEvent{Kind: "turn.completed", Status: "completed"}
+			},
+		}
+		o2 := New("h_reg_r2_p0_wf", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
+			protocol.EngineClaude: drv2,
+		}, nil, nil)
+		defer func() { _ = o2.Close() }()
+
+		time.Sleep(150 * time.Millisecond)
+		if got := calls2.Load(); got != 0 {
+			t.Fatalf("expected 0 automatic wakeups after restart of cancelled workflow, got %d", got)
+		}
+
+		o2.EnqueueUserMessage(context.Background(), wf.ID, "重新启动一轮流水线任务", SendOptions{})
+		waitUntil(t, 4*time.Second, "cancelled workflow unlocks on new user message and completes", func() bool {
+			o2.mu.Lock()
+			st := o2.threads[wf.ID].Workflow.Status
+			o2.mu.Unlock()
+			return st == protocol.WorkflowStatusCompleted && calls2.Load() >= 2
+		})
+		waitUntil(t, 2*time.Second, "workflow thread_runs reaches completed", func() bool {
+			r, _ := o2.Store().GetThreadRun(wf.ID, wfScope)
+			return r != nil && r.Status == storage.RunStatusCompleted
+		})
+	})
+}
+
+// Regression 8 (Round-2 P1-3): SteerThreadNow MUST discard the superseded active batch from
+// SQLite pending_queue so completed steer transitions leave 0 zombie rows and restarting the
+// node NEVER resurrects old abandoned messages.
+func TestRegressionSteerThreadNowClearsSupersededPendingQueue(t *testing.T) {
+	t.Setenv("MUSEDESK_RECOVERY_DELAY_MS", "40")
+	dataDir := t.TempDir()
+	wsDir := t.TempDir()
+
+	msg1Entered := make(chan struct{}, 1)
+	msg2Done := make(chan struct{}, 1)
+	drv1 := &autoMockDriver{
+		id: protocol.EngineClaude,
+		onPrompt: func(ctx context.Context, prompt string, _ driver.SessionOptions, evCh chan protocol.AgentEvent) {
+			if strings.Contains(prompt, "被插队放弃的旧消息1") {
+				select {
+				case msg1Entered <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				return
+			}
+			evCh <- protocol.AgentEvent{Kind: "message.delta", Delta: "已完成插队新消息2"}
+			evCh <- protocol.AgentEvent{Kind: "turn.completed", Status: "completed"}
+			select {
+			case msg2Done <- struct{}{}:
+			default:
+			}
+		},
+	}
+	o1 := New("h_reg_r2_p1_3", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineClaude: drv1,
+	}, nil, nil)
+
+	ag := o1.CreateAgent("插队清理助手", "Dev", protocol.EngineClaude, wsDir)
+	dmID := "dm-" + ag.ID
+	dmScope := testThreadScope(o1, dmID)
+
+	// 1) Start msg 1, wait until active inside driver.
+	o1.EnqueueUserMessage(context.Background(), dmID, "被插队放弃的旧消息1", SendOptions{ClientMsgID: "cm_steer_1"})
+	select {
+	case <-msg1Entered:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for msg 1 to enter driver")
+	}
+
+	// 2) Queue msg 2 while msg 1 is running.
+	o1.EnqueueUserMessage(context.Background(), dmID, "插队立刻执行的新消息2", SendOptions{ClientMsgID: "cm_steer_2"})
+	waitUntil(t, 2*time.Second, "both msg 1 and msg 2 present in pending_queue before steer", func() bool {
+		rows, _ := o1.Store().ListPendingQueue(dmID, dmScope)
+		return len(rows) == 2
+	})
+
+	// 3) Trigger queue.steerNow via WS HandleIncoming (exercises spawnBG path too).
+	rawSteer, _ := json.Marshal(protocol.Envelope{Type: "queue.steerNow", ThreadID: dmID})
+	o1.HandleIncoming(context.Background(), rawSteer)
+
+	select {
+	case <-msg2Done:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for steered msg 2 completion")
+	}
+
+	// 4) SQLite pending_queue MUST be completely empty (0 zombie rows!).
+	waitUntil(t, 2*time.Second, "pending_queue strictly empty after steer completes", func() bool {
+		rows, _ := o1.Store().ListPendingQueue(dmID, dmScope)
+		return len(rows) == 0
+	})
+	waitUntil(t, 2*time.Second, "thread_runs returns to idle", func() bool {
+		r, _ := o1.Store().GetThreadRun(dmID, dmScope)
+		return r != nil && r.Status == storage.RunStatusIdle
+	})
+	_ = o1.Close()
+
+	// 5) Restart new Orchestrator -> MUST NOT resurrect old msg 1 (0 calls!).
+	var restartCalls atomic.Int32
+	drv2 := &autoMockDriver{
+		id: protocol.EngineClaude,
+		onPrompt: func(_ context.Context, _ string, _ driver.SessionOptions, evCh chan protocol.AgentEvent) {
+			restartCalls.Add(1)
+			evCh <- protocol.AgentEvent{Kind: "turn.completed", Status: "completed"}
+		},
+	}
+	o2 := New("h_reg_r2_p1_3", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineClaude: drv2,
+	}, nil, nil)
+	defer func() { _ = o2.Close() }()
+
+	time.Sleep(180 * time.Millisecond)
+	if got := restartCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 resurrected runs after restart, got %d", got)
+	}
+}
+
+// Regression 9 (Round-2 P1-2):
+//  1. Concurrent SetThreadRunMode and markTurnSideEffect MUST serialize on runtimeMu so
+//     mode switches NEVER clobber has_side_effect=1 back to 0.
+//  2. Concurrent WS turn.interrupt / queue.steerNow and Close() MUST never panic or race.
+func TestRegressionSideEffectModeSwitchRaceAndTurnInterruptCloseRace(t *testing.T) {
+	t.Run("set_run_mode_never_clobbers_side_effect", func(t *testing.T) {
+		dataDir := t.TempDir()
+		wsDir := t.TempDir()
+		o := New("h_reg_r2_p1_2a", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
+			protocol.EngineClaude: &fakeDriver{id: protocol.EngineClaude, reply: "ok"},
+		}, nil, nil)
+		defer func() { _ = o.Close() }()
+
+		ag := o.CreateAgent("并发副作用助手", "Dev", protocol.EngineClaude, wsDir)
+		dmID := "dm-" + ag.ID
+		dmScope := testThreadScope(o, dmID)
+
+		for iter := 0; iter < 30; iter++ {
+			if ok := o.onTurnStartRuntime(context.Background(), dmID, dmScope, ag.ID, "turn_race", false); !ok {
+				t.Fatalf("iter %d: onTurnStartRuntime failed", iter)
+			}
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				<-start
+				for j := 0; j < 8; j++ {
+					mode := storage.RunModeExecution
+					if j%2 == 1 {
+						mode = storage.RunModeDiscussion
+					}
+					_ = o.SetThreadRunMode(dmID, mode)
+				}
+			}()
+			go func() {
+				defer wg.Done()
+				<-start
+				o.markTurnSideEffect(dmID, dmScope)
+			}()
+			close(start)
+			wg.Wait()
+
+			row, err := o.Store().GetThreadRun(dmID, dmScope)
+			if err != nil || row == nil || !row.HasSideEffect {
+				t.Fatalf("iter %d: SetThreadRunMode clobbered has_side_effect=true in SQLite: row=%+v err=%v", iter, row, err)
+			}
+		}
+	})
+
+	t.Run("turn_interrupt_and_steer_now_concurrent_with_close", func(t *testing.T) {
+		for iter := 0; iter < 10; iter++ {
+			dataDir := t.TempDir()
+			wsDir := t.TempDir()
+			drv := &autoMockDriver{
+				id: protocol.EngineClaude,
+				onPrompt: func(ctx context.Context, _ string, _ driver.SessionOptions, _ chan protocol.AgentEvent) {
+					<-ctx.Done()
+				},
+			}
+			o := New("h_reg_r2_p1_2b", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
+				protocol.EngineClaude: drv,
+			}, nil, nil)
+			ag := o.CreateAgent("关机并发助手", "Dev", protocol.EngineClaude, wsDir)
+			dmID := "dm-" + ag.ID
+			o.EnqueueUserMessage(context.Background(), dmID, "长任务", SendOptions{})
+
+			rawInt, _ := json.Marshal(protocol.Envelope{Type: "turn.interrupt", ThreadID: dmID})
+			rawSteer, _ := json.Marshal(protocol.Envelope{Type: "queue.steerNow", ThreadID: dmID})
+
+			var wg sync.WaitGroup
+			for i := 0; i < 6; i++ {
+				payload := rawInt
+				if i%2 == 1 {
+					payload = rawSteer
+				}
+				wg.Add(1)
+				go func(p []byte) {
+					defer wg.Done()
+					o.HandleIncoming(context.Background(), p)
+				}(payload)
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				time.Sleep(time.Millisecond)
+				_ = o.Close()
+			}()
+			wg.Wait()
 		}
 	})
 }
