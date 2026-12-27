@@ -129,10 +129,17 @@ export function ChatFeedTrailingCards({
       )}
 
       <RuntimeRecoveryBanner
+        threadId={activeThread.id}
         status={activeThread.runStatus}
         pausedReason={activeThread.runPausedReason}
         hasSideEffect={activeThread.runHasSideEffect}
         recoveryCard={recoveryCard}
+        hasDedicatedWorkflowCard={Boolean(
+          activeWf && (activeWf.status === 'waiting_approval' || activeWf.status === 'blocked'),
+        )}
+        hasDedicatedCheckpointCard={Boolean(
+          activeThread.type === 'group' && !activeThread.workflow && activeThread.relayCheckpoint?.status === 'paused',
+        )}
         hostOffline={activeHost.status !== 'online'}
         onResume={(action) => sendRuntimeResume(activeThread.id, action)}
         onClearStall={() => clearRuntimeStall(activeThread.id)}

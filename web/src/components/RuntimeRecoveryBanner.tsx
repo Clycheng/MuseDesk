@@ -1,40 +1,146 @@
-import { AlertTriangle, PauseCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Loader2, PauseCircle } from 'lucide-react';
 import { useT } from '@/lib/i18n';
-import type { RuntimeRecoveryCard } from '@/types/musedesk';
+import type { RuntimeRecoveryCard, ThreadRunStatus } from '@/types/musedesk';
+
+const SUBMIT_LOCK_TIMEOUT_MS = 6000;
+
+export type RuntimeRecoveryBannerMode = 'none' | 'recovery' | 'awaiting_user' | 'stalled';
+
+export function resolveRuntimeRecoveryBannerMode(params: {
+  status?: ThreadRunStatus;
+  hasSideEffect?: boolean;
+  recoveryCard?: RuntimeRecoveryCard | null;
+  hasDedicatedWorkflowCard?: boolean;
+  hasDedicatedCheckpointCard?: boolean;
+}): RuntimeRecoveryBannerMode {
+  const {
+    status,
+    hasSideEffect = false,
+    recoveryCard = null,
+    hasDedicatedWorkflowCard = false,
+    hasDedicatedCheckpointCard = false,
+  } = params;
+
+  const hasRecoverySignal = Boolean(recoveryCard) || Boolean(hasSideEffect);
+  const hasDedicatedCard = Boolean(hasDedicatedWorkflowCard) || Boolean(hasDedicatedCheckpointCard);
+
+  if (hasDedicatedCard && !hasRecoverySignal) {
+    return 'none';
+  }
+
+  const effectiveStatus: ThreadRunStatus | undefined = recoveryCard?.status || status;
+
+  if (Boolean(recoveryCard) || effectiveStatus === 'awaiting_approval') {
+    return hasRecoverySignal ? 'recovery' : 'awaiting_user';
+  }
+
+  if (effectiveStatus === 'stalled') {
+    return 'stalled';
+  }
+
+  return 'none';
+}
 
 export function RuntimeRecoveryBanner({
+  threadId,
   status,
   pausedReason,
   hasSideEffect,
   recoveryCard,
+  hasDedicatedWorkflowCard = false,
+  hasDedicatedCheckpointCard = false,
   hostOffline = false,
   onResume,
   onClearStall,
 }: {
-  status?: string;
+  threadId: string;
+  status?: ThreadRunStatus;
   pausedReason?: string;
   hasSideEffect?: boolean;
   recoveryCard?: RuntimeRecoveryCard | null;
+  hasDedicatedWorkflowCard?: boolean;
+  hasDedicatedCheckpointCard?: boolean;
   hostOffline?: boolean;
-  onResume: (action: 'continue' | 'skip' | 'stop') => void;
-  onClearStall: () => void;
+  onResume: (action: 'continue' | 'skip' | 'stop') => boolean | void;
+  onClearStall: () => boolean | void;
 }) {
   const { pick } = useT();
-  const effectiveStatus = recoveryCard?.status || status || '';
-  const isWaitingApproval = Boolean(recoveryCard) || effectiveStatus === 'waiting_approval';
-  const isStalled = !isWaitingApproval && effectiveStatus === 'stalled';
+  const [submittingAction, setSubmittingAction] = useState<'continue' | 'skip' | 'stop' | 'clear_stall' | null>(null);
+  const lockTimerRef = useRef<number | null>(null);
 
-  if (!isWaitingApproval && !isStalled) {
-    return null;
-  }
+  const mode = resolveRuntimeRecoveryBannerMode({
+    status,
+    hasSideEffect,
+    recoveryCard,
+    hasDedicatedWorkflowCard,
+    hasDedicatedCheckpointCard,
+  });
 
   const reason = (recoveryCard?.pausedReason || pausedReason || '').trim();
   const sideEffect = Boolean(recoveryCard?.hasSideEffect ?? hasSideEffect);
-  const actions = recoveryCard?.actions?.length ? recoveryCard.actions : ['continue', 'skip', 'stop'];
+  const effectiveStatus = recoveryCard?.status || status || '';
+
+  const clearLockTimer = () => {
+    if (lockTimerRef.current !== null) {
+      window.clearTimeout(lockTimerRef.current);
+      lockTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    clearLockTimer();
+    setSubmittingAction(null);
+  }, [threadId, effectiveStatus, reason]);
+
+  useEffect(() => () => clearLockTimer(), []);
+
+  if (mode === 'none') {
+    return null;
+  }
+
+  const actions = recoveryCard?.actions?.length
+    ? recoveryCard.actions
+    : mode === 'recovery'
+      ? ['continue', 'skip', 'stop']
+      : ['continue', 'stop'];
+
+  const triggerAction = (action: 'continue' | 'skip' | 'stop' | 'clear_stall') => {
+    if (submittingAction || hostOffline) return;
+    setSubmittingAction(action);
+    clearLockTimer();
+    lockTimerRef.current = window.setTimeout(() => {
+      lockTimerRef.current = null;
+      setSubmittingAction(null);
+    }, SUBMIT_LOCK_TIMEOUT_MS);
+
+    const res = action === 'clear_stall' ? onClearStall() : onResume(action);
+    if (res === false) {
+      clearLockTimer();
+      setSubmittingAction(null);
+    }
+  };
+
+  const disabled = Boolean(submittingAction) || hostOffline;
+
+  const headingText =
+    mode === 'recovery'
+      ? pick('节点重启前有未完成任务，需你确认是否继续', 'Interrupted task awaiting your confirmation to resume')
+      : mode === 'awaiting_user'
+        ? pick('协作已暂停，等待你的确认或补充指示', 'Collaboration paused awaiting your confirmation')
+        : pick('协作任务已触发安全熔断并暂停', 'Autonomous run paused by safety guard');
+
+  const badgeText =
+    mode === 'recovery'
+      ? pick('断电恢复确认', 'Recovery')
+      : mode === 'awaiting_user'
+        ? pick('等你拍板', 'Needs Review')
+        : pick('已挂起', 'Stalled');
 
   return (
     <div
       data-testid="runtime-recovery-banner"
+      data-banner-mode={mode}
       className="w-full max-w-[min(640px,96%)] space-y-3 rounded-2xl border border-amber-500/40 bg-[var(--surface-solid)] px-4 py-3.5 shadow-sm"
     >
       <div className="flex items-start justify-between gap-2.5">
@@ -44,14 +150,10 @@ export function RuntimeRecoveryBanner({
           ) : (
             <PauseCircle size={15} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
           )}
-          <div className="min-w-0 text-sm font-semibold leading-snug text-[var(--ink)] break-words">
-            {isWaitingApproval
-              ? pick('节点重启前有未完成任务，需你确认是否继续', 'Interrupted task awaiting your confirmation to resume')
-              : pick('协作任务已触发安全熔断并暂停', 'Autonomous run paused by safety guard')}
-          </div>
+          <div className="min-w-0 text-sm font-semibold leading-snug text-[var(--ink)] break-words">{headingText}</div>
         </div>
         <span className="shrink-0 rounded-full bg-[#fef3c7] px-2 py-0.5 text-[11px] font-semibold text-[#92400e] dark:bg-[#2e2412] dark:text-[#fcd34d]">
-          {isWaitingApproval ? pick('断电恢复确认', 'Recovery') : pick('已挂起', 'Stalled')}
+          {badgeText}
         </span>
       </div>
 
@@ -67,39 +169,42 @@ export function RuntimeRecoveryBanner({
       )}
 
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {isWaitingApproval ? (
+        {mode !== 'stalled' ? (
           <>
             {actions.includes('stop') && (
               <button
                 type="button"
                 data-testid="runtime-recovery-stop-btn"
-                disabled={hostOffline}
-                onClick={() => onResume('stop')}
-                className="inline-flex min-h-[36px] items-center justify-center rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55"
+                disabled={disabled}
+                onClick={() => triggerAction('stop')}
+                className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55"
               >
-                {pick('到此停止', 'Stop')}
+                {submittingAction === 'stop' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
+                <span>{pick('到此停止', 'Stop')}</span>
               </button>
             )}
             {actions.includes('skip') && (
               <button
                 type="button"
                 data-testid="runtime-recovery-skip-btn"
-                disabled={hostOffline}
-                onClick={() => onResume('skip')}
-                className="inline-flex min-h-[36px] items-center justify-center rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55"
+                disabled={disabled}
+                onClick={() => triggerAction('skip')}
+                className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55"
               >
-                {pick('跳过当前步', 'Skip Step')}
+                {submittingAction === 'skip' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
+                <span>{pick('跳过当前步', 'Skip Step')}</span>
               </button>
             )}
             {actions.includes('continue') && (
               <button
                 type="button"
                 data-testid="runtime-recovery-continue-btn"
-                disabled={hostOffline}
-                onClick={() => onResume('continue')}
-                className="inline-flex min-h-[36px] items-center justify-center rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-55 dark:bg-[#0068d6]"
+                disabled={disabled}
+                onClick={() => triggerAction('continue')}
+                className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-55 dark:bg-[#0068d6]"
               >
-                {pick('确认继续执行', 'Continue')}
+                {submittingAction === 'continue' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
+                <span>{pick('确认继续执行', 'Continue')}</span>
               </button>
             )}
           </>
@@ -108,20 +213,22 @@ export function RuntimeRecoveryBanner({
             <button
               type="button"
               data-testid="runtime-stall-stop-btn"
-              disabled={hostOffline}
-              onClick={() => onResume('stop')}
-              className="inline-flex min-h-[36px] items-center justify-center rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55"
+              disabled={disabled}
+              onClick={() => triggerAction('stop')}
+              className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55"
             >
-              {pick('到此停止', 'Stop')}
+              {submittingAction === 'stop' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
+              <span>{pick('到此停止', 'Stop')}</span>
             </button>
             <button
               type="button"
               data-testid="runtime-stall-clear-btn"
-              disabled={hostOffline}
-              onClick={onClearStall}
-              className="inline-flex min-h-[36px] items-center justify-center rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-55 dark:bg-[#0068d6]"
+              disabled={disabled}
+              onClick={() => triggerAction('clear_stall')}
+              className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-55 dark:bg-[#0068d6]"
             >
-              {pick('解除挂起并继续', 'Clear Stall & Resume')}
+              {submittingAction === 'clear_stall' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
+              <span>{pick('解除挂起并继续', 'Clear Stall & Resume')}</span>
             </button>
           </>
         )}

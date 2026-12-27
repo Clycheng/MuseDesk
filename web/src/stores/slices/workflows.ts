@@ -231,17 +231,21 @@ export function createWorkflowsSlice(set: StoreSet, get: StoreGet): WorkflowsSli
         get().flash(isZh ? '当前主机离线，恢复连接后可切换并继续。' : 'Host is offline. Reconnect to switch and continue.');
         return false;
       }
+      set({
+        threads: get().threads.map((x) => (x.id === threadId ? { ...x, runMode: 'execution' } : x)),
+      });
       const resumeOk = hostWS.send('relay.checkpoint.action', t.rawId || t.id, '', {
         threadId: t.rawId || t.id,
         action: 'continue',
       });
       if (!resumeOk) {
-        get().flash(isZh ? '当前主机离线，恢复连接后可继续或结束。' : 'Host is offline. Reconnect to continue or stop.');
+        get().flash(
+          isZh
+            ? '已切换为持续执行模式，但继续指令发送失败，请重连后重试。'
+            : 'Switched to Continuous Execution mode, but failed to resume. Reconnect and try again.',
+        );
         return false;
       }
-      set({
-        threads: get().threads.map((x) => (x.id === threadId ? { ...x, runMode: 'execution' } : x)),
-      });
       get().flash(
         isZh
           ? '已切为持续执行模式并继续推进（不再按 10 轮拉闸）'

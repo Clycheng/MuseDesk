@@ -44,8 +44,8 @@ export function GroupRelayCheckpointCard({
   threadId: string;
   checkpoint: RelayCheckpoint;
   hostOffline?: boolean;
-  onAction: (action: 'continue' | 'stop') => void;
-  onSwitchToExecution?: () => void;
+  onAction: (action: 'continue' | 'stop') => boolean | void;
+  onSwitchToExecution?: () => boolean | void;
 }) {
   const { pick, locale } = useT();
   const isZh = locale === 'zh-CN';
@@ -88,10 +88,18 @@ export function GroupRelayCheckpointCard({
       setSubmittingAction(null);
     }, SUBMIT_LOCK_TIMEOUT_MS);
     if (action === 'execution') {
-      onSwitchToExecution?.();
+      const ok = onSwitchToExecution?.();
+      if (ok === false) {
+        clearLockTimer();
+        setSubmittingAction(null);
+      }
       return;
     }
-    onAction(action);
+    const ok = onAction(action);
+    if (ok === false) {
+      clearLockTimer();
+      setSubmittingAction(null);
+    }
   };
 
   const disabled = Boolean(submittingAction) || hostOffline;

@@ -73,6 +73,21 @@ export type {
 
 let flashTimer: number | null = null;
 
+const EMPTY_HOST_SCOPED_RESET: Partial<WorkspaceStore> = {
+  creatingGroup: false,
+  createGroupError: null,
+  workspaces: [],
+  archiveStats: emptyArchiveStats,
+  archiveSessions: [],
+  sharedDocs: [],
+  threadMemories: {},
+  handoffLoading: {},
+  readState: {},
+  readStateHydratedHostKey: null,
+  pendingJump: null,
+  runtimeRecoveryByThread: {},
+};
+
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   initialized: true,
   booted: false,
@@ -155,25 +170,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       clearCreateGroupTimer();
       clearAllCompletionTimers();
       set({
+        ...EMPTY_HOST_SCOPED_RESET,
         user: null,
         hosts: [],
         activeHostId: '',
         agents: [],
         threads: [],
-        readState: {},
-        readStateHydratedHostKey: null,
-        pendingJump: null,
         activeThreadId: null,
         pendingSelectThreadId: null,
-        creatingGroup: false,
-        createGroupError: null,
         skills: [],
-        workspaces: [],
-        archiveStats: emptyArchiveStats,
-        archiveSessions: [],
-        sharedDocs: [],
-        threadMemories: {},
-        handoffLoading: {},
       });
       return;
     }
@@ -244,6 +249,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         activeThreadId: null,
         creatingGroup: false,
         createGroupError: null,
+        runtimeRecoveryByThread: {},
       });
       return;
     }
@@ -294,6 +300,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     clearAllCompletionTimers();
     rejectAllPendingUploads('会话已退出，上传取消');
     set({
+      ...EMPTY_HOST_SCOPED_RESET,
       user: null,
       hosts: [],
       activeHostId: '',
@@ -307,18 +314,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       wsStatus: 'idle',
       probingEngines: false,
       creatingAgent: false,
-      creatingGroup: false,
-      createGroupError: null,
-      workspaces: [],
       selectedWorkspaceId: 'all',
-      archiveStats: emptyArchiveStats,
-      archiveSessions: [],
-      sharedDocs: [],
-      threadMemories: {},
-      handoffLoading: {},
-      readState: {},
-      readStateHydratedHostKey: null,
-      pendingJump: null,
     });
   },
 
@@ -330,21 +326,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     if (!hostId) {
       hostWS.disconnect();
       set({
+        ...EMPTY_HOST_SCOPED_RESET,
         activeHostId: '',
         activeThreadId: null,
         wsStatus: 'idle',
         probingEngines: false,
-        creatingGroup: false,
-        createGroupError: null,
-        workspaces: [],
-        archiveStats: emptyArchiveStats,
-        archiveSessions: [],
-        sharedDocs: [],
-        threadMemories: {},
-        handoffLoading: {},
-        readState: {},
-        readStateHydratedHostKey: null,
-        pendingJump: null,
       });
       return;
     }

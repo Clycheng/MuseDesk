@@ -21,6 +21,7 @@ import {
   mergeSkills,
 } from '@/stores/slices/wireMappers';
 import { mapAdminPlanPreviewFromWire, mapAdminReceiptsFromWire } from '@/stores/slices/adminMappers';
+import { parseThreadRunStatus } from '@/stores/slices/wsDispatchRuntime';
 import type { QueuedMessageItem, StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
 import type {
   Agent,
@@ -30,6 +31,7 @@ import type {
   ContextHealth,
   MemoryCitation,
   MessageAttachment,
+  RuntimeRecoveryCard,
   SharedDoc,
   Skill,
   Thread,
@@ -234,7 +236,7 @@ export function handleHostStateEnvelope(
       t.runMode === 'execution' || t.runMode === 'discussion'
         ? (t.runMode as 'execution' | 'discussion')
         : undefined;
-    const wireRunStatus = typeof t.runStatus === 'string' && t.runStatus.trim() ? t.runStatus.trim() : undefined;
+    const wireRunStatus = parseThreadRunStatus(t.runStatus);
     const wireRunPausedReason =
       typeof t.runPausedReason === 'string' && t.runPausedReason.trim() ? t.runPausedReason.trim() : undefined;
     const wireRunHasSideEffect = typeof t.runHasSideEffect === 'boolean' ? t.runHasSideEffect : undefined;
@@ -282,9 +284,23 @@ export function handleHostStateEnvelope(
     mergedThreads.find((t) => t.hostId === hostId) ??
     null;
 
+  const newThreadById = new Map(newThreads.map((t) => [t.id, t]));
+  const reconciledRecovery: Record<string, RuntimeRecoveryCard | null> = {};
+  for (const [tid, card] of Object.entries(get().runtimeRecoveryByThread || {})) {
+    if (!tid.startsWith(`${hostId}:`)) {
+      reconciledRecovery[tid] = card;
+      continue;
+    }
+    const synced = newThreadById.get(tid);
+    if (card && synced && synced.runStatus === 'awaiting_approval') {
+      reconciledRecovery[tid] = card;
+    }
+  }
+
   const patch: Partial<WorkspaceStore> = {
     agents: mergedAgents,
     threads: mergedThreads,
+    runtimeRecoveryByThread: reconciledRecovery,
     creatingAgent: false,
     activeThreadId: pendingHit
       ? pendingTid

@@ -1,6 +1,21 @@
 import { scopedThreadKey } from '@/stores/slices/storeHelpers';
 import type { StoreGet, StoreSet } from '@/stores/slices/types';
-import type { RuntimeRecoveryCard, ThreadRunMode, WsEnvelope } from '@/types/musedesk';
+import type { RuntimeRecoveryCard, ThreadRunMode, ThreadRunStatus, WsEnvelope } from '@/types/musedesk';
+
+const VALID_THREAD_RUN_STATUSES = new Set<ThreadRunStatus>([
+  'idle',
+  'running',
+  'awaiting_approval',
+  'stalled',
+  'user_stopped',
+  'completed',
+]);
+
+export function parseThreadRunStatus(raw: unknown): ThreadRunStatus | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = raw.trim() as ThreadRunStatus;
+  return VALID_THREAD_RUN_STATUSES.has(normalized) ? normalized : undefined;
+}
 
 export function handleRuntimeEnvelope(
   env: WsEnvelope,
@@ -15,12 +30,7 @@ export function handleRuntimeEnvelope(
     if (fullTid) {
       const nextMode: ThreadRunMode | undefined =
         b.runMode === 'execution' || b.runMode === 'discussion' ? b.runMode : undefined;
-      const nextStatus =
-        typeof b.runStatus === 'string' && b.runStatus.trim()
-          ? b.runStatus.trim()
-          : typeof b.status === 'string' && b.status.trim()
-            ? b.status.trim()
-            : undefined;
+      const nextStatus = parseThreadRunStatus(b.runStatus) ?? parseThreadRunStatus(b.status);
       const hasPausedReason = Object.prototype.hasOwnProperty.call(b, 'pausedReason');
       const nextPausedReason = hasPausedReason ? String(b.pausedReason || '') : undefined;
       const nextHasSideEffect = typeof b.hasSideEffect === 'boolean' ? b.hasSideEffect : undefined;
@@ -61,7 +71,7 @@ export function handleRuntimeEnvelope(
     if (fullTid) {
       const nextMode: ThreadRunMode | undefined =
         b.runMode === 'execution' || b.runMode === 'discussion' ? b.runMode : undefined;
-      const nextStatus = typeof b.status === 'string' && b.status.trim() ? b.status.trim() : 'waiting_approval';
+      const nextStatus: ThreadRunStatus = parseThreadRunStatus(b.status) ?? 'awaiting_approval';
       const nextPausedReason = typeof b.pausedReason === 'string' ? b.pausedReason : '';
       const nextHasSideEffect = typeof b.hasSideEffect === 'boolean' ? b.hasSideEffect : undefined;
       const card: RuntimeRecoveryCard = {

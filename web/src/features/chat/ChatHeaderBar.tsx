@@ -9,6 +9,7 @@ import { AIBadge } from '@/components/AIBadge';
 import { AgentAvatar, GroupAvatar, HostIcon } from '@/components/Avatar';
 import { DynamicIsland } from '@/components/DynamicIsland';
 import { SimpleStatusPill } from '@/components/SimpleStatusPill';
+import { ThreadRunStatusBadge } from '@/components/ThreadRunStatusBadge';
 import { ChatHeaderActions } from '@/features/chat/ChatHeaderActions';
 import type { Agent, Host, Thread, ThreadMemoryState, User, WorkspaceInfo } from '@/types/musedesk';
 
@@ -204,11 +205,17 @@ export function ChatHeaderBar({
               />
             </span>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[15px] font-semibold">{activeThread.name}</div>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate text-[15px] font-semibold">{activeThread.name}</span>
+                <ThreadRunStatusBadge status={activeThread.runStatus} />
+              </div>
               <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
                 {isSimple
                   ? pick(`${activeThread.members.length} 位成员`, `${activeThread.members.length} members`)
                   : pick(`${activeThread.members.length} 位成员 · 共用工作目录`, `${activeThread.members.length} members · Shared workspace`)}
+                {!activeThread.workflow && activeThread.runMode === 'execution' && (
+                  <span> · {pick('持续执行', 'Continuous Execution')}</span>
+                )}
               </div>
             </div>
           </div>
@@ -234,6 +241,7 @@ export function ChatHeaderBar({
                       {a?.name || (isSimple ? pick('成员', 'Member') : 'Agent')}
                     </span>
                     {isSimple && a && <AIBadge />}
+                    <ThreadRunStatusBadge status={activeThread.runStatus} />
                     {a?.isPlatformAdmin && (
                       <span
                         data-testid="header-platform-admin-badge"
