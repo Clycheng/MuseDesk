@@ -578,9 +578,12 @@ export function GenesisTheaterStage({
               'No startup confirmation from your computer within 12s. Your node may be outdated or briefly disconnected; your draft is kept.',
             )
           : cat === 'stalled'
-            ? pick(
-                '当前本机模型响应较慢或正忙，你填写的岗位描述和本地资料草稿已完整保留。',
-                'Your local model took too long or is busy. Your description and attached files are safely kept.',
+            ? sanitizeGenesisErrorMessage(
+                session?.message,
+                pick(
+                  '当前本机模型响应较慢或正忙，你填写的岗位描述和本地资料草稿已完整保留。',
+                  'Your local model took too long or is busy. Your description and attached files are safely kept.',
+                ),
               )
             : cat === 'no_ready_engine'
               ? pick(
@@ -762,6 +765,16 @@ export function GenesisTheaterStage({
                 <Sparkles size={14} />
                 <span>{pick('重试创生', 'Retry Creation')}</span>
               </button>
+              {!isSimple && (
+                <button
+                  type="button"
+                  data-testid="genesis-switch-engine-btn"
+                  onClick={onOpenEngines}
+                  className="inline-flex min-h-[40px] items-center justify-center rounded-full border border-white/18 bg-white/10 px-4 text-xs font-semibold text-[#f8fafc] transition hover:bg-white/16"
+                >
+                  {pick('切换引擎', 'Switch Engine')}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onBackToBrowse}

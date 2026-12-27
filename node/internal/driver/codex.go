@@ -291,8 +291,10 @@ type codexSession struct {
 	lastContextWindow atomic.Int64
 	threadID          string
 	activeTurn        string
+	systemAppend      string
 	bootstrap         string
 	usedBoot          bool
+	stderrBuf         *boundedTailBuffer
 	pendingResp       sync.Map // int64 -> chan json.RawMessage
 	pendingPerm       sync.Map // requestID -> json.RawMessage (rpc id)
 	done              chan struct{}
@@ -331,16 +333,18 @@ func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, envOverrid
 	if err != nil {
 		return nil, err
 	}
-	cmd.Stderr = io.Discard
+	stderrBuf := newBoundedTailBuffer(4096)
+	cmd.Stderr = stderrBuf
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	s := &codexSession{
-		driver: d,
-		cmd:    cmd,
-		stdin:  stdin,
-		events: make(chan protocol.AgentEvent, 128),
-		done:   make(chan struct{}),
+		driver:    d,
+		cmd:       cmd,
+		stdin:     stdin,
+		events:    make(chan protocol.AgentEvent, 128),
+		done:      make(chan struct{}),
+		stderrBuf: stderrBuf,
 	}
 	go s.readLoop(stdout)
 
@@ -348,7 +352,7 @@ func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, envOverrid
 		"clientInfo": map[string]any{"name": "musedesk-node", "version": "0.1.0"},
 	}); err != nil {
 		_ = s.Close()
-		return nil, fmt.Errorf("codex initialize: %w", err)
+		return nil, wrapStderrContext(fmt.Errorf("codex initialize: %w", err), stderrBuf)
 	}
 	_ = s.writeJSON(map[string]any{"jsonrpc": "2.0", "method": "initialized"})
 	return s, nil
@@ -366,6 +370,7 @@ func (d *CodexDriver) OpenSession(ctx context.Context, opts SessionOptions) (Eng
 	if err != nil {
 		return nil, err
 	}
+	s.systemAppend = opts.SystemAppend
 	s.bootstrap = opts.BootstrapCtx
 
 	// Mount unified ~/.agents/skills natively via Codex app-server API
@@ -414,7 +419,7 @@ func (d *CodexDriver) OpenSession(ctx context.Context, opts SessionOptions) (Eng
 	raw, err := s.call(ctx, "thread/start", params)
 	if err != nil {
 		_ = s.Close()
-		return nil, fmt.Errorf("codex thread/start: %w", err)
+		return nil, wrapStderrContext(fmt.Errorf("codex thread/start: %w", err), s.stderrBuf)
 	}
 	var res struct {
 		Thread struct {
@@ -712,6 +717,9 @@ func (s *codexSession) readLoop(r io.Reader) {
 					ID     string               `json:"id"`
 					Status string               `json:"status"`
 					Usage  *codexTokenBreakdown `json:"usage"`
+					Error  *struct {
+						Message string `json:"message"`
+					} `json:"error"`
 				} `json:"turn"`
 				Usage      *codexTokenBreakdown `json:"usage"`
 				TokenUsage *struct {
@@ -764,6 +772,9 @@ func (s *codexSession) readLoop(r io.Reader) {
 				TurnID: p.Turn.ID,
 				Engine: protocol.EngineCodex,
 				Status: st,
+			}
+			if st == "failed" && p.Turn.Error != nil && strings.TrimSpace(p.Turn.Error.Message) != "" {
+				doneEv.Message = strings.TrimSpace(p.Turn.Error.Message)
 			}
 			if ctxTokens > 0 {
 				doneEv.InputTokens = inTok
@@ -851,8 +862,8 @@ func (s *codexSession) emit(ev protocol.AgentEvent) {
 func (s *codexSession) NativeID() string { return s.threadID }
 
 func (s *codexSession) SendPrompt(ctx context.Context, text string, attachments ...PromptAttachment) error {
-	if s.bootstrap != "" && !s.usedBoot {
-		text = "<shared_context>\n" + s.bootstrap + "\n</shared_context>\n\n" + text
+	if !s.usedBoot && (strings.TrimSpace(s.systemAppend) != "" || strings.TrimSpace(s.bootstrap) != "") {
+		text = formatInitialPrompt(s.systemAppend, s.bootstrap, text)
 		s.usedBoot = true
 	}
 	inputs := []map[string]any{{"type": "text", "text": text}}

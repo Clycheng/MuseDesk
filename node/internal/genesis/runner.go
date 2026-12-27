@@ -43,13 +43,13 @@ func Run(ctx context.Context, req RunRequest) (*Draft, error) {
 		mode = ModeCreate
 	}
 	if req.Act1Timeout <= 0 {
-		req.Act1Timeout = 55 * time.Second
+		req.Act1Timeout = 120 * time.Second
 	}
 	if req.Act2Timeout <= 0 {
-		req.Act2Timeout = 45 * time.Second
+		req.Act2Timeout = 75 * time.Second
 	}
 	if req.Act3Timeout <= 0 {
-		req.Act3Timeout = 35 * time.Second
+		req.Act3Timeout = 60 * time.Second
 	}
 	emit := func(ev Event) {
 		ev.GenesisID = req.GenesisID
@@ -66,9 +66,7 @@ func Run(ctx context.Context, req RunRequest) (*Draft, error) {
 	// Pre-extract local files (zero external deps, 100% local, never fails the whole flow on scanned PDFs).
 	fileReports := make([]FileReport, 0, len(req.Files))
 	extracted := make([]ExtractedMaterial, 0, len(req.Files))
-	fileNames := make([]string, 0, len(req.Files))
 	for _, f := range req.Files {
-		fileNames = append(fileNames, f.FileName)
 		mat := ExtractFileText(ctx, f)
 		extracted = append(extracted, mat)
 		fileReports = append(fileReports, FileReport{
@@ -129,19 +127,29 @@ func Run(ctx context.Context, req RunRequest) (*Draft, error) {
 			return nil, err
 		}
 
-		res, usedFallback, err := runAct1Unified(ctx, req, materialSummary, fileNames)
+		res, err := runAct1Unified(ctx, req, materialSummary)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				emit(Event{Act: ActIdentity, Status: StatusCancelled, Progress: 12, ErrorCode: "cancelled"})
 				return nil, context.Canceled
 			}
-			// Fallback so weak models never stall Act 1.
-			res = unifiedRunResult{identity: buildFallbackIdentity(req.Prompt, fileNames, req.Locale)}
-			usedFallback = true
-		}
-		if usedFallback {
-			degraded = true
-			degradedReason = append(degradedReason, "act1_fallback")
+			var failErr *FailureError
+			if !errors.As(err, &failErr) {
+				failErr = &FailureError{
+					Code:   ErrCodeAct1EngineError,
+					Engine: req.Engine,
+					Detail: err.Error(),
+					Cause:  err,
+				}
+			}
+			emit(Event{
+				Act:       ActIdentity,
+				Status:    StatusError,
+				Progress:  12,
+				ErrorCode: failErr.Code,
+				Message:   failErr.UserMessage(req.Locale),
+			})
+			return nil, failErr
 		}
 		res.identity.Name = ResolveUniqueName(res.identity.Name, req.ExistingNames)
 		identity = res.identity
@@ -335,40 +343,60 @@ type unifiedRunResult struct {
 	rehearsal *Rehearsal
 }
 
-func runAct1Unified(ctx context.Context, req RunRequest, materialSummary string, fileNames []string) (unifiedRunResult, bool, error) {
+func runAct1Unified(ctx context.Context, req RunRequest, materialSummary string) (unifiedRunResult, error) {
 	userPrompt := buildUnifiedCreateUserPrompt(req, req.OfficialSkills, materialSummary)
 	var lastRaw string
+	var lastParseErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		stepCtx, cancel := context.WithTimeout(ctx, req.Act1Timeout)
 		promptToSend := userPrompt
 		if attempt == 1 {
-			promptToSend = "Your previous output was not valid JSON. Return ONLY a single valid JSON object matching the exact schema with no extra text.\n\nPrevious output snippet:\n" + truncateRunesClean(lastRaw, 600)
+			promptToSend = userPrompt + "\n\n[FORMAT REPAIR] Your previous output was not valid JSON matching the required schema (" + lastParseErr.Error() + "). Return ONLY a single valid JSON object with non-empty name, role, summary, and instructions, with no extra markdown or commentary.\nPrevious snippet:\n" + truncateRunesClean(lastRaw, 400)
 		}
 		raw, err := req.Invoke(stepCtx, req.Engine, unifiedCreateSystemPrompt, promptToSend)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
-				return unifiedRunResult{}, false, context.Canceled
+				return unifiedRunResult{}, context.Canceled
 			}
-			// On timeout or transient failure, do not waste another full timeout; fall back deterministically.
-			return unifiedRunResult{identity: buildFallbackIdentity(req.Prompt, fileNames, req.Locale)}, true, nil
+			if errors.Is(err, context.DeadlineExceeded) {
+				return unifiedRunResult{}, &FailureError{
+					Code:   ErrCodeAct1Timeout,
+					Engine: req.Engine,
+					Detail: "timeout",
+					Cause:  err,
+				}
+			}
+			return unifiedRunResult{}, &FailureError{
+				Code:   ErrCodeAct1EngineError,
+				Engine: req.Engine,
+				Detail: err.Error(),
+				Cause:  err,
+			}
 		}
 		lastRaw = raw
-		if unified, parseErr := parseUnifiedCreate(raw, req, fileNames); parseErr == nil {
-			return unified, false, nil
+		unified, parseErr := parseUnifiedCreate(raw, req)
+		if parseErr == nil {
+			return unified, nil
 		}
+		lastParseErr = parseErr
 	}
-	return unifiedRunResult{identity: buildFallbackIdentity(req.Prompt, fileNames, req.Locale)}, true, nil
+	return unifiedRunResult{}, &FailureError{
+		Code:   ErrCodeAct1ParseFailed,
+		Engine: req.Engine,
+		Detail: lastParseErr.Error(),
+		Cause:  lastParseErr,
+	}
 }
 
-func parseUnifiedCreate(raw string, req RunRequest, fileNames []string) (unifiedRunResult, error) {
+func parseUnifiedCreate(raw string, req RunRequest) (unifiedRunResult, error) {
 	js, err := extractJSONObject(raw)
 	if err != nil {
 		return unifiedRunResult{}, err
 	}
 	var payload unifiedCreatePayload
 	if err := json.Unmarshal(js, &payload); err == nil && payload.Identity != nil {
-		id, idErr := normalizeParsedIdentity(*payload.Identity, req, fileNames)
+		id, idErr := normalizeParsedIdentity(*payload.Identity, req)
 		if idErr == nil {
 			out := unifiedRunResult{identity: id}
 			matched := filterValidOfficialIDs(payload.MatchedOfficialSkillIDs, req.OfficialSkills)
@@ -387,14 +415,14 @@ func parseUnifiedCreate(raw string, req RunRequest, fileNames []string) (unified
 		}
 	}
 	// Fallback: accept flat Act 1 identity JSON (e.g. simpler models or multi-act mocks).
-	id, err := parseAct1Identity(raw, req, fileNames)
+	id, err := parseAct1Identity(raw, req)
 	if err != nil {
 		return unifiedRunResult{}, err
 	}
 	return unifiedRunResult{identity: id}, nil
 }
 
-func parseAct1Identity(raw string, req RunRequest, fileNames []string) (Identity, error) {
+func parseAct1Identity(raw string, req RunRequest) (Identity, error) {
 	js, err := extractJSONObject(raw)
 	if err != nil {
 		return Identity{}, err
@@ -403,43 +431,36 @@ func parseAct1Identity(raw string, req RunRequest, fileNames []string) (Identity
 	if err := json.Unmarshal(js, &parsed); err != nil {
 		return Identity{}, err
 	}
-	return normalizeParsedIdentity(parsed, req, fileNames)
+	return normalizeParsedIdentity(parsed, req)
 }
 
-func normalizeParsedIdentity(parsed Identity, req RunRequest, fileNames []string) (Identity, error) {
-	if strings.TrimSpace(parsed.Name) == "" && strings.TrimSpace(parsed.Role) == "" && strings.TrimSpace(parsed.Instructions) == "" {
-		return Identity{}, errors.New("empty identity fields")
+func normalizeParsedIdentity(parsed Identity, req RunRequest) (Identity, error) {
+	parsed.Name = strings.TrimSpace(parsed.Name)
+	parsed.Role = strings.TrimSpace(parsed.Role)
+	parsed.Summary = strings.TrimSpace(parsed.Summary)
+	parsed.Instructions = strings.TrimSpace(parsed.Instructions)
+	if parsed.Name == "" || parsed.Role == "" || parsed.Summary == "" || parsed.Instructions == "" {
+		return Identity{}, errors.New("incomplete identity: name, role, summary, and instructions are required")
 	}
-	fb := buildFallbackIdentity(req.Prompt, fileNames, req.Locale)
-	if strings.TrimSpace(parsed.Name) == "" {
-		parsed.Name = fb.Name
-	}
-	if strings.TrimSpace(parsed.Role) == "" {
-		parsed.Role = fb.Role
-	}
-	if strings.TrimSpace(parsed.Summary) == "" {
-		parsed.Summary = fb.Summary
-	}
+	defStrengths, defRedLines, defGreeting, defExamples := defaultSecondaryIdentityFields(parsed.Name, parsed.Role, req.Locale)
 	parsed.Summary = truncateRunesClean(parsed.Summary, protocol.MaxProfileSummaryRunes)
 	parsed.Strengths = sanitizeNonEmptySlice(parsed.Strengths, protocol.MaxProfileStrengths)
 	if len(parsed.Strengths) == 0 {
-		parsed.Strengths = fb.Strengths
+		parsed.Strengths = defStrengths
 	}
 	parsed.RedLines = sanitizeNonEmptySlice(parsed.RedLines, 3)
 	if len(parsed.RedLines) == 0 {
-		parsed.RedLines = fb.RedLines
-	}
-	if strings.TrimSpace(parsed.Instructions) == "" {
-		parsed.Instructions = fb.Instructions
+		parsed.RedLines = defRedLines
 	}
 	parsed.Instructions = truncateRunesClean(parsed.Instructions, protocol.MaxProfileInstructionsRunes)
-	if strings.TrimSpace(parsed.Greeting) == "" {
-		parsed.Greeting = fb.Greeting
+	parsed.Greeting = strings.TrimSpace(parsed.Greeting)
+	if parsed.Greeting == "" {
+		parsed.Greeting = defGreeting
 	}
 	parsed.Greeting = truncateRunesClean(parsed.Greeting, MaxGreetingRunes)
 	parsed.ExamplePrompts = sanitizeNonEmptySlice(parsed.ExamplePrompts, 3)
 	if len(parsed.ExamplePrompts) == 0 {
-		parsed.ExamplePrompts = fb.ExamplePrompts
+		parsed.ExamplePrompts = defExamples
 	}
 	parsed.Grad = clampGrad(parsed.Grad)
 	return parsed, nil

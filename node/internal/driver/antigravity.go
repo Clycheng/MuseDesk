@@ -276,9 +276,11 @@ type agySession struct {
 	suppressReplayRPCID atomic.Int64
 	activeTurnSeq       atomic.Uint64
 	sessionID           string
-	bootstrap    string
-	usedBoot     bool
-	pendingResp       sync.Map // int64 -> chan json.RawMessage
+	systemAppend        string
+	bootstrap           string
+	usedBoot            bool
+	stderrBuf           *boundedTailBuffer
+	pendingResp         sync.Map // int64 -> chan json.RawMessage
 	pendingPerm       sync.Map // requestID string -> agyPendingPerm
 	done              chan struct{}
 	closed            sync.Once
@@ -314,18 +316,21 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 	if err != nil {
 		return nil, err
 	}
-	cmd.Stderr = io.Discard
+	stderrBuf := newBoundedTailBuffer(4096)
+	cmd.Stderr = stderrBuf
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 
 	s := &agySession{
-		driver:    d,
-		cmd:       cmd,
-		stdin:     stdin,
-		events:    make(chan protocol.AgentEvent, 1024),
-		done:      make(chan struct{}),
-		bootstrap: opts.BootstrapCtx,
+		driver:       d,
+		cmd:          cmd,
+		stdin:        stdin,
+		events:       make(chan protocol.AgentEvent, 1024),
+		done:         make(chan struct{}),
+		systemAppend: opts.SystemAppend,
+		bootstrap:    opts.BootstrapCtx,
+		stderrBuf:    stderrBuf,
 	}
 	go s.readLoop(stdout)
 
@@ -336,7 +341,7 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 		"clientInfo":         map[string]any{"name": "musedesk-node", "version": "0.1.0"},
 	}); err != nil {
 		_ = s.Close()
-		return nil, fmt.Errorf("acp initialize: %w", err)
+		return nil, wrapStderrContext(fmt.Errorf("acp initialize: %w", err), stderrBuf)
 	}
 
 	// 2. session/load if resuming an existing native session, else session/new
@@ -362,7 +367,7 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 	}
 	if err != nil {
 		_ = s.Close()
-		return nil, fmt.Errorf("acp session/new: %w", err)
+		return nil, wrapStderrContext(fmt.Errorf("acp session/new: %w", err), stderrBuf)
 	}
 	var newRes struct {
 		SessionID string `json:"sessionId"`
@@ -809,8 +814,8 @@ func acpMCPServers(cfgs []MCPServerConfig) []any {
 }
 
 func (s *agySession) SendPrompt(ctx context.Context, text string, attachments ...PromptAttachment) error {
-	if s.bootstrap != "" && !s.usedBoot {
-		text = "<shared_context>\n" + s.bootstrap + "\n</shared_context>\n\n" + text
+	if !s.usedBoot && (strings.TrimSpace(s.systemAppend) != "" || strings.TrimSpace(s.bootstrap) != "") {
+		text = formatInitialPrompt(s.systemAppend, s.bootstrap, text)
 		s.usedBoot = true
 	}
 	blocks := []map[string]any{{"type": "text", "text": text}}

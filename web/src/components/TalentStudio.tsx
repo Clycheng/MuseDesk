@@ -57,15 +57,11 @@ import { AIBadge } from '@/components/AIBadge';
 import { AgentAvatar } from '@/components/Avatar';
 import { GenesisHeroRevealCard } from '@/components/genesis/GenesisHeroRevealCard';
 import { GenesisTheaterStage } from '@/components/genesis/GenesisTheaterStage';
+import { syncGreetingWithName } from '@/components/genesis/genesisStageHelpers';
 
 type StudioView =
-  | 'browse'
-  | 'preset-detail'
-  | 'specialize-setup'
-  | 'quick-onboarding'
-  | 'genesis-stage'
-  | 'genesis-review'
-  | 'import-code';
+  | 'browse' | 'preset-detail' | 'specialize-setup' | 'quick-onboarding'
+  | 'genesis-stage' | 'genesis-review' | 'import-code';
 
 export interface TalentStudioProps {
   variant: 'embedded' | 'modal';
@@ -603,7 +599,7 @@ export function TalentStudio({
       role: trimmedRole,
       engine: readyEngine || undefined,
       workspacePath: defaultWorkspacePath,
-      greeting: d.greeting,
+      greeting: syncGreetingWithName(d.greeting, d.name, trimmedName),
       profile,
       includeCustomSkill: finalIncludeCustomSkill && Boolean(d.customSkill),
     });

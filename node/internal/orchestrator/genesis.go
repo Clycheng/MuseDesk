@@ -3,7 +3,9 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
@@ -202,6 +204,7 @@ func (o *Orchestrator) handleGenesisStart(body map[string]any) {
 
 	go func() {
 		defer cancel()
+		startedAt := time.Now()
 		draft, err := genesis.Run(runCtx, genesis.RunRequest{
 			GenesisID:      genesisID,
 			Mode:           mode,
@@ -224,15 +227,41 @@ func (o *Orchestrator) handleGenesisStart(body map[string]any) {
 				o.emitGenesisEvent(ev)
 			},
 		})
+		if err != nil && !errors.Is(err, context.Canceled) {
+			slog.Warn("genesis run failed",
+				"genesisId", genesisID,
+				"mode", mode,
+				"engine", engineID,
+				"elapsedMs", time.Since(startedAt).Milliseconds(),
+				"error", err.Error(),
+			)
+		}
+		var emitFallbackErr bool
 		o.genesisMu.Lock()
 		if o.activeGenesis == sess {
 			sess.running = false
 			sess.updatedAt = time.Now()
 			if err == nil && draft != nil {
 				sess.draft = draft
+			} else if err != nil && !errors.Is(err, context.Canceled) {
+				if sess.lastEvent == nil || (sess.lastEvent.Status != genesis.StatusError && sess.lastEvent.Status != genesis.StatusCancelled) {
+					emitFallbackErr = true
+				}
 			}
 		}
 		o.genesisMu.Unlock()
+		if emitFallbackErr {
+			o.emitGenesisEvent(genesis.Event{
+				GenesisID: genesisID,
+				Mode:      mode,
+				Act:       genesis.ActIdentity,
+				Status:    genesis.StatusError,
+				Progress:  12,
+				ElapsedMs: time.Since(startedAt).Milliseconds(),
+				ErrorCode: genesis.ErrCodeAct1EngineError,
+				Message:   err.Error(),
+			})
+		}
 		// Clean up raw uploaded files as soon as extraction & genesis run finishes (whether success or error).
 		mgr.Cleanup(genesisID)
 	}()
@@ -525,6 +554,7 @@ func (o *Orchestrator) invokeEngineIsolated(ctx context.Context, engineID protoc
 	}
 
 	var sb strings.Builder
+	var lastErrMsg string
 	events := sess.Events()
 	for {
 		select {
@@ -533,7 +563,13 @@ func (o *Orchestrator) invokeEngineIsolated(ctx context.Context, engineID protoc
 			return sb.String(), ctx.Err()
 		case ev, ok := <-events:
 			if !ok {
-				return sb.String(), nil
+				if sb.Len() > 0 {
+					return sb.String(), nil
+				}
+				if lastErrMsg != "" {
+					return "", fmt.Errorf("%s error: %s", engineID, lastErrMsg)
+				}
+				return "", fmt.Errorf("%s closed with empty response", engineID)
 			}
 			switch ev.Kind {
 			case "permission.requested":
@@ -549,14 +585,26 @@ func (o *Orchestrator) invokeEngineIsolated(ctx context.Context, engineID protoc
 					if sb.Len() > 0 {
 						return sb.String(), nil
 					}
-					return "", fmt.Errorf("engine turn %s", ev.Status)
+					if msg := strings.TrimSpace(ev.Message); msg != "" {
+						return "", fmt.Errorf("%s turn %s: %s", engineID, ev.Status, msg)
+					}
+					if lastErrMsg != "" {
+						return "", fmt.Errorf("%s turn %s: %s", engineID, ev.Status, lastErrMsg)
+					}
+					return "", fmt.Errorf("%s turn %s", engineID, ev.Status)
+				}
+				if sb.Len() == 0 {
+					return "", fmt.Errorf("%s returned empty response", engineID)
 				}
 				return sb.String(), nil
 			case "turn.failed", "error":
+				if strings.TrimSpace(ev.Message) != "" {
+					lastErrMsg = strings.TrimSpace(ev.Message)
+				}
 				if sb.Len() > 0 {
 					return sb.String(), nil
 				}
-				return "", fmt.Errorf("engine error: %s", ev.Message)
+				return "", fmt.Errorf("%s error: %s", engineID, lastErrMsg)
 			}
 		}
 	}

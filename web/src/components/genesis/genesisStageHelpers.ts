@@ -208,6 +208,7 @@ export function classifyGenesisError(errorCode: string | undefined): GenesisErro
     case 'genesis_start_timeout':
       return 'start_timeout';
     case 'genesis_stalled':
+    case 'act1_timeout':
     case 'timeout':
       return 'stalled';
     case 'no_ready_engine':
@@ -289,4 +290,20 @@ export function resolveStageAuroraPalette(
     return { blobA: '#f59e0b', blobB: '#10b981', ring: '#34d399' };
   }
   return { blobA: '#0a84ff', blobB: '#38bdf8', ring: '#60a5fa' };
+}
+
+/**
+ * Keeps the employee's first greeting in sync when the user renames the drafted employee
+ * before hiring (so renaming "林澄" -> "Code review" does not leave stale "我是林澄" in greeting).
+ */
+export function syncGreetingWithName(
+  greeting: string | undefined,
+  originalName: string | undefined,
+  currentName: string | undefined,
+): string {
+  const base = String(greeting || '').trim();
+  const orig = String(originalName || '').trim();
+  const next = String(currentName || '').trim();
+  if (!base || !orig || !next || orig === next) return base;
+  return base.split(orig).join(next);
 }

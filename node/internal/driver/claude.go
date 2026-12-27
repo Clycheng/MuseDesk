@@ -196,6 +196,7 @@ type claudeSession struct {
 	sessionID                  string
 	bootstrap                  string
 	usedBoot                   bool
+	stderrBuf                  *boundedTailBuffer
 	mcpConfigPath              string
 	lastContextWindow          atomic.Int64
 	lastAssistantContextTokens atomic.Int64
@@ -267,7 +268,8 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 		cleanupMCP()
 		return nil, err
 	}
-	cmd.Stderr = io.Discard
+	stderrBuf := newBoundedTailBuffer(4096)
+	cmd.Stderr = stderrBuf
 	if err := cmd.Start(); err != nil {
 		cleanupMCP()
 		return nil, err
@@ -282,6 +284,7 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 		sessionID:     opts.ResumeID,
 		bootstrap:     opts.BootstrapCtx,
 		usedBoot:      opts.ResumeID != "",
+		stderrBuf:     stderrBuf,
 		mcpConfigPath: mcpCfgPath,
 	}
 	go s.readLoop(stdout)
@@ -644,6 +647,25 @@ func (s *claudeSession) readLoop(r io.Reader) {
 				doneEv.ContextWindow = ctxWindow
 			}
 			s.emit(doneEv)
+		}
+	}
+	select {
+	case <-s.done:
+	default:
+		s.turnMu.Lock()
+		pendingTurn := s.activeTurnID
+		s.activeTurnID = ""
+		s.turnMu.Unlock()
+		if pendingTurn != "" && s.stderrBuf != nil {
+			if tail := s.stderrBuf.TailSummary(240); tail != "" {
+				s.emit(protocol.AgentEvent{
+					Kind:    "error",
+					TurnID:  pendingTurn,
+					Engine:  protocol.EngineClaude,
+					Code:    "claude_process_exit",
+					Message: tail,
+				})
+			}
 		}
 	}
 }
