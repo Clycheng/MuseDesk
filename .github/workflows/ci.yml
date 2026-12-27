@@ -40,7 +40,7 @@ jobs:
           echo "rev=${REV}" >> "$GITHUB_OUTPUT"
       - uses: golangci/golangci-lint-action@v7
         with:
-          version: v2.1.6
+          version: v2.16.0
           working-directory: node
           args: --config ../.golangci.yml --new-from-rev=${{ steps.base-rev.outputs.rev }}
       - run: go vet ./... && go test -race -count=1 ./...
@@ -79,7 +79,7 @@ jobs:
           echo "rev=${REV}" >> "$GITHUB_OUTPUT"
       - uses: golangci/golangci-lint-action@v7
         with:
-          version: v2.1.6
+          version: v2.16.0
           working-directory: relay
           args: --config ../.golangci.yml --new-from-rev=${{ steps.base-rev.outputs.rev }}
       - run: go vet ./... && go test -race -count=1 ./...

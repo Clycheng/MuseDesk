@@ -38,7 +38,7 @@ build-web:
 lint-go:
 	@if [ -z "$(GOLANGCI_LINT)" ]; then \
 		echo "[lint-go] golangci-lint not found in PATH or $(GOPATH_BIN)." >&2; \
-		echo "Install with: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.1.6" >&2; \
+		echo "Install with: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0" >&2; \
 		exit 1; \
 	fi
 	@BASE_REV="$${LINT_BASE_REV:-}"; \
