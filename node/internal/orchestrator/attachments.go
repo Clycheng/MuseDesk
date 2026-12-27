@@ -378,11 +378,11 @@ func (o *Orchestrator) buildManualCitations(sessionIDs []string) (string, []prot
 				Engine:  sess.SourceEngine,
 				Summary: sess.WorkspaceName,
 			})
-			sb.WriteString(fmt.Sprintf("### Cited Session: %s (%s)\n", sess.Title, engineDisplayCN(sess.SourceEngine)))
+			fmt.Fprintf(&sb, "### Cited Session: %s (%s)\n", sess.Title, engineDisplayCN(sess.SourceEngine))
 			if o.harvester != nil {
 				if msgs, rerr := o.harvester.ReadSessionMessages(sess, 10); rerr == nil {
 					for _, m := range msgs {
-						sb.WriteString(fmt.Sprintf("- [%s]: %s\n", m.From, truncateRunes(strings.TrimSpace(m.Text), 500)))
+						fmt.Fprintf(&sb, "- [%s]: %s\n", m.From, truncateRunes(strings.TrimSpace(m.Text), 500))
 					}
 				}
 			}
@@ -398,12 +398,12 @@ func (o *Orchestrator) buildManualCitations(sessionIDs []string) (string, []prot
 				Title:  title,
 				Engine: "musedesk",
 			})
-			sb.WriteString(fmt.Sprintf("### Cited MuseDesk Thread: %s\n", title))
+			fmt.Fprintf(&sb, "### Cited MuseDesk Thread: %s\n", title)
 			for _, m := range msgs {
 				if m.From == "system" {
 					continue
 				}
-				sb.WriteString(fmt.Sprintf("- [%s]: %s\n", m.From, truncateRunes(strings.TrimSpace(m.Text), 500)))
+				fmt.Fprintf(&sb, "- [%s]: %s\n", m.From, truncateRunes(strings.TrimSpace(m.Text), 500))
 			}
 			sb.WriteString("\n")
 		}

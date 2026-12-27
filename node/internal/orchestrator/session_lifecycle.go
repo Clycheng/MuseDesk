@@ -20,7 +20,7 @@ func (o *Orchestrator) buildCapabilityPrimer(agentID string) string {
 	sb.WriteString("## MuseDesk Global Session Engine (On-Demand Memory MCP)\n")
 	if o.store != nil {
 		if stats, err := o.store.ArchiveSummary(); err == nil && stats.SessionCount > 0 {
-			sb.WriteString(fmt.Sprintf("You have local MCP tools (`musedesk_search_sessions`, `musedesk_read_session`, `musedesk_search_docs`) indexing %d historical sessions across Claude Code, Codex, Antigravity, and MuseDesk threads.\n", stats.SessionCount))
+			fmt.Fprintf(&sb, "You have local MCP tools (`musedesk_search_sessions`, `musedesk_read_session`, `musedesk_search_docs`) indexing %d historical sessions across Claude Code, Codex, Antigravity, and MuseDesk threads.\n", stats.SessionCount)
 		} else {
 			sb.WriteString("You have local MCP tools (`musedesk_search_sessions`, `musedesk_read_session`, `musedesk_search_docs`) covering all local sessions and shared docs.\n")
 		}
