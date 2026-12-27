@@ -42,6 +42,9 @@ func (o *Orchestrator) EnqueueUserMessage(ctx context.Context, threadID, text st
 	if strings.TrimSpace(text) == "" && len(opts.Attachments) == 0 {
 		return
 	}
+	o.markStartupRecoveryHandled(threadID)
+	o.clearWorkflowRecoverySystem(threadID)
+	o.cancelBrokenChainTimer(threadID)
 	if o.isWorkflowThread(threadID) {
 		go o.handleWorkflowUserMessage(ctx, threadID, strings.TrimSpace(text), opts)
 		return
@@ -63,6 +66,10 @@ func (o *Orchestrator) EnqueueUserMessage(ctx context.Context, threadID, text st
 		EnqueuedAt:      time.Now().UnixMilli(),
 	}
 
+	o.mu.Lock()
+	wsID := o.resolveThreadWorkspaceIDLocked(o.threads[threadID])
+	o.mu.Unlock()
+
 	o.queueMu.Lock()
 	if o.queues == nil {
 		o.queues = map[string]*threadQueue{}
@@ -72,6 +79,8 @@ func (o *Orchestrator) EnqueueUserMessage(ctx context.Context, threadID, text st
 		q = &threadQueue{}
 		o.queues[threadID] = q
 	}
+	// Persist to SQLite BEFORE updating in-memory queue (strict crash durability & FIFO linearizability).
+	o.persistPendingQueueItemWithWS(threadID, wsID, item, "user")
 	if !q.running && len(q.pending) == 0 {
 		q.running = true
 		o.queueMu.Unlock()
@@ -107,7 +116,12 @@ func cloneQueuedMessages(src []QueuedMessage) []QueuedMessage {
 }
 
 func (o *Orchestrator) runThreadQueueWorker(ctx context.Context, threadID string, initialBatch []QueuedMessage) {
+	o.runThreadQueueWorkerWithMeta(ctx, threadID, initialBatch, a2aTurnMeta{TriggerMode: "user"})
+}
+
+func (o *Orchestrator) runThreadQueueWorkerWithMeta(ctx context.Context, threadID string, initialBatch []QueuedMessage, meta a2aTurnMeta) {
 	batch := initialBatch
+	curMeta := meta
 	for {
 		if len(batch) > 0 {
 			// Broadcast committed user messages for queued drains OR whenever a client
@@ -121,8 +135,10 @@ func (o *Orchestrator) runThreadQueueWorker(ctx context.Context, threadID string
 					break
 				}
 			}
-			o.executeTurnBatch(ctx, threadID, batch, isFromQueue || hasClientMsgID)
+			o.executeTurnBatchWithMeta(ctx, threadID, batch, isFromQueue || hasClientMsgID, curMeta)
 		}
+		// Subsequent batches popped from live user traffic run under normal "user" trigger mode.
+		curMeta = a2aTurnMeta{TriggerMode: "user"}
 
 		nextBatch, done := o.popNextPendingBatch(ctx, threadID)
 		if done {
@@ -172,6 +188,10 @@ func (o *Orchestrator) drainPendingQueueTail(ctx context.Context, threadID strin
 }
 
 func (o *Orchestrator) executeTurnBatch(ctx context.Context, threadID string, batch []QueuedMessage, emitCommitted bool) {
+	o.executeTurnBatchWithMeta(ctx, threadID, batch, emitCommitted, a2aTurnMeta{TriggerMode: "user"})
+}
+
+func (o *Orchestrator) executeTurnBatchWithMeta(ctx context.Context, threadID string, batch []QueuedMessage, emitCommitted bool, meta a2aTurnMeta) {
 	if len(batch) == 0 {
 		return
 	}
@@ -180,8 +200,10 @@ func (o *Orchestrator) executeTurnBatch(ctx context.Context, threadID string, ba
 	seenCited := map[string]bool{}
 	var displayTexts []string
 	var committedRecords []MessageRecord
+	consumedIDs := make([]string, 0, len(batch))
 
 	for _, item := range batch {
+		consumedIDs = append(consumedIDs, item.ID)
 		savedAtts, promptAtts := o.persistIncomingAttachments(item.Attachments)
 		displayText := strings.TrimSpace(item.Text)
 		if displayText == "" && len(savedAtts) > 0 {
@@ -247,7 +269,13 @@ func (o *Orchestrator) executeTurnBatch(ctx context.Context, threadID string, ba
 		o.clearTurnCancelIfMatch(threadID, cancelGen)
 	}()
 
-	o.dispatchChain(turnCtx, threadID, combinedPrompt, recipients, 0, allPromptAtts, allCited)
+	o.dispatchChainWithMeta(turnCtx, threadID, combinedPrompt, recipients, 0, allPromptAtts, allCited, meta)
+	if ctx.Err() == nil {
+		o.mu.Lock()
+		wsID := o.resolveThreadWorkspaceIDLocked(o.threads[threadID])
+		o.mu.Unlock()
+		o.deletePendingQueueItems(threadID, wsID, consumedIDs)
+	}
 }
 
 func (o *Orchestrator) RemoveQueuedMessage(threadID, messageID string) {
@@ -256,6 +284,10 @@ func (o *Orchestrator) RemoveQueuedMessage(threadID, messageID string) {
 	if threadID == "" || messageID == "" {
 		return
 	}
+	o.mu.Lock()
+	wsID := o.resolveThreadWorkspaceIDLocked(o.threads[threadID])
+	o.mu.Unlock()
+
 	o.queueMu.Lock()
 	q := o.queues[threadID]
 	var snapshot []QueuedMessage
@@ -269,6 +301,7 @@ func (o *Orchestrator) RemoveQueuedMessage(threadID, messageID string) {
 		q.pending = next
 		snapshot = cloneQueuedMessages(q.pending)
 	}
+	o.deletePendingQueueItems(threadID, wsID, []string{messageID})
 	o.queueMu.Unlock()
 	o.sendEnv("thread.queue.updated", threadID, "", map[string]any{
 		"threadId": threadID,
@@ -281,10 +314,22 @@ func (o *Orchestrator) ClearThreadQueue(threadID string) {
 	if threadID == "" {
 		return
 	}
+	o.mu.Lock()
+	wsID := o.resolveThreadWorkspaceIDLocked(o.threads[threadID])
+	o.mu.Unlock()
+	o.clearThreadQueueWithWS(threadID, wsID)
+}
+
+func (o *Orchestrator) clearThreadQueueWithWS(threadID, wsID string) {
+	threadID = strings.TrimSpace(threadID)
+	if threadID == "" {
+		return
+	}
 	o.queueMu.Lock()
 	if q := o.queues[threadID]; q != nil {
 		q.pending = nil
 	}
+	o.clearPersistedPendingQueue(threadID, wsID)
 	o.queueMu.Unlock()
 	o.sendEnv("thread.queue.updated", threadID, "", map[string]any{
 		"threadId": threadID,

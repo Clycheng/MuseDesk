@@ -252,6 +252,8 @@ func (o *Orchestrator) StartScheduler(ctx context.Context) {
 		}
 	}
 
+	o.startAutonomousWatchdog(ctx)
+
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()

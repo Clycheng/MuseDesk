@@ -24,7 +24,7 @@
   "baselines": {
     "web/src/pages/WorkspacePage.tsx": 5986,
     "web/src/stores/useWorkspaceStore.ts": 5223,
-    "node/internal/orchestrator/orchestrator.go": 4042,
+    "node/internal/orchestrator/orchestrator.go": 1960,
     "web/src/components/Modals.tsx": 3024,
     "web/src/components/EnginesModal.tsx": 2710,
     "web/src/components/TalentStudio.tsx": 2175,

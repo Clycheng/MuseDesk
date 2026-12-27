@@ -24,13 +24,17 @@ const (
 	A2AMaxArtifacts    = 5
 	A2AMaxTargets      = 50
 	A2AApprovalTimeout = 10 * time.Minute
+	TriggerModeSystem  = "system"
 )
 
 type a2aTurnMeta struct {
-	HopCount       int
-	CorrelationID  string
-	TriggerMode    string // "user" | "notify" | "handoff"
-	VisitedThreads []string
+	HopCount          int
+	CorrelationID     string
+	TriggerMode       string // "user" | "notify" | "handoff" | "system"
+	VisitedThreads    []string
+	ReadOnlyOverride  bool
+	SkipRunRecord     bool
+	BrokenChainNudges int
 }
 
 type activeTurnState struct {
@@ -61,6 +65,7 @@ type pendingRelayApproval struct {
 	TargetThreadID string
 	TargetName     string
 	SenderReadonly bool
+	FromSystem     bool
 	Ch             chan relayApprovalDecision
 }
 
@@ -502,17 +507,21 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 			Message:       "blocked: this turn was triggered by a sync notice (notify) and cannot auto-propagate further messages",
 		}
 	}
-	// Guardrail 1B: hop limit hard fuse
-	if turn.HopCount >= A2AMaxHops {
+	// Guardrail 1B: hop limit hard fuse (system-triggered turns enforce effective hop >= 1)
+	effectiveHop := turn.HopCount
+	if turn.TriggerMode == TriggerModeSystem && effectiveHop < 1 {
+		effectiveHop = 1
+	}
+	if effectiveHop >= A2AMaxHops {
 		o.mu.Unlock()
 		return A2ASendResult{
 			OK:            false,
 			Status:        "blocked_hop_limit",
 			TargetThreadID: targetThreadID,
 			Mode:          string(mode),
-			HopCount:      turn.HopCount,
+			HopCount:      effectiveHop,
 			CorrelationID: turn.CorrelationID,
-			Message:       fmt.Sprintf("blocked: cross-thread hop limit reached (%d/%d); wait for the user to continue", turn.HopCount, A2AMaxHops),
+			Message:       fmt.Sprintf("blocked: cross-thread hop limit reached (%d/%d); wait for the user to continue", effectiveHop, A2AMaxHops),
 		}
 	}
 
@@ -564,7 +573,8 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 	callerAgentName := callerAgent.Name
 	callerWS := callerAgent.WorkspacePath
 	senderReadonly := callerAgent.PermissionMode == protocol.PermissionReadOnly
-	isTrusted := containsString(callerAgent.TrustedRelayTargets, targetThreadID)
+	fromSystem := turn.TriggerMode == TriggerModeSystem
+	isTrusted := !fromSystem && containsString(callerAgent.TrustedRelayTargets, targetThreadID)
 	targetType := targetThread.Type
 	targetName := targetThread.Name
 	if targetType == "dm" && strings.TrimSpace(targetName) == "" {
@@ -602,7 +612,7 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 		}
 	}
 	turn.SendCount++
-	turnHop := turn.HopCount
+	turnHop := effectiveHop
 	corrID := turn.CorrelationID
 	if corrID == "" {
 		corrID = "corr_" + randomHexToken(8)
@@ -632,8 +642,8 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 		}
 	}
 
-	// Step 7: Guardrail 3 — tiered authorization + read-only anti-escalation.
-	needApproval := mode == protocol.RelayModeHandoff && (senderReadonly || !isTrusted)
+	// Step 7: Guardrail 3 — tiered authorization + read-only & system-turn anti-escalation.
+	needApproval := mode == protocol.RelayModeHandoff && (senderReadonly || fromSystem || !isTrusted)
 	shouldTrust := false
 	if needApproval {
 		reqID := fmt.Sprintf("rperm_%d_%s", time.Now().UnixNano(), randomHexToken(4))
@@ -644,6 +654,7 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 			TargetThreadID: targetThreadID,
 			TargetName:     targetName,
 			SenderReadonly: senderReadonly,
+			FromSystem:     fromSystem,
 			Ch:             make(chan relayApprovalDecision, 1),
 		}
 
@@ -716,10 +727,12 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 			}
 		}
 
-		// Trust target ONLY when explicitly requested AND sender is NOT read-only (double-lock anti-escalation),
-		// deferred until target thread liveness is re-verified under lock below.
-		shouldTrust = dec.TrustTarget && !senderReadonly
+		// Trust target ONLY when explicitly requested AND sender is NOT read-only / NOT system-triggered.
+		shouldTrust = dec.TrustTarget && !senderReadonly && !fromSystem
 	}
+
+	// Atomically record side-effect on the caller thread before dispatching cross-thread relay.
+	o.markTurnSideEffect(callerThreadID, callerScope)
 
 	// Step 8: Guardrail 2 — atomically re-verify target thread & recipients under lock, persist transparent
 	// relayed target message + source receipt (plus optional trusted partner), and broadcast both.

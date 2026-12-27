@@ -722,14 +722,12 @@ func (o *Orchestrator) CreateGroupWithWorkflow(
 }
 
 func (o *Orchestrator) broadcastWorkflowUpdated(threadID string, wf *protocol.WorkflowState, metaUpdates []workflowMessageMetaUpdate) {
-	body := map[string]any{
-		"threadId": threadID,
-		"workflow": protocol.CloneWorkflowState(wf),
-	}
+	body := map[string]any{"threadId": threadID, "workflow": protocol.CloneWorkflowState(wf)}
 	if len(metaUpdates) > 0 {
 		body["messageMetaUpdates"] = metaUpdates
 	}
 	o.sendEnv("workflow.updated", threadID, "", body)
+	o.syncThreadRunFromWorkflow(threadID, wf)
 }
 
 func (o *Orchestrator) SetWorkflowGateMode(threadID string, mode protocol.WorkflowGateMode) {
@@ -766,6 +764,7 @@ func (o *Orchestrator) HandleWorkflowAction(ctx context.Context, threadID, actio
 	if threadID == "" || action == "" {
 		return
 	}
+	o.markStartupRecoveryHandled(threadID)
 
 	launch := func() *workflowLaunchSpec {
 		wfMu := o.workflowCmdLock(threadID)
@@ -1297,7 +1296,7 @@ func (o *Orchestrator) runWorkflowLoop(
 			stepPrompt := buildWorkflowStepPrompt(wfSnap, stepIdx, agentNames, wsPath, pendingNote)
 			pendingNote = ""
 
-			replyText := o.runAgentTurnWithMeta(turnCtx, threadID, step.AgentID, stepPrompt, atts, cited, a2aTurnMeta{TriggerMode: "user"})
+			replyText := o.runAgentTurnWithMeta(turnCtx, threadID, step.AgentID, stepPrompt, atts, cited, o.workflowTurnMeta(threadID))
 			atts = nil
 			cited = nil
 
