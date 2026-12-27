@@ -443,3 +443,104 @@ func TestRunUnifiedSingleShotCreateFlow(t *testing.T) {
 		t.Fatalf("expected all 4 acts completed in order, got %v", actsCompleted)
 	}
 }
+
+func TestRunAct1FailureEmitsErrorAndNeverFabricatesFallback(t *testing.T) {
+	t.Run("timeout returns act1_timeout error without fake fallback draft", func(t *testing.T) {
+		var errEv *Event
+		draft, err := Run(context.Background(), RunRequest{
+			GenesisID:      "gen_timeout_1",
+			Mode:           ModeCreate,
+			Prompt:         "帮我造一个极其严格的 Code Review 专家",
+			Engine:         protocol.EngineAntigravity,
+			Locale:         "zh-CN",
+			OfficialSkills: sampleOfficialCatalog(),
+			Act1Timeout:    30 * time.Millisecond,
+			Invoke: func(ctx context.Context, _ protocol.EngineID, _, _ string) (string, error) {
+				<-ctx.Done()
+				return "", ctx.Err()
+			},
+			OnEvent: func(ev Event) {
+				if ev.Status == StatusError {
+					cp := ev
+					errEv = &cp
+				}
+			},
+		})
+		if draft != nil {
+			t.Fatalf("expected nil draft on Act 1 timeout, got %+v", draft)
+		}
+		var failErr *FailureError
+		if !errors.As(err, &failErr) || failErr.Code != ErrCodeAct1Timeout {
+			t.Fatalf("expected FailureError(%s), got %v", ErrCodeAct1Timeout, err)
+		}
+		if errEv == nil || errEv.ErrorCode != ErrCodeAct1Timeout || !strings.Contains(errEv.Message, "antigravity") {
+			t.Fatalf("expected StatusError event with engine name, got %+v", errEv)
+		}
+	})
+
+	t.Run("engine error returns act1_engine_error immediately without fake fallback", func(t *testing.T) {
+		calls := 0
+		var errEv *Event
+		draft, err := Run(context.Background(), RunRequest{
+			GenesisID:      "gen_eng_err_1",
+			Mode:           ModeCreate,
+			Prompt:         "严格代码审查专家",
+			Engine:         protocol.EngineCodex,
+			Locale:         "zh-CN",
+			OfficialSkills: sampleOfficialCatalog(),
+			Invoke: func(_ context.Context, _ protocol.EngineID, _, _ string) (string, error) {
+				calls++
+				return "", errors.New("codex auth expired")
+			},
+			OnEvent: func(ev Event) {
+				if ev.Status == StatusError {
+					cp := ev
+					errEv = &cp
+				}
+			},
+		})
+		if draft != nil || calls != 1 {
+			t.Fatalf("expected nil draft and 1 attempt on engine error, got draft=%+v calls=%d", draft, calls)
+		}
+		var failErr *FailureError
+		if !errors.As(err, &failErr) || failErr.Code != ErrCodeAct1EngineError {
+			t.Fatalf("expected FailureError(%s), got %v", ErrCodeAct1EngineError, err)
+		}
+		if errEv == nil || !strings.Contains(errEv.Message, "codex") || !strings.Contains(errEv.Message, "auth expired") {
+			t.Fatalf("expected actionable error message, got %+v", errEv)
+		}
+	})
+
+	t.Run("invalid or incomplete JSON retries with original user prompt then fails cleanly", func(t *testing.T) {
+		var prompts []string
+		draft, err := Run(context.Background(), RunRequest{
+			GenesisID:      "gen_bad_json_1",
+			Mode:           ModeCreate,
+			Prompt:         "严厉的代码审查架构师，拒绝垃圾代码",
+			Engine:         protocol.EngineClaude,
+			Locale:         "zh-CN",
+			OfficialSkills: sampleOfficialCatalog(),
+			Invoke: func(_ context.Context, _ protocol.EngineID, _, userPrompt string) (string, error) {
+				prompts = append(prompts, userPrompt)
+				if len(prompts) == 1 {
+					return "好的，我来帮你设计一个员工", nil
+				}
+				// Missing summary & instructions must still be rejected, never filled with raw prompt.
+				return `{"name":"甲","role":"审查"}`, nil
+			},
+		})
+		if draft != nil {
+			t.Fatalf("expected nil draft on persistent invalid/incomplete JSON, got %+v", draft)
+		}
+		if len(prompts) != 2 {
+			t.Fatalf("expected 2 attempts (initial + repair), got %d", len(prompts))
+		}
+		if !strings.Contains(prompts[1], "严厉的代码审查架构师，拒绝垃圾代码") {
+			t.Fatalf("expected retry repair prompt to preserve original user prompt, got %q", prompts[1])
+		}
+		var failErr *FailureError
+		if !errors.As(err, &failErr) || failErr.Code != ErrCodeAct1ParseFailed {
+			t.Fatalf("expected FailureError(%s), got %v", ErrCodeAct1ParseFailed, err)
+		}
+	})
+}

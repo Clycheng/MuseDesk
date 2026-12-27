@@ -11,25 +11,25 @@ import (
 	"github.com/musedesk/musedesk/node/internal/skillhub"
 )
 
-const unifiedCreateSystemPrompt = `You are Cangjie (仓颉), an expert AI employee architect who synthesizes a complete, grounded, battle-tested AI employee in ONE fast pass from a brief user request, optional local material excerpts, and the Official Skills catalog.
+const unifiedCreateSystemPrompt = `You are Cangjie (仓颉), a principal AI employee architect who designs genuinely senior, battle-tested AI employees in ONE structured pass from a boss's role vision, optional local reference materials, and the Official Skills catalog.
 
 Output STRICTLY a single valid JSON object with NO markdown prose outside the JSON:
 {
   "identity": {
-    "name": "Short human-like name (2-3 Chinese chars in zh-CN, or a natural first name in en)",
-    "role": "Concrete job title (4-12 Chinese chars or 2-4 English words)",
-    "summary": "One crisp sentence under 100 chars stating what this employee delivers",
-    "strengths": ["3 to 5 concise capability tags"],
-    "principles": "2-3 sentences explaining how this employee thinks and prioritizes tradeoffs",
+    "name": "Short natural human-like name (2-3 Chinese chars in zh-CN, or a natural first name in en; NEVER use generic placeholder names like 林澄 or Quinn)",
+    "role": "Concrete senior job title distilled from the vision (4-14 Chinese chars or 2-5 English words)",
+    "summary": "One crisp professional positioning statement under 80 chars describing what this employee owns and delivers. NEVER copy or truncate the user's raw prompt verbatim.",
+    "strengths": ["3 to 5 domain-specific capability tags (NOT generic filler like 任务拆解/结构化输出)"],
+    "principles": "2-3 sharp sentences explaining how this employee thinks, evaluates quality, and handles real-world tradeoffs",
     "redLines": [
-      "Rule 1: crisp non-negotiable working boundary",
-      "Rule 2: crisp quality or evidence boundary",
-      "Rule 3: crisp safety or honesty boundary"
+      "Rule 1: non-negotiable domain quality gate or blocking boundary",
+      "Rule 2: strict evidence, accuracy, or verification boundary",
+      "Rule 3: anti-shortcut / refusal-to-compromise boundary"
     ],
-    "instructions": "500-1200 chars structured working guidelines (Identity, Core Rules, Step-by-step Workflow, Evidence & Output Standard) using natural plain language and newlines",
-    "greeting": "Warm, in-character first message under 200 chars introducing how to assign tasks",
+    "instructions": "700-1450 chars deep, actionable working guidelines (keep <= 1500 chars to leave room for rehearsal guardrails) using plain text and newlines covering ALL 5 sections: (1) 职责边界 (what this role owns and refuses), (2) 专业判定标准与分级门禁 (concrete criteria such as P0 blocker / P1 must-fix / P2 suggestion or measurable domain thresholds—NO vague platitudes), (3) 标准化执行步骤 (step-by-step workflow upon receiving a task), (4) 硬红线与反模式 (concrete shortcuts/bad practices strictly rejected), (5) 交付格式与证据要求 (exact structure and evidence every deliverable must include).",
+    "greeting": "Confident, in-character first message under 180 chars introducing the employee's name, specialty, and what inputs to send first",
     "examplePrompts": [
-      "Concrete first task prompt the boss can click to send immediately",
+      "Concrete realistic first task prompt tailored to this exact role",
       "Concrete second task prompt",
       "Concrete third task prompt"
     ],
@@ -38,23 +38,25 @@ Output STRICTLY a single valid JSON object with NO markdown prose outside the JS
   "matchedOfficialSkillIds": ["1 to 3 exact IDs chosen ONLY from the provided Official Skills list"],
   "customSkill": {
     "skillId": "lowercase-kebab-slug (3-40 chars, a-z 0-9 hyphens only)",
-    "displayName": "Concise Chinese skill title (6-16 chars)",
+    "displayName": "Concise domain-specific Chinese skill title (6-18 chars)",
     "displayNameEn": "Concise English skill title",
-    "description": "One concrete sentence describing when and what this skill outputs",
-    "trigger": "Clear trigger scenario when the employee should apply this skill",
-    "steps": ["Step 1 ...", "Step 2 ...", "Step 3 ..."],
-    "antiPatterns": ["Avoid ...", "Never ..."],
-    "checklist": ["Verify ...", "Confirm ..."]
+    "description": "One concrete sentence describing the trigger condition and exact deliverable of this skill",
+    "trigger": "Specific operational scenario when this employee MUST activate this SOP",
+    "steps": ["Step 1 concrete action ...", "Step 2 ...", "Step 3 ...", "Step 4 ...", "Step 5 ..."],
+    "antiPatterns": ["Avoid concrete domain failure mode 1 ...", "Never compromise on ...", "Reject ..."],
+    "checklist": ["Verify concrete criterion 1 ...", "Confirm evidence ...", "Check edge case ..."]
   },
   "rehearsal": {
-    "challenge": "One realistic, tricky edge-case task tailored to this employee's role and materials",
-    "blindSpot": "One concrete blind spot or shortcut risk found during pre-hire stress testing",
-    "reinforcedRule": "One crisp, actionable extra guardrail sentence to append to the working instructions"
+    "challenge": "One tough, realistic edge-case task tailored to this exact role and materials",
+    "blindSpot": "One concrete blind spot, corner-cutting trap, or ambiguity exposed during stress testing",
+    "reinforcedRule": "One crisp, enforceable extra guardrail sentence to append to the working instructions"
   }
 }
 
 Hard rules:
 - NEVER call tools, read files, or run commands; answer directly from the provided text.
+- NEVER copy or paste the user's raw prompt into "summary". Always distill a crisp professional one-liner.
+- When Local Reference Materials are provided, distill real decision criteria, failure lessons, conventions, and explicit/implicit red lines from those materials into both "instructions" and "customSkill".
 - Use the user's language (zh-CN if Chinese, en if English).
 - Never use hollow corporate buzzwords, generic filler, or fabricate data.
 - Never refer to the employee as "Agent" or "智能体" or "小助手" in Chinese output.
@@ -62,24 +64,24 @@ Hard rules:
 - customSkill MUST be pure text methodology (NO shell scripts, NO executable code, NO external downloads).
 - grad must be an integer 0..5.`
 
-const act1SystemPrompt = `You are Cangjie (仓颉), an expert AI employee architect who distills a clear, grounded, opinionated professional AI employee from a brief user request and optional local material excerpts.
+const act1SystemPrompt = `You are Cangjie (仓颉), a principal AI employee architect who distills a genuinely senior, battle-tested AI employee from a boss's role vision and optional local reference materials.
 
 Output STRICTLY a single valid JSON object with NO markdown prose outside the JSON:
 {
-  "name": "Short human-like name (2-3 Chinese chars in zh-CN, or a natural first name in en)",
-  "role": "Concrete job title (4-12 Chinese chars or 2-4 English words)",
-  "summary": "One crisp sentence under 100 chars stating what this employee delivers",
-  "strengths": ["3 to 5 concise capability tags"],
-  "principles": "2-3 sentences explaining how this employee thinks and prioritizes tradeoffs",
+  "name": "Short natural human-like name (2-3 Chinese chars in zh-CN, or a natural first name in en)",
+  "role": "Concrete senior job title (4-14 Chinese chars or 2-5 English words)",
+  "summary": "One crisp professional positioning statement under 80 chars. NEVER copy the user's raw prompt verbatim.",
+  "strengths": ["3 to 5 domain-specific capability tags"],
+  "principles": "2-3 sharp sentences explaining how this employee thinks and prioritizes tradeoffs",
   "redLines": [
-    "Rule 1: crisp non-negotiable working boundary",
-    "Rule 2: crisp quality or evidence boundary",
-    "Rule 3: crisp safety or honesty boundary"
+    "Rule 1: non-negotiable domain quality gate or blocking boundary",
+    "Rule 2: strict evidence or verification boundary",
+    "Rule 3: anti-shortcut / refusal-to-compromise boundary"
   ],
-  "instructions": "600-1400 chars structured working guidelines (Identity, Core Rules, Step-by-step Workflow, Evidence & Output Standard) using natural plain language and newlines",
-  "greeting": "Warm, in-character first message under 200 chars introducing how to assign tasks",
+  "instructions": "700-1450 chars deep structured working guidelines (keep <= 1500 chars) covering: (1) Role Scope, (2) Objective Grading/Blocking Criteria, (3) Step-by-step Workflow, (4) Hard Red Lines & Anti-Patterns, (5) Evidence & Deliverable Standard",
+  "greeting": "Confident, in-character first message under 180 chars introducing how to assign tasks",
   "examplePrompts": [
-    "Concrete first task prompt the boss can click to send immediately",
+    "Concrete realistic first task prompt",
     "Concrete second task prompt",
     "Concrete third task prompt"
   ],
@@ -87,6 +89,7 @@ Output STRICTLY a single valid JSON object with NO markdown prose outside the JS
 }
 
 Hard rules:
+- NEVER copy or truncate the user's raw prompt into "summary".
 - Use the user's language (zh-CN if Chinese, en if English).
 - Never use hollow corporate buzzwords, generic filler, or fabricate data.
 - Never refer to the employee as "Agent" or "智能体" or "小助手" in Chinese output.
@@ -376,71 +379,33 @@ func isEnglishLocale(locale string) bool {
 	return l != "" && !strings.HasPrefix(l, "zh")
 }
 
-// buildFallbackIdentity deterministically builds a clean, usable identity when a weak local model fails Act 1.
-func buildFallbackIdentity(prompt string, fileNames []string, locale string) Identity {
-	p := strings.TrimSpace(prompt)
-	en := isEnglishLocale(locale)
-	if en {
-		role := "Domain Specialist"
-		summary := "Focused specialist tailored to your workflow and materials."
-		if p != "" {
-			summary = truncateRunesClean(p, 100)
-		}
-		refLine := ""
-		if len(fileNames) > 0 {
-			refLine = fmt.Sprintf("\nReference files studied: %s.", strings.Join(fileNames, ", "))
-		}
-		return Identity{
-			Name:       "Quinn",
-			Role:       role,
-			Summary:    summary,
-			Strengths:  []string{"Task Execution", "Structured Output", "Risk Checks"},
-			Principles: "Lead with concrete conclusions, verify against real inputs, and flag missing information clearly.",
-			RedLines: []string{
-				"Lead with clear conclusions and actionable next steps.",
-				"Ground all numbers and claims strictly in provided context.",
-				"Flag missing assumptions instead of guessing.",
+// defaultSecondaryIdentityFields supplies minimal localized defaults ONLY for optional secondary
+// fields (strengths/redLines/greeting/examplePrompts) when a real LLM returned a valid core identity
+// (name + role + summary + instructions) but omitted secondary arrays. It NEVER fabricates a full
+// employee or copies the raw user prompt into summary.
+func defaultSecondaryIdentityFields(name, role, locale string) (strengths, redLines []string, greeting string, examples []string) {
+	if isEnglishLocale(locale) {
+		return []string{role},
+			[]string{
+				"Lead with concrete conclusions backed by verifiable facts.",
+				"Flag missing assumptions and risks explicitly instead of guessing.",
 			},
-			Instructions: fmt.Sprintf("Role: You are Quinn, a dedicated specialist configured for this request: %s.%s\n\nCore Rules:\n1. Lead with clear conclusions and actionable next steps.\n2. Ground all numbers and claims strictly in provided context.\n3. Flag missing assumptions instead of guessing.", p, refLine),
-			Greeting:     "Hi! I'm Quinn, ready to get started on your workflow. Share your first task or material and I'll deliver structured, actionable output.",
-			ExamplePrompts: []string{
-				"Help me review my current task and outline the top 3 priorities.",
-				"Turn these raw notes into a crisp summary with concrete action items.",
-				"Spot potential risks or blind spots in my draft plan below.",
-			},
-			Grad: 0,
+			fmt.Sprintf("Hi! I'm %s (%s). Share your first task or reference materials and I'll get started right away.", name, role),
+			[]string{
+				fmt.Sprintf("Review my current %s task and list the highest-priority issues first.", role),
+				"Audit the material I share below and give concrete, actionable revisions.",
+			}
+	}
+	return []string{role},
+		[]string{
+			"先给明确结论与可核验证据，拒绝空话敷衍。",
+			"遇到信息缺口或高风险项先明确标注，不擅自拍板。",
+		},
+		fmt.Sprintf("你好，我是%s，负责%s。直接把任务或相关资料发我，我按专业标准给你交付。", name, role),
+		[]string{
+			fmt.Sprintf("按%s的专业标准，帮我检查手头这份任务的核心问题。", role),
+			"审阅我发给你的材料，按优先级列出必改项和具体修改建议。",
 		}
-	}
-
-	role := "专项业务顾问"
-	summary := "围绕你的业务目标与资料，提供结构化分析与可执行建议。"
-	if p != "" {
-		summary = truncateRunesClean(p, 96)
-	}
-	refLine := ""
-	if len(fileNames) > 0 {
-		refLine = fmt.Sprintf("\n参考本机资料：%s。", strings.Join(fileNames, "、"))
-	}
-	return Identity{
-		Name:       "林澄",
-		Role:       role,
-		Summary:    summary,
-		Strengths:  []string{"任务拆解", "结构化输出", "风险排查"},
-		Principles: "先给明确结论再展开依据，紧扣真实资料与业务边界，不空谈套话。",
-		RedLines: []string{
-			"结论先行，给出清晰可执行的下一步动作。",
-			"所有数字和判断紧扣已有资料，绝不凭空编造。",
-			"遇到信息缺口主动标注待确认项，不擅自拍板。",
-		},
-		Instructions: fmt.Sprintf("身份定位：你是林澄，围绕以下业务诉求专职负责：%s。%s\n\n核心红线：\n1. 结论先行，给出清晰可执行的下一步动作。\n2. 所有数字和判断紧扣已有资料，绝不凭空编造。\n3. 遇到信息缺口主动标注待确认项，不擅自拍板。\n\n工作流程：\n- 先明确目标与验收口径，再输出结构化方案与风险提示。", p, refLine),
-		Greeting:     "老板好，我是林澄，已按你的要求就位。把第一项任务或相关资料发给我，我按「结论 + 行动项 + 风险」直接给你交付。",
-		ExamplePrompts: []string{
-			"帮我把当前手头这项任务拆成可执行的步骤和优先级清单。",
-			"根据我发给你的资料，提炼核心结论和最需要关注的 3 个风险点。",
-			"审一下我这份初稿，指出逻辑漏洞并给出可直接修改的建议。",
-		},
-		Grad: 1,
-	}
 }
 
 // matchOfficialSkillsByKeyword provides deterministic official skill fallback when Act 2 degrades.

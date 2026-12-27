@@ -57,6 +57,7 @@ import { AIBadge } from '@/components/AIBadge';
 import { AgentAvatar } from '@/components/Avatar';
 import { GenesisHeroRevealCard } from '@/components/genesis/GenesisHeroRevealCard';
 import { GenesisTheaterStage } from '@/components/genesis/GenesisTheaterStage';
+import { syncGreetingWithName } from '@/components/genesis/genesisStageHelpers';
 
 type StudioView =
   | 'browse'
@@ -597,13 +598,14 @@ export function TalentStudio({
       skillRefs,
       boundSkills: finalOfficialIds,
     };
+    const syncedGreeting = syncGreetingWithName(d.greeting, d.name, trimmedName);
     const ok = onConfirmGenesis({
       genesisId: genesisSession.genesisId,
       name: trimmedName,
       role: trimmedRole,
       engine: readyEngine || undefined,
       workspacePath: defaultWorkspacePath,
-      greeting: d.greeting,
+      greeting: syncedGreeting,
       profile,
       includeCustomSkill: finalIncludeCustomSkill && Boolean(d.customSkill),
     });

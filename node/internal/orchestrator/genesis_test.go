@@ -402,3 +402,59 @@ func TestInvokeEngineIsolatedDeniesPermissionRequests(t *testing.T) {
 		t.Fatalf("expected AnswerPermission(req_perm_readonly_1, false), got (%q, %v)", gotID, gotAllow)
 	}
 }
+
+func TestGenesisAct1FailureEmitsErrorAndCachesNoFakeDraft(t *testing.T) {
+	home := t.TempDir()
+	ws := filepath.Join(home, "workspace")
+	_ = os.MkdirAll(ws, 0o755)
+	hub := &skillhub.Hub{HomeDir: home}
+	_ = hub.EnsureOfficialSkills()
+
+	errCh := make(chan protocol.Envelope, 2)
+	o := New("host_gen_fail", filepath.Join(home, "data"), ws, nil, hub, func(env protocol.Envelope) {
+		if env.Type == "agent.genesis.event" && env.Body["status"] == genesis.StatusError {
+			select {
+			case errCh <- env:
+			default:
+			}
+		}
+	})
+	defer o.Close()
+
+	o.SetGenesisInvoker(func(_ context.Context, _ protocol.EngineID, _, _ string) (string, error) {
+		return "", os.ErrPermission
+	})
+
+	sendIncomingEnv(o, protocol.Envelope{
+		Type: "agent.genesis.start",
+		Body: map[string]any{
+			"genesisId": "gen_fail_1",
+			"mode":      "create",
+			"prompt":    "严格代码审查专家",
+			"engine":    "codex",
+			"locale":    "zh-CN",
+		},
+	})
+
+	select {
+	case ev := <-errCh:
+		if ev.Body["errorCode"] != genesis.ErrCodeAct1EngineError {
+			t.Fatalf("expected errorCode=%s, got %+v", genesis.ErrCodeAct1EngineError, ev.Body)
+		}
+		if msg, _ := ev.Body["message"].(string); !strings.Contains(msg, "codex") {
+			t.Fatalf("expected engine name in error message, got %q", msg)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for genesis error event")
+	}
+
+	o.genesisMu.Lock()
+	var cachedDraft *genesis.Draft
+	if o.activeGenesis != nil {
+		cachedDraft = o.activeGenesis.draft
+	}
+	o.genesisMu.Unlock()
+	if cachedDraft != nil {
+		t.Fatalf("expected no fake draft cached after Act 1 failure, got %+v", cachedDraft)
+	}
+}

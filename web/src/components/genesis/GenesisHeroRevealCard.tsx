@@ -6,6 +6,7 @@ import { useT } from '@/lib/i18n';
 import type { GenesisDraft } from '@/types/musedesk';
 import { AIBadge } from '@/components/AIBadge';
 import { AgentAvatar } from '@/components/Avatar';
+import { syncGreetingWithName } from './genesisStageHelpers';
 
 export interface GenesisHeroRevealCardProps {
   draft: GenesisDraft;
@@ -44,6 +45,7 @@ export function GenesisHeroRevealCard({
   const displayName = finalName.trim() || draft.name;
   const displayRole = finalRole.trim() || draft.role;
   const displaySummary = finalSummary.trim() || draft.summary;
+  const displayGreeting = syncGreetingWithName(draft.greeting, draft.name, displayName);
   const displaySec = Math.max(1, elapsedSec);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -257,7 +259,7 @@ export function GenesisHeroRevealCard({
             <span>{pick('首句报到台词', 'First Greeting')}</span>
           </div>
           <div className="mt-2.5 flex-1 rounded-2xl rounded-tl-sm border border-white/12 bg-white/10 px-3.5 py-2.5 text-xs leading-relaxed text-[#f8fafc]">
-            {draft.greeting ||
+            {displayGreeting ||
               pick(
                 `你好，我是${displayName}，负责${displayRole}。把任务直接发给我。`,
                 `Hi, I'm ${displayName}, your ${displayRole}. Send over your first task whenever you're ready.`,

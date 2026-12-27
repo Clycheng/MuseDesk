@@ -519,7 +519,7 @@ const upgradeFallbackTimers: Record<string, number> = {};
 const genesisWatchdogTimers: Record<string, number> = {};
 
 const GENESIS_START_ACK_TIMEOUT_MS = 12_000;
-const GENESIS_STAGE_STALL_TIMEOUT_MS = 90_000;
+const GENESIS_STAGE_STALL_TIMEOUT_MS = 150_000;
 
 function clearGenesisWatchdog(hostId: string) {
   const existing = genesisWatchdogTimers[hostId];

@@ -1,6 +1,78 @@
 package genesis
 
-import "github.com/musedesk/musedesk/node/internal/protocol"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/musedesk/musedesk/node/internal/protocol"
+)
+
+// ErrorCode constants emitted when Act 1 fails instead of fabricating a placeholder employee.
+const (
+	ErrCodeAct1Timeout     = "act1_timeout"
+	ErrCodeAct1EngineError = "act1_engine_error"
+	ErrCodeAct1ParseFailed = "act1_parse_failed"
+)
+
+// FailureError is a structured genesis failure returned when the local AI engine
+// cannot produce a real employee identity (never silently replaced with a fake template).
+type FailureError struct {
+	Code   string
+	Engine protocol.EngineID
+	Detail string
+	Cause  error
+}
+
+func (e *FailureError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Cause != nil {
+		return fmt.Sprintf("genesis %s (%s): %v", e.Code, e.Engine, e.Cause)
+	}
+	return fmt.Sprintf("genesis %s (%s): %s", e.Code, e.Engine, e.Detail)
+}
+
+func (e *FailureError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
+}
+
+// UserMessage builds a concise, actionable localized message for the Genesis error card.
+func (e *FailureError) UserMessage(locale string) string {
+	eng := strings.TrimSpace(string(e.Engine))
+	if eng == "" {
+		eng = "local engine"
+	}
+	en := isEnglishLocale(locale)
+	switch e.Code {
+	case ErrCodeAct1Timeout:
+		if en {
+			return fmt.Sprintf("Engine %s timed out while crafting the employee profile. Please retry or switch to another engine.", eng)
+		}
+		return fmt.Sprintf("引擎 %s 生成员工设定超时，请点击重试或切换其他引擎后再试。", eng)
+	case ErrCodeAct1ParseFailed:
+		if en {
+			return fmt.Sprintf("Engine %s did not return a valid structured profile. Please retry or switch to another engine.", eng)
+		}
+		return fmt.Sprintf("引擎 %s 返回的结果格式不符合要求，未生成有效员工设定，请重试或切换其他引擎。", eng)
+	default:
+		detail := strings.TrimSpace(e.Detail)
+		if detail != "" {
+			detail = truncateRunesClean(detail, 110)
+			if en {
+				return fmt.Sprintf("Engine %s failed during creation (%s). Please retry or switch engine.", eng, detail)
+			}
+			return fmt.Sprintf("引擎 %s 创生调用失败（%s），请检查登录状态或切换引擎后重试。", eng, detail)
+		}
+		if en {
+			return fmt.Sprintf("Engine %s failed during creation. Please check engine status or switch engine and retry.", eng)
+		}
+		return fmt.Sprintf("引擎 %s 创生调用失败，请检查本机登录状态或切换引擎后重试。", eng)
+	}
+}
 
 const (
 	ModeCreate     = "create"
