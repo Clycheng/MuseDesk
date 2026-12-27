@@ -311,21 +311,21 @@ func (o *Orchestrator) resolveWorkspacePathScope(wsPath string) string {
 	return "path:" + norm
 }
 
-func (o *Orchestrator) resolveCallerWorkspaceScopeLocked(callerThreadID, callerAgentID string) string {
+func (o *Orchestrator) resolveCallerWorkspaceScopeLocked(callerThreadID, callerAgentID string) (string, bool) {
 	if callerThreadID != "" {
 		if th, ok := o.threads[callerThreadID]; ok && th != nil {
-			return o.resolveThreadWorkspaceScopeLocked(th)
+			return o.resolveThreadWorkspaceScopeLocked(th), true
 		}
 	}
 	if callerAgentID != "" {
 		if dm, ok := o.threads["dm-"+callerAgentID]; ok && dm != nil {
-			return o.resolveThreadWorkspaceScopeLocked(dm)
+			return o.resolveThreadWorkspaceScopeLocked(dm), true
 		}
 		if ag, ok := o.agents[callerAgentID]; ok && ag != nil {
-			return o.resolveWorkspacePathScope(ag.WorkspacePath)
+			return o.resolveWorkspacePathScope(ag.WorkspacePath), true
 		}
 	}
-	return storage.GeneralWorkspaceID
+	return "", false
 }
 
 // ListA2ATargets returns reachable DM and group threads within the caller's workspace boundary.
@@ -333,7 +333,10 @@ func (o *Orchestrator) ListA2ATargets(callerThreadID, callerAgentID, query strin
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
-	callerScope := o.resolveCallerWorkspaceScopeLocked(strings.TrimSpace(callerThreadID), strings.TrimSpace(callerAgentID))
+	callerScope, okScope := o.resolveCallerWorkspaceScopeLocked(strings.TrimSpace(callerThreadID), strings.TrimSpace(callerAgentID))
+	if !okScope || callerScope == "" {
+		return []A2ATarget{}
+	}
 
 	trustedSet := map[string]bool{}
 	if callerAgentID != "" {
@@ -525,9 +528,9 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 	}
 
 	// Gate 3A (US-03L2): Hard workspace boundary enforcement (Fail-Closed).
-	callerScope := o.resolveCallerWorkspaceScopeLocked(callerThreadID, callerAgentID)
+	callerScope, okScope := o.resolveCallerWorkspaceScopeLocked(callerThreadID, callerAgentID)
 	targetScope := o.resolveThreadWorkspaceScopeLocked(targetThread)
-	if callerScope != targetScope {
+	if !okScope || callerScope == "" || callerScope != targetScope {
 		o.mu.Unlock()
 		return A2ASendResult{
 			OK:             false,
@@ -865,14 +868,23 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 		"receipt": receipt,
 	})
 
-	// Step 9: Asynchronously wake target thread (zero deadlock!).
+	// Step 9: Asynchronously wake target thread (zero deadlock, tracked for graceful Close).
 	relayedPrompt := buildRelayedTargetPrompt(callerAgentName, mode, nextHop, content, cleanArtifacts)
-	go o.runRelayedTurn(targetThreadID, targetRecipients, relayedPrompt, a2aTurnMeta{
+	relayMeta := a2aTurnMeta{
 		HopCount:       nextHop,
 		CorrelationID:  corrID,
 		TriggerMode:    string(mode),
 		VisitedThreads: nextVisited,
-	})
+	}
+	o.mu.Lock()
+	if !o.closed {
+		o.bgWG.Add(1)
+		go func() {
+			defer o.bgWG.Done()
+			o.runRelayedTurn(targetThreadID, targetRecipients, relayedPrompt, relayMeta)
+		}()
+	}
+	o.mu.Unlock()
 
 	// Step 10: Return structured delivered response immediately.
 	return A2ASendResult{

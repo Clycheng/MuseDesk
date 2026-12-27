@@ -224,6 +224,9 @@ func TestWorkspaceConfigAndOneWayStyleSnapshotCopy(t *testing.T) {
 	if _, err := st.CopyWorkspaceStyleSnapshot("ws_a", "all", ""); err == nil {
 		t.Fatalf("expected CopyWorkspaceStyleSnapshot(..., \"all\") to return an error")
 	}
+	if _, err := st.CopyWorkspaceStyleSnapshot("ws_a", GeneralWorkspaceID, ""); err == nil {
+		t.Fatalf("expected CopyWorkspaceStyleSnapshot(..., __general__, \"\") to fail rather than writing unreachable style rows")
+	}
 }
 
 func TestSearchGlobalSessionsChinesePreviewNoPanicAndGeneralExcludesLegacyProjectThreads(t *testing.T) {
@@ -305,5 +308,47 @@ func TestSearchGlobalSessionsChinesePreviewNoPanicAndGeneralExcludesLegacyProjec
 	}
 	if !attPaths["general_note.png"] {
 		t.Fatalf("__general__ ListWorkspaceAttachmentPaths missing genuine general attachment: %+v", attPaths)
+	}
+
+	// Unregistered real project directory ("path:<root>") must recall its own legacy workspace_id="" data
+	// without leaking into __general__ or another unregistered directory.
+	scopeUnreg := st.ResolveWorkspaceScopeByPath("/tmp/secret-unregistered-project")
+	if !strings.HasPrefix(scopeUnreg, "path:") {
+		t.Fatalf("expected path:-scoped workspace for unregistered dir, got %q", scopeUnreg)
+	}
+	otherUnregScope := st.ResolveWorkspaceScopeByPath("/tmp/another-unregistered-project")
+
+	// Seed a legacy memory_item with workspace_id="" on the unregistered project thread.
+	_, err = st.UpsertMemoryItem(MemoryItem{
+		ThreadID: "t_legacy_real_proj", WorkspaceID: "", Slot: "constraint",
+		Content: "未注册独立项目内部硬约束 UNREG_LEGACY_MEM_77", Source: "user_explicit", Status: MemoryStatusActive,
+	})
+	if err != nil {
+		t.Fatalf("UpsertMemoryItem legacy unreg: %v", err)
+	}
+
+	// Unregistered project CAN search its own session, memory, and attachments.
+	selfSess, err := st.SearchGlobalSessionsScoped(scopeUnreg, "LEGACY_REAL_PROJ_TOKEN_99", "", "all", 10)
+	if err != nil || len(selfSess) != 1 || selfSess[0].ID != "t_legacy_real_proj" {
+		t.Fatalf("unregistered project failed to search own legacy session: %+v err=%v", selfSess, err)
+	}
+	selfMem, err := st.SearchMemoryItems(scopeUnreg, "UNREG_LEGACY_MEM_77", false, 10)
+	if err != nil || len(selfMem) != 1 {
+		t.Fatalf("unregistered project failed to search own legacy memory: %+v err=%v", selfMem, err)
+	}
+	selfAtts, err := st.ListWorkspaceAttachmentPaths(scopeUnreg)
+	if err != nil || !selfAtts["secret_budget.pdf"] || selfAtts["general_note.png"] {
+		t.Fatalf("unregistered project attachment isolation mismatch: %+v err=%v", selfAtts, err)
+	}
+
+	// Neither __general__ nor another unregistered project may see t_legacy_real_proj's memory or session.
+	if genMemLeak, _ := st.SearchMemoryItems(GeneralWorkspaceID, "UNREG_LEGACY_MEM_77", false, 10); len(genMemLeak) != 0 {
+		t.Fatalf("__general__ leaked unregistered project legacy memory: %+v", genMemLeak)
+	}
+	if otherMemLeak, _ := st.SearchMemoryItems(otherUnregScope, "UNREG_LEGACY_MEM_77", false, 10); len(otherMemLeak) != 0 {
+		t.Fatalf("other unregistered project leaked memory: %+v", otherMemLeak)
+	}
+	if otherSessLeak, _ := st.SearchGlobalSessionsScoped(otherUnregScope, "LEGACY_REAL_PROJ_TOKEN_99", "", "all", 10); len(otherSessLeak) != 0 {
+		t.Fatalf("other unregistered project leaked session: %+v", otherSessLeak)
 	}
 }

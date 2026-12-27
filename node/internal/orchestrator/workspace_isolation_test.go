@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/musedesk/musedesk/node/internal/driver"
+	"github.com/musedesk/musedesk/node/internal/memorymcp"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/storage"
 	"github.com/musedesk/musedesk/node/internal/workspace"
@@ -430,5 +432,298 @@ func TestWorkspaceCreateCopyStyleSnapshotEndToEnd(t *testing.T) {
 	orch.handleMemoryDelete(dstDM, copiedID)
 	if strings.Contains(orch.BuildAntiAmnesiaContext(dstDM, agDst.ID), styleRule) {
 		t.Fatalf("deleted copied style rule still injected into ws_dst prompt")
+	}
+}
+
+func TestUnregisteredProjectDirBidirectionalIsolationAndMemoryMCP(t *testing.T) {
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, ".musedesk", "data")
+	genDir := filepath.Join(tmp, ".musedesk", "general")
+	unregA := filepath.Join(tmp, "unreg-proj-a")
+	unregB := filepath.Join(tmp, "unreg-proj-b")
+	for _, d := range []string{dataDir, genDir, unregA, unregB} {
+		_ = os.MkdirAll(d, 0o755)
+	}
+
+	var emitted []protocol.Envelope
+	orch := New("h_unreg_iso", dataDir, genDir, map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineClaude: &fakeDriver{id: protocol.EngineClaude, reply: "ok"},
+	}, nil, func(env protocol.Envelope) {
+		emitted = append(emitted, env)
+	})
+	defer orch.Close()
+
+	now := time.Now().UnixMilli()
+	// Seed a legacy ws_shared doc and a __general__ doc.
+	_ = orch.Store().UpsertSharedDoc(storage.SharedDocRow{
+		ID: "doc_shared_bleed", WorkspaceID: "ws_shared", SourceEngine: "antigravity",
+		Title: "通用遗留共享文档", SourcePath: filepath.Join(genDir, "shared.md"),
+		Summary: "SHARED_GENERAL_DOC_SENTINEL", Pinned: true, UpdatedAt: now,
+	})
+
+	agA := orch.CreateAgent("项目A助手", "开发", protocol.EngineClaude, unregA)
+	agB := orch.CreateAgent("项目B助手", "开发", protocol.EngineClaude, unregB)
+	agGen := orch.CreateAgent("通用空间助手", "助理", protocol.EngineClaude, genDir)
+	dmA := "dm-" + agA.ID
+	dmB := "dm-" + agB.ID
+	dmGen := "dm-" + agGen.ID
+
+	// 1. BuildAntiAmnesiaContext and broadcastMemoryState for unregistered dir A MUST NOT leak ws_shared docs or collapse to __general__.
+	ctxA := orch.BuildAntiAmnesiaContext(dmA, agA.ID)
+	if strings.Contains(ctxA, "SHARED_GENERAL_DOC_SENTINEL") || strings.Contains(ctxA, "通用遗留共享文档") {
+		t.Fatalf("unregistered project dir A BuildAntiAmnesiaContext leaked ws_shared doc:\n%s", ctxA)
+	}
+	emitted = nil
+	orch.broadcastMemoryState(dmA)
+	for _, ev := range emitted {
+		if ev.Type == "memory.state" && ev.ThreadID == dmA {
+			if wsID, _ := ev.Body["workspaceId"].(string); !strings.HasPrefix(wsID, "path:") {
+				t.Fatalf("expected unregistered dir A memory.state workspaceId to be path:-scoped, got %q", wsID)
+			}
+			if docs, ok := ev.Body["injectedDocs"].([]map[string]any); ok && len(docs) > 0 {
+				t.Fatalf("unregistered dir A broadcastMemoryState leaked ws_shared docs: %+v", docs)
+			}
+		}
+	}
+
+	// 2. handleMemoryUpsert, auto user extraction, and tool extraction MUST tag memory with path:<unregA>, NEVER __general__ or "".
+	orch.handleMemoryUpsert(dmA, "", "constraint", "必须使用项目A独立加密密钥 UNREG_A_UPSERT_RULE", agA.ID, "", true, true)
+	orch.appendMessage(dmA, MessageRecord{
+		From: "user",
+		Text: "必须严格遵守项目A部署规范 UNREG_A_AUTO_RULE。",
+		TS:   now + 10,
+	})
+	failOK := false
+	orch.extractMemoryFromToolEvent(dmA, "", agA.ID, unregA, protocol.AgentEvent{
+		Kind: "tool.completed", Name: "run_command", Summary: "UNREG_A_TOOL_FAIL_TOKEN", OK: &failOK,
+	}, 2)
+
+	// Verify stored workspace_id is path:-scoped, NOT __general__ and NOT "".
+	scopeA := orch.Store().ResolveWorkspaceScopeByPath(unregA)
+	scopeB := orch.Store().ResolveWorkspaceScopeByPath(unregB)
+	aItems, err := orch.Store().ListActiveMemoryItems(dmA)
+	if err != nil || len(aItems) < 3 {
+		t.Fatalf("expected >=3 active memory items in dmA, got %+v err=%v", aItems, err)
+	}
+	for _, it := range aItems {
+		if it.WorkspaceID != scopeA {
+			t.Fatalf("expected dmA memory item %q workspace_id=%q, got %q", it.Content, scopeA, it.WorkspaceID)
+		}
+	}
+
+	// 3. __general__ and unregistered dir B MUST see 0 bytes of unregA's memories & sessions.
+	for _, token := range []string{"UNREG_A_UPSERT_RULE", "UNREG_A_AUTO_RULE", "UNREG_A_TOOL_FAIL_TOKEN"} {
+		if hits, _ := orch.Store().SearchMemoryItems(storage.GeneralWorkspaceID, token, false, 10); len(hits) != 0 {
+			t.Fatalf("__general__ SearchMemoryItems leaked unregA token %q: %+v", token, hits)
+		}
+		if hits, _ := orch.Store().SearchMemoryItems(scopeB, token, false, 10); len(hits) != 0 {
+			t.Fatalf("unregB SearchMemoryItems leaked unregA token %q: %+v", token, hits)
+		}
+	}
+	if outGen, _ := orch.apiMemorySearchForThread(dmGen)(context.Background(), "UNREG_A_AUTO_RULE", 10); !strings.HasPrefix(outGen, "No matching") {
+		t.Fatalf("__general__ apiMemorySearchForThread leaked unregA: %s", outGen)
+	}
+	if outB, _ := orch.apiMemorySearchForThread(dmB)(context.Background(), "UNREG_A_AUTO_RULE", 10); !strings.HasPrefix(outB, "No matching") {
+		t.Fatalf("unregB apiMemorySearchForThread leaked unregA: %s", outB)
+	}
+
+	// 4. Unregistered dir A CAN search its own sessions & memories via both apiMemorySearchForThread and memorymcp.
+	outA, err := orch.apiMemorySearchForThread(dmA)(context.Background(), "UNREG_A_AUTO_RULE", 10)
+	if err != nil || !strings.Contains(outA, "UNREG_A_AUTO_RULE") {
+		t.Fatalf("unregA apiMemorySearchForThread failed to recall own data: out=%q err=%v", outA, err)
+	}
+	outAUpsert, err := orch.apiMemorySearchForThread(dmA)(context.Background(), "UNREG_A_UPSERT_RULE", 10)
+	if err != nil || !strings.Contains(outAUpsert, "UNREG_A_UPSERT_RULE") {
+		t.Fatalf("unregA apiMemorySearchForThread failed to recall own upserted rule: out=%q err=%v", outAUpsert, err)
+	}
+
+	// Verify memorymcp stdio JSON-RPC session/doc search for dmA finds its own session and never leaks __general__ docs.
+	mcpSrv := memorymcp.NewServer(dataDir, orch.Store(), nil, nil)
+	mcpSrv.SetA2AConfig(memorymcp.A2AConfig{
+		CallerThreadID: dmA,
+		CallerAgentID:  agA.ID,
+	})
+	callMCP := func(toolName string, toolArgs map[string]any) string {
+		reqObj := map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      toolName,
+				"arguments": toolArgs,
+			},
+		}
+		rawReq, _ := json.Marshal(reqObj)
+		var outBuf bytes.Buffer
+		if err := mcpSrv.ServeStdio(bytes.NewReader(append(rawReq, '\n')), &outBuf); err != nil {
+			t.Fatalf("ServeStdio(%s): %v", toolName, err)
+		}
+		return outBuf.String()
+	}
+	mcpSessions := callMCP("musedesk_search_sessions", map[string]any{"query": "UNREG_A_AUTO_RULE"})
+	if !strings.Contains(mcpSessions, dmA) {
+		t.Fatalf("memorymcp search_sessions failed to recall own unregistered project thread: out=%s", mcpSessions)
+	}
+	mcpDocs := callMCP("musedesk_search_docs", map[string]any{"query": "SHARED_GENERAL_DOC_SENTINEL"})
+	if strings.Contains(mcpDocs, "SHARED_GENERAL_DOC_SENTINEL") {
+		t.Fatalf("memorymcp search_docs leaked ws_shared doc into unregistered project dir A: out=%s", mcpDocs)
+	}
+}
+
+func TestA2AUnknownCallerFailClosed(t *testing.T) {
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, ".musedesk", "data")
+	genDir := filepath.Join(tmp, ".musedesk", "general")
+	_ = os.MkdirAll(dataDir, 0o755)
+	_ = os.MkdirAll(genDir, 0o755)
+
+	orch := New("h_a2a_fc", dataDir, genDir, map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineClaude: &fakeA2ADriver{},
+	}, nil, nil)
+	defer orch.Close()
+
+	agGen := orch.CreateAgent("通用助手", "助理", protocol.EngineClaude, genDir)
+	genDM := "dm-" + agGen.ID
+
+	// Unknown / empty caller MUST NOT fail-open to __general__ and list __general__ targets.
+	if targets := orch.ListA2ATargets("ghost-thread", "ghost-agent", "", true); len(targets) != 0 {
+		t.Fatalf("unknown caller ListA2ATargets failed open and exposed targets: %+v", targets)
+	}
+	if targets := orch.ListA2ATargets("", "", "", true); len(targets) != 0 {
+		t.Fatalf("empty caller ListA2ATargets failed open and exposed targets: %+v", targets)
+	}
+
+	// Valid general caller still sees other general targets, while ExecuteA2ASend for unknown caller fails closed.
+	res := orch.ExecuteA2ASend(context.Background(), A2ASendRequest{
+		CallerThreadID: "ghost-thread", CallerAgentID: "ghost-agent",
+		TargetThreadID: genDM, Content: "probe", Mode: "notify",
+	})
+	if res.OK {
+		t.Fatalf("expected unknown caller ExecuteA2ASend to fail closed, got %+v", res)
+	}
+}
+
+func TestPlatformAdminAllowedRootsBatchSanitizeAndCallerThreadScope(t *testing.T) {
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, ".musedesk", "data")
+	wsA := filepath.Join(tmp, "ws-alpha")
+	wsAExtra := filepath.Join(tmp, "ws-alpha-extra")
+	wsB := filepath.Join(tmp, "ws-beta")
+	wsBSub := filepath.Join(wsB, "nested")
+	for _, d := range []string{dataDir, wsA, wsAExtra, wsB, wsBSub} {
+		_ = os.MkdirAll(d, 0o755)
+	}
+
+	permCh := make(chan string, 4)
+	var wsResults []protocol.Envelope
+	orch := New("h_admin_roots", dataDir, wsA, map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineClaude: &fakeDriver{id: protocol.EngineClaude, reply: "ok"},
+	}, nil, func(env protocol.Envelope) {
+		if env.Type == "agent.event" && env.Body != nil && env.Body["kind"] == "permission.requested" {
+			if reqID, _ := env.Body["requestId"].(string); reqID != "" {
+				permCh <- reqID
+			}
+		}
+		if env.Type == "workspace.updateConfig.result" {
+			wsResults = append(wsResults, env)
+		}
+	})
+	defer orch.Close()
+
+	now := time.Now().UnixMilli()
+	_ = orch.Store().UpsertWorkspace(storage.WorkspaceRow{
+		ID: "ws_alpha", Name: "Alpha", RootPath: wsA, AllowedRoots: []string{wsAExtra}, LastActiveAt: now,
+	})
+	_ = orch.Store().UpsertWorkspace(storage.WorkspaceRow{
+		ID: "ws_beta", Name: "Beta", RootPath: wsB, LastActiveAt: now,
+	})
+
+	// 1. sanitizeWorkspaceRoots MUST reject filesystem root "/" and another workspace's root/subdir/parent.
+	for _, badRoot := range []string{string(filepath.Separator), wsB, wsBSub, tmp} {
+		if _, err := orch.sanitizeWorkspaceRoots("ws_alpha", wsA, []string{badRoot}); err == nil {
+			t.Fatalf("expected sanitizeWorkspaceRoots to reject %q for ws_alpha", badRoot)
+		}
+	}
+	if goodRoots, err := orch.sanitizeWorkspaceRoots("ws_alpha", wsA, []string{wsAExtra}); err != nil || len(goodRoots) != 1 {
+		t.Fatalf("expected sanitizeWorkspaceRoots to accept valid extra root %q, got %v err=%v", wsAExtra, goodRoots, err)
+	}
+
+	// 2. Same-batch createAgents (in AllowedRoots) + createGroups (referencing clientRef) MUST NOT self-lock!
+	sec := orch.CreateAgent("Alpha秘书", "总管", protocol.EngineClaude, wsA)
+	if err := orch.SetAgentPlatformAdmin(context.Background(), sec.ID, true); err != nil {
+		t.Fatalf("SetAgentPlatformAdmin: %v", err)
+	}
+	secDM := "dm-" + sec.ID
+	orch.mu.Lock()
+	orch.activeTurns[sessionKey(secDM, sec.ID)] = &activeTurnState{
+		TurnID: "t_roots_batch", ThreadID: secDM, AgentID: sec.ID, TriggerMode: "user", HopCount: 0,
+	}
+	orch.mu.Unlock()
+
+	planBytes, _ := json.Marshal(map[string]any{
+		"summary": "在允许目录里建员工并组群",
+		"createAgents": []map[string]any{
+			{"clientRef": "extra_dev", "name": "扩展目录研发", "role": "研发", "workspacePath": wsAExtra},
+		},
+		"createGroups": []map[string]any{
+			{
+				"name":        "扩展目录协作群",
+				"workspaceId": "ws_alpha",
+				"memberRefs":  []string{sec.ID, "extra_dev"},
+				"leadRef":     sec.ID,
+			},
+		},
+	})
+	type applyOut struct {
+		code int
+		res  AdminApplyPlanResult
+	}
+	doneCh := make(chan applyOut, 1)
+	go func() {
+		c, r := orch.ExecuteAdminApplyPlan(context.Background(), planBytes, secDM, sec.ID)
+		doneCh <- applyOut{code: c, res: r}
+	}()
+	select {
+	case reqID := <-permCh:
+		if err := orch.AnswerPermission(context.Background(), reqID, true); err != nil {
+			t.Fatalf("AnswerPermission: %v", err)
+		}
+	case out := <-doneCh:
+		t.Fatalf("expected approval prompt before apply, got immediate code=%d res=%+v", out.code, out.res)
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for admin plan approval prompt")
+	}
+	out := <-doneCh
+	if out.code != http.StatusOK || !out.res.OK || len(out.res.CreatedAgents) != 1 || len(out.res.CreatedGroups) != 1 {
+		t.Fatalf("expected batch createAgents(AllowedRoots)+createGroups to succeed, got code=%d res=%+v", out.code, out.res)
+	}
+	// Newly created agent in AllowedRoots must inherit ws_alpha so ListAdminResources sees it consistently.
+	newAgentID := out.res.CreatedAgents[0].AgentID
+	code, listRes := orch.ListAdminResourcesForThread(secDM, sec.ID, []string{"agents", "groups"}, "")
+	if code != http.StatusOK || !listRes.OK {
+		t.Fatalf("ListAdminResourcesForThread: code=%d res=%+v", code, listRes)
+	}
+	foundNewAgent := false
+	for _, a := range listRes.Agents {
+		if a.AgentID == newAgentID {
+			foundNewAgent = true
+		}
+	}
+	if !foundNewAgent {
+		t.Fatalf("newly created AllowedRoots agent %s not visible in ws_alpha ListAdminResources: %+v", newAgentID, listRes.Agents)
+	}
+
+	// 3. ListAdminResourcesForThread honors callerThreadID consistently with ExecuteAdminApplyPlan.
+	agBeta := orch.CreateAgent("Beta研发", "后端", protocol.EngineClaude, wsB)
+	grpBeta := orch.CreateGroupWithOptions(CreateGroupOptions{
+		Name: "Beta群", Members: []string{sec.ID, agBeta.ID}, LeadID: agBeta.ID, WorkspacePath: wsB,
+	})
+	codeBeta, resBeta := orch.ListAdminResourcesForThread(grpBeta.ID, sec.ID, []string{"agents", "workspaces"}, "")
+	if codeBeta != http.StatusOK || !resBeta.OK {
+		t.Fatalf("ListAdminResourcesForThread(grpBeta): code=%d res=%+v", codeBeta, resBeta)
+	}
+	rawBeta, _ := json.Marshal(resBeta)
+	if !strings.Contains(string(rawBeta), agBeta.ID) || strings.Contains(string(rawBeta), newAgentID) {
+		t.Fatalf("ListAdminResourcesForThread did not scope to callerThreadID=%s (ws_beta): %s", grpBeta.ID, string(rawBeta))
 	}
 }

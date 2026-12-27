@@ -106,13 +106,16 @@ func (o *Orchestrator) currentEpochNum(threadID string) int {
 	return epochs[0].EpochNum
 }
 
+func (o *Orchestrator) resolveEffectiveScope(wsID, wsPath string) string {
+	if id := strings.TrimSpace(wsID); id != "" {
+		return storage.NormalizeWorkspaceScope(id)
+	}
+	return o.resolveWorkspacePathScope(wsPath)
+}
+
 func (o *Orchestrator) resolveThreadWorkspaceID(threadID string) string {
 	_, _, wsPath, wsID := o.resolveDefaultThreadAgent(threadID)
-	wsID = strings.TrimSpace(wsID)
-	if wsID == "" && strings.TrimSpace(wsPath) != "" {
-		wsID = strings.TrimSpace(o.lookupWorkspaceID(wsPath))
-	}
-	return wsID
+	return o.resolveEffectiveScope(wsID, wsPath)
 }
 
 func (o *Orchestrator) listThreadMemoryItems(threadID string, activeOnly bool) []storage.MemoryItem {
@@ -484,10 +487,7 @@ func (o *Orchestrator) broadcastMemoryState(threadID string) {
 		return
 	}
 	_, _, wsPath, wsID := o.resolveDefaultThreadAgent(threadID)
-	if wsID == "" && wsPath != "" {
-		wsID = o.lookupWorkspaceID(wsPath)
-	}
-	docScope := storage.NormalizeWorkspaceScope(wsID)
+	docScope := o.resolveEffectiveScope(wsID, wsPath)
 	if wsPath != "" && !storage.IsPseudoWorkspace("", wsPath) {
 		o.refreshMemoryStaleness(threadID, wsPath)
 	}
@@ -541,6 +541,11 @@ func (o *Orchestrator) broadcastMemoryState(threadID string) {
 func (o *Orchestrator) extractMemoryFromUserMessage(threadID, wsID, text string, refSeq int) int {
 	if o.store == nil || threadID == "" {
 		return 0
+	}
+	if strings.TrimSpace(wsID) == "" {
+		wsID = o.resolveThreadWorkspaceID(threadID)
+	} else {
+		wsID = storage.NormalizeWorkspaceScope(wsID)
 	}
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" || strings.HasPrefix(trimmed, handoffMarkerPrefix) || strings.HasPrefix(trimmed, rescueMarkerPrefix) {
@@ -680,6 +685,15 @@ func classifyUserClause(clause string) string {
 func (o *Orchestrator) extractMemoryFromToolEvent(threadID, wsID, agentID, wsPath string, ev protocol.AgentEvent, refSeq int) bool {
 	if o.store == nil || threadID == "" || ev.Kind != "tool.completed" {
 		return false
+	}
+	if strings.TrimSpace(wsID) == "" {
+		if strings.TrimSpace(wsPath) != "" {
+			wsID = o.resolveEffectiveScope("", wsPath)
+		} else {
+			wsID = o.resolveThreadWorkspaceID(threadID)
+		}
+	} else {
+		wsID = storage.NormalizeWorkspaceScope(wsID)
 	}
 	changed := false
 	toolName := strings.TrimSpace(ev.Name)
@@ -1111,9 +1125,7 @@ func (o *Orchestrator) BuildAntiAmnesiaContext(threadID, agentID string) string 
 	}
 	o.mu.Unlock()
 
-	if wsID == "" && wsPath != "" {
-		wsID = o.lookupWorkspaceID(wsPath)
-	}
+	wsScope := o.resolveEffectiveScope(wsID, wsPath)
 	if wsPath != "" && !storage.IsPseudoWorkspace("", wsPath) {
 		o.refreshMemoryStaleness(threadID, wsPath)
 	}
@@ -1122,10 +1134,10 @@ func (o *Orchestrator) BuildAntiAmnesiaContext(threadID, agentID string) string 
 	var epochs []storage.SessionEpoch
 	var wsRow *storage.WorkspaceRow
 	if o.store != nil {
-		items, _ = o.store.ListEffectiveMemoryItems(threadID, wsID, true)
+		items, _ = o.store.ListEffectiveMemoryItems(threadID, wsScope, true)
 		epochs, _ = o.store.ListSessionEpochs(threadID, 1)
-		if wsID != "" {
-			wsRow, _ = o.store.GetWorkspace(wsID)
+		if wsScope != "" && !storage.IsGeneralWorkspaceID(wsScope) && !strings.HasPrefix(wsScope, "path:") {
+			wsRow, _ = o.store.GetWorkspace(wsScope)
 		}
 		if wsRow == nil && wsPath != "" {
 			wsRow, _ = o.store.GetWorkspaceByPath(wsPath)
@@ -1163,8 +1175,7 @@ func (o *Orchestrator) BuildAntiAmnesiaContext(threadID, agentID string) string 
 		sb.WriteString("\n\n")
 	}
 	if o.store != nil {
-		docScope := storage.NormalizeWorkspaceScope(wsID)
-		docs, _ := o.store.ListSharedDocs(docScope, "")
+		docs, _ := o.store.ListSharedDocs(wsScope, "")
 		if len(docs) > 0 {
 			sb.WriteString("## L0 Shared Project Documents (readable directly from disk)\n")
 			unpinnedCount := 0
@@ -1948,10 +1959,7 @@ func (o *Orchestrator) handleMemoryUpsert(threadID, id, slot, content, agentID, 
 		return
 	}
 	_, _, wsPath, wsID := o.resolveDefaultThreadAgent(threadID)
-	if wsID == "" && wsPath != "" {
-		wsID = o.lookupWorkspaceID(wsPath)
-	}
-	wsID = storage.NormalizeWorkspaceScope(wsID)
+	wsID = o.resolveEffectiveScope(wsID, wsPath)
 
 	source := "user_explicit"
 	if locked {

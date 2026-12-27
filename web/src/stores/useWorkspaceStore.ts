@@ -466,6 +466,11 @@ interface WorkspaceStore {
     accentColor: string;
     copyStyleFromWorkspaceId?: string;
   }) => void;
+  copyWorkspaceStyle: (payload: {
+    sourceWorkspaceId: string;
+    targetWorkspaceId: string;
+    targetThreadId?: string;
+  }) => void;
   triggerContextHandoff: (threadId: string) => void;
   setAutoHandoff: (threadId: string, enabled: boolean) => boolean;
 
@@ -2635,6 +2640,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
+  copyWorkspaceStyle: (payload) => {
+    if (!payload.sourceWorkspaceId || !payload.targetWorkspaceId) return;
+    const sent = hostWS.send('workspace.copyStyle', '', '', payload as unknown as Record<string, unknown>);
+    if (!sent) {
+      get().flash('主机当前未在线，无法复制风格快照');
+    }
+  },
+
   triggerContextHandoff: (threadId) => {
     if (!threadId) return;
     const rawId = resolveRawThreadId(get().threads, threadId);
@@ -4546,6 +4559,19 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       } else {
         get().flash(`创建空间失败：${String(b.error || '')}`);
       }
+      return;
+    }
+
+    if (env.type === 'workspace.copyStyle.result') {
+      const ok = Boolean(b.ok);
+      const copied = typeof b.copied === 'number' ? b.copied : 0;
+      get().flash(
+        ok
+          ? copied > 0
+            ? `已单向复制 ${copied} 条沟通风格规则快照（与原空间零联动）`
+            : '来源空间暂无可复制的沟通风格规则'
+          : `复制风格快照失败：${String(b.error || '')}`,
+      );
       return;
     }
 

@@ -1194,6 +1194,16 @@ func (s *apiSession) requestToolPermission(ctx context.Context, turnID, action, 
 	}
 }
 
+func formatWorkspaceDisplayPath(target, realWorkspace string) string {
+	clean := filepath.Clean(target)
+	if realWorkspace != "" && isWithinRoot(clean, realWorkspace) {
+		if rel, err := filepath.Rel(realWorkspace, clean); err == nil && rel != "" {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(clean)
+}
+
 func (s *apiSession) toolFSList(args map[string]any) (string, error) {
 	targetDir, displayRel, err := resolveWorkspaceReadPath(s.opts, argString(args, "path"), true, false)
 	if err != nil {
@@ -1215,6 +1225,7 @@ func (s *apiSession) toolFSList(args map[string]any) (string, error) {
 	}
 
 	realWorkspace, _ := evalExistingPath(s.opts.WorkspacePath)
+	allowedRoots := resolveAllowedWorkspaceRoots(s.opts, realWorkspace)
 	type entry struct {
 		rel   string
 		isDir bool
@@ -1247,10 +1258,16 @@ func (s *apiSession) toolFSList(args map[string]any) (string, error) {
 			}
 			return nil
 		}
-		// Skip symlinks pointing outside workspace or to sensitive paths.
+		// Skip symlinks pointing outside allowed workspace roots or to sensitive paths.
 		if d.Type()&os.ModeSymlink != 0 {
 			resolved, rerr := filepath.EvalSymlinks(p)
-			if rerr != nil || !isWithinRoot(resolved, realWorkspace) || config.IsSensitiveLocalPath(resolved) {
+			if rerr != nil || config.IsSensitiveLocalPath(resolved) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if _, okRoot := matchingAllowedRoot(filepath.Clean(resolved), allowedRoots); !okRoot {
 				if d.IsDir() {
 					return filepath.SkipDir
 				}
@@ -1261,7 +1278,7 @@ func (s *apiSession) toolFSList(args map[string]any) (string, error) {
 			truncated = true
 			return fs.SkipAll
 		}
-		relDisp, _ := filepath.Rel(realWorkspace, p)
+		relDisp := formatWorkspaceDisplayPath(p, realWorkspace)
 		var sz int64
 		if !d.IsDir() {
 			if info, ierr := d.Info(); ierr == nil {
@@ -1269,7 +1286,7 @@ func (s *apiSession) toolFSList(args map[string]any) (string, error) {
 			}
 		}
 		entries = append(entries, entry{
-			rel:   filepath.ToSlash(relDisp),
+			rel:   relDisp,
 			isDir: d.IsDir(),
 			size:  sz,
 		})
@@ -1400,6 +1417,7 @@ func (s *apiSession) toolFSSearch(ctx context.Context, args map[string]any) (str
 		return "", err
 	}
 	realWorkspace, _ := evalExistingPath(s.opts.WorkspacePath)
+	allowedRoots := resolveAllowedWorkspaceRoots(s.opts, realWorkspace)
 
 	var hits []string
 	truncated := false
@@ -1419,7 +1437,13 @@ func (s *apiSession) toolFSSearch(ctx context.Context, args map[string]any) (str
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			resolved, rerr := filepath.EvalSymlinks(p)
-			if rerr != nil || !isWithinRoot(resolved, realWorkspace) || config.IsSensitiveLocalPath(resolved) {
+			if rerr != nil || config.IsSensitiveLocalPath(resolved) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if _, okRoot := matchingAllowedRoot(filepath.Clean(resolved), allowedRoots); !okRoot {
 				if d.IsDir() {
 					return filepath.SkipDir
 				}
@@ -1430,8 +1454,7 @@ func (s *apiSession) toolFSSearch(ctx context.Context, args map[string]any) (str
 			return nil
 		}
 
-		relPath, _ := filepath.Rel(realWorkspace, p)
-		relSlash := filepath.ToSlash(relPath)
+		relSlash := formatWorkspaceDisplayPath(p, realWorkspace)
 
 		// Filename match
 		nameMatched := false

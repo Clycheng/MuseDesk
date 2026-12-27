@@ -298,7 +298,7 @@ func (c *a2aClient) checkAdminStatus(ctx context.Context) (bool, error) {
 }
 
 func (c *a2aClient) adminListResources(ctx context.Context, scopes []string, query string) (string, int, error) {
-	_, callerAgentID := c.resolveIdentity()
+	callerThreadID, callerAgentID := c.resolveIdentity()
 	if callerAgentID == "" {
 		return `{"ok":false,"status":"blocked_not_admin","message":"caller agent identity is not bound to this MCP session"}`, http.StatusForbidden, nil
 	}
@@ -307,6 +307,9 @@ func (c *a2aClient) adminListResources(ctx context.Context, scopes []string, que
 		return "", 0, err
 	}
 	q := url.Values{}
+	if callerThreadID != "" {
+		q.Set("callerThreadId", callerThreadID)
+	}
 	q.Set("callerAgentId", callerAgentID)
 	if len(scopes) > 0 {
 		q.Set("scopes", strings.Join(scopes, ","))

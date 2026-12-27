@@ -79,7 +79,9 @@ func (s *Store) upsertMemoryItemFTS(m MemoryItem) {
 	}
 	wsID := strings.TrimSpace(m.WorkspaceID)
 	if wsID == "" && m.ThreadID != "" {
-		_ = s.db.QueryRow(`SELECT COALESCE(workspace_id, '') FROM threads WHERE id = ?`, m.ThreadID).Scan(&wsID)
+		var tWSID, tWSPath string
+		_ = s.db.QueryRow(`SELECT COALESCE(workspace_id, ''), COALESCE(workspace_path, '') FROM threads WHERE id = ?`, m.ThreadID).Scan(&tWSID, &tWSPath)
+		wsID = s.ResolveEffectiveWorkspaceScope(tWSID, tWSPath)
 	}
 	title := strings.TrimSpace(m.Slot + " " + m.ThreadID)
 	body := strings.TrimSpace(m.Content + " " + m.FilePath)
@@ -137,7 +139,7 @@ func (s *Store) backfillFTSIfNeeded() {
 			}
 			_ = rows.Close()
 			for _, r := range list {
-				s.upsertFTS("session", r.id, r.wsID, r.title, r.preview+" "+r.branch+" "+r.wsPath)
+				s.upsertFTS("session", r.id, s.ResolveEffectiveWorkspaceScope(r.wsID, r.wsPath), r.title, r.preview+" "+r.branch+" "+r.wsPath)
 			}
 		}
 		// 3. Shared docs
@@ -234,6 +236,77 @@ func buildTrigramFTSQuery(terms []string) string {
 	return strings.Join(parts, " OR ")
 }
 
+func canonicalPathForScope(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	clean := filepath.Clean(trimmed)
+	if clean == "." {
+		return ""
+	}
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = filepath.Clean(abs)
+	}
+	if realP, err := filepath.EvalSymlinks(clean); err == nil {
+		clean = filepath.Clean(realP)
+	}
+	return clean
+}
+
+func pathScopeRoot(workspaceID string) (string, bool) {
+	ws := strings.TrimSpace(workspaceID)
+	if !strings.HasPrefix(ws, "path:") {
+		return "", false
+	}
+	root := canonicalPathForScope(strings.TrimPrefix(ws, "path:"))
+	if root == "" {
+		return "", false
+	}
+	return root, true
+}
+
+func pathMatchesScopeRoot(candidatePath, scopeRoot string) bool {
+	if scopeRoot == "" || strings.TrimSpace(candidatePath) == "" {
+		return false
+	}
+	cand := canonicalPathForScope(candidatePath)
+	if cand == "" {
+		return false
+	}
+	return cand == scopeRoot || strings.HasPrefix(cand, scopeRoot+string(filepath.Separator))
+}
+
+func recordMatchesWorkspaceScope(scope, recordWSID, recordPath string) bool {
+	sc := strings.TrimSpace(scope)
+	if sc == "" || sc == "all" {
+		return true
+	}
+	recID := strings.TrimSpace(recordWSID)
+	if IsGeneralWorkspaceID(sc) {
+		if IsGeneralWorkspaceID(recID) {
+			return true
+		}
+		if recID == "" {
+			return strings.TrimSpace(recordPath) == "" || IsPseudoWorkspace("", recordPath)
+		}
+		return false
+	}
+	if root, ok := pathScopeRoot(sc); ok {
+		if recID == sc {
+			return true
+		}
+		if recRoot, okRec := pathScopeRoot(recID); okRec {
+			return recRoot == root
+		}
+		if recID == "" {
+			return pathMatchesScopeRoot(recordPath, root)
+		}
+		return false
+	}
+	return recID == sc
+}
+
 func workspaceSQLCondition(col, workspaceID string) (string, []any) {
 	ws := strings.TrimSpace(workspaceID)
 	if ws == "" || ws == "all" {
@@ -241,6 +314,9 @@ func workspaceSQLCondition(col, workspaceID string) (string, []any) {
 	}
 	if IsGeneralWorkspaceID(ws) {
 		return fmt.Sprintf("(%s = '' OR %s = ? OR %s = ?)", col, col, col), []any{GeneralWorkspaceID, LegacySharedWSID}
+	}
+	if strings.HasPrefix(ws, "path:") {
+		return fmt.Sprintf("(%s = ? OR %s = '')", col, col), []any{ws}
 	}
 	return fmt.Sprintf("%s = ?", col), []any{ws}
 }
@@ -352,7 +428,29 @@ func (s *Store) SearchMemoryItems(workspaceID, query string, includeArchived boo
 		limit = 20
 	}
 	terms := splitSearchTerms(query)
-	wsCond, wsArgs := workspaceSQLCondition("workspace_id", workspaceID)
+	wsCond, wsArgs := workspaceSQLCondition("m.workspace_id", workspaceID)
+	needsPostFilter := IsGeneralWorkspaceID(workspaceID) || strings.HasPrefix(strings.TrimSpace(workspaceID), "path:")
+	sqlLimit := limit
+	if needsPostFilter {
+		sqlLimit = limit * 10
+		if sqlLimit < 200 {
+			sqlLimit = 200
+		}
+	}
+
+	scanWithPath := func(rows interface{ Scan(dest ...any) error }) (MemoryItem, string, error) {
+		var m MemoryItem
+		var locked, stale int
+		var threadWSPath string
+		err := rows.Scan(
+			&m.ID, &m.ThreadID, &m.WorkspaceID, &m.AgentID, &m.Slot, &m.Content, &m.Source,
+			&locked, &stale, &m.Status, &m.FilePath, &m.FileHash, &m.RefSeq, &m.CreatedAt, &m.UpdatedAt, &threadWSPath,
+		)
+		m.Locked = locked != 0
+		m.Stale = stale != 0
+		m.Status = NormalizeMemoryStatus(m.Status)
+		return m, threadWSPath, err
+	}
 
 	if len(terms) == 0 {
 		conds := []string{"1=1"}
@@ -362,40 +460,62 @@ func (s *Store) SearchMemoryItems(workspaceID, query string, includeArchived boo
 			args = append(args, wsArgs...)
 		}
 		if !includeArchived {
-			conds = append(conds, "COALESCE(status, 'active') != 'archived'")
+			conds = append(conds, "COALESCE(m.status, 'active') != 'archived'")
 		}
-		args = append(args, limit)
+		args = append(args, sqlLimit)
 		rows, err := s.db.Query(fmt.Sprintf(`
-SELECT id, thread_id, workspace_id, agent_id, slot, content, source,
-       locked, stale, COALESCE(status, 'active'), file_path, file_hash, ref_seq, created_at, updated_at
-FROM memory_items
+SELECT m.id, m.thread_id, m.workspace_id, m.agent_id, m.slot, m.content, m.source,
+       m.locked, m.stale, COALESCE(m.status, 'active'), m.file_path, m.file_hash, m.ref_seq, m.created_at, m.updated_at,
+       COALESCE(t.workspace_path, '')
+FROM memory_items m
+LEFT JOIN threads t ON t.id = m.thread_id
 WHERE %s
-ORDER BY locked DESC, updated_at DESC
+ORDER BY m.locked DESC, m.updated_at DESC
 LIMIT ?`, strings.Join(conds, " AND ")), args...)
 		if err != nil {
 			return out, err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			if m, serr := scanMemoryItem(rows); serr == nil {
+			if m, tPath, serr := scanWithPath(rows); serr == nil {
+				if !recordMatchesWorkspaceScope(workspaceID, m.WorkspaceID, tPath) {
+					continue
+				}
 				out = append(out, m)
+				if len(out) >= limit {
+					break
+				}
 			}
 		}
 		return out, nil
 	}
 
 	seen := map[string]bool{}
+	ftsLimit := limit * 2
+	if needsPostFilter && ftsLimit < 100 {
+		ftsLimit = 100
+	}
 	// 1. Dual-channel FTS5 hits (active items)
-	for _, h := range s.searchDualFTS(workspaceID, []string{"memory_item"}, terms, limit*2) {
+	for _, h := range s.searchDualFTS(workspaceID, []string{"memory_item"}, terms, ftsLimit) {
 		if seen[h.ItemID] {
 			continue
 		}
-		if m, err := s.getMemoryItemByID(h.ItemID); err == nil && m != nil {
+		row := s.db.QueryRow(`
+SELECT m.id, m.thread_id, m.workspace_id, m.agent_id, m.slot, m.content, m.source,
+       m.locked, m.stale, COALESCE(m.status, 'active'), m.file_path, m.file_hash, m.ref_seq, m.created_at, m.updated_at,
+       COALESCE(t.workspace_path, '')
+FROM memory_items m
+LEFT JOIN threads t ON t.id = m.thread_id
+WHERE m.id = ?`, h.ItemID)
+		if m, tPath, err := scanWithPath(row); err == nil && m.ID != "" {
 			if !includeArchived && NormalizeMemoryStatus(m.Status) == MemoryStatusArchived {
 				continue
 			}
+			if !recordMatchesWorkspaceScope(workspaceID, m.WorkspaceID, tPath) {
+				continue
+			}
 			seen[m.ID] = true
-			out = append(out, *m)
+			out = append(out, m)
 			if len(out) >= limit {
 				return out, nil
 			}
@@ -410,29 +530,34 @@ LIMIT ?`, strings.Join(conds, " AND ")), args...)
 		args = append(args, wsArgs...)
 	}
 	if !includeArchived {
-		conds = append(conds, "COALESCE(status, 'active') != 'archived'")
+		conds = append(conds, "COALESCE(m.status, 'active') != 'archived'")
 	}
 	orParts := make([]string, 0, len(terms))
 	for _, t := range terms {
 		like := "%" + t + "%"
-		orParts = append(orParts, "(content LIKE ? OR file_path LIKE ?)")
+		orParts = append(orParts, "(m.content LIKE ? OR m.file_path LIKE ?)")
 		args = append(args, like, like)
 	}
 	conds = append(conds, "("+strings.Join(orParts, " OR ")+")")
-	args = append(args, limit)
+	args = append(args, sqlLimit)
 	rows, err := s.db.Query(fmt.Sprintf(`
-SELECT id, thread_id, workspace_id, agent_id, slot, content, source,
-       locked, stale, COALESCE(status, 'active'), file_path, file_hash, ref_seq, created_at, updated_at
-FROM memory_items
+SELECT m.id, m.thread_id, m.workspace_id, m.agent_id, m.slot, m.content, m.source,
+       m.locked, m.stale, COALESCE(m.status, 'active'), m.file_path, m.file_hash, m.ref_seq, m.created_at, m.updated_at,
+       COALESCE(t.workspace_path, '')
+FROM memory_items m
+LEFT JOIN threads t ON t.id = m.thread_id
 WHERE %s
-ORDER BY locked DESC, updated_at DESC
+ORDER BY m.locked DESC, m.updated_at DESC
 LIMIT ?`, strings.Join(conds, " AND ")), args...)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		if m, serr := scanMemoryItem(rows); serr == nil && !seen[m.ID] {
+		if m, tPath, serr := scanWithPath(rows); serr == nil && !seen[m.ID] {
+			if !recordMatchesWorkspaceScope(workspaceID, m.WorkspaceID, tPath) {
+				continue
+			}
 			seen[m.ID] = true
 			out = append(out, m)
 			if len(out) >= limit {
@@ -443,16 +568,38 @@ LIMIT ?`, strings.Join(conds, " AND ")), args...)
 	return out, nil
 }
 
+// ResolveEffectiveWorkspaceScope resolves an explicit workspace ID or falls back to
+// path-based resolution (never collapsing a real unregistered project directory into __general__).
+func (s *Store) ResolveEffectiveWorkspaceScope(wsID, wsPath string) string {
+	if id := strings.TrimSpace(wsID); id != "" {
+		return NormalizeWorkspaceScope(id)
+	}
+	return s.ResolveWorkspaceScopeByPath(wsPath)
+}
+
 // ResolveWorkspaceScopeByPath resolves a filesystem path to a registered workspace ID,
 // falling back to GeneralWorkspaceID for pseudo/general directories or path-scoped key.
 func (s *Store) ResolveWorkspaceScopeByPath(wsPath string) string {
-	clean := filepath.Clean(strings.TrimSpace(wsPath))
+	trimmed := strings.TrimSpace(wsPath)
+	if trimmed == "" {
+		return GeneralWorkspaceID
+	}
+	clean := filepath.Clean(trimmed)
 	if clean == "" || clean == "." || IsPseudoWorkspace("", clean) {
+		return GeneralWorkspaceID
+	}
+	canonical := canonicalPathForScope(clean)
+	if canonical == "" || IsPseudoWorkspace("", canonical) {
 		return GeneralWorkspaceID
 	}
 	if s != nil && s.db != nil {
 		if w, err := s.GetWorkspaceByPath(clean); err == nil && w != nil && strings.TrimSpace(w.ID) != "" {
 			return NormalizeWorkspaceScope(w.ID)
+		}
+		if canonical != clean {
+			if w, err := s.GetWorkspaceByPath(canonical); err == nil && w != nil && strings.TrimSpace(w.ID) != "" {
+				return NormalizeWorkspaceScope(w.ID)
+			}
 		}
 		if list, err := s.ListWorkspaces(); err == nil {
 			bestID := ""
@@ -461,11 +608,11 @@ func (s *Store) ResolveWorkspaceScopeByPath(wsPath string) string {
 				if IsPseudoWorkspace(w.Name, w.RootPath) {
 					continue
 				}
-				root := filepath.Clean(strings.TrimSpace(w.RootPath))
+				root := canonicalPathForScope(w.RootPath)
 				if root == "" {
 					continue
 				}
-				if clean == root || strings.HasPrefix(clean, root+string(filepath.Separator)) {
+				if canonical == root || strings.HasPrefix(canonical, root+string(filepath.Separator)) {
 					if len(root) > bestLen {
 						bestLen = len(root)
 						bestID = w.ID
@@ -477,7 +624,7 @@ func (s *Store) ResolveWorkspaceScopeByPath(wsPath string) string {
 			}
 		}
 	}
-	return "path:" + clean
+	return "path:" + canonical
 }
 
 // ResolveThreadWorkspaceScope authoritatively resolves the workspace scope of a MuseDesk thread.
@@ -542,7 +689,7 @@ WHERE `+cond, wsArgs...)
 	for rows.Next() {
 		var raw, rowWSID, rowWSPath string
 		if rows.Scan(&raw, &rowWSID, &rowWSPath) == nil && raw != "" && raw != "[]" {
-			if IsGeneralWorkspaceID(workspaceID) && strings.TrimSpace(rowWSID) == "" && strings.TrimSpace(rowWSPath) != "" && !IsPseudoWorkspace("", rowWSPath) {
+			if !recordMatchesWorkspaceScope(workspaceID, rowWSID, rowWSPath) {
 				continue
 			}
 			var atts []struct {

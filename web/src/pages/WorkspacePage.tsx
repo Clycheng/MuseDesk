@@ -101,7 +101,7 @@ import { ContextHealthPill, HandoffDividerCard, isHandoffDividerMessage } from '
 import { GroupRelayCheckpointCard, formatRelayPausedPillText, shouldHideTrailingRelayPausePill } from '@/components/GroupRelayCheckpointCard';
 import { DocsDrawer } from '@/components/DocsDrawer';
 import { MemoryDrawer } from '@/components/MemoryDrawer';
-import { WorkspaceIsolationBar } from '@/components/WorkspaceIsolationBar';
+import { WorkspaceIsolationBar, resolveEffectiveWorkspace, resolveWorkspaceAccentColor } from '@/components/WorkspaceIsolationBar';
 import {
   AccountModal,
   AddHostWizardModal,
@@ -345,6 +345,7 @@ export function WorkspacePage() {
     setMemoryItemStatus,
     updateWorkspaceConfig,
     createWorkspace,
+    copyWorkspaceStyle,
     triggerContextHandoff,
     setAutoHandoff,
     installSkill,
@@ -573,6 +574,10 @@ export function WorkspacePage() {
   const activeWorkspace = useMemo(
     () => workspaces.find((w) => w.id === selectedWorkspaceId) ?? null,
     [workspaces, selectedWorkspaceId],
+  );
+  const topbarWorkspace = useMemo(
+    () => resolveEffectiveWorkspace(activeThread, selectedWorkspaceId, workspaces),
+    [activeThread, selectedWorkspaceId, workspaces],
   );
   const hostAgents = useMemo(() => (activeHost ? agents.filter((a) => a.hostId === activeHost.id) : []), [agents, activeHost]);
   const matchesWorkspace = (wsPath?: string, wsId?: string) => {
@@ -2022,6 +2027,7 @@ export function WorkspacePage() {
                     return {
                       value: w.id,
                       label: w.name,
+                      colorDot: resolveWorkspaceAccentColor(w),
                       attentionCount: attCount,
                       attentionUrgent: Boolean(wsAtt?.hasUrgent),
                     };
@@ -2062,6 +2068,7 @@ export function WorkspacePage() {
                         return {
                           value: w.id,
                           label: w.name,
+                          colorDot: resolveWorkspaceAccentColor(w),
                           badge: w.sessionCount > 0 ? w.sessionCount : undefined,
                           attentionCount: attCount,
                           attentionUrgent: Boolean(wsAtt?.hasUrgent),
@@ -3023,7 +3030,7 @@ export function WorkspacePage() {
 
             {activeHost && (
               <WorkspaceIsolationBar
-                activeWorkspace={activeWorkspace}
+                activeWorkspace={topbarWorkspace}
                 workspaces={workspaces}
                 engines={Object.entries(activeHost.engines).map(([id, e]) => ({
                   id,
@@ -3031,6 +3038,7 @@ export function WorkspacePage() {
                 }))}
                 onUpdateWorkspace={updateWorkspaceConfig}
                 onCreateWorkspace={createWorkspace}
+                onCopyWorkspaceStyle={copyWorkspaceStyle}
               />
             )}
 

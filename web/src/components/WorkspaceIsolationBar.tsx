@@ -34,6 +34,42 @@ export function resolveWorkspaceAccentColor(ws?: WorkspaceInfo | null): string {
   return WORKSPACE_ACCENT_PALETTE[hash % WORKSPACE_ACCENT_PALETTE.length].id;
 }
 
+export function resolveEffectiveWorkspace(
+  activeThread: { workspaceId?: string; workspace?: string } | null | undefined,
+  selectedWorkspaceId: string,
+  workspaces: WorkspaceInfo[],
+): WorkspaceInfo | null {
+  const real = workspaces.filter((w) => w.id !== 'ws_shared');
+  if (selectedWorkspaceId && selectedWorkspaceId !== 'all') {
+    const selected = real.find((w) => w.id === selectedWorkspaceId);
+    if (selected) return selected;
+  }
+  if (!activeThread) return null;
+  if (
+    activeThread.workspaceId &&
+    activeThread.workspaceId !== 'ws_shared' &&
+    activeThread.workspaceId !== '__general__'
+  ) {
+    const byId = real.find((w) => w.id === activeThread.workspaceId);
+    if (byId) return byId;
+  }
+  const wsPath = (activeThread.workspace || '').trim().replace(/[\\/]+$/, '');
+  if (wsPath) {
+    let best: WorkspaceInfo | null = null;
+    for (const w of real) {
+      const root = (w.rootPath || '').trim().replace(/[\\/]+$/, '');
+      if (!root) continue;
+      if (wsPath === root || wsPath.startsWith(`${root}/`) || wsPath.startsWith(`${root}\\`)) {
+        if (!best || root.length > (best.rootPath || '').length) {
+          best = w;
+        }
+      }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
 export interface WorkspaceEngineOption {
   id: string;
   label: string;
@@ -62,6 +98,10 @@ export interface WorkspaceIsolationBarProps {
     accentColor: string;
     copyStyleFromWorkspaceId?: string;
   }) => void;
+  onCopyWorkspaceStyle?: (payload: {
+    sourceWorkspaceId: string;
+    targetWorkspaceId: string;
+  }) => void;
 }
 
 export function WorkspaceIsolationBar({
@@ -70,6 +110,7 @@ export function WorkspaceIsolationBar({
   engines,
   onUpdateWorkspace,
   onCreateWorkspace,
+  onCopyWorkspaceStyle,
 }: WorkspaceIsolationBarProps) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<'edit' | 'create'>('edit');
@@ -342,6 +383,46 @@ export function WorkspaceIsolationBar({
                     className="h-9 w-full rounded-xl border border-[var(--sep)] bg-[var(--fill-2)] px-3 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                 </label>
+
+                {mode === 'edit' && activeWorkspace && onCopyWorkspaceStyle && realWorkspaces.filter((w) => w.id !== activeWorkspace.id).length > 0 && (
+                  <div className="space-y-1.5 rounded-xl border border-dashed border-[var(--sep)] bg-[var(--fill-2)]/60 p-2.5">
+                    <span className="inline-flex items-center gap-1 font-semibold text-[var(--ink)]">
+                      <Copy size={12} />
+                      <span>单向复制其他空间沟通风格快照（零实时联动）</span>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={copyStyleFrom}
+                        onChange={(e) => setCopyStyleFrom(e.target.value)}
+                        className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--sep)] bg-[var(--surface-solid)] px-2 text-xs text-[var(--ink)] outline-none"
+                      >
+                        <option value="">选择来源空间…</option>
+                        {realWorkspaces
+                          .filter((w) => w.id !== activeWorkspace.id)
+                          .map((w) => (
+                            <option key={w.id} value={w.id}>
+                              从「{w.name}」单向复制
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!copyStyleFrom}
+                        onClick={() => {
+                          if (!copyStyleFrom) return;
+                          onCopyWorkspaceStyle({
+                            sourceWorkspaceId: copyStyleFrom,
+                            targetWorkspaceId: activeWorkspace.id,
+                          });
+                          setCopyStyleFrom('');
+                        }}
+                        className="h-8 shrink-0 rounded-lg bg-[var(--fill)] px-2.5 text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--fill-strong)] disabled:opacity-40"
+                      >
+                        复制快照
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {mode === 'create' && realWorkspaces.length > 0 && (
                   <label className="block space-y-1 rounded-xl border border-dashed border-[var(--sep)] bg-[var(--fill-2)]/60 p-2.5">

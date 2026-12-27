@@ -498,9 +498,42 @@ func (o *Orchestrator) deterministicDriverOrderLocked() []protocol.EngineID {
 	return out
 }
 
+func (o *Orchestrator) resolveAdminCallerWorkspaceLocked(callerThreadID, callerAgentID string, caller *AgentRecord) (wsID, wsPath string) {
+	if caller != nil {
+		wsPath = caller.WorkspacePath
+	}
+	tid := strings.TrimSpace(callerThreadID)
+	if tid != "" {
+		if cth := o.threads[tid]; cth != nil {
+			wsID = strings.TrimSpace(cth.WorkspaceID)
+			if strings.TrimSpace(cth.WorkspacePath) != "" {
+				wsPath = cth.WorkspacePath
+			}
+		}
+	}
+	if wsID == "" {
+		aid := strings.TrimSpace(callerAgentID)
+		if aid != "" && (tid == "" || tid == "dm-"+aid || strings.TrimSpace(wsPath) == "") {
+			if cdm := o.threads["dm-"+aid]; cdm != nil {
+				wsID = strings.TrimSpace(cdm.WorkspaceID)
+				if strings.TrimSpace(wsPath) == "" && strings.TrimSpace(cdm.WorkspacePath) != "" {
+					wsPath = cdm.WorkspacePath
+				}
+			}
+		}
+	}
+	return wsID, wsPath
+}
+
 // ListAdminResources executes L1 read-only sanitized inventory for authorized platform secretaries.
 func (o *Orchestrator) ListAdminResources(callerAgentID string, scopes []string, query string) (int, AdminResourcesResult) {
+	return o.ListAdminResourcesForThread("", callerAgentID, scopes, query)
+}
+
+// ListAdminResourcesForThread executes L1 read-only sanitized inventory scoped to the caller thread/agent workspace.
+func (o *Orchestrator) ListAdminResourcesForThread(callerThreadID, callerAgentID string, scopes []string, query string) (int, AdminResourcesResult) {
 	cid := strings.TrimSpace(callerAgentID)
+	ctid := strings.TrimSpace(callerThreadID)
 	o.mu.Lock()
 	caller, ok := o.agents[cid]
 	if !ok || caller == nil || !caller.IsPlatformAdmin {
@@ -509,13 +542,14 @@ func (o *Orchestrator) ListAdminResources(callerAgentID string, scopes []string,
 			callerName = caller.Name
 		}
 		o.mu.Unlock()
-		o.appendAdminAudit(cid, callerName, "", "list_resources", "", "blocked_not_admin", nil, "caller does not have platform admin permission")
+		o.appendAdminAudit(cid, callerName, ctid, "list_resources", "", "blocked_not_admin", nil, "caller does not have platform admin permission")
 		return http.StatusForbidden, AdminResourcesResult{
 			OK:      false,
 			Status:  "blocked_not_admin",
 			Message: "platform secretary privileges are not enabled for this agent",
 		}
 	}
+	callerWSID, callerWSPath := o.resolveAdminCallerWorkspaceLocked(ctid, cid, caller)
 
 	// Snapshot agents, threads, engines, and node metadata under lock.
 	agentList := make([]*AgentRecord, 0, len(o.agents))
@@ -621,7 +655,7 @@ func (o *Orchestrator) ListAdminResources(callerAgentID string, scopes []string,
 		}
 		return o.workspaceDisplayInfo(wsID, wsPath, wsByID, wsByPath)
 	}
-	callerScopeID, callerScopeName, _ := resolveAgentScope(caller)
+	callerScopeID, callerScopeName, _ := o.workspaceDisplayInfo(callerWSID, callerWSPath, wsByID, wsByPath)
 	isScopeAllowed := func(targetScopeID string) bool {
 		tID := strings.TrimSpace(targetScopeID)
 		if tID == "" {
@@ -1203,24 +1237,10 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	}
 
 	// Gate 3 (US-03L2): Authoritatively resolve caller's authorized workspace scope.
-	callerWSID := ""
-	callerWSPath := callerWS
 	o.mu.Lock()
-	if tid != "" {
-		if cth := o.threads[tid]; cth != nil {
-			callerWSID = strings.TrimSpace(cth.WorkspaceID)
-			if strings.TrimSpace(cth.WorkspacePath) != "" {
-				callerWSPath = cth.WorkspacePath
-			}
-		}
-	}
-	if callerWSID == "" {
-		if cdm := o.threads["dm-"+aid]; cdm != nil {
-			callerWSID = strings.TrimSpace(cdm.WorkspaceID)
-			if strings.TrimSpace(callerWSPath) == "" && strings.TrimSpace(cdm.WorkspacePath) != "" {
-				callerWSPath = cdm.WorkspacePath
-			}
-		}
+	callerWSID, callerWSPath := o.resolveAdminCallerWorkspaceLocked(tid, aid, o.agents[aid])
+	if strings.TrimSpace(callerWSPath) == "" {
+		callerWSPath = callerWS
 	}
 	existingAgentDMScope := make(map[string]struct{ wsID, wsPath string }, len(o.agents))
 	for k, v := range o.agents {
@@ -1483,17 +1503,27 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 			if ref == "" || seenRefs[ref] {
 				continue
 			}
-			_, _, memberWSID, memberWSPath, ok := resolveMemberInfo(ref)
+			_, isNew, memberWSID, memberWSPath, ok := resolveMemberInfo(ref)
 			if !ok {
 				detail := fmt.Sprintf("createGroups[%d] memberRef %q not found in existing agents or batch clientRefs", i, ref)
 				auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
 				return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
 			}
-			mScopeID, _, _ := o.workspaceDisplayInfo(memberWSID, memberWSPath, wsByID, wsByPath)
-			if mScopeID != callerScopeID {
-				detail := fmt.Sprintf("createGroups[%d] memberRef %q belongs to another workspace (%s)", i, ref, mScopeID)
-				auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "blocked_cross_workspace", nil, detail)
-				return http.StatusForbidden, AdminApplyPlanResult{OK: false, Status: "blocked_cross_workspace", AuditID: auditID, Message: detail}
+			if isNew {
+				if pa, found := batchAgentByRef[ref]; found {
+					if scopeStatus, scopeErr := validateAdminTargetWorkspace(pa.Workspace); scopeErr != nil {
+						detail := fmt.Sprintf("createGroups[%d] memberRef %q belongs to another workspace: %s", i, ref, scopeErr.Error())
+						auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, scopeStatus, nil, detail)
+						return http.StatusForbidden, AdminApplyPlanResult{OK: false, Status: scopeStatus, AuditID: auditID, Message: detail}
+					}
+				}
+			} else {
+				mScopeID, _, _ := o.workspaceDisplayInfo(memberWSID, memberWSPath, wsByID, wsByPath)
+				if mScopeID != callerScopeID {
+					detail := fmt.Sprintf("createGroups[%d] memberRef %q belongs to another workspace (%s)", i, ref, mScopeID)
+					auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "blocked_cross_workspace", nil, detail)
+					return http.StatusForbidden, AdminApplyPlanResult{OK: false, Status: "blocked_cross_workspace", AuditID: auditID, Message: detail}
+				}
 			}
 			seenRefs[ref] = true
 			dedupRefs = append(dedupRefs, ref)
@@ -1792,6 +1822,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	createdGroups := make([]protocol.AdminCreatedGroupRef, 0, len(prepGroups))
 	var partialErrors []string
 
+	_, callerIsRegistered := wsByID[callerScopeID]
 	for _, pa := range prepAgents {
 		created := o.CreateAgentWithOptions(CreateAgentOptions{
 			Name:           pa.Name,
@@ -1805,6 +1836,9 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		if created == nil {
 			partialErrors = append(partialErrors, fmt.Sprintf("创建员工「%s」失败", pa.Name))
 			continue
+		}
+		if callerIsRegistered {
+			o.bindThreadWorkspaceID("dm-"+created.ID, callerScopeID)
 		}
 		if pa.ClientRef != "" {
 			refToAgentID[pa.ClientRef] = created.ID
@@ -1898,6 +1932,9 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 			partialErrors = append(partialErrors, fmt.Sprintf("创建群聊「%s」失败", pg.Name))
 			continue
 		}
+		if callerIsRegistered {
+			o.bindThreadWorkspaceID(createdThread.ID, callerScopeID)
+		}
 		createdGroups = append(createdGroups, protocol.AdminCreatedGroupRef{
 			ThreadID:    createdThread.ID,
 			Name:        createdThread.Name,
@@ -1985,9 +2022,9 @@ func (o *Orchestrator) apiAdminAuthorized(agentID string) driver.AdminAuthorized
 	}
 }
 
-func (o *Orchestrator) apiAdminListResources(agentID string) driver.AdminListResourcesFunc {
+func (o *Orchestrator) apiAdminListResources(threadID, agentID string) driver.AdminListResourcesFunc {
 	return func(_ context.Context, scopes []string, query string) (string, error) {
-		_, res := o.ListAdminResources(agentID, scopes, query)
+		_, res := o.ListAdminResourcesForThread(threadID, agentID, scopes, query)
 		raw, err := json.Marshal(res)
 		if err != nil {
 			return "", err

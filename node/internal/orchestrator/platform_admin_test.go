@@ -254,7 +254,7 @@ func TestPlatformAdminL1InventoryBothChannelsAndRedaction(t *testing.T) {
 	}
 
 	// API callback channel with scopes + query filter must match identically.
-	apiOut, err := orch.apiAdminListResources(adminAg.ID)(context.Background(), []string{"agents", "skills"}, "weekly-report")
+	apiOut, err := orch.apiAdminListResources("dm-"+adminAg.ID, adminAg.ID)(context.Background(), []string{"agents", "skills"}, "weekly-report")
 	if err != nil {
 		t.Fatalf("apiAdminListResources: %v", err)
 	}

@@ -459,7 +459,7 @@ ON CONFLICT(id) DO UPDATE SET
 		t.ID, t.Type, t.Name, t.AgentID, string(memJSON), t.LeadAgentID, t.WorkspaceID, t.WorkspacePath, string(refsJSON), string(syncedJSON), t.SourceSessionID, t.WorkflowJSON, t.RelayMaxTurns, t.RelayCheckpointJSON, time.Now().UnixMilli(),
 	)
 	if err == nil && s.hasFTS && strings.TrimSpace(t.Name) != "" {
-		s.upsertFTS("thread", t.ID, t.WorkspaceID, t.Name, t.WorkspacePath)
+		s.upsertFTS("thread", t.ID, s.ResolveEffectiveWorkspaceScope(t.WorkspaceID, t.WorkspacePath), t.Name, t.WorkspacePath)
 	}
 	return err
 }
@@ -610,7 +610,7 @@ func (s *Store) refreshThreadFTS(threadID string) {
 			name = parts[0]
 		}
 	}
-	s.upsertFTS("thread", threadID, wsID, name, wsPath+" "+strings.Join(parts, " "))
+	s.upsertFTS("thread", threadID, s.ResolveEffectiveWorkspaceScope(wsID, wsPath), name, wsPath+" "+strings.Join(parts, " "))
 }
 
 func (s *Store) LoadAll() ([]AgentRow, []ThreadRow, map[string][]MessageRow, error) {
@@ -934,7 +934,7 @@ ON CONFLICT(source_file) DO UPDATE SET
 		r.Title, r.Preview, r.GitBranch, r.MessageCount, r.LastActiveAt, r.FileMtime, r.FileSize, r.AdoptedThreadID,
 	)
 	if err == nil && s.hasFTS {
-		s.upsertFTS("session", r.ID, r.WorkspaceID, r.Title, r.Preview+" "+r.GitBranch+" "+r.WorkspacePath)
+		s.upsertFTS("session", r.ID, s.ResolveEffectiveWorkspaceScope(r.WorkspaceID, r.WorkspacePath), r.Title, r.Preview+" "+r.GitBranch+" "+r.WorkspacePath)
 	}
 	return err
 }
@@ -1121,6 +1121,9 @@ LIMIT 150`, strings.Join(conds, " AND "))
 		if err := rows.Scan(
 			&d.ID, &d.WorkspaceID, &d.WorkspaceName, &d.SourceEngine, &d.SourceSessionID, &d.Title, &d.SourcePath, &d.MirrorPath, &pin, &d.Summary, &d.UpdatedAt,
 		); err == nil {
+			if !recordMatchesWorkspaceScope(workspaceID, d.WorkspaceID, d.SourcePath) {
+				continue
+			}
 			d.Pinned = pin != 0
 			out = append(out, d)
 		}
@@ -1353,7 +1356,14 @@ func (s *Store) SearchGlobalSessionsScoped(workspaceID, query, project, engine s
 			}
 			tConds = append(tConds, "("+strings.Join(orClauses, " OR ")+")")
 		}
-		tArgs = append(tArgs, limit*4)
+		tLimit := limit * 4
+		if IsGeneralWorkspaceID(workspaceID) || strings.HasPrefix(strings.TrimSpace(workspaceID), "path:") {
+			tLimit = limit * 12
+			if tLimit < 200 {
+				tLimit = 200
+			}
+		}
+		tArgs = append(tArgs, tLimit)
 		trows, err := s.db.Query(fmt.Sprintf(`
 SELECT t.id, t.type, t.name, t.workspace_id, COALESCE(w.name, ''), t.workspace_path,
        (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.sender != 'system') AS mcnt,
@@ -1376,7 +1386,7 @@ LIMIT ?`, strings.Join(tConds, " AND ")), tArgs...)
 			_ = trows.Close()
 		}
 		for _, rt := range candThreads {
-			if IsGeneralWorkspaceID(workspaceID) && strings.TrimSpace(rt.wsID) == "" && strings.TrimSpace(rt.wsPath) != "" && !IsPseudoWorkspace("", rt.wsPath) {
+			if !recordMatchesWorkspaceScope(workspaceID, rt.wsID, rt.wsPath) {
 				continue
 			}
 			if projLower != "" && !strings.Contains(strings.ToLower(rt.wsName+" "+rt.wsPath), projLower) {
@@ -1441,7 +1451,14 @@ LIMIT ?`, strings.Join(tConds, " AND ")), tArgs...)
 		}
 		conds = append(conds, "("+strings.Join(orParts, " OR ")+")")
 	}
-	args = append(args, limit*3)
+	sLimit := limit * 3
+	if IsGeneralWorkspaceID(workspaceID) || strings.HasPrefix(strings.TrimSpace(workspaceID), "path:") {
+		sLimit = limit * 10
+		if sLimit < 200 {
+			sLimit = 200
+		}
+	}
+	args = append(args, sLimit)
 	sqlText := fmt.Sprintf(`
 SELECT s.id, s.source_engine, s.workspace_id, COALESCE(w.name, ''), s.workspace_path,
        s.title, s.preview, s.git_branch, s.message_count, s.last_active_at
@@ -1459,7 +1476,7 @@ LIMIT ?`, strings.Join(conds, " AND "))
 			h.Kind = "imported"
 			if rows.Scan(&h.ID, &h.Engine, &h.WorkspaceID, &h.WorkspaceName, &h.WorkspacePath,
 				&h.Title, &h.Preview, &h.GitBranch, &h.MessageCount, &h.LastActiveAt) == nil {
-				if IsGeneralWorkspaceID(workspaceID) && strings.TrimSpace(h.WorkspaceID) == "" && strings.TrimSpace(h.WorkspacePath) != "" && !IsPseudoWorkspace("", h.WorkspacePath) {
+				if !recordMatchesWorkspaceScope(workspaceID, h.WorkspaceID, h.WorkspacePath) {
 					continue
 				}
 				if seen[h.ID] {

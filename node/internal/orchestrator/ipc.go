@@ -279,6 +279,7 @@ func (o *Orchestrator) handleIPCAdminResources(w http.ResponseWriter, r *http.Re
 		return
 	}
 	q := r.URL.Query()
+	callerThreadID := strings.TrimSpace(q.Get("callerThreadId"))
 	callerAgentID := strings.TrimSpace(q.Get("callerAgentId"))
 	query := strings.TrimSpace(q.Get("query"))
 	var scopes []string
@@ -289,7 +290,7 @@ func (o *Orchestrator) handleIPCAdminResources(w http.ResponseWriter, r *http.Re
 			}
 		}
 	}
-	status, res := o.ListAdminResources(callerAgentID, scopes, query)
+	status, res := o.ListAdminResourcesForThread(callerThreadID, callerAgentID, scopes, query)
 	writeIPCJSON(w, status, res)
 }
 

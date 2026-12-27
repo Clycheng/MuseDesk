@@ -8,6 +8,7 @@ export interface AppleSelectOption {
   label: string;
   badge?: string | number;
   description?: string;
+  colorDot?: string;
   attentionCount?: number;
   attentionUrgent?: boolean;
 }
@@ -94,7 +95,15 @@ export function AppleSelect({
           open ? 'ring-2 ring-[var(--accent)]/40' : ''
         }`}
       >
-        {icon && <span className="shrink-0 text-[var(--ink-3)]">{icon}</span>}
+        {selected?.colorDot ? (
+          <span
+            className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20"
+            style={{ backgroundColor: selected.colorDot }}
+            aria-hidden="true"
+          />
+        ) : (
+          icon && <span className="shrink-0 text-[var(--ink-3)]">{icon}</span>
+        )}
         <span className="min-w-0 flex-1 truncate text-left">
           {selected ? selected.label : placeholder}
         </span>
@@ -152,6 +161,13 @@ export function AppleSelect({
                         : 'text-[var(--ink)] hover:bg-[var(--fill-2)]'
                     }`}
                   >
+                    {opt.colorDot && (
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20"
+                        style={{ backgroundColor: opt.colorDot }}
+                        aria-hidden="true"
+                      />
+                    )}
                     <div className="min-w-0 flex-1">
                       <div className={`truncate text-xs ${active ? 'font-semibold' : 'font-medium'}`}>
                         {opt.label}

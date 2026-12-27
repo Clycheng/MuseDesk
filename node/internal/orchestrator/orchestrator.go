@@ -178,6 +178,7 @@ type Orchestrator struct {
 	baseCtx           context.Context
 	baseCancel        context.CancelFunc
 	closed            bool
+	bgWG              sync.WaitGroup
 	lastQuotas        map[protocol.EngineID]*protocol.EngineQuota
 	lastQuotaAt      time.Time
 	lastEngines      []protocol.EngineStatus
@@ -285,6 +286,13 @@ func (o *Orchestrator) Close() error {
 	o.mu.Lock()
 	o.closed = true
 	cancel := o.baseCancel
+	turnCancels := make([]context.CancelFunc, 0, len(o.turnCancels))
+	for k, tc := range o.turnCancels {
+		if tc != nil {
+			turnCancels = append(turnCancels, tc)
+		}
+		delete(o.turnCancels, k)
+	}
 	pending := make([]*pendingRelayApproval, 0, len(o.relayPendingPerms))
 	for k, p := range o.relayPendingPerms {
 		pending = append(pending, p)
@@ -296,8 +304,8 @@ func (o *Orchestrator) Close() error {
 	if cancel != nil {
 		cancel()
 	}
-	if reaperDone != nil {
-		<-reaperDone
+	for _, tc := range turnCancels {
+		tc()
 	}
 	for _, p := range pending {
 		select {
@@ -311,6 +319,10 @@ func (o *Orchestrator) Close() error {
 		default:
 		}
 	}
+	if reaperDone != nil {
+		<-reaperDone
+	}
+	o.bgWG.Wait()
 	o.genesisMu.Lock()
 	if o.activeGenesis != nil && o.activeGenesis.cancel != nil {
 		o.activeGenesis.cancel()
@@ -2377,12 +2389,13 @@ func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
 	}
 	workflowMetaJSON := protocol.MarshalMessageWorkflowMeta(msg.WorkflowMeta)
 	var refSeq int
-	var wsID string
+	var wsID, wsPath string
 	o.mu.Lock()
 	if t, ok := o.threads[threadID]; ok {
 		t.Messages = append(t.Messages, msg)
 		refSeq = len(t.Messages)
 		wsID = t.WorkspaceID
+		wsPath = t.WorkspacePath
 	}
 	_ = o.store.AppendMessage(storage.MessageRow{
 		ThreadID: threadID, From: msg.From, Engine: string(msg.Engine), Text: msg.Text, Steps: msg.Steps,
@@ -2400,7 +2413,8 @@ func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
 		_ = f.Close()
 	}
 	if msg.From == "user" && o.store != nil {
-		if o.extractMemoryFromUserMessage(threadID, wsID, msg.Text, refSeq) > 0 {
+		effWS := o.resolveEffectiveScope(wsID, wsPath)
+		if o.extractMemoryFromUserMessage(threadID, effWS, msg.Text, refSeq) > 0 {
 			o.broadcastMemoryState(threadID)
 		}
 	}
@@ -3481,7 +3495,7 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 		RelaySendMessage:   o.apiRelaySendMessage(threadID, agentID),
 		WorkflowUpdate:     workflowUpdateFn,
 		AdminAuthorized:    o.apiAdminAuthorized(agentID),
-		AdminListResources: o.apiAdminListResources(agentID),
+		AdminListResources: o.apiAdminListResources(threadID, agentID),
 		AdminApplyPlan:     o.apiAdminApplyPlan(threadID, agentID),
 	})
 	if err != nil {
@@ -3908,50 +3922,6 @@ func (o *Orchestrator) buildManualCitations(sessionIDs []string) (string, []prot
 		return "", nil
 	}
 	return "<cited_sessions>\nThe user explicitly referenced these historical session(s) for this turn:\n\n" + strings.TrimSpace(sb.String()) + "\n</cited_sessions>", cits
-}
-
-func (o *Orchestrator) apiMemorySearch(_ context.Context, query string, limit int) (string, error) {
-	if o.store == nil {
-		return "Local memory index is unavailable.", nil
-	}
-	q := strings.TrimSpace(query)
-	if q == "" {
-		return "Query is required.", nil
-	}
-	if limit <= 0 || limit > 20 {
-		limit = 6
-	}
-	var sb strings.Builder
-	hits, err := o.store.SearchGlobalSessions(q, "", "all", limit)
-	if err == nil && len(hits) > 0 {
-		sb.WriteString(fmt.Sprintf("## Historical Sessions (%d)\n", len(hits)))
-		for _, h := range hits {
-			ws := h.WorkspaceName
-			if ws == "" {
-				ws = filepath.Base(h.WorkspacePath)
-			}
-			sb.WriteString(fmt.Sprintf("- [%s · %s] %s (%s): %s\n",
-				h.Kind, engineDisplayCN(h.Engine), truncateRunes(h.Title, 80), ws, truncateRunes(strings.TrimSpace(h.Preview), 200)))
-		}
-	}
-	docs, err := o.store.ListSharedDocs("all", q)
-	if err == nil && len(docs) > 0 {
-		if len(docs) > limit {
-			docs = docs[:limit]
-		}
-		if sb.Len() > 0 {
-			sb.WriteByte('\n')
-		}
-		sb.WriteString(fmt.Sprintf("## Shared Documents (%d)\n", len(docs)))
-		for _, d := range docs {
-			sb.WriteString(fmt.Sprintf("- [doc · %s] %s (%s): %s\n",
-				d.SourceEngine, truncateRunes(d.Title, 80), d.SourcePath, truncateRunes(strings.TrimSpace(d.Summary), 200)))
-		}
-	}
-	if sb.Len() == 0 {
-		return fmt.Sprintf("No matching historical sessions or shared documents found for %q.", q), nil
-	}
-	return strings.TrimSpace(sb.String()), nil
 }
 
 func detectMCPCitation(name, summary string) *protocol.MemoryCitation {

@@ -120,7 +120,51 @@ func (o *Orchestrator) broadcastWorkspacesUpdated() {
 	})
 }
 
-func sanitizeWorkspaceRoots(raw []string) ([]string, error) {
+func (o *Orchestrator) bindThreadWorkspaceID(threadID, wsID string) {
+	tid := strings.TrimSpace(threadID)
+	id := strings.TrimSpace(wsID)
+	if tid == "" || id == "" {
+		return
+	}
+	o.mu.Lock()
+	th, ok := o.threads[tid]
+	if !ok || th == nil || strings.TrimSpace(th.WorkspaceID) != "" {
+		o.mu.Unlock()
+		return
+	}
+	th.WorkspaceID = id
+	o.persistThreadLocked(th)
+	o.mu.Unlock()
+}
+
+func isFilesystemRootPath(p string) bool {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	if clean == "" || clean == "." {
+		return false
+	}
+	return filepath.Dir(clean) == clean
+}
+
+func (o *Orchestrator) sanitizeWorkspaceRoots(currentWSID, currentRootPath string, raw []string) ([]string, error) {
+	var otherWorkspaces []storage.WorkspaceRow
+	if o != nil && o.store != nil {
+		if list, err := o.store.ListWorkspaces(); err == nil {
+			normCurrent := normalizeWorkspaceCompare(currentRootPath)
+			for _, w := range list {
+				if storage.IsPseudoWorkspace(w.ID, w.RootPath) {
+					continue
+				}
+				if currentWSID != "" && w.ID == currentWSID {
+					continue
+				}
+				otherRoot := normalizeWorkspaceCompare(w.RootPath)
+				if otherRoot == "" || (normCurrent != "" && otherRoot == normCurrent) {
+					continue
+				}
+				otherWorkspaces = append(otherWorkspaces, w)
+			}
+		}
+	}
 	out := make([]string, 0, len(raw))
 	seen := map[string]bool{}
 	for _, r := range raw {
@@ -128,8 +172,30 @@ func sanitizeWorkspaceRoots(raw []string) ([]string, error) {
 		if p == "" {
 			continue
 		}
-		if config.IsSensitiveDir(p) || config.IsSensitiveLocalPath(p) {
+		norm := normalizeWorkspaceCompare(p)
+		if isFilesystemRootPath(p) || isFilesystemRootPath(norm) {
+			return nil, fmt.Errorf("filesystem root directory %q is blocked by security policy", p)
+		}
+		if config.IsSensitiveDir(p) || config.IsSensitiveLocalPath(p) ||
+			(norm != "" && (config.IsSensitiveDir(norm) || config.IsSensitiveLocalPath(norm))) {
 			return nil, fmt.Errorf("directory %q is blocked by security policy", filepath.Base(p))
+		}
+		checkPath := norm
+		if checkPath == "" {
+			checkPath = p
+		}
+		for _, ow := range otherWorkspaces {
+			otherRoot := normalizeWorkspaceCompare(ow.RootPath)
+			if otherRoot == "" {
+				continue
+			}
+			if config.IsWithinRootCrossPlatform(checkPath, otherRoot) || config.IsWithinRootCrossPlatform(otherRoot, checkPath) {
+				otherName := strings.TrimSpace(ow.Name)
+				if otherName == "" {
+					otherName = ow.ID
+				}
+				return nil, fmt.Errorf("directory %q overlaps another registered workspace %q", filepath.Base(p), otherName)
+			}
 		}
 		if !seen[p] {
 			seen[p] = true
@@ -170,7 +236,11 @@ func (o *Orchestrator) handleWorkspaceUpdateConfig(body map[string]any) {
 	gitAuthorEmail, _ := body["gitAuthorEmail"].(string)
 	accentColor, _ := body["accentColor"].(string)
 
-	allowedRoots, err := sanitizeWorkspaceRoots(parseStringListBody(body["allowedRoots"]))
+	var currentRoot string
+	if existingWS, err := o.store.GetWorkspace(wsID); err == nil && existingWS != nil {
+		currentRoot = existingWS.RootPath
+	}
+	allowedRoots, err := o.sanitizeWorkspaceRoots(wsID, currentRoot, parseStringListBody(body["allowedRoots"]))
 	if err != nil {
 		o.sendEnv("workspace.updateConfig.result", "", "", map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -236,7 +306,10 @@ func (o *Orchestrator) handleWorkspaceCreate(body map[string]any) {
 		o.sendEnv("workspace.create.result", "", "", map[string]any{"ok": false, "error": "rootPath does not exist or is not a directory"})
 		return
 	}
-	allowedRoots, err := sanitizeWorkspaceRoots(parseStringListBody(body["allowedRoots"]))
+	sum := sha256.Sum256([]byte(filepath.Clean(rootPath)))
+	wsID := "ws_" + hex.EncodeToString(sum[:])[:12]
+
+	allowedRoots, err := o.sanitizeWorkspaceRoots(wsID, rootPath, parseStringListBody(body["allowedRoots"]))
 	if err != nil {
 		o.sendEnv("workspace.create.result", "", "", map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -245,8 +318,6 @@ func (o *Orchestrator) handleWorkspaceCreate(body map[string]any) {
 	if name == "" {
 		name = filepath.Base(rootPath)
 	}
-	sum := sha256.Sum256([]byte(filepath.Clean(rootPath)))
-	wsID := "ws_" + hex.EncodeToString(sum[:])[:12]
 
 	row := storage.WorkspaceRow{
 		ID:             wsID,
@@ -292,7 +363,20 @@ func (o *Orchestrator) handleWorkspaceCopyStyle(body map[string]any) {
 	}
 	if strings.TrimSpace(dstThread) != "" {
 		o.broadcastMemoryState(strings.TrimSpace(dstThread))
+	} else if strings.TrimSpace(dstWS) != "" {
+		var affected []string
+		o.mu.Lock()
+		for tid, th := range o.threads {
+			if th != nil && o.resolveThreadWorkspaceScopeLocked(th) == strings.TrimSpace(dstWS) {
+				affected = append(affected, tid)
+			}
+		}
+		o.mu.Unlock()
+		for _, tid := range affected {
+			o.broadcastMemoryState(tid)
+		}
 	}
+	o.MarkSyncDirty()
 	o.sendEnv("workspace.copyStyle.result", "", "", map[string]any{
 		"ok":     true,
 		"copied": copied,

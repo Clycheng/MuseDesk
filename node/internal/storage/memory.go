@@ -561,31 +561,48 @@ func (s *Store) CopyWorkspaceStyleSnapshot(srcWorkspaceID, dstWorkspaceID, dstTh
 	if targetThread == "" {
 		targetThread = WorkspaceStyleThreadID(dst)
 		if targetThread == "" {
-			targetThread = "ws-style-" + dst
+			return 0, fmt.Errorf("target workspace %q cannot store workspace-level style snapshots without an explicit targetThreadId", dst)
 		}
 	}
-	wsCond, wsArgs := workspaceSQLCondition("workspace_id", src)
+	wsCond, wsArgs := workspaceSQLCondition("m.workspace_id", src)
 	if wsCond == "" {
 		return 0, fmt.Errorf("invalid source workspace %q", src)
 	}
 	rows, err := s.db.Query(fmt.Sprintf(`
-SELECT id, thread_id, workspace_id, agent_id, slot, content, source,
-       locked, stale, COALESCE(status, 'active'), file_path, file_hash, ref_seq, created_at, updated_at
-FROM memory_items
-WHERE %s AND slot = 'constraint' AND COALESCE(status, 'active') != 'archived'
-ORDER BY locked DESC, updated_at DESC
-LIMIT 20`, wsCond), wsArgs...)
+SELECT m.id, m.thread_id, m.workspace_id, m.agent_id, m.slot, m.content, m.source,
+       m.locked, m.stale, COALESCE(m.status, 'active'), m.file_path, m.file_hash, m.ref_seq, m.created_at, m.updated_at,
+       COALESCE(t.workspace_path, '')
+FROM memory_items m
+LEFT JOIN threads t ON t.id = m.thread_id
+WHERE %s AND m.slot = 'constraint' AND COALESCE(m.status, 'active') != 'archived'
+ORDER BY m.locked DESC, m.updated_at DESC
+LIMIT 100`, wsCond), wsArgs...)
 	if err != nil {
 		return 0, err
 	}
 	var srcItems []MemoryItem
 	seen := map[string]bool{}
 	for rows.Next() {
-		if m, serr := scanMemoryItem(rows); serr == nil {
+		var m MemoryItem
+		var locked, stale int
+		var threadWSPath string
+		if serr := rows.Scan(
+			&m.ID, &m.ThreadID, &m.WorkspaceID, &m.AgentID, &m.Slot, &m.Content, &m.Source,
+			&locked, &stale, &m.Status, &m.FilePath, &m.FileHash, &m.RefSeq, &m.CreatedAt, &m.UpdatedAt, &threadWSPath,
+		); serr == nil {
+			m.Locked = locked != 0
+			m.Stale = stale != 0
+			m.Status = NormalizeMemoryStatus(m.Status)
+			if !recordMatchesWorkspaceScope(src, m.WorkspaceID, threadWSPath) {
+				continue
+			}
 			norm := normalizeMemoryContent(m.Content)
 			if norm != "" && !seen[norm] {
 				seen[norm] = true
 				srcItems = append(srcItems, m)
+				if len(srcItems) >= 20 {
+					break
+				}
 			}
 		}
 	}
