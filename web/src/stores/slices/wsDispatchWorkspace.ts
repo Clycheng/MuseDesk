@@ -25,6 +25,7 @@ import {
   mapWorkflowFromWire,
   mapWorkflowMetaFromWire,
 } from '@/stores/slices/wireMappers';
+import { handleRuntimeEnvelope } from '@/stores/slices/wsDispatchRuntime';
 import type { StoreGet, StoreSet } from '@/stores/slices/types';
 import type { AgentProfile, WorkspaceInfo, WsEnvelope } from '@/types/musedesk';
 
@@ -123,6 +124,10 @@ export function handleEntityAndWorkspaceEnvelope(
     if (fullTid && maxTurns) {
       set({ threads: get().threads.map((t) => (t.id === fullTid ? { ...t, relayMaxTurns: maxTurns } : t)) });
     }
+    return true;
+  }
+
+  if (handleRuntimeEnvelope(env, hostId, b, set, get)) {
     return true;
   }
 

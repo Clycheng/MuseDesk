@@ -35,10 +35,12 @@ import type {
   MemoryStatus,
   PendingAttachment,
   ReferencedLocalFile,
+  RuntimeRecoveryCard,
   SharedDoc,
   Skill,
   Thread,
   ThreadMemoryState,
+  ThreadRunMode,
   User,
   WorkflowAutoHirePreset,
   WorkflowGateMode,
@@ -202,6 +204,11 @@ export interface WorkspaceStore {
   sendWorkflowAction: (threadId: string, action: 'approve' | 'accept_blocked' | 'retry' | 'cancel') => void;
   sendRelayCheckpointAction: (threadId: string, action: 'continue' | 'stop') => void;
   setGroupRelayLimit: (threadId: string, maxTurns: 8 | 15) => void;
+  runtimeRecoveryByThread: Record<string, RuntimeRecoveryCard | null>;
+  setThreadRunMode: (threadId: string, runMode: ThreadRunMode) => boolean;
+  sendRuntimeResume: (threadId: string, action: 'continue' | 'skip' | 'stop') => boolean;
+  clearRuntimeStall: (threadId: string) => boolean;
+  switchGroupToExecutionAndContinue: (threadId: string) => boolean;
   requestHostDiagnostics: (hostId: string) => void;
   updateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead' | 'rename', agentRawId: string) => void;
   deleteGroup: (threadId: string) => void;

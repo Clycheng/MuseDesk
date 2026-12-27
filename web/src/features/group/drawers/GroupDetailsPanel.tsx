@@ -3,6 +3,7 @@ import { useT } from '@/lib/i18n';
 import { AIBadge } from '@/components/AIBadge';
 import { AgentAvatar, GroupAvatar } from '@/components/Avatar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { GroupRunModeSection } from '@/features/group/drawers/GroupRunModeSection';
 import type { Agent, Host, Thread } from '@/types/musedesk';
 
 export interface GroupDetailsPanelProps {
@@ -260,56 +261,7 @@ export function GroupDetailsPanel({
         </p>
       </div>
 
-      {thread.type === 'group' && !thread.workflow && onSetGroupRelayLimit && (
-        <div data-testid="group-relay-limit-section" className="space-y-2 pt-2">
-          <div className="text-xs font-semibold text-[var(--ink-2)]">{pick('协作轮次上限', 'Relay Turn Limit')}</div>
-          <div
-            role="radiogroup"
-            aria-label={pick('协作轮次上限', 'Relay Turn Limit')}
-            data-testid="group-relay-limit-control"
-            className="grid grid-cols-2 gap-2 rounded-2xl bg-[var(--fill-2)] p-1.5"
-          >
-            {([8, 15] as const).map((limit) => {
-              const selected = limit === 15 ? thread.relayMaxTurns === 15 : thread.relayMaxTurns !== 15;
-              const hostOffline = host.status !== 'online';
-              return (
-                <button
-                  key={limit}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  data-testid={`group-relay-limit-${limit}`}
-                  disabled={hostOffline}
-                  onClick={() => {
-                    if (hostOffline || selected) return;
-                    onSetGroupRelayLimit(thread.id, limit);
-                  }}
-                  className={`rounded-xl px-3 py-2.5 text-left transition ${
-                    selected
-                      ? 'bg-[var(--accent)] text-white shadow-xs dark:bg-[#0068d6]'
-                      : 'bg-transparent text-[var(--ink)] hover:bg-[var(--fill)]'
-                  } ${hostOffline ? 'cursor-not-allowed opacity-55' : ''}`}
-                >
-                  <div className={`text-xs font-semibold ${selected ? 'text-white' : 'text-[var(--ink)]'}`}>
-                    {limit === 8 ? pick('普通协作', 'Standard') : pick('深度讨论', 'Deep Discussion')}
-                  </div>
-                  <div className={`mt-0.5 text-[11px] ${selected ? 'text-white/85' : 'text-[var(--ink-2)]'}`}>
-                    {limit === 8 ? pick('8 轮暂停确认', 'Pause at 8 turns') : pick('15 轮暂停确认', 'Pause at 15 turns')}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-xs leading-relaxed text-[var(--ink-2)]">
-            {host.status !== 'online'
-              ? pick('主机当前离线，恢复在线后可调整协作轮次上限。', 'Host is offline. Reconnect to change the relay turn limit.')
-              : pick(
-                  '按群内成员实际发言次数计算。达到上限后会展示阶段小结并暂停，你可以随时点“继续 10 轮”接着讨论。',
-                  'Counts actual member replies in one relay wave. When reached, the group pauses with a progress summary so you can continue 10 more turns anytime.',
-                )}
-          </p>
-        </div>
-      )}
+      <GroupRunModeSection host={host} thread={thread} onSetGroupRelayLimit={onSetGroupRelayLimit} />
 
       {(onClearThread || onDeleteGroup) && (
         <div className="space-y-2 pt-2">

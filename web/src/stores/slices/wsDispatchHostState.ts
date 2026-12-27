@@ -230,6 +230,14 @@ export function handleHostStateEnvelope(
     const workflow = mapWorkflowFromWire(hostId, t.workflow);
     const wireRelayMaxTurns = typeof t.relayMaxTurns === 'number' && t.relayMaxTurns > 0 ? t.relayMaxTurns : undefined;
     const wireRelayCheckpoint = mapRelayCheckpointFromWire(t.relayCheckpoint);
+    const wireRunMode =
+      t.runMode === 'execution' || t.runMode === 'discussion'
+        ? (t.runMode as 'execution' | 'discussion')
+        : undefined;
+    const wireRunStatus = typeof t.runStatus === 'string' && t.runStatus.trim() ? t.runStatus.trim() : undefined;
+    const wireRunPausedReason =
+      typeof t.runPausedReason === 'string' && t.runPausedReason.trim() ? t.runPausedReason.trim() : undefined;
+    const wireRunHasSideEffect = typeof t.runHasSideEffect === 'boolean' ? t.runHasSideEffect : undefined;
     const relayCheckpoint =
       wireRelayCheckpoint !== undefined
         ? wireRelayCheckpoint
@@ -255,6 +263,10 @@ export function handleHostStateEnvelope(
       ...(workflow ? { workflow } : {}),
       ...(wireRelayMaxTurns ? { relayMaxTurns: wireRelayMaxTurns } : {}),
       ...(relayCheckpoint !== undefined ? { relayCheckpoint } : {}),
+      ...(wireRunMode ? { runMode: wireRunMode } : {}),
+      ...(wireRunStatus ? { runStatus: wireRunStatus } : {}),
+      ...(wireRunPausedReason !== undefined ? { runPausedReason: wireRunPausedReason } : {}),
+      ...(wireRunHasSideEffect !== undefined ? { runHasSideEffect: wireRunHasSideEffect } : {}),
       messages,
     };
   });
