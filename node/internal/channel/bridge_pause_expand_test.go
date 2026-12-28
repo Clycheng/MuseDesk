@@ -351,7 +351,7 @@ func TestBridgeGroupTerminalStatePushAndDedupe(t *testing.T) {
 			{ID: "dm-a1", Type: "dm", Name: "秘书", AgentID: "a1", WorkspaceName: "通用空间"},
 		},
 		latestAssist: map[string]string{
-			"g_brainstorm": "核心结论：选方案 A 并分两波推进。\n<!--MUSEDESK_DETAILS-->\n完整脑暴纪要与风险清单。",
+			"g_brainstorm": "核心结论：选方案 A 并分两波推进。\n<!--MUSEDESK_DETAILS-->\n完整脑暴纪要与风险清单：" + strings.Repeat("详细论证、排期与边界分析内容。", 8),
 			"dm-a1":        "私聊消息",
 		},
 	}
