@@ -454,6 +454,26 @@ export interface HostDiagnosticsState {
   updatedAt?: number;
 }
 
+export type ThreadRunMode = 'discussion' | 'execution';
+export type ThreadRunStatus =
+  | 'idle'
+  | 'running'
+  | 'awaiting_approval'
+  | 'stalled'
+  | 'user_stopped'
+  | 'completed';
+
+export interface RuntimeRecoveryCard {
+  threadId: string;
+  workspaceId?: string;
+  runMode?: ThreadRunMode;
+  status?: ThreadRunStatus;
+  hasSideEffect?: boolean;
+  leadAgentName?: string;
+  pausedReason?: string;
+  actions?: string[];
+}
+
 export interface Thread {
   id: string;
   rawId: string;
@@ -472,6 +492,10 @@ export interface Thread {
   workflow?: WorkflowState;
   relayMaxTurns?: number;
   relayCheckpoint?: RelayCheckpoint | null;
+  runMode?: ThreadRunMode;
+  runStatus?: ThreadRunStatus;
+  runPausedReason?: string;
+  runHasSideEffect?: boolean;
   messages: ChatMessage[];
 }
 

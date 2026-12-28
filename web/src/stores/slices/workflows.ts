@@ -16,12 +16,19 @@ export type WorkflowsSlice = Pick<
   | 'sendWorkflowAction'
   | 'sendRelayCheckpointAction'
   | 'setGroupRelayLimit'
+  | 'runtimeRecoveryByThread'
+  | 'setThreadRunMode'
+  | 'sendRuntimeResume'
+  | 'clearRuntimeStall'
+  | 'switchGroupToExecutionAndContinue'
   | 'requestHostDiagnostics'
   | 'updateGroup'
 >;
 
 export function createWorkflowsSlice(set: StoreSet, get: StoreGet): WorkflowsSlice {
   return {
+    runtimeRecoveryByThread: {},
+
     clearCreateGroupError: () => set({ createGroupError: null }),
 
     createGroup: (name, memberRawIds, leadRawId, workspacePath, workflow, autoHirePresets) => {
@@ -135,6 +142,116 @@ export function createWorkflowsSlice(set: StoreSet, get: StoreGet): WorkflowsSli
             ? '已设为普通协作（8 轮暂停确认）'
             : 'Set to Standard (pause at 8 turns)',
       );
+    },
+
+    setThreadRunMode: (threadId, runMode) => {
+      const t = get().threads.find((x) => x.id === threadId);
+      if (!t) return false;
+      const isZh = useI18nStore.getState().locale === 'zh-CN';
+      const ok = hostWS.send('runtime.setMode', t.rawId || t.id, '', {
+        threadId: t.rawId || t.id,
+        runMode,
+      });
+      if (!ok) {
+        get().flash(
+          isZh
+            ? '主机当前离线，恢复在线后可切换协作运行模式。'
+            : 'Host is offline. Reconnect to switch group run mode.',
+        );
+        return false;
+      }
+      set({
+        threads: get().threads.map((x) => (x.id === threadId ? { ...x, runMode } : x)),
+      });
+      get().flash(
+        runMode === 'execution'
+          ? isZh
+            ? '已切为持续执行模式（取消 8/10/15 轮中途暂停，30 轮安全阀兜底）'
+            : 'Switched to Continuous Execution mode (no 8/10/15-turn pauses; 30-turn safety valve active)'
+          : isZh
+            ? '已切为讨论模式（按协作轮次阶段暂停确认）'
+            : 'Switched to Discussion mode (checkpoint pauses enabled)',
+      );
+      return true;
+    },
+
+    sendRuntimeResume: (threadId, action) => {
+      const t = get().threads.find((x) => x.id === threadId);
+      if (!t) return false;
+      const isZh = useI18nStore.getState().locale === 'zh-CN';
+      const ok = hostWS.send('runtime.resume', t.rawId || t.id, '', {
+        threadId: t.rawId || t.id,
+        action,
+      });
+      if (!ok) {
+        get().flash(isZh ? '当前主机离线，恢复连接后可继续或停止。' : 'Host is offline. Reconnect to resume or stop.');
+        return false;
+      }
+      set({
+        runtimeRecoveryByThread: {
+          ...get().runtimeRecoveryByThread,
+          [threadId]: null,
+        },
+      });
+      return true;
+    },
+
+    clearRuntimeStall: (threadId) => {
+      const t = get().threads.find((x) => x.id === threadId);
+      if (!t) return false;
+      const isZh = useI18nStore.getState().locale === 'zh-CN';
+      const ok = hostWS.send('runtime.clearStall', t.rawId || t.id, '', {
+        threadId: t.rawId || t.id,
+      });
+      if (!ok) {
+        get().flash(isZh ? '当前主机离线，恢复连接后可解除挂起。' : 'Host is offline. Reconnect to clear stall.');
+        return false;
+      }
+      set({
+        threads: get().threads.map((x) =>
+          x.id === threadId ? { ...x, runStatus: 'idle', runPausedReason: '' } : x,
+        ),
+        runtimeRecoveryByThread: {
+          ...get().runtimeRecoveryByThread,
+          [threadId]: null,
+        },
+      });
+      return true;
+    },
+
+    switchGroupToExecutionAndContinue: (threadId) => {
+      const t = get().threads.find((x) => x.id === threadId);
+      if (!t || t.type !== 'group' || t.workflow) return false;
+      const isZh = useI18nStore.getState().locale === 'zh-CN';
+      const modeOk = hostWS.send('runtime.setMode', t.rawId || t.id, '', {
+        threadId: t.rawId || t.id,
+        runMode: 'execution',
+      });
+      if (!modeOk) {
+        get().flash(isZh ? '当前主机离线，恢复连接后可切换并继续。' : 'Host is offline. Reconnect to switch and continue.');
+        return false;
+      }
+      set({
+        threads: get().threads.map((x) => (x.id === threadId ? { ...x, runMode: 'execution' } : x)),
+      });
+      const resumeOk = hostWS.send('relay.checkpoint.action', t.rawId || t.id, '', {
+        threadId: t.rawId || t.id,
+        action: 'continue',
+      });
+      if (!resumeOk) {
+        get().flash(
+          isZh
+            ? '已切换为持续执行模式，但继续指令发送失败，请重连后重试。'
+            : 'Switched to Continuous Execution mode, but failed to resume. Reconnect and try again.',
+        );
+        return false;
+      }
+      get().flash(
+        isZh
+          ? '已切为持续执行模式并继续推进（不再按 10 轮拉闸）'
+          : 'Switched to Continuous Execution mode and resumed',
+      );
+      return true;
     },
 
     requestHostDiagnostics: (hostId) => {

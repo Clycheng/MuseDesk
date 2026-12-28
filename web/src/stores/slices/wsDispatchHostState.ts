@@ -21,6 +21,7 @@ import {
   mergeSkills,
 } from '@/stores/slices/wireMappers';
 import { mapAdminPlanPreviewFromWire, mapAdminReceiptsFromWire } from '@/stores/slices/adminMappers';
+import { parseThreadRunStatus } from '@/stores/slices/wsDispatchRuntime';
 import type { QueuedMessageItem, StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
 import type {
   Agent,
@@ -30,6 +31,7 @@ import type {
   ContextHealth,
   MemoryCitation,
   MessageAttachment,
+  RuntimeRecoveryCard,
   SharedDoc,
   Skill,
   Thread,
@@ -230,6 +232,14 @@ export function handleHostStateEnvelope(
     const workflow = mapWorkflowFromWire(hostId, t.workflow);
     const wireRelayMaxTurns = typeof t.relayMaxTurns === 'number' && t.relayMaxTurns > 0 ? t.relayMaxTurns : undefined;
     const wireRelayCheckpoint = mapRelayCheckpointFromWire(t.relayCheckpoint);
+    const wireRunMode =
+      t.runMode === 'execution' || t.runMode === 'discussion'
+        ? (t.runMode as 'execution' | 'discussion')
+        : undefined;
+    const wireRunStatus = parseThreadRunStatus(t.runStatus);
+    const wireRunPausedReason =
+      typeof t.runPausedReason === 'string' && t.runPausedReason.trim() ? t.runPausedReason.trim() : undefined;
+    const wireRunHasSideEffect = typeof t.runHasSideEffect === 'boolean' ? t.runHasSideEffect : undefined;
     const relayCheckpoint =
       wireRelayCheckpoint !== undefined
         ? wireRelayCheckpoint
@@ -255,6 +265,10 @@ export function handleHostStateEnvelope(
       ...(workflow ? { workflow } : {}),
       ...(wireRelayMaxTurns ? { relayMaxTurns: wireRelayMaxTurns } : {}),
       ...(relayCheckpoint !== undefined ? { relayCheckpoint } : {}),
+      ...(wireRunMode ? { runMode: wireRunMode } : {}),
+      ...(wireRunStatus ? { runStatus: wireRunStatus } : {}),
+      ...(wireRunPausedReason !== undefined ? { runPausedReason: wireRunPausedReason } : {}),
+      ...(wireRunHasSideEffect !== undefined ? { runHasSideEffect: wireRunHasSideEffect } : {}),
       messages,
     };
   });
@@ -270,9 +284,23 @@ export function handleHostStateEnvelope(
     mergedThreads.find((t) => t.hostId === hostId) ??
     null;
 
+  const newThreadById = new Map(newThreads.map((t) => [t.id, t]));
+  const reconciledRecovery: Record<string, RuntimeRecoveryCard | null> = {};
+  for (const [tid, card] of Object.entries(get().runtimeRecoveryByThread || {})) {
+    if (!tid.startsWith(`${hostId}:`)) {
+      reconciledRecovery[tid] = card;
+      continue;
+    }
+    const synced = newThreadById.get(tid);
+    if (card && synced && synced.runStatus === 'awaiting_approval') {
+      reconciledRecovery[tid] = card;
+    }
+  }
+
   const patch: Partial<WorkspaceStore> = {
     agents: mergedAgents,
     threads: mergedThreads,
+    runtimeRecoveryByThread: reconciledRecovery,
     creatingAgent: false,
     activeThreadId: pendingHit
       ? pendingTid

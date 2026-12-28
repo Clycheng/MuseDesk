@@ -39,15 +39,17 @@ export function GroupRelayCheckpointCard({
   checkpoint,
   hostOffline = false,
   onAction,
+  onSwitchToExecution,
 }: {
   threadId: string;
   checkpoint: RelayCheckpoint;
   hostOffline?: boolean;
-  onAction: (action: 'continue' | 'stop') => void;
+  onAction: (action: 'continue' | 'stop') => boolean | void;
+  onSwitchToExecution?: () => boolean | void;
 }) {
   const { pick, locale } = useT();
   const isZh = locale === 'zh-CN';
-  const [submittingAction, setSubmittingAction] = useState<'continue' | 'stop' | null>(null);
+  const [submittingAction, setSubmittingAction] = useState<'continue' | 'stop' | 'execution' | null>(null);
   const lockTimerRef = useRef<number | null>(null);
 
   const clearLockTimer = () => {
@@ -77,7 +79,7 @@ export function GroupRelayCheckpointCard({
     ? visibleNames.join('、') + (extraCount > 0 ? ` 等 ${pendingNames.length} 位` : '')
     : visibleNames.join(', ') + (extraCount > 0 ? ` +${extraCount} more` : '');
 
-  const triggerAction = (action: 'continue' | 'stop') => {
+  const triggerAction = (action: 'continue' | 'stop' | 'execution') => {
     if (submittingAction || hostOffline) return;
     setSubmittingAction(action);
     clearLockTimer();
@@ -85,7 +87,19 @@ export function GroupRelayCheckpointCard({
       lockTimerRef.current = null;
       setSubmittingAction(null);
     }, SUBMIT_LOCK_TIMEOUT_MS);
-    onAction(action);
+    if (action === 'execution') {
+      const ok = onSwitchToExecution?.();
+      if (ok === false) {
+        clearLockTimer();
+        setSubmittingAction(null);
+      }
+      return;
+    }
+    const ok = onAction(action);
+    if (ok === false) {
+      clearLockTimer();
+      setSubmittingAction(null);
+    }
   };
 
   const disabled = Boolean(submittingAction) || hostOffline;
@@ -192,6 +206,20 @@ export function GroupRelayCheckpointCard({
               {submittingAction === 'stop' ? pick('结束中…', 'Stopping…') : pick('到此结束', 'Stop here')}
             </span>
           </button>
+          {onSwitchToExecution && (
+            <button
+              type="button"
+              data-testid="relay-checkpoint-execution-btn"
+              data-submitting={submittingAction === 'execution' ? 'true' : undefined}
+              aria-busy={submittingAction === 'execution' || undefined}
+              disabled={disabled}
+              onClick={() => triggerAction('execution')}
+              className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-[38px] sm:w-auto"
+            >
+              {submittingAction === 'execution' && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
+              <span>{pick('切为持续执行', 'Run Continuously')}</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="relay-checkpoint-continue-btn"

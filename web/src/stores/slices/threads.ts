@@ -131,8 +131,11 @@ export function createThreadsSlice(set: StoreSet, get: StoreGet): ThreadsSlice {
       if (!t) return;
       hostWS.send('group.delete', t.rawId || t.id, '', { threadId: t.rawId || t.id });
       const remainingThreads = get().threads.filter((x) => x.id !== threadId);
+      const nextRecovery = { ...(get().runtimeRecoveryByThread || {}) };
+      delete nextRecovery[threadId];
       set({
         threads: remainingThreads,
+        runtimeRecoveryByThread: nextRecovery,
         activeThreadId:
           get().activeThreadId === threadId
             ? remainingThreads.find((x) => x.hostId === t.hostId)?.id ?? null
@@ -155,17 +158,23 @@ export function createThreadsSlice(set: StoreSet, get: StoreGet): ThreadsSlice {
         ...get().threadMemories,
         [threadId]: buildClearedThreadMemory(rawId, prevMem),
       };
+      const nextRecovery = { ...(get().runtimeRecoveryByThread || {}) };
+      delete nextRecovery[threadId];
       set({
         threads: get().threads.map((x) =>
           x.id === threadId
             ? {
                 ...x,
                 typing: [],
+                runStatus: 'idle',
+                runPausedReason: '',
+                runHasSideEffect: false,
                 messages: [{ id: `sys_${Date.now()}`, from: 'system', text: '对话记录已清空，开启全新话题。' }],
               }
             : x,
         ),
         threadMemories: nextMemories,
+        runtimeRecoveryByThread: nextRecovery,
       });
       get().fetchThreadMemory(threadId);
       get().flash('已清空对话记录');

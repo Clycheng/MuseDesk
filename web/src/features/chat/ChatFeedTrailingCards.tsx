@@ -1,10 +1,12 @@
 import { AgentAvatar } from '@/components/Avatar';
 import { GroupRelayCheckpointCard } from '@/components/GroupRelayCheckpointCard';
+import { RuntimeRecoveryBanner } from '@/components/RuntimeRecoveryBanner';
 import {
   WorkflowApprovalCard,
   WorkflowBlockedCard,
   WorkflowDeliverableCard,
 } from '@/components/WorkflowCards';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Agent, Host, Thread } from '@/types/musedesk';
 
 export function ChatFeedTrailingCards({
@@ -37,6 +39,10 @@ export function ChatFeedTrailingCards({
   onRelayCheckpointAction: (action: 'continue' | 'stop') => void;
 }) {
   const activeWf = activeThread.type === 'group' ? activeThread.workflow : undefined;
+  const recoveryCard = useWorkspaceStore((s) => s.runtimeRecoveryByThread[activeThread.id] ?? null);
+  const sendRuntimeResume = useWorkspaceStore((s) => s.sendRuntimeResume);
+  const clearRuntimeStall = useWorkspaceStore((s) => s.clearRuntimeStall);
+  const switchGroupToExecutionAndContinue = useWorkspaceStore((s) => s.switchGroupToExecutionAndContinue);
   let approvalShown = renderedApproval;
 
   return (
@@ -118,8 +124,26 @@ export function ChatFeedTrailingCards({
           checkpoint={activeThread.relayCheckpoint}
           hostOffline={activeHost.status !== 'online'}
           onAction={onRelayCheckpointAction}
+          onSwitchToExecution={() => switchGroupToExecutionAndContinue(activeThread.id)}
         />
       )}
+
+      <RuntimeRecoveryBanner
+        threadId={activeThread.id}
+        status={activeThread.runStatus}
+        pausedReason={activeThread.runPausedReason}
+        hasSideEffect={activeThread.runHasSideEffect}
+        recoveryCard={recoveryCard}
+        hasDedicatedWorkflowCard={Boolean(
+          activeWf && (activeWf.status === 'waiting_approval' || activeWf.status === 'blocked'),
+        )}
+        hasDedicatedCheckpointCard={Boolean(
+          activeThread.type === 'group' && !activeThread.workflow && activeThread.relayCheckpoint?.status === 'paused',
+        )}
+        hostOffline={activeHost.status !== 'online'}
+        onResume={(action) => sendRuntimeResume(activeThread.id, action)}
+        onClearStall={() => clearRuntimeStall(activeThread.id)}
+      />
 
       {activeThread.typing.map((aid) => {
         const a = agentById(aid);
