@@ -306,10 +306,7 @@ func (w *WeixinAdapter) getUpdatesOnce(ctx context.Context) ([]InboundMessage, s
 
 	payload, _ := json.Marshal(map[string]any{
 		"get_updates_buf": cursor,
-		"base_info": map[string]any{
-			"channel_version": weixinChannelVersion,
-			"bot_agent":       "MuseDesk",
-		},
+		"base_info":       weixinBaseInfo(),
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/ilink/bot/getupdates", bytes.NewReader(payload))
 	if err != nil {
@@ -337,10 +334,13 @@ func (w *WeixinAdapter) getUpdatesOnce(ctx context.Context) ([]InboundMessage, s
 			MessageType  int    `json:"message_type"` // 1 = user, 2 = bot
 			ContextToken string `json:"context_token"`
 			ItemList     []struct {
-				Type     int `json:"type"` // 1 = text, 2 = image, 4 = file
+				Type     int `json:"type"` // 1 = text, 2 = image, 3 = voice, 4 = file
 				TextItem *struct {
 					Text string `json:"text"`
 				} `json:"text_item"`
+				VoiceItem *struct {
+					Text string `json:"text"`
+				} `json:"voice_item"`
 				ImageItem *struct {
 					Media *struct {
 						EncryptQueryParam string `json:"encrypt_query_param"`
@@ -377,11 +377,18 @@ func (w *WeixinAdapter) getUpdatesOnce(ctx context.Context) ([]InboundMessage, s
 		}
 		var parts []string
 		var atts []InboundAttachment
+		hasUntranscribedVoice := false
 		for _, item := range m.ItemList {
 			switch item.Type {
 			case 1:
 				if item.TextItem != nil && strings.TrimSpace(item.TextItem.Text) != "" {
 					parts = append(parts, strings.TrimSpace(item.TextItem.Text))
+				}
+			case 3:
+				if item.VoiceItem != nil && strings.TrimSpace(item.VoiceItem.Text) != "" {
+					parts = append(parts, strings.TrimSpace(item.VoiceItem.Text))
+				} else {
+					hasUntranscribedVoice = true
 				}
 			case 2:
 				if item.ImageItem != nil && item.ImageItem.Media != nil {
@@ -424,7 +431,20 @@ func (w *WeixinAdapter) getUpdatesOnce(ctx context.Context) ([]InboundMessage, s
 			}
 		}
 		text := strings.TrimSpace(strings.Join(parts, "\n"))
-		if (text == "" && len(atts) == 0) || m.FromUserID == "" {
+		if m.FromUserID == "" {
+			continue
+		}
+		if text == "" && len(atts) == 0 {
+			if hasUntranscribedVoice {
+				inbound = append(inbound, InboundMessage{
+					Channel:      KindWeixin,
+					ChatID:       m.FromUserID,
+					SenderID:     m.FromUserID,
+					Notice:       "收到你的语音，但微信未返回转写文字，请再发一次或改发文字。",
+					ContextToken: m.ContextToken,
+					MessageID:    fmt.Sprint(m.MessageID),
+				})
+			}
 			continue
 		}
 		inbound = append(inbound, InboundMessage{
@@ -481,6 +501,7 @@ func (w *WeixinAdapter) SendText(ctx context.Context, target OutboundTarget, tit
 	chunks := splitRunes(full, weixinMaxChunkRunes)
 	for _, chunk := range chunks {
 		body, _ := json.Marshal(map[string]any{
+			"base_info": weixinBaseInfo(),
 			"msg": map[string]any{
 				"from_user_id":  "",
 				"to_user_id":    target.ChatID,
@@ -510,7 +531,17 @@ func (w *WeixinAdapter) SendText(ctx context.Context, target OutboundTarget, tit
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return fmt.Errorf("ilink sendmessage http %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+			err := fmt.Errorf("ilink sendmessage http %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+			w.mu.Lock()
+			w.lastError = err.Error()
+			w.mu.Unlock()
+			return err
+		}
+		if apiErr := checkILinkAPIResponse(raw); apiErr != nil {
+			w.mu.Lock()
+			w.lastError = apiErr.Error()
+			w.mu.Unlock()
+			return fmt.Errorf("ilink sendmessage failed: %w", apiErr)
 		}
 	}
 	return nil

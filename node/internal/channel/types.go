@@ -30,6 +30,7 @@ type InboundMessage struct {
 	ChatID       string // WeChat from_user_id or Feishu chat_id
 	SenderID     string
 	Text         string
+	Notice       string // Immediate channel-level notice (e.g., untranscribed voice) without invoking an agent
 	Attachments  []InboundAttachment
 	ContextToken string // WeChat iLink context_token (must be echoed on reply)
 	MessageID    string
