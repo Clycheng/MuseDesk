@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getEngineDisplayName } from '@/lib/constants';
+import { hostWS } from '@/lib/ws';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { GenesisFloatingPill } from '@/components/GenesisFloatingPill';
 import { NodeUpgradeBanner } from '@/components/NodeUpgradeBanner';
@@ -1187,12 +1188,8 @@ export function WorkspacePage() {
     const cleaned = rawText.replace(/\s+/g, ' ').trim();
     if (!cleaned) return;
     const trimmedSnippet = cleaned.length <= 180 ? cleaned : `${cleaned.slice(0, 179).trimEnd()}…`;
-    upsertMemoryItem(activeThread.id, {
-      slot: 'constraint',
-      content: trimmedSnippet,
-      locked: true,
-    });
-    flash('🔒 已加入「必须遵守」记忆');
+    const sent = hostWS.send('workspace.rules.upsert', '', '', { workspaceId: topbarWorkspace?.id || '__general__', content: trimmedSnippet, locked: true });
+    flash(sent ? pick('🔒 已存入当前空间规矩档案（本空间全员自动遵守）', '🔒 Saved to workspace rules (applies to all chats in this workspace)') : pick('主机离线，无法保存空间规矩', 'Host offline, could not save workspace rule'));
   };
 
   const namedWorkspaces = useMemo(

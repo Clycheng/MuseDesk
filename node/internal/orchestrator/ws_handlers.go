@@ -275,6 +275,16 @@ func (o *Orchestrator) handleIncomingWorkspaceAndSkills(ctx context.Context, env
 		o.handleWorkspaceUpdateConfig(env.Body)
 	case "workspace.copyStyle":
 		o.handleWorkspaceCopyStyle(env.Body)
+	case "workspace.rules.list":
+		o.handleWorkspaceRulesList(env.Body)
+	case "workspace.rules.upsert":
+		o.handleWorkspaceRulesUpsert(env.Body)
+	case "workspace.rules.setStatus":
+		o.handleWorkspaceRulesSetStatus(env.Body)
+	case "workspace.rules.delete":
+		o.handleWorkspaceRulesDelete(env.Body)
+	case "team.bundle.import":
+		o.handleTeamBundleImport(ctx, env.Body)
 	case "skill.sync":
 		o.handleIncomingSkillSync(env.Body)
 	default:
