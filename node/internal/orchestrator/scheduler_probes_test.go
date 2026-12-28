@@ -552,7 +552,7 @@ func TestProbeSubPathSymlinkAndTraversalFailClosed(t *testing.T) {
 		t.Skipf("symlink unsupported: %v", err)
 	}
 
-	o, _ := newProbeTestOrchestrator(t, wsA)
+	o := New("host_probe_sym", filepath.Join(t.TempDir(), "data"), wsA, nil, nil, func(protocol.Envelope) {})
 	defer func() { _ = o.Close() }()
 
 	// 1. Symlink escaping to wsB must fail closed (never leak secret.md and never fall back to wsA root).
@@ -571,7 +571,7 @@ func TestProbeSubPathSymlinkAndTraversalFailClosed(t *testing.T) {
 
 func TestHandleTurnToolEventRecordsSelfWriteAndSuppressesProbeWake(t *testing.T) {
 	wsDir := t.TempDir()
-	o, _ := newProbeTestOrchestrator(t, wsDir)
+	o := New("host_probe_sw", filepath.Join(t.TempDir(), "data"), wsDir, nil, nil, func(protocol.Envelope) {})
 	defer func() { _ = o.Close() }()
 
 	// Baseline scan (empty workspace -> silent).
