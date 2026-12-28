@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { AIBadge } from '@/components/AIBadge';
 import { AgentAvatar, GroupAvatar } from '@/components/Avatar';
@@ -13,7 +14,15 @@ import {
   UnreadBadge,
   type ScopedNeedsMeStats,
 } from '@/features/sidebar/SidebarAttentionControls';
+import {
+  GroupExpandToggleButton,
+  SidebarFoldToggleButton,
+  SidebarGroupMembersList,
+  SidebarPinButton,
+} from '@/features/sidebar/SidebarGroupMembers';
 import { SidebarSimpleTeamTab } from '@/features/sidebar/SidebarSimpleTeamTab';
+import { filterScopedPinnedIds } from '@/features/sidebar/sidebarPins';
+import { DEFAULT_VISIBLE_DM_LIMIT, partitionFoldableDms } from '@/features/sidebar/workspaceScope';
 
 export type SimpleMixedChatEntry =
   | { kind: 'group'; thread: Thread; info?: ThreadAttentionInfo; lastTs: number; busy: boolean; order: number }
@@ -27,6 +36,8 @@ export interface SidebarSimpleListsProps {
   hostGroups: Thread[];
   filteredAgents: Agent[];
   activeThreadId: string | null;
+  pinnedIds: string[];
+  pinnedSet: ReadonlySet<string>;
   search: string;
   enabledSkillsCount: number;
   agentById: (id: string) => Agent | undefined;
@@ -35,6 +46,7 @@ export interface SidebarSimpleListsProps {
   dmPreviewText: (t?: Thread) => string;
   formatShortTime: (ts: number) => string;
   onSelectThread: (threadId: string) => void;
+  onTogglePin: (threadId: string) => void;
   onSetSimpleTab: (tab: 'chats' | 'team') => void;
   onCloseSidebar: () => void;
   onChangeFilter: (mode: SidebarFilterMode) => void;
@@ -55,6 +67,8 @@ export function SidebarSimpleLists({
   hostGroups,
   filteredAgents,
   activeThreadId,
+  pinnedIds,
+  pinnedSet,
   search,
   enabledSkillsCount,
   agentById,
@@ -63,6 +77,7 @@ export function SidebarSimpleLists({
   dmPreviewText,
   formatShortTime,
   onSelectThread,
+  onTogglePin,
   onSetSimpleTab,
   onCloseSidebar,
   onChangeFilter,
@@ -75,6 +90,238 @@ export function SidebarSimpleLists({
   onOpenAgentProfile,
 }: SidebarSimpleListsProps) {
   const { pick } = useT();
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [dmsExpanded, setDmsExpanded] = useState(false);
+
+  const toggleGroupExpand = (groupId: string) => {
+    setExpandedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
+  };
+
+  const { pinnedEntries, regularVisibleEntries, hiddenDmCount, unpinnedDmTotal } = useMemo(() => {
+    const byId = new Map<string, SimpleMixedChatEntry>();
+    for (const entry of simpleMixedChats) byId.set(entry.thread.id, entry);
+    const validPinnedIds = filterScopedPinnedIds(pinnedIds, new Set(byId.keys()));
+    const validPinnedSet = new Set(validPinnedIds);
+    const pinnedList = validPinnedIds
+      .map((id) => byId.get(id))
+      .filter((e): e is SimpleMixedChatEntry => Boolean(e));
+    const regularAll = simpleMixedChats.filter((e) => !validPinnedSet.has(e.thread.id));
+    const regularDms = regularAll.filter((e) => e.kind === 'dm');
+    const fold = partitionFoldableDms(regularDms, {
+      getCandidate: (entry) => ({
+        threadId: entry.thread.id,
+        hasAttention: Boolean(entry.info && (entry.info.kind !== 'none' || entry.info.unreadCount > 0)),
+        isWorking: entry.busy,
+      }),
+      activeThreadId,
+      search,
+      expanded: dmsExpanded,
+    });
+    const hiddenSet = new Set(fold.hidden.map((e) => e.thread.id));
+    return {
+      pinnedEntries: pinnedList,
+      regularVisibleEntries: regularAll.filter((e) => !hiddenSet.has(e.thread.id)),
+      hiddenDmCount: fold.hidden.length,
+      unpinnedDmTotal: regularDms.length,
+    };
+  }, [simpleMixedChats, pinnedIds, activeThreadId, search, dmsExpanded]);
+
+  const renderGroupPreview = (g: Thread) => {
+    if (g.workflow) {
+      const wf = g.workflow;
+      const stepIdx = wf.currentStepIndex;
+      const curStep = wf.steps[stepIdx];
+      const ownerName = curStep ? agentById(curStep.agentId)?.name || pick('成员', 'Member') : '';
+      if (wf.status === 'waiting_approval') return pick(`第 ${stepIdx + 1} 步已完成`, `Step ${stepIdx + 1} done`);
+      if (wf.status === 'blocked') return pick('质检超限，需要拍板', 'Review limit reached');
+      if (wf.status === 'running') {
+        return pick(
+          `第 ${stepIdx + 1}/${wf.steps.length} 步 · ${ownerName}处理中`,
+          `Step ${stepIdx + 1}/${wf.steps.length} · ${ownerName} working`,
+        );
+      }
+      return lastText(g) || pick(`自动化项目群 · ${wf.steps.length} 步流程`, `Automated Group · ${wf.steps.length} steps`);
+    }
+    if (g.typing.length > 0) {
+      return pick(
+        `${agentById(g.typing[0])?.name || '成员'} 正在输入…`,
+        `${agentById(g.typing[0])?.name || 'Member'} is typing…`,
+      );
+    }
+    return lastText(g);
+  };
+
+  const renderMixedRow = (entry: SimpleMixedChatEntry) => {
+    const active = entry.thread.id === activeThreadId;
+    const shortTime = formatShortTime(entry.lastTs);
+    const info = entry.info;
+    const pinned = pinnedSet.has(entry.thread.id);
+
+    if (entry.kind === 'group') {
+      const g = entry.thread;
+      const expanded = Boolean(expandedGroups[g.id]);
+      const memberAgents = g.members.map((id) => agentById(id)).filter((a): a is Agent => Boolean(a));
+      return (
+        <div key={g.id}>
+          <div
+            className={`group/row relative rounded-2xl transition ${
+              active ? 'text-white' : 'hover:bg-[var(--fill-2)]'
+            }`}
+          >
+            {active && (
+              <motion.span
+                layoutId="sidebar-active"
+                transition={APPLE_SPRING}
+                className="pointer-events-none absolute inset-0 rounded-2xl bg-[var(--accent)] shadow-[0_8px_18px_-10px_var(--accent)]"
+              />
+            )}
+            <div className="relative z-10 flex items-center pr-1.5">
+              <button
+                type="button"
+                data-thread-id={g.id}
+                onClick={() => {
+                  onSelectThread(g.id);
+                  onCloseSidebar();
+                }}
+                className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pr-1 pl-2.5 text-left"
+              >
+                <span className="shrink-0">
+                  <GroupAvatar threadId={g.rawId || g.id} members={memberAgents} fallbackName={g.name} size={42} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[14px] font-semibold">{g.name}</span>
+                    {shortTime && (
+                      <span className={`shrink-0 text-[11px] tabular-nums ${active ? 'text-white/80' : 'text-[var(--ink-3)]'}`}>
+                        {shortTime}
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <AttentionPrefix info={info} active={active} />
+                      <span
+                        className={`min-w-0 flex-1 truncate text-xs ${
+                          active
+                            ? 'text-white/85'
+                            : g.workflow?.status === 'waiting_approval'
+                              ? 'font-medium text-amber-700 dark:text-amber-300'
+                              : g.workflow?.status === 'blocked'
+                                ? 'font-medium text-red-700 dark:text-red-300'
+                                : g.workflow?.status === 'running'
+                                  ? 'font-medium text-[var(--accent)] dark:text-[#60a5fa]'
+                                  : 'text-[var(--ink-2)]'
+                        }`}
+                      >
+                        {renderGroupPreview(g)}
+                      </span>
+                    </span>
+                    <UnreadBadge info={info} active={active} />
+                  </span>
+                </span>
+              </button>
+              <div className="flex shrink-0 items-center gap-0.5 self-start pt-2">
+                <GroupExpandToggleButton
+                  groupId={g.id}
+                  memberCount={g.members.length}
+                  expanded={expanded}
+                  active={active}
+                  onToggle={() => toggleGroupExpand(g.id)}
+                />
+                <SidebarPinButton threadId={g.id} pinned={pinned} active={active} onTogglePin={onTogglePin} />
+              </div>
+            </div>
+            <QuickMarkReadButton threadId={g.id} info={info} active={active} onMarkThreadRead={onMarkThreadRead} />
+          </div>
+          {expanded && (
+            <SidebarGroupMembersList
+              groupId={g.id}
+              members={memberAgents}
+              activeThreadId={activeThreadId}
+              dmOf={dmOf}
+              onSelectDm={(dmId) => {
+                onSelectThread(dmId);
+                onCloseSidebar();
+              }}
+            />
+          )}
+        </div>
+      );
+    }
+
+    const a = entry.agent;
+    const dm = entry.thread;
+    const previewLine = dmPreviewText(dm);
+    const subLine = previewLine || a.profile?.summary || a.role;
+    return (
+      <div
+        key={dm.id}
+        className={`group/row relative rounded-2xl transition ${
+          active ? 'text-white' : 'hover:bg-[var(--fill-2)]'
+        }`}
+      >
+        {active && (
+          <motion.span
+            layoutId="sidebar-active"
+            transition={APPLE_SPRING}
+            className="pointer-events-none absolute inset-0 rounded-2xl bg-[var(--accent)] shadow-[0_8px_18px_-10px_var(--accent)]"
+          />
+        )}
+        <div className="relative z-10 flex items-center pr-1.5">
+          <button
+            type="button"
+            data-thread-id={dm.id}
+            onClick={() => {
+              onSelectThread(dm.id);
+              onCloseSidebar();
+            }}
+            className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pr-1 pl-2.5 text-left"
+          >
+            <span className="shrink-0">
+              <AgentAvatar name={a.name} rawId={a.rawId || a.id} grad={a.grad} size={42} status={a.status} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center justify-between gap-1.5">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-[14px] font-semibold">{a.name}</span>
+                  <AIBadge active={active} />
+                </span>
+                {shortTime && (
+                  <span className={`shrink-0 text-[11px] tabular-nums ${active ? 'text-white/80' : 'text-[var(--ink-3)]'}`}>
+                    {shortTime}
+                  </span>
+                )}
+              </span>
+              <span className="mt-0.5 flex items-center justify-between gap-2">
+                <span className={`flex min-w-0 flex-1 items-center gap-1.5 text-xs ${active ? 'text-white/85' : 'text-[var(--ink-2)]'}`}>
+                  <AttentionPrefix info={info} active={active} />
+                  {info?.tier === 1 ? (
+                    <span className="min-w-0 flex-1 truncate">{subLine}</span>
+                  ) : a.status === 'working' && dm.typing.length > 0 ? (
+                    <>
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${
+                          active ? 'bg-white' : 'bg-[var(--accent)]'
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1 truncate">{pick('正在处理…', 'Working…')}</span>
+                    </>
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate">{subLine}</span>
+                  )}
+                </span>
+                <UnreadBadge info={info} active={active} />
+              </span>
+            </span>
+          </button>
+          <div className="shrink-0 self-start pt-2">
+            <SidebarPinButton threadId={dm.id} pinned={pinned} active={active} onTogglePin={onTogglePin} />
+          </div>
+        </div>
+        <QuickMarkReadButton threadId={dm.id} info={info} active={active} onMarkThreadRead={onMarkThreadRead} />
+      </div>
+    );
+  };
 
   if (simpleTab === 'chats') {
     return (
@@ -100,168 +347,29 @@ export function SidebarSimpleLists({
             </div>
           )
         ) : (
-          simpleMixedChats.map((entry) => {
-            const active = entry.thread.id === activeThreadId;
-            const shortTime = formatShortTime(entry.lastTs);
-            const info = entry.info;
-            if (entry.kind === 'group') {
-              const g = entry.thread;
-              return (
-                <div key={g.id} className="group/row relative">
-                  <button
-                    type="button"
-                    data-thread-id={g.id}
-                    onClick={() => {
-                      onSelectThread(g.id);
-                      onCloseSidebar();
-                    }}
-                    className={`relative flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition ${
-                      active ? 'text-white' : 'hover:bg-[var(--fill-2)]'
-                    }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="sidebar-active"
-                        transition={APPLE_SPRING}
-                        className="absolute inset-0 rounded-2xl bg-[var(--accent)] shadow-[0_8px_18px_-10px_var(--accent)]"
-                      />
-                    )}
-                    <span className="relative z-10 shrink-0">
-                      <GroupAvatar
-                        threadId={g.rawId || g.id}
-                        members={g.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
-                        fallbackName={g.name}
-                        size={42}
-                      />
-                    </span>
-                    <span className="relative z-10 min-w-0 flex-1">
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[14px] font-semibold">{g.name}</span>
-                        <span className={`shrink-0 text-[11px] tabular-nums ${active ? 'text-white/80' : 'text-[var(--ink-3)]'}`}>
-                          {shortTime || pick(`${g.members.length} 人`, `${g.members.length}`)}
-                        </span>
-                      </span>
-                      <span className="mt-0.5 flex items-center justify-between gap-2">
-                        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                          <AttentionPrefix info={info} active={active} />
-                          <span
-                            className={`min-w-0 flex-1 truncate text-xs ${
-                              active
-                                ? 'text-white/85'
-                                : g.workflow?.status === 'waiting_approval'
-                                  ? 'font-medium text-amber-700 dark:text-amber-300'
-                                  : g.workflow?.status === 'blocked'
-                                    ? 'font-medium text-red-700 dark:text-red-300'
-                                    : g.workflow?.status === 'running'
-                                      ? 'font-medium text-[var(--accent)] dark:text-[#60a5fa]'
-                                      : 'text-[var(--ink-2)]'
-                            }`}
-                          >
-                            {g.workflow
-                              ? (() => {
-                                  const wf = g.workflow;
-                                  const stepIdx = wf.currentStepIndex;
-                                  const curStep = wf.steps[stepIdx];
-                                  const ownerName = curStep ? agentById(curStep.agentId)?.name || pick('成员', 'Member') : '';
-                                  if (wf.status === 'waiting_approval') {
-                                    return pick(`第 ${stepIdx + 1} 步已完成`, `Step ${stepIdx + 1} done`);
-                                  }
-                                  if (wf.status === 'blocked') {
-                                    return pick('质检超限，需要拍板', 'Review limit reached');
-                                  }
-                                  if (wf.status === 'running') {
-                                    return pick(
-                                      `第 ${stepIdx + 1}/${wf.steps.length} 步 · ${ownerName}处理中`,
-                                      `Step ${stepIdx + 1}/${wf.steps.length} · ${ownerName} working`,
-                                    );
-                                  }
-                                  return (
-                                    lastText(g) ||
-                                    pick(`自动化项目群 · ${wf.steps.length} 步流程`, `Automated Group · ${wf.steps.length} steps`)
-                                  );
-                                })()
-                              : g.typing.length > 0
-                                ? pick(
-                                    `${agentById(g.typing[0])?.name || '成员'} 正在输入…`,
-                                    `${agentById(g.typing[0])?.name || 'Member'} is typing…`,
-                                  )
-                                : lastText(g)}
-                          </span>
-                        </span>
-                        <UnreadBadge info={info} active={active} />
-                      </span>
-                    </span>
-                  </button>
-                  <QuickMarkReadButton threadId={g.id} info={info} active={active} onMarkThreadRead={onMarkThreadRead} />
+          <>
+            {pinnedEntries.length > 0 && (
+              <div data-testid="sidebar-pinned-section" className="mb-1 space-y-0.5">
+                <div className="px-3 pt-1.5 pb-1 text-xs font-semibold text-[var(--ink-2)]">
+                  📌 {pick('常用', 'Pinned')}
                 </div>
-              );
-            }
-
-            const a = entry.agent;
-            const dm = entry.thread;
-            const previewLine = dmPreviewText(dm);
-            const subLine = previewLine || a.profile?.summary || a.role;
-            return (
-              <div key={dm.id} className="group/row relative">
-                <button
-                  type="button"
-                  data-thread-id={dm.id}
-                  onClick={() => {
-                    onSelectThread(dm.id);
-                    onCloseSidebar();
-                  }}
-                  className={`relative flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition ${
-                    active ? 'text-white' : 'hover:bg-[var(--fill-2)]'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="sidebar-active"
-                      transition={APPLE_SPRING}
-                      className="absolute inset-0 rounded-2xl bg-[var(--accent)] shadow-[0_8px_18px_-10px_var(--accent)]"
-                    />
-                  )}
-                  <span className="relative z-10 shrink-0">
-                    <AgentAvatar name={a.name} grad={a.grad} size={42} status={a.status} />
-                  </span>
-                  <span className="relative z-10 min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-1.5">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-[14px] font-semibold">{a.name}</span>
-                        <AIBadge active={active} />
-                      </span>
-                      {shortTime && (
-                        <span className={`shrink-0 text-[11px] tabular-nums ${active ? 'text-white/80' : 'text-[var(--ink-3)]'}`}>
-                          {shortTime}
-                        </span>
-                      )}
-                    </span>
-                    <span className="mt-0.5 flex items-center justify-between gap-2">
-                      <span className={`flex min-w-0 flex-1 items-center gap-1.5 text-xs ${active ? 'text-white/85' : 'text-[var(--ink-2)]'}`}>
-                        <AttentionPrefix info={info} active={active} />
-                        {info?.tier === 1 ? (
-                          <span className="min-w-0 flex-1 truncate">{subLine}</span>
-                        ) : a.status === 'working' && dm.typing.length > 0 ? (
-                          <>
-                            <span
-                              className={`h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${
-                                active ? 'bg-white' : 'bg-[var(--accent)]'
-                              }`}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{pick('正在处理…', 'Working…')}</span>
-                          </>
-                        ) : (
-                          <span className="min-w-0 flex-1 truncate">{subLine}</span>
-                        )}
-                      </span>
-                      <UnreadBadge info={info} active={active} />
-                    </span>
-                  </span>
-                </button>
-                <QuickMarkReadButton threadId={dm.id} info={info} active={active} onMarkThreadRead={onMarkThreadRead} />
+                {pinnedEntries.map(renderMixedRow)}
+                {regularVisibleEntries.length > 0 && (
+                  <div className="px-3 pt-2 pb-0.5 text-xs font-semibold text-[var(--ink-2)]">
+                    {pick('全部消息', 'All Chats')}
+                  </div>
+                )}
               </div>
-            );
-          })
+            )}
+            {regularVisibleEntries.map(renderMixedRow)}
+            {(hiddenDmCount > 0 || (dmsExpanded && unpinnedDmTotal > DEFAULT_VISIBLE_DM_LIMIT && !search.trim())) && (
+              <SidebarFoldToggleButton
+                hiddenCount={hiddenDmCount}
+                expanded={dmsExpanded}
+                onToggle={() => setDmsExpanded((v) => !v)}
+              />
+            )}
+          </>
         )}
       </div>
     );

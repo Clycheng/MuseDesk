@@ -148,3 +148,55 @@ export function filterWorkspaceGroups(
     return t.members.some((mid) => (agentNameById?.get(mid) || '').includes(q));
   });
 }
+
+export const DEFAULT_VISIBLE_DM_LIMIT = 8;
+
+export interface FoldableDmCandidate {
+  threadId: string;
+  hasAttention: boolean;
+  isWorking: boolean;
+}
+
+export interface DmFoldResult<T> {
+  visible: T[];
+  hidden: T[];
+  isFolded: boolean;
+}
+
+/**
+ * Collapses low-frequency DM entries when a workspace has more than `limit` unpinned DMs,
+ * always keeping the active thread, unread/attention threads, working/typing threads,
+ * and expanding completely during search or explicit user expansion.
+ */
+export function partitionFoldableDms<T>(
+  items: readonly T[],
+  opts: {
+    getCandidate: (item: T) => FoldableDmCandidate;
+    activeThreadId: string | null;
+    search: string;
+    expanded: boolean;
+    limit?: number;
+  },
+): DmFoldResult<T> {
+  const limit = Math.max(1, opts.limit ?? DEFAULT_VISIBLE_DM_LIMIT);
+  if (opts.expanded || opts.search.trim() !== '' || items.length <= limit) {
+    return { visible: [...items], hidden: [], isFolded: false };
+  }
+  const visible: T[] = [];
+  const hidden: T[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const cand = opts.getCandidate(item);
+    const keepAlways =
+      i < limit ||
+      (Boolean(opts.activeThreadId) && cand.threadId === opts.activeThreadId) ||
+      cand.hasAttention ||
+      cand.isWorking;
+    if (keepAlways) {
+      visible.push(item);
+    } else {
+      hidden.push(item);
+    }
+  }
+  return { visible, hidden, isFolded: hidden.length > 0 };
+}

@@ -64,6 +64,7 @@ import {
   readFileAsPendingAttachment,
   threadLastTs,
 } from '@/features/chat/chatHelpers';
+import { CommandPalette } from '@/features/sidebar/CommandPalette';
 import { WorkspaceSidebar } from '@/features/sidebar/WorkspaceSidebar';
 import { filterWorkspaceAgents, filterWorkspaceGroups } from '@/features/sidebar/workspaceScope';
 import { ChatHeaderBar } from '@/features/chat/ChatHeaderBar';
@@ -247,6 +248,7 @@ export function WorkspacePage() {
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [memorySyncOpen, setMemorySyncOpen] = useState(false);
+  const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
   const [skillsModal, setSkillsModal] = useState(false);
   const [wizardModal, setWizardModal] = useState(false);
   const [hostModal, setHostModal] = useState(false);
@@ -1325,6 +1327,7 @@ export function WorkspacePage() {
           setSbOpen(false);
           openSettingsDrawer(false);
         }}
+        onOpenCommandPalette={() => setCmdPaletteOpen(true)}
       />
 
       {/* Main Column */}
@@ -2010,6 +2013,7 @@ export function WorkspacePage() {
         hostName={activeHost?.name}
       />
 
+      <CommandPalette open={cmdPaletteOpen} onOpenChange={setCmdPaletteOpen} activeHost={activeHost} hostAgents={hostAgents} hostThreads={hostThreads} workspaces={workspaces} selectedWorkspaceId={selectedWorkspaceId} activeThreadId={activeThreadId} attentionByThreadId={attentionSummary.byThreadId} onSelectThread={(tid) => { setTalentStudioOpen(false); if (isSimple && simpleTab === 'team') setSimpleTab('chats'); selectThread(tid); setSbOpen(false); }} />
       <WorkspaceOverlaySlot identity={user} onRefreshIdentity={async () => { await syncServer(); }} />
     </div>
   );

@@ -1,6 +1,13 @@
+import { useMemo, useState } from 'react';
 import { ChevronRight, Info, Layers, UserPlus, Users } from 'lucide-react';
 import { AIBadge } from '@/components/AIBadge';
 import { AgentAvatar, GroupAvatar } from '@/components/Avatar';
+import {
+  GroupExpandToggleButton,
+  SidebarFoldToggleButton,
+  SidebarGroupMembersList,
+} from '@/features/sidebar/SidebarGroupMembers';
+import { DEFAULT_VISIBLE_DM_LIMIT, partitionFoldableDms } from '@/features/sidebar/workspaceScope';
 import { useT } from '@/lib/i18n';
 import type { Agent, Thread } from '@/types/musedesk';
 
@@ -38,6 +45,35 @@ export function SidebarSimpleTeamTab({
   onOpenAgentProfile,
 }: SidebarSimpleTeamTabProps) {
   const { pick } = useT();
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [membersExpanded, setMembersExpanded] = useState(false);
+
+  const toggleGroupExpand = (groupId: string) => {
+    setExpandedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
+  };
+
+  const agentEntries = useMemo(
+    () =>
+      filteredAgents
+        .map((a) => ({ a, dm: dmOf(a.id) }))
+        .filter((item): item is { a: Agent; dm: Thread } => Boolean(item.dm)),
+    [filteredAgents, dmOf],
+  );
+
+  const foldedMembers = useMemo(
+    () =>
+      partitionFoldableDms(agentEntries, {
+        getCandidate: ({ a, dm }) => ({
+          threadId: dm.id,
+          hasAttention: false,
+          isWorking: a.status === 'working' || a.status === 'waiting' || dm.typing.length > 0,
+        }),
+        activeThreadId,
+        search,
+        expanded: membersExpanded,
+      }),
+    [agentEntries, activeThreadId, search, membersExpanded],
+  );
 
   return (
     <div data-testid="simple-team-directory" className="space-y-3 pt-1">
@@ -98,32 +134,61 @@ export function SidebarSimpleTeamTab({
           <div className="space-y-0.5">
             {hostGroups.map((g) => {
               const active = g.id === activeThreadId;
+              const expanded = Boolean(expandedGroups[g.id]);
+              const memberAgents = g.members.map((id) => agentById(id)).filter((a): a is Agent => Boolean(a));
               return (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectThread(g.id);
-                    onSetSimpleTab('chats');
-                    onCloseSidebar();
-                  }}
-                  className={`relative flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition ${
-                    active ? 'bg-[var(--accent)] text-white shadow-[0_8px_18px_-10px_var(--accent)]' : 'hover:bg-[var(--fill-2)]'
-                  }`}
-                >
-                  <GroupAvatar
-                    threadId={g.rawId || g.id}
-                    members={g.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
-                    fallbackName={g.name}
-                    size={36}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13.5px] font-semibold">{g.name}</span>
-                    <span className={`block truncate text-[11.5px] ${active ? 'text-white/80' : 'text-[var(--ink-2)]'}`}>
-                      {pick(`${g.members.length} 位成员`, `${g.members.length} members`)}
-                    </span>
-                  </span>
-                </button>
+                <div key={g.id}>
+                  <div
+                    className={`flex items-center gap-1 rounded-2xl pr-1.5 transition ${
+                      active
+                        ? 'bg-[var(--accent)] text-white shadow-[0_8px_18px_-10px_var(--accent)]'
+                        : 'hover:bg-[var(--fill-2)]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectThread(g.id);
+                        onSetSimpleTab('chats');
+                        onCloseSidebar();
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-3 px-2.5 py-2 text-left"
+                    >
+                      <GroupAvatar
+                        threadId={g.rawId || g.id}
+                        members={memberAgents}
+                        fallbackName={g.name}
+                        size={36}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13.5px] font-semibold">{g.name}</span>
+                        <span className={`block truncate text-[11.5px] ${active ? 'text-white/80' : 'text-[var(--ink-2)]'}`}>
+                          {pick(`${g.members.length} 位成员`, `${g.members.length} members`)}
+                        </span>
+                      </span>
+                    </button>
+                    <GroupExpandToggleButton
+                      groupId={g.id}
+                      memberCount={g.members.length}
+                      expanded={expanded}
+                      active={active}
+                      onToggle={() => toggleGroupExpand(g.id)}
+                    />
+                  </div>
+                  {expanded && (
+                    <SidebarGroupMembersList
+                      groupId={g.id}
+                      members={memberAgents}
+                      activeThreadId={activeThreadId}
+                      dmOf={dmOf}
+                      onSelectDm={(dmId) => {
+                        onSelectThread(dmId);
+                        onSetSimpleTab('chats');
+                        onCloseSidebar();
+                      }}
+                    />
+                  )}
+                </div>
               );
             })}
           </div>
@@ -134,7 +199,7 @@ export function SidebarSimpleTeamTab({
         <div className="px-3 pb-1.5 text-xs font-semibold text-[var(--ink-2)]">
           {pick('团队成员', 'Team Members')} ({filteredAgents.length})
         </div>
-        {filteredAgents.length === 0 ? (
+        {agentEntries.length === 0 ? (
           <div className="px-3 py-2 text-xs text-[var(--ink-3)]">
             {search.trim()
               ? pick('没有找到匹配的消息或成员', 'No matching chats or team members')
@@ -142,9 +207,7 @@ export function SidebarSimpleTeamTab({
           </div>
         ) : (
           <div className="space-y-0.5">
-            {filteredAgents.map((a) => {
-              const dm = dmOf(a.id);
-              if (!dm) return null;
+            {foldedMembers.visible.map(({ a, dm }) => {
               const active = dm.id === activeThreadId;
               const roleLine = a.profile?.summary || a.role;
               return (
@@ -166,7 +229,7 @@ export function SidebarSimpleTeamTab({
                     className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left"
                   >
                     <span className="shrink-0">
-                      <AgentAvatar name={a.name} grad={a.grad} size={36} status={a.status} />
+                      <AgentAvatar name={a.name} rawId={a.rawId || a.id} grad={a.grad} size={36} status={a.status} />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5">
@@ -200,6 +263,13 @@ export function SidebarSimpleTeamTab({
                 </div>
               );
             })}
+            {(foldedMembers.isFolded || (membersExpanded && agentEntries.length > DEFAULT_VISIBLE_DM_LIMIT && !search.trim())) && (
+              <SidebarFoldToggleButton
+                hiddenCount={foldedMembers.hidden.length}
+                expanded={membersExpanded}
+                onToggle={() => setMembersExpanded((v) => !v)}
+              />
+            )}
           </div>
         )}
       </div>
