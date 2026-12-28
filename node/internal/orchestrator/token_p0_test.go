@@ -263,7 +263,24 @@ func TestP0_4_GroupRelayUnlimitedAndExecutionPast35Turns(t *testing.T) {
 	a2 := orch.CreateAgent("乙", "前端", protocol.EngineClaude, wsDir)
 	grp := orch.CreateGroup("自驱干活群", []string{a1.ID, a2.ID}, a1.ID, wsDir)
 
-	// 1. Verify SetGroupRelayLimit supports 30 and -1 (Unlimited) and rejects invalid values.
+	// 1. Verify legacy persisted 8-turn groups seamlessly upgrade to 15 turns (matching UI selection).
+	orch.mu.Lock()
+	orch.threads[grp.ID].RelayMaxTurns = protocol.DefaultGroupRelayTurns // 8 (legacy DB row)
+	orch.mu.Unlock()
+	if got := orch.effectiveGroupRelayLimit(grp.ID); got != protocol.DeepDiscussGroupRelayTurns {
+		t.Fatalf("expected legacy RelayMaxTurns=8 to upgrade to %d, got %d", protocol.DeepDiscussGroupRelayTurns, got)
+	}
+	if err := orch.SetGroupRelayLimit(grp.ID, protocol.DefaultGroupRelayTurns); err != nil {
+		t.Fatalf("SetGroupRelayLimit(8 legacy): %v", err)
+	}
+	orch.mu.Lock()
+	normalizedMax := orch.threads[grp.ID].RelayMaxTurns
+	orch.mu.Unlock()
+	if normalizedMax != protocol.DeepDiscussGroupRelayTurns {
+		t.Fatalf("expected SetGroupRelayLimit(8) to normalize to 15, got %d", normalizedMax)
+	}
+
+	// 2. Verify SetGroupRelayLimit supports 30 and -1 (Unlimited) and rejects invalid values.
 	if err := orch.SetGroupRelayLimit(grp.ID, protocol.ExtendedDiscussGroupRelayTurns); err != nil {
 		t.Fatalf("SetGroupRelayLimit(30): %v", err)
 	}

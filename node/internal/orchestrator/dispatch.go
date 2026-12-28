@@ -501,13 +501,17 @@ func (o *Orchestrator) runAgentTurnWithProgress(ctx context.Context, threadID, a
 	if res.canceledByCtx && permOverride == "" {
 		o.evictSession(threadID, agentID)
 	}
-	quotaMsg := res.lastErrorMsg
-	if quotaMsg == "" {
-		quotaMsg = res.reply
-	}
-	if st, tripped := o.tripEngineQuotaBreaker(threadID, agentID, prep.engineID, activeAcct.ID, quotaMsg); tripped {
-		if strings.TrimSpace(res.reply) == "" {
-			res.reply = formatQuotaCooldownNotice(st, o.getQuotaBreaker().now())
+	if res.lastErrorMsg != "" {
+		if st, tripped := o.tripEngineQuotaBreaker(threadID, agentID, prep.engineID, activeAcct.ID, res.lastErrorMsg); tripped {
+			if strings.TrimSpace(res.reply) == "" {
+				res.reply = formatQuotaCooldownNotice(st, o.getQuotaBreaker().now())
+			}
+		}
+	} else if matched, _ := DetectQuotaErrorFromReply(res.reply, res.failedTurn, res.sawToolProgress); matched {
+		if st, tripped := o.tripEngineQuotaBreaker(threadID, agentID, prep.engineID, activeAcct.ID, res.reply); tripped {
+			if strings.TrimSpace(res.reply) == "" {
+				res.reply = formatQuotaCooldownNotice(st, o.getQuotaBreaker().now())
+			}
 		}
 	}
 	madeProgress := o.finalizeTurnResult(ctx, threadID, wsPath, agentID, prep.engineID, syncKey, sess, turnState, res)

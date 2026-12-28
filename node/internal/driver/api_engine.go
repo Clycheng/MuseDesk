@@ -191,6 +191,7 @@ type apiSession struct {
 	baseCancel     context.CancelFunc
 	turnCancel     context.CancelFunc
 	pendingPerms   map[string]chan bool
+	spillDir       string
 	toolsDegraded  bool
 	degradeNoticed bool
 	alive          bool
@@ -257,6 +258,7 @@ func (s *apiSession) Close() error {
 		cancelBase()
 	}
 	s.wg.Wait()
+	s.cleanupSpillDir()
 	close(s.events)
 	return nil
 }

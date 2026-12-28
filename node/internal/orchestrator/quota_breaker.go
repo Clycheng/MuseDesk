@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
@@ -83,6 +84,65 @@ func DetectQuotaError(text string) (bool, time.Duration) {
 		return false, 0
 	}
 	return true, parseQuotaResetDuration(trimmed)
+}
+
+var replyQuotaErrorPrefixes = []string{
+	"⚠",
+	"⚠️",
+	"error:",
+	"error ",
+	"[error]",
+	"api error",
+	"rpc ",
+	"http ",
+	"status 429",
+	"status: 429",
+	"429 ",
+	"individual quota reached",
+	"quota exceeded",
+	"quota_exceeded",
+	"insufficient_quota",
+	"usage limit reached",
+	"rate limit exceeded",
+	"resource_exhausted",
+	"too many requests",
+}
+
+// DetectQuotaErrorFromReply guards against false-positive circuit trips when an agent discusses
+// HTTP 429 or quota handling in a normal completed reply. When failedTurn is true, full error
+// detection applies. When failedTurn is false, only short standalone provider error responses
+// without tool progress or markdown prose framing are treated as quota exhaustion.
+func DetectQuotaErrorFromReply(reply string, failedTurn, sawToolProgress bool) (bool, time.Duration) {
+	trimmed := strings.TrimSpace(reply)
+	if trimmed == "" {
+		return false, 0
+	}
+	if failedTurn {
+		return DetectQuotaError(trimmed)
+	}
+	if sawToolProgress {
+		return false, 0
+	}
+	if utf8.RuneCountInString(trimmed) > 320 || strings.Count(trimmed, "\n") > 4 {
+		return false, 0
+	}
+	for _, proseMarker := range []string{"```", "`", "## ", "### ", "【"} {
+		if strings.Contains(trimmed, proseMarker) {
+			return false, 0
+		}
+	}
+	low := strings.ToLower(trimmed)
+	hasErrorPrefix := false
+	for _, p := range replyQuotaErrorPrefixes {
+		if strings.HasPrefix(low, p) {
+			hasErrorPrefix = true
+			break
+		}
+	}
+	if !hasErrorPrefix {
+		return false, 0
+	}
+	return DetectQuotaError(trimmed)
 }
 
 func parseQuotaResetDuration(text string) time.Duration {

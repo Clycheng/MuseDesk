@@ -876,6 +876,23 @@ func (s *pluginCLISession) runTurn(callCtx context.Context, text string, attachm
 		return
 	}
 
+	if wdReason := wd.Reason(); wdReason != "" {
+		s.emit(protocol.AgentEvent{
+			Kind:    "error",
+			TurnID:  turnID,
+			Engine:  engineID,
+			Code:    "turn_watchdog_timeout",
+			Message: watchdogTimeoutMessage(wdReason),
+		})
+		s.emit(protocol.AgentEvent{
+			Kind:   "turn.completed",
+			TurnID: turnID,
+			Engine: engineID,
+			Status: "failed",
+		})
+		return
+	}
+
 	if errors.Is(turnCtx.Err(), context.DeadlineExceeded) {
 		s.emit(protocol.AgentEvent{
 			Kind:    "error",

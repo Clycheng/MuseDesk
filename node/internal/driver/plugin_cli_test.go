@@ -134,6 +134,10 @@ func TestPluginCLIHelperProcess(t *testing.T) {
 	case "sleep_child":
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
+
+	case "hang_silent":
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
 	}
 	os.Exit(2)
 }
@@ -738,5 +742,59 @@ func TestPluginCLIBuildArgsSinglePassNoReexpansion(t *testing.T) {
 		if args[i] != want[i] {
 			t.Fatalf("arg[%d] mismatch: got=%q want=%q", i, args[i], want[i])
 		}
+	}
+}
+
+func TestPluginCLITurnWatchdogTimeoutPreservesNativeIDAndReportsCode(t *testing.T) {
+	ws := t.TempDir()
+	tmpDir := filepath.Join(t.TempDir(), "plugin-cli")
+	cfg := config.CustomEngineConfig{
+		ID:          "plugin-wd-test",
+		DisplayName: "Watchdog Mock CLI",
+		Kind:        protocol.EngineKindPluginCLI,
+		Provider:    "custom_cli",
+		Enabled:     true,
+		Command:     os.Args[0],
+		Args:        []string{"-test.run=^TestPluginCLIHelperProcess$", "--", "hang_silent"},
+		ResumeArgs:  []string{"-test.run=^TestPluginCLIHelperProcess$", "--", "hang_silent"},
+		PromptMode:  config.PluginPromptModeArg,
+		OutputMode:  config.PluginOutputModePlainStream,
+		TimeoutSec:  30,
+		Env:         map[string]string{"GO_WANT_PLUGIN_HELPER": "1"},
+	}
+	drv := NewPluginCLIDriver(cfg, tmpDir)
+	sess, err := drv.OpenSession(context.Background(), SessionOptions{
+		WorkspacePath: ws,
+		ResumeID:      "sess_keep_me",
+		TurnWatchdog: &TurnWatchdogConfig{
+			IdleTimeout:     80 * time.Millisecond,
+			ToolIdleTimeout: 200 * time.Millisecond,
+			HardTurnTimeout: 2 * time.Second,
+			TickInterval:    10 * time.Millisecond,
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer func() { _ = sess.Close() }()
+
+	if err := sess.SendPrompt(context.Background(), "hang forever"); err != nil {
+		t.Fatalf("SendPrompt: %v", err)
+	}
+	_, _, completed, errEvs := collectTurnEvents(t, sess, 3*time.Second)
+	if completed.Status != "failed" {
+		t.Fatalf("expected completed status=failed on watchdog timeout, got %+v", completed)
+	}
+	foundWD := false
+	for _, ev := range errEvs {
+		if ev.Code == "turn_watchdog_timeout" {
+			foundWD = true
+		}
+	}
+	if !foundWD {
+		t.Fatalf("expected error event with code=turn_watchdog_timeout, got %+v", errEvs)
+	}
+	if got := sess.NativeID(); got != "sess_keep_me" {
+		t.Fatalf("expected watchdog timeout to preserve nativeID=sess_keep_me, got %q", got)
 	}
 }

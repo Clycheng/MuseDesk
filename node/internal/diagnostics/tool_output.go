@@ -18,7 +18,32 @@ const (
 	spillHeadLines           = 30
 	spillTailLines           = 30
 	spillMaxSegmentBytes     = 1400
+	defaultSpillRetention    = 2 * time.Hour
 )
+
+// PruneOldToolOutputs removes spilled tool-*.log files older than maxAge from dir.
+func PruneOldToolOutputs(dir string, maxAge time.Duration) {
+	if strings.TrimSpace(dir) == "" || maxAge <= 0 {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-maxAge)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "tool-") || !strings.HasSuffix(e.Name(), ".log") {
+			continue
+		}
+		info, ierr := e.Info()
+		if ierr != nil {
+			continue
+		}
+		if info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
 
 func sanitizeToolSlug(name string) string {
 	var b strings.Builder
@@ -82,6 +107,7 @@ func SpillLargeToolOutput(toolName, raw string, ok bool, spillDir string) string
 	}
 	savedPath := ""
 	if err := os.MkdirAll(dir, 0o700); err == nil {
+		PruneOldToolOutputs(dir, defaultSpillRetention)
 		fname := fmt.Sprintf("tool-%s-%d-%s.log", sanitizeToolSlug(toolName), time.Now().UnixMilli(), randomHex4())
 		fullPath := filepath.Join(dir, fname)
 		if werr := os.WriteFile(fullPath, []byte(raw), 0o600); werr == nil {

@@ -321,9 +321,9 @@ func (o *Orchestrator) effectiveGroupRelayLimit(threadID string) int {
 		return 0
 	case protocol.ExtendedDiscussGroupRelayTurns:
 		return protocol.ExtendedDiscussGroupRelayTurns
-	case protocol.DefaultGroupRelayTurns:
-		return protocol.DefaultGroupRelayTurns
 	default:
+		// Legacy 8-turn groups seamlessly upgrade to 15 turns per US-03N1b so existing
+		// discussion groups are never interrupted at 8 turns and stay aligned with UI selection.
 		return DiscussionDefaultRelayTurns
 	}
 }
@@ -675,17 +675,20 @@ func (o *Orchestrator) startResumedRelayWorker(ctx context.Context, threadID str
 }
 
 // SetGroupRelayLimit switches a free group's relay checkpoint threshold between
-// 8 (legacy compact), 15 (default discussion), 30 (extended), or -1 (unlimited / no per-turn pause).
+// 15 (default discussion), 30 (extended), or -1 (unlimited / no per-turn pause).
+// Legacy client requests passing 8 are normalized to 15 so no group gets trapped at 8 turns.
 func (o *Orchestrator) SetGroupRelayLimit(threadID string, maxTurns int) error {
 	threadID = strings.TrimSpace(threadID)
 	if threadID == "" {
 		return fmt.Errorf("threadId required")
 	}
-	if maxTurns != protocol.DefaultGroupRelayTurns &&
-		maxTurns != protocol.DeepDiscussGroupRelayTurns &&
+	if maxTurns == protocol.DefaultGroupRelayTurns {
+		maxTurns = protocol.DeepDiscussGroupRelayTurns
+	}
+	if maxTurns != protocol.DeepDiscussGroupRelayTurns &&
 		maxTurns != protocol.ExtendedDiscussGroupRelayTurns &&
 		maxTurns != protocol.UnlimitedGroupRelayTurns {
-		return fmt.Errorf("invalid relay max turns: %d (must be 8, 15, 30, or -1)", maxTurns)
+		return fmt.Errorf("invalid relay max turns: %d (must be 15, 30, or -1)", maxTurns)
 	}
 	o.mu.Lock()
 	th, ok := o.threads[threadID]

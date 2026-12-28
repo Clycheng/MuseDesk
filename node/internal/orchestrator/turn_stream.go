@@ -24,6 +24,7 @@ type turnStepRecord struct {
 type turnStreamResult struct {
 	reply             string
 	lastErrorMsg      string
+	failedTurn        bool
 	completedEmitted  bool
 	compactedThisTurn bool
 	sawRealUsage      bool
@@ -164,6 +165,9 @@ eventLoop:
 		_ = json.Unmarshal(bodyBytes, &bodyMap)
 		o.sendEnv("agent.event", threadID, agentID, bodyMap)
 		if ev.Kind == "turn.completed" {
+			if strings.EqualFold(ev.Status, "failed") {
+				res.failedTurn = true
+			}
 			res.completedEmitted = true
 			break
 		}

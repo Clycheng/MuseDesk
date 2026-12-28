@@ -105,3 +105,66 @@ func TestQuotaCircuitBreakerBlocksSiblingAgentsSamePool(t *testing.T) {
 		t.Fatalf("expected cooldown broadcast (%v) and quota_circuit_open error (%v)", sawCooldownBroadcast, sawCircuitOpenErr)
 	}
 }
+
+func TestQuotaCircuitBreakerIgnoresNormalProseAndToolReplies(t *testing.T) {
+	dataDir := t.TempDir()
+	wsDir := t.TempDir()
+
+	okTrue := true
+	callNum := 0
+	dAgy := &scriptedDriver{
+		id: protocol.EngineAntigravity,
+		turnScript: func(_, _ int, _ string) []protocol.AgentEvent {
+			callNum++
+			switch callNum {
+			case 1:
+				// Normal code-review prose discussing Individual quota reached / 429 must NOT trip breaker.
+				return []protocol.AgentEvent{
+					{Kind: "turn.started", TurnID: "t_norm_1", Engine: protocol.EngineAntigravity},
+					{Kind: "message.delta", Delta: "已核查 quota_breaker.go：捕获 Individual quota reached / quota exceeded / HTTP 429 时置 cooling_down。"},
+					{Kind: "turn.completed", TurnID: "t_norm_1", Engine: protocol.EngineAntigravity, Status: "completed"},
+				}
+			case 2:
+				// Tool-assisted turn quoting the exact Antigravity warning string must NOT trip breaker.
+				return []protocol.AgentEvent{
+					{Kind: "turn.started", TurnID: "t_norm_2", Engine: protocol.EngineAntigravity},
+					{Kind: "tool.started", CallID: "c1", Name: "read_file", Summary: "read quota_breaker.go"},
+					{Kind: "tool.completed", CallID: "c1", Name: "read_file", OK: &okTrue, Summary: "read quota_breaker.go"},
+					{Kind: "message.delta", Delta: "⚠ Individual quota reached. Resets in 34m46s."},
+					{Kind: "turn.completed", TurnID: "t_norm_2", Engine: protocol.EngineAntigravity, Status: "completed"},
+				}
+			default:
+				// Explicit failed turn / error event MUST trip breaker.
+				return []protocol.AgentEvent{
+					{Kind: "turn.started", TurnID: "t_fail_3", Engine: protocol.EngineAntigravity},
+					{Kind: "error", Code: "agy_prompt_error", Message: "HTTP 429 Too Many Requests: quota exceeded"},
+					{Kind: "turn.completed", TurnID: "t_fail_3", Engine: protocol.EngineAntigravity, Status: "failed"},
+				}
+			}
+		},
+	}
+
+	orch := New("hst_qb_fp", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineAntigravity: dAgy,
+	}, nil, nil)
+	defer func() { _ = orch.Close() }()
+
+	a1 := orch.CreateAgent("开发A", "全栈", protocol.EngineAntigravity, wsDir)
+	a2 := orch.CreateAgent("审查B", "审查", protocol.EngineAntigravity, wsDir)
+
+	orch.HandleUserMessage(context.Background(), "dm-"+a1.ID, "请审查限额熔断器代码")
+	if _, cooling := orch.checkEngineQuotaCooldown(protocol.EngineAntigravity, DefaultAccountID); cooling {
+		t.Fatalf("normal prose mentioning quota exceeded / 429 falsely tripped breaker")
+	}
+
+	orch.HandleUserMessage(context.Background(), "dm-"+a2.ID, "请读文件核对错误文案")
+	if _, cooling := orch.checkEngineQuotaCooldown(protocol.EngineAntigravity, DefaultAccountID); cooling {
+		t.Fatalf("tool-assisted completed turn falsely tripped breaker")
+	}
+
+	// Third turn emits an actual error event -> must trip breaker.
+	orch.HandleUserMessage(context.Background(), "dm-"+a1.ID, "继续执行")
+	if _, cooling := orch.checkEngineQuotaCooldown(protocol.EngineAntigravity, DefaultAccountID); !cooling {
+		t.Fatalf("expected real 429 error event to trip breaker")
+	}
+}

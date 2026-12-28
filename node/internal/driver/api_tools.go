@@ -1136,7 +1136,7 @@ func (s *apiSession) executeToolCall(ctx context.Context, turnID string, call ap
 			completedSummary = "musedesk_workflow_update · 已提交阶段成果"
 		}
 	}
-	safeOut := sanitizeAndTruncateToolOutput(out, s.secret, s.cfg.APIKey)
+	safeOut := s.formatToolOutput(call.Name, out, ok)
 
 	okFlag := ok
 	s.emit(protocol.AgentEvent{
@@ -1312,7 +1312,10 @@ func (s *apiSession) toolFSList(args map[string]any) (string, error) {
 
 func (s *apiSession) toolFSRead(args map[string]any) (string, error) {
 	rawPath := strings.TrimSpace(argString(args, "path"))
-	targetPath, displayRel, err := resolveWorkspaceReadPath(s.opts, rawPath, false, true)
+	targetPath, displayRel, matchedSpill, err := s.resolveSessionSpillReadPath(rawPath)
+	if !matchedSpill {
+		targetPath, displayRel, err = resolveWorkspaceReadPath(s.opts, rawPath, false, true)
+	}
 	if err != nil {
 		return "", err
 	}
