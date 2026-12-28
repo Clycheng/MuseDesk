@@ -1085,6 +1085,16 @@ func (o *Orchestrator) BuildDiagnosticsReport(source string) *diagnostics.Report
 						item.APIKeyStatus = "none"
 					}
 					item.Ready = pub.Enabled && pub.HasAPIKey && !pub.EnvVarMissing
+				} else if pub.Kind == protocol.EngineKindClaudeCompat {
+					if pub.HasAPIKey {
+						item.APIKeyStatus = "configured"
+					} else {
+						item.APIKeyStatus = "none"
+					}
+					if !exists {
+						item.Installed = pub.Installed != nil && *pub.Installed
+						item.Ready = pub.Enabled && item.Installed && pub.HasAPIKey && !pub.EnvVarMissing
+					}
 				} else if pub.Kind == protocol.EngineKindPluginCLI {
 					item.EnvKeyCount = len(pub.EnvKeys)
 					if !exists {

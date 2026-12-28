@@ -246,6 +246,21 @@ func TestPluginCLIZeroShellInjectionAllModes(t *testing.T) {
 	}
 }
 
+func waitDirEmpty(t *testing.T, dir string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		entries, err := os.ReadDir(dir)
+		if err == nil && len(entries) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected 0 leftover temp files in %s within %v, got %d (err=%v)", dir, timeout, len(entries), err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestPluginCLITempFileCleanup(t *testing.T) {
 	wsDir := t.TempDir()
 	tmpDir := filepath.Join(t.TempDir(), "plugin-cli")
@@ -292,10 +307,7 @@ func TestPluginCLITempFileCleanup(t *testing.T) {
 	if done.Status != "completed" || out != "hello temp file" {
 		t.Fatalf("unexpected temp_file result: status=%q out=%q", done.Status, out)
 	}
-	entries, _ := os.ReadDir(tmpDir)
-	if len(entries) != 0 {
-		t.Fatalf("expected 0 leftover temp files after normal turn, got %d", len(entries))
-	}
+	waitDirEmpty(t, tmpDir, 2*time.Second)
 
 	// 3. Interrupted temp_file turn also removes its temp file.
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
@@ -323,10 +335,7 @@ func TestPluginCLITempFileCleanup(t *testing.T) {
 	if doneInt.Status != "canceled" {
 		t.Fatalf("expected canceled status on interrupt, got %q", doneInt.Status)
 	}
-	entries, _ = os.ReadDir(tmpDir)
-	if len(entries) != 0 {
-		t.Fatalf("expected 0 leftover temp files after interrupted turn, got %d", len(entries))
-	}
+	waitDirEmpty(t, tmpDir, 2*time.Second)
 }
 
 func TestPluginCLIPlainStreamAndANSIStrip(t *testing.T) {

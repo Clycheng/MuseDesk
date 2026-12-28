@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/musedesk/musedesk/node/internal/config"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
 
@@ -185,6 +186,8 @@ func (d *ClaudeDriver) ProbeProfile(ctx context.Context, envOverrides map[string
 
 type claudeSession struct {
 	driver                     *ClaudeDriver
+	engineID                   protocol.EngineID
+	redactSecrets              []string
 	cmd                        *exec.Cmd
 	stdin                      io.WriteCloser
 	stdinMu                    sync.Mutex
@@ -271,8 +274,14 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 		return nil, err
 	}
 	stderrBuf := newBoundedTailBuffer(4096)
+	engineID := opts.EngineIDOverride
+	if engineID == "" {
+		engineID = protocol.EngineClaude
+	}
 	s := &claudeSession{
 		driver:        d,
+		engineID:      engineID,
+		redactSecrets: append([]string(nil), opts.RedactSecrets...),
 		cmd:           cmd,
 		stdin:         stdin,
 		events:        make(chan protocol.AgentEvent, 128),
@@ -299,9 +308,15 @@ func NewClaudePipeSession(d *ClaudeDriver, stdin io.WriteCloser, stdout io.Reade
 	if d == nil {
 		d = NewClaudeDriver()
 	}
+	engineID := opts.EngineIDOverride
+	if engineID == "" {
+		engineID = protocol.EngineClaude
+	}
 	s := &claudeSession{
-		driver:      d,
-		stdin:       stdin,
+		driver:        d,
+		engineID:      engineID,
+		redactSecrets: append([]string(nil), opts.RedactSecrets...),
+		stdin:         stdin,
 		events:      make(chan protocol.AgentEvent, 128),
 		done:        make(chan struct{}),
 		sessionID:   opts.ResumeID,
@@ -502,7 +517,7 @@ func (s *claudeSession) readLoop(r io.Reader) {
 			if strings.Contains(strings.ToLower(ev.Subtype), "compact") {
 				s.emit(protocol.AgentEvent{
 					Kind:      "context.compacted",
-					Engine:    protocol.EngineClaude,
+					Engine:    s.effectiveEngineID(),
 					Compacted: true,
 					Summary:   "Claude Code triggered native compaction",
 				})
@@ -555,7 +570,7 @@ func (s *claudeSession) readLoop(r io.Reader) {
 					s.lastAssistantOutputTokens.Store(int64(u.OutputTokens))
 					s.emit(protocol.AgentEvent{
 						Kind:          "usage.updated",
-						Engine:        protocol.EngineClaude,
+						Engine:        s.effectiveEngineID(),
 						InputTokens:   u.InputTokens,
 						OutputTokens:  u.OutputTokens,
 						ContextTokens: ctxTokens,
@@ -621,7 +636,7 @@ func (s *claudeSession) readLoop(r io.Reader) {
 			if ctxTokens > 0 {
 				s.emit(protocol.AgentEvent{
 					Kind:          "usage.updated",
-					Engine:        protocol.EngineClaude,
+					Engine:        s.effectiveEngineID(),
 					InputTokens:   inTok,
 					OutputTokens:  outTok,
 					ContextTokens: ctxTokens,
@@ -631,7 +646,7 @@ func (s *claudeSession) readLoop(r io.Reader) {
 			st := "completed"
 			if ev.IsError {
 				st = "failed"
-				s.emit(protocol.AgentEvent{Kind: "error", Code: "claude_error", Message: ev.Result})
+				s.emit(protocol.AgentEvent{Kind: "error", Engine: s.effectiveEngineID(), Code: "claude_error", Message: config.SanitizeSecret(ev.Result, s.redactSecrets...)})
 			}
 			s.watchdog.Stop(nil)
 			s.turnMu.Lock()
@@ -644,7 +659,7 @@ func (s *claudeSession) readLoop(r io.Reader) {
 			doneEv := protocol.AgentEvent{
 				Kind:   "turn.completed",
 				TurnID: turnID,
-				Engine: protocol.EngineClaude,
+				Engine: s.effectiveEngineID(),
 				Status: st,
 			}
 			if ctxTokens > 0 {
@@ -668,13 +683,20 @@ func (s *claudeSession) readLoop(r io.Reader) {
 				s.emit(protocol.AgentEvent{
 					Kind:    "error",
 					TurnID:  pendingTurn,
-					Engine:  protocol.EngineClaude,
+					Engine:  s.effectiveEngineID(),
 					Code:    "claude_process_exit",
-					Message: tail,
+					Message: config.SanitizeSecret(tail, s.redactSecrets...),
 				})
 			}
 		}
 	}
+}
+
+func (s *claudeSession) effectiveEngineID() protocol.EngineID {
+	if s.engineID != "" {
+		return s.engineID
+	}
+	return protocol.EngineClaude
 }
 
 func (s *claudeSession) emit(ev protocol.AgentEvent) {
@@ -780,11 +802,11 @@ func (s *claudeSession) SendPrompt(ctx context.Context, text string, attachments
 			return
 		}
 		_ = s.Interrupt(context.Background())
-		s.emit(protocol.AgentEvent{Kind: "error", TurnID: turnID, Engine: protocol.EngineClaude, Code: "turn_watchdog_timeout", Message: watchdogTimeoutMessage(reason)})
-		s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: turnID, Engine: protocol.EngineClaude, Status: "failed"})
+		s.emit(protocol.AgentEvent{Kind: "error", TurnID: turnID, Engine: s.effectiveEngineID(), Code: "turn_watchdog_timeout", Message: watchdogTimeoutMessage(reason)})
+		s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: turnID, Engine: s.effectiveEngineID(), Status: "failed"})
 	})
-	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: turnID, Engine: protocol.EngineClaude})
-	if s.driver != nil {
+	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: turnID, Engine: s.effectiveEngineID()})
+	if s.driver != nil && s.effectiveEngineID() == protocol.EngineClaude {
 		s.driver.todayMessages.Add(1)
 	}
 

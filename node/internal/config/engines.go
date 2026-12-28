@@ -80,7 +80,7 @@ type CustomEngineConfig struct {
 // ToolsEnabled returns whether local workspace tool calling is enabled for this engine.
 // Missing/nil values default to true so US-0301 engines.json configs upgrade seamlessly.
 func (c CustomEngineConfig) ToolsEnabled() bool {
-	if c.Kind == protocol.EngineKindPluginCLI {
+	if c.Kind == protocol.EngineKindPluginCLI || c.Kind == protocol.EngineKindClaudeCompat {
 		return true
 	}
 	return c.EnableTools == nil || *c.EnableTools
@@ -176,11 +176,13 @@ func (s *EngineConfigStore) Path() string {
 // DefaultContextWindowForProvider returns the default context window for a preset provider.
 func DefaultContextWindowForProvider(provider string) int {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "anthropic":
+	case "kimi_cc", "qwen_cc":
+		return 256000
+	case "anthropic", "minimax_cc", "custom_cc":
 		return 200000
 	case "ollama":
 		return 32768
-	case "deepseek", "kimi", "qwen", "openai", "custom":
+	case "deepseek", "deepseek_cc", "zhipu_cc", "kimi", "qwen", "openai", "custom":
 		return 128000
 	default:
 		return 128000
@@ -190,12 +192,18 @@ func DefaultContextWindowForProvider(provider string) int {
 // DefaultAccentColorForProvider returns the theme accent hex for a preset provider.
 func DefaultAccentColorForProvider(provider string) string {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "deepseek":
+	case "deepseek", "deepseek_cc":
 		return "#2563eb"
-	case "kimi", "kimi_cli":
+	case "kimi", "kimi_cli", "kimi_cc":
 		return "#7c3aed"
-	case "qwen":
+	case "zhipu_cc":
+		return "#0ea5e9"
+	case "minimax_cc":
+		return "#ec4899"
+	case "qwen", "qwen_cc":
 		return "#0891b2"
+	case "custom_cc":
+		return "#d97706"
 	case "openai":
 		return "#059669"
 	case "anthropic":
@@ -548,6 +556,38 @@ func ValidateCustomEngineConfig(cfg *CustomEngineConfig) error {
 		cfg.TimeoutSec = 0
 		cfg.Env = nil
 
+	case protocol.EngineKindClaudeCompat:
+		cfg.Provider = strings.ToLower(strings.TrimSpace(cfg.Provider))
+		if cfg.Provider == "" {
+			cfg.Provider = "custom_cc"
+		}
+		cleanURL, err := ValidateClaudeCompatBaseURL(cfg.BaseURL)
+		if err != nil {
+			return err
+		}
+		cfg.BaseURL = cleanURL
+
+		cfg.Model = strings.TrimSpace(cfg.Model)
+		modelLen := utf8.RuneCountInString(cfg.Model)
+		if modelLen < 1 || modelLen > 128 {
+			return fmt.Errorf("model must be between 1 and 128 characters")
+		}
+
+		cfg.APIKey = strings.TrimSpace(cfg.APIKey)
+		if cfg.APIKey == "" && !IsLocalhostURL(cfg.BaseURL) {
+			return fmt.Errorf("apiKey is required for non-local endpoints")
+		}
+		// Clear plugin_cli fields on claude_compat configs.
+		cfg.Command = ""
+		cfg.Args = nil
+		cfg.PromptMode = ""
+		cfg.OutputMode = ""
+		cfg.JSONLTextField = ""
+		cfg.ResumeArgs = nil
+		cfg.VersionArgs = nil
+		cfg.TimeoutSec = 0
+		cfg.Env = nil
+
 	case protocol.EngineKindPluginCLI:
 		cfg.Provider = strings.ToLower(strings.TrimSpace(cfg.Provider))
 		if cfg.Provider == "" {
@@ -644,7 +684,7 @@ func ValidateCustomEngineConfig(cfg *CustomEngineConfig) error {
 		}
 
 	default:
-		return fmt.Errorf("unsupported engine kind %q: must be api_openai, api_anthropic, or plugin_cli", cfg.Kind)
+		return fmt.Errorf("unsupported engine kind %q: must be api_openai, api_anthropic, plugin_cli, or claude_compat", cfg.Kind)
 	}
 
 	if cfg.ContextWindow <= 0 {
@@ -808,8 +848,8 @@ func (s *EngineConfigStore) Upsert(req UpsertEngineInput) (*CustomEngineConfig, 
 
 	if existingIdx >= 0 {
 		existing := f.Engines[existingIdx]
-		if existing.Kind.IsPluginCLI() != req.Kind.IsPluginCLI() {
-			return nil, fmt.Errorf("cannot change engine kind between API and plugin_cli")
+		if engineKindFamily(existing.Kind) != engineKindFamily(req.Kind) {
+			return nil, fmt.Errorf("cannot change engine kind between api, plugin_cli, and claude_compat")
 		}
 	}
 
@@ -940,6 +980,17 @@ func (s *EngineConfigStore) Delete(id string) (bool, error) {
 
 var slugSanitizeRe = regexp.MustCompile(`[^a-z0-9_-]+`)
 
+func engineKindFamily(kind protocol.EngineKind) string {
+	switch {
+	case kind.IsPluginCLI():
+		return "plugin_cli"
+	case kind.IsClaudeCompat():
+		return "claude_compat"
+	default:
+		return "api"
+	}
+}
+
 func generateUniqueSlug(kind protocol.EngineKind, provider, displayName string, existing []CustomEngineConfig) string {
 	taken := make(map[string]bool, len(existing))
 	for _, e := range existing {
@@ -950,9 +1001,12 @@ func generateUniqueSlug(kind protocol.EngineKind, provider, displayName string, 
 	if kind == protocol.EngineKindPluginCLI {
 		defaultSeed = "custom-cli"
 		reservedSuffix = "-cli"
+	} else if kind == protocol.EngineKindClaudeCompat {
+		defaultSeed = "cc-custom"
+		reservedSuffix = "-cc"
 	}
 	seed := strings.ToLower(strings.TrimSpace(provider))
-	if seed == "" || seed == "custom" || seed == "custom_cli" {
+	if seed == "" || seed == "custom" || seed == "custom_cli" || seed == "custom_cc" {
 		seed = strings.ToLower(strings.TrimSpace(displayName))
 	}
 	seed = slugSanitizeRe.ReplaceAllString(seed, "-")

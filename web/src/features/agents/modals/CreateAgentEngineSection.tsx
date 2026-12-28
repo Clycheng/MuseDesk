@@ -4,16 +4,19 @@ import {
   BUILTIN_ENGINES,
   ENGINE_FULL,
   getCustomApiEngines,
+  getCustomClaudeCompatEngines,
   getCustomHostEngines,
   getCustomPluginCliEngines,
   getEngineDisplayName,
   getEngineInfo,
   getFirstReadyEngine,
   isBuiltinEngine,
+  isClaudeCompatEngine,
   isEngineReady,
   isPluginCliEngine,
   toUIEngineKey,
 } from '@/lib/constants';
+import { buildClaudeInstallCommand } from '@/features/engines/claudeInstallCmd';
 import { useT } from '@/lib/i18n';
 import type { WsConnectionStatus } from '@/lib/ws';
 import type { EngineKey, Host } from '@/types/musedesk';
@@ -48,6 +51,7 @@ export function CreateAgentEngineSection({
 }) {
   const { pick } = useT();
   const [copiedCmd, setCopiedCmd] = useState('');
+  const [useClaudeMirror, setUseClaudeMirror] = useState(true);
 
   if (isSimple) {
     if (host && (isConnecting || probingEngines || (hostOnline && logged))) return null;
@@ -84,6 +88,7 @@ export function CreateAgentEngineSection({
   }
 
   const customEngines = getCustomHostEngines(host);
+  const claudeCompatEngines = getCustomClaudeCompatEngines(host);
   const apiEngines = getCustomApiEngines(host);
   const pluginCliEngines = getCustomPluginCliEngines(host);
   const selectedEngineInfo = getEngineInfo(host, resolvedEngine);
@@ -93,7 +98,7 @@ export function CreateAgentEngineSection({
   const noneLogged = host ? getFirstReadyEngine(host) === null : true;
   const installCmd =
     engine === 'Claude'
-      ? 'npm install -g @anthropic-ai/claude-code'
+      ? buildClaudeInstallCommand(useClaudeMirror)
       : engine === 'Codex'
         ? 'npm install -g @openai/codex'
         : 'brew install --cask antigravity';
@@ -103,6 +108,49 @@ export function CreateAgentEngineSection({
     setCopiedCmd(cmd);
     window.setTimeout(() => setCopiedCmd(''), 1600);
   };
+
+  const renderCustomGroup = (
+    title: string,
+    list: typeof apiEngines,
+    kind: 'cc' | 'api' | 'cli',
+    testId?: string,
+  ) =>
+    list.length > 0 && (
+      <div data-testid={testId} className="mt-2.5">
+        <div className="mb-1 text-[11px] font-medium text-[var(--ink-3)]">{title}</div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {list.map((ce) => {
+            const uiKey = toUIEngineKey(ce.engine);
+            const ready = isEngineReady(host, ce.engine);
+            const active = engine === uiKey;
+            return (
+              <button
+                key={ce.engine}
+                type="button"
+                onClick={() => onSelectEngine(uiKey)}
+                className={`flex flex-col items-start rounded-xl px-3 py-2 text-left transition ${
+                  active ? 'bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]' : 'bg-[var(--fill-2)] hover:bg-[var(--fill)]'
+                }`}
+              >
+                <div className="flex w-full items-center gap-1.5">
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ready ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
+                  <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--ink)]">{ce.displayName || uiKey}</span>
+                  {kind === 'cc' && (
+                    <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-700 dark:text-amber-300">CC 直连</span>
+                  )}
+                  {kind === 'cli' && (
+                    <span className="shrink-0 rounded-full bg-teal-500/14 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#0f766e] dark:bg-teal-500/20 dark:text-[#5eead4]">{pick('本机 CLI', 'CLI')}</span>
+                  )}
+                </div>
+                <span className="mt-0.5 w-full truncate font-mono text-[10.5px] text-[var(--ink-2)]">
+                  {(kind === 'cli' ? ce.command : ce.model) || ce.accountLabel || ce.engine}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
 
   return (
     <div>
@@ -150,72 +198,9 @@ export function CreateAgentEngineSection({
         })}
       </div>
 
-      {apiEngines.length > 0 && (
-        <div className="mt-2.5">
-          <div className="mb-1 text-[11px] font-medium text-[var(--ink-3)]">{pick('兼容 API', 'Compatible APIs')}</div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {apiEngines.map((ce) => {
-              const uiKey = toUIEngineKey(ce.engine);
-              const ready = isEngineReady(host, ce.engine);
-              const active = engine === uiKey;
-              return (
-                <button
-                  key={ce.engine}
-                  type="button"
-                  onClick={() => onSelectEngine(uiKey)}
-                  className={`flex flex-col items-start rounded-xl px-3 py-2 text-left transition ${
-                    active ? 'bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]' : 'bg-[var(--fill-2)] hover:bg-[var(--fill)]'
-                  }`}
-                >
-                  <div className="flex w-full items-center gap-1.5">
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ready ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
-                    <span className="truncate text-xs font-semibold text-[var(--ink)]">{ce.displayName || uiKey}</span>
-                  </div>
-                  <span className="mt-0.5 w-full truncate font-mono text-[10.5px] text-[var(--ink-2)]">
-                    {ce.model || ce.accountLabel || ce.engine}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {pluginCliEngines.length > 0 && (
-        <div data-testid="create-agent-plugin-cli-group" className="mt-2.5">
-          <div className="mb-1 text-[11px] font-medium text-[var(--ink-3)]">{pick('本机插件 CLI', 'Plugin CLIs')}</div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {pluginCliEngines.map((ce) => {
-              const uiKey = toUIEngineKey(ce.engine);
-              const ready = isEngineReady(host, ce.engine);
-              const active = engine === uiKey;
-              return (
-                <button
-                  key={ce.engine}
-                  type="button"
-                  onClick={() => onSelectEngine(uiKey)}
-                  className={`flex flex-col items-start rounded-xl px-3 py-2 text-left transition ${
-                    active ? 'bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]' : 'bg-[var(--fill-2)] hover:bg-[var(--fill)]'
-                  }`}
-                >
-                  <div className="flex w-full items-center gap-1.5">
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ready ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
-                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--ink)]">
-                      {ce.displayName || uiKey}
-                    </span>
-                    <span className="shrink-0 rounded-full bg-teal-500/14 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#0f766e] dark:bg-teal-500/20 dark:text-[#5eead4]">
-                      {pick('本机 CLI', 'CLI')}
-                    </span>
-                  </div>
-                  <span className="mt-0.5 w-full truncate font-mono text-[10.5px] text-[var(--ink-2)]">
-                    {ce.command || ce.accountLabel || ce.engine}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {renderCustomGroup(pick('国产 Key · CC 直连', 'Direct Key · CC'), claudeCompatEngines, 'cc', 'create-agent-claude-compat-group')}
+      {renderCustomGroup(pick('兼容 API', 'Compatible APIs'), apiEngines, 'api')}
+      {renderCustomGroup(pick('本机插件 CLI', 'Plugin CLIs'), pluginCliEngines, 'cli', 'create-agent-plugin-cli-group')}
 
       {!host ? (
         <p className="mt-2 text-xs text-red-500">{pick('请先接入主机。', 'Please connect a host first.')}</p>
@@ -235,6 +220,11 @@ export function CreateAgentEngineSection({
         <p className="mt-2 text-xs text-[var(--ink-2)]">
           {selectedIsBuiltin
             ? pick(`运行在 ${host.name}，使用本机已登录的 ${selectedDisplayName}。`, `Runs on ${host.name} using your local ${selectedDisplayName} login.`)
+            : isClaudeCompatEngine(selectedEngineInfo)
+              ? pick(
+                  `运行在 ${host.name}，以国产 Key 直连原生 Claude Code（${selectedEngineInfo?.model || selectedDisplayName}），完全隔离不污染本机 ~/.claude，享有完整工具/记忆/群聊能力。`,
+                  `Runs native Claude Code on ${host.name} via ${selectedDisplayName}${selectedEngineInfo?.model ? ` (${selectedEngineInfo.model})` : ''} in an isolated env without touching ~/.claude.`,
+                )
             : isPluginCliEngine(selectedEngineInfo)
               ? pick(
                   `运行在 ${host.name}，调用本机命令行「${selectedEngineInfo?.command || selectedDisplayName}」在工作区执行，自动共享三层记忆、能力名片与群聊接力。`,
@@ -292,6 +282,27 @@ export function CreateAgentEngineSection({
                 )}
           </p>
           <div className="space-y-1.5">
+            {engine === 'Claude' && (
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-[var(--ink-2)]">{pick('安装源', 'Registry')}</span>
+                <div className="inline-flex rounded-full bg-[var(--fill)] p-0.5 font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setUseClaudeMirror(true)}
+                    className={`rounded-full px-2 py-0.5 ${useClaudeMirror ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)]'}`}
+                  >
+                    {pick('国内镜像加速', 'China Mirror')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUseClaudeMirror(false)}
+                    className={`rounded-full px-2 py-0.5 ${!useClaudeMirror ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)]'}`}
+                  >
+                    {pick('官方源', 'Official')}
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-2 rounded-xl bg-[#12141c] px-3 py-2 text-[11.5px] text-zinc-100">
               <div className="min-w-0 flex-1 truncate font-mono">
                 <span className="mr-1.5 text-zinc-400">1. {pick('如未安装', 'Install')}:</span>

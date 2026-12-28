@@ -11,6 +11,8 @@ import {
   getEngineDisplayName,
   getEngineInfo,
   getHostEngineList,
+  isApiEngine,
+  isClaudeCompatEngine,
   isEngineReady,
   isPluginCliEngine,
   toUIEngineKey,
@@ -84,7 +86,8 @@ export function ComposerEngineSwitcher({
   const curInfo = getEngineInfo(activeHost, a.engine);
   const curLabel = getEngineDisplayName(activeHost, a.engine);
   const dotColor = curInfo?.accentColor || ENGINE_HEX[curInfo?.provider || ''] || ENGINE_HEX[a.engine] || '#0284c7';
-  const apiList = customList.filter((ce) => !isPluginCliEngine(ce));
+  const claudeCompatList = customList.filter((ce) => isClaudeCompatEngine(ce));
+  const apiList = customList.filter((ce) => isApiEngine(ce));
   const pluginCliList = customList.filter((ce) => isPluginCliEngine(ce));
 
   return (
@@ -145,6 +148,44 @@ export function ComposerEngineSwitcher({
                   </button>
                 );
               })}
+
+              {claudeCompatList.length > 0 && (
+                <div data-testid="composer-engine-claude-compat-group">
+                  <div className="mt-1.5 px-2 py-1 text-[10.5px] font-semibold text-[var(--ink-3)]">
+                    {pick('国产 Key · CC 直连', 'Direct Key · CC')}
+                  </div>
+                  {claudeCompatList.map((ce) => {
+                    const uiKey = toUIEngineKey(ce.engine);
+                    const active = a.engine === uiKey;
+                    const ready = isEngineReady(activeHost, ce.engine);
+                    return (
+                      <button
+                        key={ce.engine}
+                        type="button"
+                        disabled={!ready && !active}
+                        onClick={() => {
+                          onSwitchEngine(threadId, a.id, uiKey);
+                          onCloseMenu();
+                        }}
+                        className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
+                          active
+                            ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)] dark:text-[#60a5fa]'
+                            : ready
+                              ? 'text-[var(--ink)] hover:bg-[var(--fill)]'
+                              : 'cursor-not-allowed text-[var(--ink-3)] opacity-55'
+                        }`}
+                      >
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ready ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
+                        <span className="truncate font-medium">{ce.displayName || uiKey}</span>
+                        <span className="ml-auto shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-700 dark:text-amber-300">
+                          CC 直连
+                        </span>
+                        {active && <Check size={13} strokeWidth={2.6} className="shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {apiList.length > 0 && (
                 <>

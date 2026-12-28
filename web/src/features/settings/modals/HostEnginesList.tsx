@@ -3,6 +3,7 @@ import {
   BUILTIN_ENGINES,
   ENGINE_FULL,
   getCustomHostEngines,
+  isClaudeCompatEngine,
   isEngineReady,
   isPluginCliEngine,
   toUIEngineKey,
@@ -73,16 +74,23 @@ export function HostEnginesList({
           const ready = isEngineReady(host, ce.engine);
           const uiKey = toUIEngineKey(ce.engine);
           const isCli = isPluginCliEngine(ce);
+          const isCc = isClaudeCompatEngine(ce);
           const subtitle = isCli
             ? `${ce.command || ce.accountLabel || ce.engine}${ce.version ? ` · ${ce.version}` : ''}`
-            : ce.model || ce.accountLabel || ce.engine;
+            : isCc
+              ? `${ce.model || ce.accountLabel || ce.engine}${ce.version ? ` · ${ce.version}` : ''}`
+              : ce.model || ce.accountLabel || ce.engine;
           return (
             <div key={ce.engine} className="flex items-center gap-3 px-4 py-3">
               <EngineLogo engine={uiKey} provider={ce.provider} kind={ce.kind} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <span className="truncate text-sm font-semibold">{ce.displayName || uiKey}</span>
-                  {isCli ? (
+                  {isCc ? (
+                    <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                      CC 直连
+                    </span>
+                  ) : isCli ? (
                     <span className="rounded-full bg-teal-500/14 px-1.5 py-0.5 text-[10px] font-semibold text-[#0f766e] dark:bg-teal-500/20 dark:text-[#5eead4]">
                       {pick('本机 CLI', 'CLI')}
                     </span>
@@ -102,9 +110,11 @@ export function HostEnginesList({
                 <span className="text-xs text-[var(--ink-2)]">
                   {ce.enabled === false
                     ? pick('已停用', 'Disabled')
-                    : isCli && ce.installed === false
-                      ? pick('未找到命令', 'Command not found')
-                      : pick('未就绪', 'Unavailable')}
+                    : isCc && ce.installed === false
+                      ? pick('未安装 claude', 'claude not installed')
+                      : isCli && ce.installed === false
+                        ? pick('未找到命令', 'Command not found')
+                        : pick('未就绪', 'Unavailable')}
                 </span>
               )}
             </div>

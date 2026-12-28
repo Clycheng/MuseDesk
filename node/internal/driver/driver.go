@@ -88,6 +88,8 @@ type SessionOptions struct {
 	MCPServers         []MCPServerConfig
 	Permission         protocol.PermissionMode
 	EnvOverrides       map[string]string
+	EngineIDOverride   protocol.EngineID
+	RedactSecrets      []string
 	IsolatedServer     bool
 	MemorySearch       MemorySearchFunc
 	RelayListTargets   RelayListTargetsFunc
