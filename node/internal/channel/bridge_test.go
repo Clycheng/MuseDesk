@@ -19,9 +19,10 @@ import (
 )
 
 type fakeBackend struct {
-	mu         sync.Mutex
-	threads    []ThreadInfo
-	dispatched []map[string]any
+	mu           sync.Mutex
+	threads      []ThreadInfo
+	dispatched   []map[string]any
+	latestAssist map[string]string
 }
 
 func (f *fakeBackend) ListChannelThreads() []ThreadInfo {
@@ -42,6 +43,16 @@ func (f *fakeBackend) HandleIncoming(_ context.Context, raw []byte) {
 	f.mu.Lock()
 	f.dispatched = append(f.dispatched, m)
 	f.mu.Unlock()
+}
+
+func (f *fakeBackend) GetLatestAssistantMessage(threadID string) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.latestAssist == nil {
+		return "", false
+	}
+	txt, ok := f.latestAssist[threadID]
+	return txt, ok && strings.TrimSpace(txt) != ""
 }
 
 func TestWeixinILinkQRLoginAndBridgeRoundTrip(t *testing.T) {

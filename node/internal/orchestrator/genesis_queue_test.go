@@ -422,3 +422,139 @@ func TestGenesisBatchCloudSandboxOmitsLocalVideoSkills(t *testing.T) {
 		t.Fatalf("expected cloud sandbox video director to keep social-copywriting, got %+v", ag.Profile.SkillRefs)
 	}
 }
+
+func TestGenesisBatchExplicitNamePreservedInPromptAndAgent(t *testing.T) {
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "ws-explicit-name")
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hub := &skillhub.Hub{HomeDir: home}
+	_ = hub.EnsureOfficialSkills()
+
+	o := New("host_batch_name", filepath.Join(home, "data"), wsDir, nil, hub, func(protocol.Envelope) {})
+	defer func() { _ = o.Close() }()
+
+	// Unit check buildBatchGenesisPrompt always includes explicit item.Name even when prompt/role/goal exist.
+	prompt := buildBatchGenesisPrompt(AdminGenesisBatchItem{
+		Name:   "周明",
+		Role:   "短视频编导",
+		Goal:   "爆款脚本拆解",
+		Prompt: "擅长拆解热门短视频结构",
+	})
+	if !strings.Contains(prompt, "Name: 周明") || !strings.Contains(prompt, "must keep this exact name") {
+		t.Fatalf("expected explicit Name instruction in prompt, got %q", prompt)
+	}
+
+	var seenPrompts []string
+	var promptMu atomic.Int32
+	promptCh := make(chan string, 4)
+	o.SetGenesisInvoker(func(_ context.Context, _ protocol.EngineID, _, userPrompt string) (string, error) {
+		promptCh <- userPrompt
+		n := promptMu.Add(1)
+		// Deliberately return a DIFFERENT LLM-generated name to verify item.Name takes precedence.
+		return makeUnifiedGenesisJSON(fmt.Sprintf("模型乱起名%d", n), "增长策划"), nil
+	})
+
+	job, err := o.EnqueueAdminGenesisBatch(context.Background(), AdminGenesisBatchRequest{
+		WorkspaceID:   "ws_explicit",
+		WorkspacePath: wsDir,
+		Items: []AdminGenesisBatchItem{
+			{Name: "周明", Role: "增长策划", Goal: "负责拉新增长"},
+			{Name: "林悦", Role: "内容主编", Prompt: "负责公众号与小红书"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("EnqueueAdminGenesisBatch failed: %v", err)
+	}
+	finalJob := waitForBatchJobTerminal(t, o, job.JobID, "ws_explicit", 5*time.Second)
+	if finalJob.Status != GenesisJobStatusCompleted {
+		t.Fatalf("expected completed, got %+v", finalJob)
+	}
+	close(promptCh)
+	for p := range promptCh {
+		seenPrompts = append(seenPrompts, p)
+	}
+	combinedPrompts := strings.Join(seenPrompts, "\n---\n")
+	if !strings.Contains(combinedPrompts, "Name: 周明") || !strings.Contains(combinedPrompts, "Name: 林悦") {
+		t.Fatalf("expected explicit names forwarded to model prompts, got:\n%s", combinedPrompts)
+	}
+
+	if finalJob.Items[0].AgentName != "周明" {
+		t.Fatalf("expected item[0] to keep explicit requested name '周明', got %q", finalJob.Items[0].AgentName)
+	}
+	if finalJob.Items[1].AgentName != "林悦" {
+		t.Fatalf("expected item[1] to keep explicit requested name '林悦', got %q", finalJob.Items[1].AgentName)
+	}
+}
+
+func TestGenesisBatchConcurrentUnnamedWorkersShareReservedNames(t *testing.T) {
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "ws-concurrent-names")
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hub := &skillhub.Hub{HomeDir: home}
+	_ = hub.EnsureOfficialSkills()
+
+	o := New("host_batch_reserved", filepath.Join(home, "data"), wsDir, nil, hub, func(protocol.Envelope) {})
+	defer func() { _ = o.Close() }()
+
+	// Pre-seed an existing agent "周衡" so concurrent unnamed workers colliding on "周衡"
+	// must assign clean sequential names ("周衡 2", "周衡 3", "周衡 4", "周衡 5") and NEVER stack ("周衡 2 2").
+	o.CreateAgent("周衡", "顾问", protocol.EngineClaude, wsDir)
+
+	var seenExplicitReserved atomic.Bool
+	o.SetGenesisInvoker(func(_ context.Context, _ protocol.EngineID, _, userPrompt string) (string, error) {
+		if strings.Contains(userPrompt, "专属预留名") && !strings.Contains(userPrompt, "Name: 专属预留名") {
+			seenExplicitReserved.Store(true)
+		}
+		time.Sleep(25 * time.Millisecond)
+		// Every worker stubbornly tries to generate "周衡" to stress concurrent collision handling.
+		return makeUnifiedGenesisJSON("周衡", "研究员"), nil
+	})
+
+	job, err := o.EnqueueAdminGenesisBatch(context.Background(), AdminGenesisBatchRequest{
+		WorkspaceID:   "ws_reserved",
+		WorkspacePath: wsDir,
+		Items: []AdminGenesisBatchItem{
+			{Role: "研究员1", Goal: "方向1"},
+			{Role: "研究员2", Goal: "方向2"},
+			{Role: "研究员3", Goal: "方向3"},
+			{Role: "研究员4", Goal: "方向4"},
+			{Name: "专属预留名", Role: "总监", Goal: "统筹"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("EnqueueAdminGenesisBatch failed: %v", err)
+	}
+	finalJob := waitForBatchJobTerminal(t, o, job.JobID, "ws_reserved", 10*time.Second)
+	if finalJob.Status != GenesisJobStatusCompleted {
+		t.Fatalf("expected completed, got %+v", finalJob)
+	}
+	if !seenExplicitReserved.Load() {
+		t.Fatalf("expected unnamed workers to see pre-seeded explicit batch name in ExistingNames prompt")
+	}
+
+	seenNames := map[string]bool{}
+	for _, it := range finalJob.Items {
+		if it.AgentName == "" {
+			t.Fatalf("missing agentName on item %+v", it)
+		}
+		if seenNames[it.AgentName] {
+			t.Fatalf("duplicate agent name produced across batch: %q (items=%+v)", it.AgentName, finalJob.Items)
+		}
+		seenNames[it.AgentName] = true
+		if strings.Contains(it.AgentName, " 2 2") || strings.Contains(it.AgentName, " 3 2") || strings.Contains(it.AgentName, " 4 2") {
+			t.Fatalf("stacked duplicate numeric suffix detected: %q", it.AgentName)
+		}
+	}
+	if finalJob.Items[4].AgentName != "专属预留名" {
+		t.Fatalf("expected explicit reserved item to keep exact name '专属预留名', got %q", finalJob.Items[4].AgentName)
+	}
+	for _, want := range []string{"周衡 2", "周衡 3", "周衡 4", "周衡 5"} {
+		if !seenNames[want] {
+			t.Fatalf("expected clean sequential name %q in batch results, got %v", want, seenNames)
+		}
+	}
+}

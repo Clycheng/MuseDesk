@@ -367,6 +367,9 @@ func (o *Orchestrator) finalizeExtendedAdminPlanAsDraft(
 	if len(req.CreateAgents) > 0 {
 		payloadObj["createAgents"] = req.CreateAgents
 	}
+	if len(req.UpdateAgents) > 0 {
+		payloadObj["updateAgents"] = req.UpdateAgents
+	}
 	if len(req.CreateGroups) > 0 {
 		payloadObj["createGroups"] = req.CreateGroups
 	}

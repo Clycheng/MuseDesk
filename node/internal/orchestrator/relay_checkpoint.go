@@ -431,8 +431,8 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 		if isFreeGroup && (isExecutionMode || roundLimit == 0) && executedTurns >= ExecutionSafetyValveTurns {
 			reason := fmt.Sprintf("单任务连续执行已达 %d 轮安全阀上限，已自动暂停防暗循环。", ExecutionSafetyValveTurns)
 			o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusStalled, reason)
-			o.sendEnv("agent.event", threadID, "", map[string]any{
-				"kind": "error", "code": "runtime_safety_valve", "message": reason,
+			o.sendEnv(protocol.EnvelopeTypeAgentEvent, threadID, "", map[string]any{
+				"kind": protocol.EventKindError, "code": protocol.CodeRuntimeSafetyValve, "message": reason,
 			})
 			return
 		}
@@ -500,8 +500,8 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 			} else if (!meta.IsWatchdogNudge || executedTurns != 1) && o.recordThreadRunProgress(threadID, false) >= StallNoProgressTurns {
 				reason := fmt.Sprintf("连续 %d 轮无实质推进（无文件改动/工具交付/阶段跃迁），已自动暂停等待介入。", StallNoProgressTurns)
 				o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusStalled, reason)
-				o.sendEnv("agent.event", threadID, "", map[string]any{
-					"kind": "error", "code": "runtime_stalled", "message": reason,
+				o.sendEnv(protocol.EnvelopeTypeAgentEvent, threadID, "", map[string]any{
+					"kind": protocol.EventKindError, "code": protocol.CodeRuntimeStalled, "message": reason,
 				})
 				return
 			}
@@ -557,9 +557,9 @@ func (o *Orchestrator) pauseFreeGroupAtCheckpoint(threadID string, queue []relay
 
 	o.broadcastRelayCheckpointUpdated(threadID, cp)
 	o.finalizeThreadRunIfNotShutdown(context.Background(), threadID, storage.RunStatusAwaitingApproval, fmt.Sprintf("讨论已执行 %d 轮并暂停等待确认", executedTurns))
-	o.sendEnv("agent.event", threadID, "", map[string]any{
-		"kind":    "error",
-		"code":    "relay_limit_reached",
+	o.sendEnv(protocol.EnvelopeTypeAgentEvent, threadID, "", map[string]any{
+		"kind":    protocol.EventKindError,
+		"code":    protocol.CodeRelayLimitReached,
 		"message": fmt.Sprintf("群聊自动接力已执行 %d 轮并暂停，等待你确认是否继续。", executedTurns),
 	})
 }
@@ -587,6 +587,14 @@ func (o *Orchestrator) finalizeOrThrowbackChain(
 		}
 	}
 	o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusIdle, "")
+	if isFreeGroup && executedTurns >= 2 && strings.TrimSpace(lastReplyText) != "" && ctx.Err() == nil && !o.isTargetThreadUserStopped(threadID) {
+		o.sendEnv(protocol.EnvelopeTypeAgentEvent, threadID, lastSpeakerID, map[string]any{
+			"kind":          protocol.EventKindGroupConcluded,
+			"code":          protocol.CodeGroupConcluded,
+			"summary":       lastReplyText,
+			"executedTurns": executedTurns,
+		})
+	}
 }
 
 // HandleRelayCheckpointAction handles user "continue" or "stop" decisions on a paused free-group checkpoint.

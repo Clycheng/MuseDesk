@@ -28,11 +28,12 @@ type outboundMediaItem struct {
 
 // ThreadInfo is a lightweight view of an orchestrator thread exposed to IM channels.
 type ThreadInfo struct {
-	ID      string
-	Type    string // "dm" | "group"
-	Name    string
-	AgentID string
-	Engine  string
+	ID            string
+	Type          string // "dm" | "group"
+	Name          string
+	AgentID       string
+	Engine        string
+	WorkspaceName string
 }
 
 // HostBackend decouples Channel Bridge from Orchestrator internals so both remain cleanly testable.
@@ -40,6 +41,7 @@ type HostBackend interface {
 	ListChannelThreads() []ThreadInfo
 	FormatQuotasSummary() string
 	HandleIncoming(ctx context.Context, raw []byte)
+	GetLatestAssistantMessage(threadID string) (text string, ok bool)
 }
 
 type pendingReply struct {
@@ -64,19 +66,22 @@ type pendingApproval struct {
 // Bridge routes inbound IM messages (WeChat ClawBot, Feishu, etc.) into the local
 // MuseDesk Orchestrator and streams completed replies & approval prompts back to mobile IM.
 type Bridge struct {
-	mu            sync.Mutex
-	baseDir       string
-	store         *ConfigStore
-	cfg           *ChannelsConfig
-	backend       HostBackend
-	adapters      map[ChannelKind]Adapter
-	ctx           context.Context
-	cancel        context.CancelFunc
-	pending       map[string]*pendingReply     // threadID -> active IM reply collector
-	approvals     map[string]*pendingApproval  // chatKey -> pending approval prompt
-	webURL        string                       // normalized web console URL for summary footers
-	cachedDetails map[string]detailsCacheEntry // chatKey -> latest collapsed details (in-memory, bounded)
-	onStatusPush  func(snapshot map[string]any)
+	mu                 sync.Mutex
+	baseDir            string
+	store              *ConfigStore
+	cfg                *ChannelsConfig
+	backend            HostBackend
+	adapters           map[ChannelKind]Adapter
+	ctx                context.Context
+	cancel             context.CancelFunc
+	pending            map[string]*pendingReply     // threadID -> active IM reply collector
+	approvals          map[string]*pendingApproval  // chatKey -> pending approval prompt
+	webURL             string                       // normalized web console URL for summary footers
+	cachedDetails      map[string]detailsCacheEntry // chatKey -> latest collapsed details (in-memory, bounded)
+	lastDetailThreadID map[string]string            // chatKey -> threadID of cachedDetails entry
+	lastPauseNotify    map[string]time.Time         // threadID:code -> last auto-pause push timestamp
+	nowFn              func() time.Time             // injectable clock for deterministic cooldown tests
+	onStatusPush       func(snapshot map[string]any)
 }
 
 func NewBridge(baseDir string, backend HostBackend, onStatusPush func(map[string]any)) *Bridge {
@@ -86,15 +91,18 @@ func NewBridge(baseDir string, backend HostBackend, onStatusPush func(map[string
 		cfg = &ChannelsConfig{ChatBindings: map[string]string{}}
 	}
 	return &Bridge{
-		baseDir:       baseDir,
-		store:         store,
-		cfg:           cfg,
-		backend:       backend,
-		adapters:      map[ChannelKind]Adapter{},
-		pending:       map[string]*pendingReply{},
-		approvals:     map[string]*pendingApproval{},
-		cachedDetails: map[string]detailsCacheEntry{},
-		onStatusPush:  onStatusPush,
+		baseDir:            baseDir,
+		store:              store,
+		cfg:                cfg,
+		backend:            backend,
+		adapters:           map[ChannelKind]Adapter{},
+		pending:            map[string]*pendingReply{},
+		approvals:          map[string]*pendingApproval{},
+		cachedDetails:      map[string]detailsCacheEntry{},
+		lastDetailThreadID: map[string]string{},
+		lastPauseNotify:    map[string]time.Time{},
+		nowFn:              time.Now,
+		onStatusPush:       onStatusPush,
 	}
 }
 
@@ -455,10 +463,16 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 		}
 	}
 
-	// 2. Built-in slash commands
-	if strings.HasPrefix(text, "/") && len(msg.Attachments) == 0 {
-		b.handleSlashCommand(target, key, text)
-		return
+	// 2. Built-in slash commands & exact short Chinese detail-expansion commands
+	if len(msg.Attachments) == 0 {
+		if strings.HasPrefix(text, "/") {
+			b.handleSlashCommand(target, key, text)
+			return
+		}
+		if isExpandDetailsCommand(text) {
+			b.handleMoreCommand(target, key)
+			return
+		}
 	}
 
 	// 3. Normal prompt (with optional inbound images/files) -> dispatch to bound MuseDesk thread
@@ -507,7 +521,7 @@ func (b *Bridge) handleSlashCommand(target OutboundTarget, key, text string) {
 			"- `/switch <序号或名称>` 切换当前对话",
 			"- `/use claude | codex | antigravity` 热切换 AI 引擎",
 			"- `/quota` 查看各引擎实时剩余额度",
-			"- `/more` 展开最近一条回复的完整详情",
+			"- `/more` 或回复 `展开`/`详情` 展开最近一条回复的完整详情",
 			"- `/stop` 立即中断当前生成",
 			"- 遇到审批卡片时，回复 `允许`（或 `y`）/ `拒绝`（或 `n`）",
 		}, "\n"))
@@ -558,6 +572,7 @@ func (b *Bridge) handleSlashCommand(target OutboundTarget, key, text string) {
 		b.mu.Lock()
 		b.cfg.ChatBindings[key] = matched.ID
 		delete(b.cachedDetails, key)
+		delete(b.lastDetailThreadID, key)
 		_ = b.store.Save(b.cfg)
 		b.mu.Unlock()
 		b.sendReply(target, "已切换会话", fmt.Sprintf("当前已绑定 **%s**（%s），直接发消息即可继续。", matched.Name, matched.Engine))
@@ -582,7 +597,7 @@ func (b *Bridge) handleSlashCommand(target OutboundTarget, key, text string) {
 		summary := b.backend.FormatQuotasSummary()
 		b.sendReply(target, "实时引擎额度", summary)
 
-	case "/more":
+	case "/more", "/detail":
 		b.handleMoreCommand(target, key)
 
 	case "/stop":

@@ -4,8 +4,10 @@ import type {
   AdminCreatedGroupRef,
   AdminPlanDeleteTargetPreview,
   AdminPlanPreview,
+  AdminPlanUpdateAgentPreview,
   AdminPlanUpdateGroupPreview,
   AdminReceipt,
+  AdminUpdatedAgentRef,
 } from '@/types/musedesk';
 
 function mapStringList(raw: unknown): string[] | undefined {
@@ -30,6 +32,23 @@ function mapDeleteTargetsFromWire(raw: unknown): AdminPlanDeleteTargetPreview[] 
       ...(typeof item.memoryCount === 'number' ? { memoryCount: item.memoryCount } : {}),
       ...(typeof item.ageMinutes === 'number' ? { ageMinutes: item.ageMinutes } : {}),
       ...(typeof item.withinFreeWindow === 'boolean' ? { withinFreeWindow: item.withinFreeWindow } : {}),
+    }));
+}
+
+function mapUpdateAgentsFromWire(raw: unknown): AdminPlanUpdateAgentPreview[] {
+  if (!Array.isArray(raw)) return [];
+  return (raw as Array<Record<string, unknown>>)
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => ({
+      agentId: String(item.agentId || '').trim(),
+      currentName: String(item.currentName || item.agentId || '').trim(),
+      ...(item.newName ? { newName: String(item.newName) } : {}),
+      ...(item.currentRole ? { currentRole: String(item.currentRole) } : {}),
+      ...(item.newRole ? { newRole: String(item.newRole) } : {}),
+      ...(typeof item.currentGrad === 'number' ? { currentGrad: item.currentGrad } : {}),
+      ...(typeof item.newGrad === 'number' ? { newGrad: item.newGrad } : {}),
+      ...(item.workspaceId ? { workspaceId: String(item.workspaceId) } : {}),
+      ...(item.workspaceName ? { workspaceName: String(item.workspaceName) } : {}),
     }));
 }
 
@@ -66,6 +85,7 @@ export function mapAdminPlanPreviewFromWire(raw: unknown): AdminPlanPreview | un
   const r = raw as Record<string, unknown>;
   const summary = String(r.summary || '').trim();
   const rawAgents = Array.isArray(r.createAgents) ? (r.createAgents as Array<Record<string, unknown>>) : [];
+  const updateAgents = mapUpdateAgentsFromWire(r.updateAgents);
   const rawGroups = Array.isArray(r.createGroups) ? (r.createGroups as Array<Record<string, unknown>>) : [];
   const updateGroups = mapUpdateGroupsFromWire(r.updateGroups);
   const deleteAgents = mapDeleteTargetsFromWire(r.deleteAgents);
@@ -73,6 +93,7 @@ export function mapAdminPlanPreviewFromWire(raw: unknown): AdminPlanPreview | un
   if (
     !summary &&
     rawAgents.length === 0 &&
+    updateAgents.length === 0 &&
     rawGroups.length === 0 &&
     updateGroups.length === 0 &&
     deleteAgents.length === 0 &&
@@ -131,6 +152,7 @@ export function mapAdminPlanPreviewFromWire(raw: unknown): AdminPlanPreview | un
           })),
         }
       : {}),
+    ...(updateAgents.length > 0 ? { updateAgents } : {}),
     ...(updateGroups.length > 0 ? { updateGroups } : {}),
     ...(deleteAgents.length > 0 ? { deleteAgents } : {}),
     ...(deleteGroups.length > 0 ? { deleteGroups } : {}),
@@ -144,6 +166,7 @@ export function mapAdminReceiptFromWire(hostId: string, raw: unknown): AdminRece
   const auditId = String(r.auditId || '').trim();
   if (!id && !auditId) return null;
   const rawAgents = Array.isArray(r.createdAgents) ? (r.createdAgents as Array<Record<string, unknown>>) : [];
+  const rawUpdatedAgents = Array.isArray(r.updatedAgents) ? (r.updatedAgents as Array<Record<string, unknown>>) : [];
   const rawGroups = Array.isArray(r.createdGroups) ? (r.createdGroups as Array<Record<string, unknown>>) : [];
   const createdAgents: AdminCreatedAgentRef[] = rawAgents
     .map((a) => {
@@ -172,6 +195,23 @@ export function mapAdminReceiptFromWire(hostId: string, raw: unknown): AdminRece
       };
     })
     .filter((x): x is AdminCreatedGroupRef => x !== null);
+  const updatedAgents: AdminUpdatedAgentRef[] = rawUpdatedAgents
+    .map((a) => {
+      const rawAid = String(a.agentId || '').trim();
+      const rawTid = String(a.threadId || '').trim();
+      if (!rawAid && !rawTid) return null;
+      return {
+        agentId: scopeAgentId(hostId, rawAid),
+        threadId: scopedThreadKey(hostId, rawTid || `dm-${rawAid}`),
+        ...(a.oldName ? { oldName: String(a.oldName) } : {}),
+        name: String(a.name || ''),
+        ...(a.oldRole ? { oldRole: String(a.oldRole) } : {}),
+        role: String(a.role || ''),
+        ...(typeof a.oldGrad === 'number' ? { oldGrad: a.oldGrad } : {}),
+        ...(typeof a.grad === 'number' ? { grad: a.grad } : {}),
+      };
+    })
+    .filter((x): x is AdminUpdatedAgentRef => x !== null);
   return {
     id: id || `ar_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     auditId: auditId || id,
@@ -180,6 +220,7 @@ export function mapAdminReceiptFromWire(hostId: string, raw: unknown): AdminRece
     status: r.status === 'partial_failed' ? 'partial_failed' : 'applied',
     ...(r.errorMessage ? { errorMessage: String(r.errorMessage) } : {}),
     ...(createdAgents.length > 0 ? { createdAgents } : {}),
+    ...(updatedAgents.length > 0 ? { updatedAgents } : {}),
     ...(createdGroups.length > 0 ? { createdGroups } : {}),
     createdAt: Number(r.createdAt || Date.now()),
   };

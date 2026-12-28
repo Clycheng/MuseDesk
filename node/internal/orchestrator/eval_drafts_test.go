@@ -237,7 +237,7 @@ func TestDraftPlansImmutableHashAtomicApproveConcurrentIdempotencyAndLimits(t *t
 					{ClientRef: "qa1", Name: "质量验收", Role: "测试", Engine: string(protocol.EngineClaude), PermissionMode: "ask"},
 				},
 				CreateGroups: []AdminCreateGroupInput{
-					{Name: title + "执行群", MemberRefs: []string{"dev1", "qa1"}, LeadRef: "dev1"},
+					{Name: title + "执行群", MemberRefs: []string{"dev1", "qa1"}, LeadRef: "dev1", RunMode: storage.RunModeExecution},
 				},
 			},
 		}
@@ -395,6 +395,11 @@ func TestDraftPlansImmutableHashAtomicApproveConcurrentIdempotencyAndLimits(t *t
 	nkSaved, _ := orch.Store().GetDraftPlan(noKickoffDraft.ID, wsScope)
 	if nkSaved == nil || nkSaved.KickoffDispatched {
 		t.Fatalf("expected DB kickoff_dispatched=0 when no kickoff was sent, got %+v", nkSaved)
+	}
+	// Ordinary draft group without workflow or explicit runMode defaults to discussion mode.
+	nkRunRow, err := orch.Store().GetThreadRun(nkRes.CreatedGroupID, wsScope)
+	if err != nil || nkRunRow == nil || nkRunRow.RunMode != storage.RunModeDiscussion {
+		t.Fatalf("expected ordinary draft group without workflow to default to discussion mode, got %+v err=%v", nkRunRow, err)
 	}
 }
 

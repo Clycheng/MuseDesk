@@ -2,6 +2,7 @@ import {
   compareThreadsForSidebar,
   computeHostAttentionSummary,
   computeOtherWorkspacesAttention,
+  computeThreadAttention,
   extractRelayMaxTurnsFromWire,
   formatBadgeCount,
   hasActiveThreadTurn,
@@ -154,6 +155,24 @@ describe('core threadAttention regressions', () => {
     const otherAtt = computeOtherWorkspacesAttention(summary, 'ws_a');
     expect(otherAtt.count).toBeGreaterThan(0);
     expect(formatBadgeCount(120)).toBe('99+');
+  });
+
+  it('elevates awaiting_approval and stalled runStatus to Tier 1 and clears immediately on running (US-03F12)', () => {
+    const awaiting = makeThread({ id: 'g_1', type: 'group', runStatus: 'awaiting_approval' });
+    const awaitingInfo = computeThreadAttention(awaiting, undefined, []);
+    expect(awaitingInfo.tier).toBe(1);
+    expect(awaitingInfo.kind).toBe('approval');
+
+    const stalled = makeThread({ id: 'g_2', type: 'group', runStatus: 'stalled' });
+    const stalledInfo = computeThreadAttention(stalled, undefined, []);
+    expect(stalledInfo.tier).toBe(1);
+    expect(stalledInfo.kind).toBe('relay_paused');
+    expect(stalledInfo.urgentRed).toBe(true);
+
+    const resumed = makeThread({ id: 'g_1', type: 'group', runStatus: 'running' });
+    const resumedInfo = computeThreadAttention(resumed, undefined, []);
+    expect(resumedInfo.tier).toBe(4);
+    expect(resumedInfo.kind).toBe('none');
   });
 });
 

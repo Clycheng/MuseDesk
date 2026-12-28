@@ -501,10 +501,11 @@ export function computeThreadAttention(
   const unread = computeUnreadForThread(thread, cursor);
   const hasApproval =
     thread.messages.some((m) => Boolean(m.approval && !m.approval.done)) ||
-    (thread.pendingDraftCount ?? 0) > 0;
+    (thread.pendingDraftCount ?? 0) > 0 ||
+    thread.runStatus === 'awaiting_approval';
   const wfStatus = thread.workflow?.status;
   const hasWorkflowGate = wfStatus === 'waiting_approval' || wfStatus === 'blocked';
-  const hasRelayPause = hasActiveRelayPause(thread);
+  const hasRelayPause = hasActiveRelayPause(thread) || thread.runStatus === 'stalled';
   const tier1Count =
     (hasApproval ? 1 : 0) + (hasWorkflowGate ? 1 : 0) + (hasRelayPause ? 1 : 0);
 

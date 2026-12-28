@@ -175,16 +175,18 @@ type AdminCreateGroupInput struct {
 	WorkspacePath string              `json:"workspacePath,omitempty"`
 	MemberRefs    []string            `json:"memberRefs"`
 	LeadRef       string              `json:"leadRef,omitempty"`
+	RunMode       string              `json:"runMode,omitempty"`
 	Workflow      *AdminWorkflowInput `json:"workflow,omitempty"`
 }
 
 type AdminApplyPlanRequest struct {
-	Summary        string                  `json:"summary"`
-	CreateAgents   []AdminCreateAgentInput `json:"createAgents,omitempty"`
-	CreateGroups   []AdminCreateGroupInput `json:"createGroups,omitempty"`
-	UpdateGroups   []AdminUpdateGroupInput `json:"updateGroups,omitempty"`
-	DeleteAgentIDs []string                `json:"deleteAgentIds,omitempty"`
-	DeleteGroupIDs []string                `json:"deleteGroupIds,omitempty"`
+	Summary        string                          `json:"summary"`
+	CreateAgents   []AdminCreateAgentInput         `json:"createAgents,omitempty"`
+	UpdateAgents   []protocol.AdminUpdateAgentSpec `json:"updateAgents,omitempty"`
+	CreateGroups   []AdminCreateGroupInput         `json:"createGroups,omitempty"`
+	UpdateGroups   []AdminUpdateGroupInput         `json:"updateGroups,omitempty"`
+	DeleteAgentIDs []string                        `json:"deleteAgentIds,omitempty"`
+	DeleteGroupIDs []string                        `json:"deleteGroupIds,omitempty"`
 }
 
 type AdminApplyPlanResult struct {
@@ -194,6 +196,7 @@ type AdminApplyPlanResult struct {
 	DraftID       string                          `json:"draftId,omitempty"`
 	PayloadHash   string                          `json:"payloadHash,omitempty"`
 	CreatedAgents []protocol.AdminCreatedAgentRef `json:"createdAgents,omitempty"`
+	UpdatedAgents []protocol.AdminUpdatedAgentRef `json:"updatedAgents,omitempty"`
 	CreatedGroups []protocol.AdminCreatedGroupRef `json:"createdGroups,omitempty"`
 	UpdatedGroups []AdminUpdatedGroupRef          `json:"updatedGroups,omitempty"`
 	DeletedAgents []AdminDeletedEntityRef         `json:"deletedAgents,omitempty"`
@@ -1160,6 +1163,9 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		}
 		return o.failAdminPlan(httpCode, aid, callerName, tid, "", blockedStatus, nil, detail)
 	}
+	if blockedStatus, detail := scanRawAdminUpdateAgentsForbiddenFields(rawObj); blockedStatus != "" {
+		return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, "", blockedStatus, nil, detail)
+	}
 
 	// Step 3: Struct decode & permissionMode escalation check.
 	var req AdminApplyPlanRequest
@@ -1191,12 +1197,12 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	if req.Summary == "" || utf8.RuneCountInString(req.Summary) > AdminMaxSummaryRunes {
 		return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("summary is required and must be at most %d characters", AdminMaxSummaryRunes))
 	}
-	if len(req.CreateAgents) == 0 && len(req.CreateGroups) == 0 && len(req.UpdateGroups) == 0 && len(delAgentIDs) == 0 && len(delGroupIDs) == 0 {
+	if len(req.CreateAgents) == 0 && len(req.UpdateAgents) == 0 && len(req.CreateGroups) == 0 && len(req.UpdateGroups) == 0 && len(delAgentIDs) == 0 && len(delGroupIDs) == 0 {
 		return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, "plan must include at least one create, update, or delete action")
 	}
-	if len(req.CreateAgents) > AdminMaxCreateAgents || len(req.CreateGroups) > AdminMaxCreateGroups ||
+	if len(req.CreateAgents) > AdminMaxCreateAgents || len(req.UpdateAgents) > AdminMaxUpdateAgents || len(req.CreateGroups) > AdminMaxCreateGroups ||
 		len(req.UpdateGroups) > AdminMaxUpdateGroups || len(delAgentIDs) > AdminMaxDeleteAgents || len(delGroupIDs) > AdminMaxDeleteGroups {
-		detail := fmt.Sprintf("plan exceeds batch limits (max create %d/%d, update %d, delete %d/%d)", AdminMaxCreateAgents, AdminMaxCreateGroups, AdminMaxUpdateGroups, AdminMaxDeleteAgents, AdminMaxDeleteGroups)
+		detail := fmt.Sprintf("plan exceeds batch limits (max create %d/%d, update %d/%d, delete %d/%d)", AdminMaxCreateAgents, AdminMaxCreateGroups, AdminMaxUpdateAgents, AdminMaxUpdateGroups, AdminMaxDeleteAgents, AdminMaxDeleteGroups)
 		return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "blocked_plan_limit", nil, detail)
 	}
 
@@ -1297,6 +1303,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		Workspace   resolvedAdminWorkspace
 		MemberRefs  []string
 		LeadRef     string
+		RunMode     string
 		HasWorkflow bool
 		GateMode    protocol.WorkflowGateMode
 		Goal        string
@@ -1339,45 +1346,33 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		name := strings.TrimSpace(rawAg.Name)
 		role := strings.TrimSpace(rawAg.Role)
 		if name == "" || utf8.RuneCountInString(name) > AdminMaxAgentNameRunes {
-			detail := fmt.Sprintf("createAgents[%d].name is required (1-%d chars)", i, AdminMaxAgentNameRunes)
-			auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-			return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+			return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createAgents[%d].name is required (1-%d chars)", i, AdminMaxAgentNameRunes))
 		}
 		if role == "" || utf8.RuneCountInString(role) > AdminMaxRoleRunes {
-			detail := fmt.Sprintf("createAgents[%d].role is required (1-%d chars)", i, AdminMaxRoleRunes)
-			auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-			return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+			return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createAgents[%d].role is required (1-%d chars)", i, AdminMaxRoleRunes))
 		}
 		cRef := strings.TrimSpace(rawAg.ClientRef)
 		if cRef != "" {
 			if _, dup := batchAgentByRef[cRef]; dup {
-				detail := fmt.Sprintf("duplicate clientRef %q in createAgents", cRef)
-				auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-				return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+				return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("duplicate clientRef %q in createAgents", cRef))
 			}
 			if _, col := existingAgents[cRef]; col {
-				detail := fmt.Sprintf("clientRef %q collides with existing agentId", cRef)
-				auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-				return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+				return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("clientRef %q collides with existing agentId", cRef))
 			}
 		}
 
 		ws, wsStatus, wsErr := o.resolveAdminWorkspace(rawAg.WorkspaceID, rawAg.WorkspacePath, callerWS, wsByID, wsByPath)
 		if wsErr != nil {
-			auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, wsStatus, nil, wsErr.Error())
-			return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: wsStatus, AuditID: auditID, Message: wsErr.Error()}
+			return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, wsStatus, nil, wsErr.Error())
 		}
 		if scopeStatus, scopeErr := validateAdminTargetWorkspace(ws); scopeErr != nil {
-			auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, scopeStatus, nil, scopeErr.Error())
-			return http.StatusForbidden, AdminApplyPlanResult{OK: false, Status: scopeStatus, AuditID: auditID, Message: scopeErr.Error()}
+			return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, req.Summary, scopeStatus, nil, scopeErr.Error())
 		}
 
 		engID := protocol.EngineID(strings.TrimSpace(rawAg.Engine))
 		if engID != "" {
 			if len(registeredDrivers) > 0 && !registeredDrivers[engID] {
-				detail := fmt.Sprintf("createAgents[%d].engine %q is not a registered engine", i, engID)
-				auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-				return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+				return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createAgents[%d].engine %q is not a registered engine", i, engID))
 			}
 		} else {
 			engID = defaultEngine
@@ -1458,9 +1453,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	for i, rawGrp := range req.CreateGroups {
 		gName := strings.TrimSpace(rawGrp.Name)
 		if gName == "" || utf8.RuneCountInString(gName) > AdminMaxGroupNameRunes {
-			detail := fmt.Sprintf("createGroups[%d].name is required (1-%d chars)", i, AdminMaxGroupNameRunes)
-			auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-			return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+			return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createGroups[%d].name is required (1-%d chars)", i, AdminMaxGroupNameRunes))
 		}
 		seenRefs := map[string]bool{}
 		dedupRefs := make([]string, 0, len(rawGrp.MemberRefs))
@@ -1471,47 +1464,35 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 			}
 			_, isNew, memberWSID, memberWSPath, ok := resolveMemberInfo(ref)
 			if !ok {
-				detail := fmt.Sprintf("createGroups[%d] memberRef %q not found in existing agents or batch clientRefs", i, ref)
-				auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-				return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+				return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createGroups[%d] memberRef %q not found in existing agents or batch clientRefs", i, ref))
 			}
 			if isNew {
 				if pa, found := batchAgentByRef[ref]; found {
 					if scopeStatus, scopeErr := validateAdminTargetWorkspace(pa.Workspace); scopeErr != nil {
-						detail := fmt.Sprintf("createGroups[%d] memberRef %q belongs to another workspace: %s", i, ref, scopeErr.Error())
-						auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, scopeStatus, nil, detail)
-						return http.StatusForbidden, AdminApplyPlanResult{OK: false, Status: scopeStatus, AuditID: auditID, Message: detail}
+						return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, req.Summary, scopeStatus, nil, fmt.Sprintf("createGroups[%d] memberRef %q belongs to another workspace: %s", i, ref, scopeErr.Error()))
 					}
 				}
 			} else {
 				if toStringSet(delAgentIDs)[ref] {
-					detail := fmt.Sprintf("createGroups[%d] memberRef %q is also scheduled in deleteAgentIds", i, ref)
-					auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-					return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+					return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createGroups[%d] memberRef %q is also scheduled in deleteAgentIds", i, ref))
 				}
 				mScopeID, _, _ := o.workspaceDisplayInfo(memberWSID, memberWSPath, wsByID, wsByPath)
 				if mScopeID != callerScopeID {
-					detail := fmt.Sprintf("createGroups[%d] memberRef %q belongs to another workspace (%s)", i, ref, mScopeID)
-					auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "blocked_cross_workspace", nil, detail)
-					return http.StatusForbidden, AdminApplyPlanResult{OK: false, Status: "blocked_cross_workspace", AuditID: auditID, Message: detail}
+					return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, req.Summary, "blocked_cross_workspace", nil, fmt.Sprintf("createGroups[%d] memberRef %q belongs to another workspace (%s)", i, ref, mScopeID))
 				}
 			}
 			seenRefs[ref] = true
 			dedupRefs = append(dedupRefs, ref)
 		}
 		if len(dedupRefs) < 2 || len(dedupRefs) > AdminMaxGroupMembers {
-			detail := fmt.Sprintf("createGroups[%d].memberRefs must contain between 2 and %d unique valid members", i, AdminMaxGroupMembers)
-			auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-			return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+			return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createGroups[%d].memberRefs must contain between 2 and %d unique valid members", i, AdminMaxGroupMembers))
 		}
 
 		leadRef := strings.TrimSpace(rawGrp.LeadRef)
 		if leadRef == "" {
 			leadRef = dedupRefs[0]
 		} else if !seenRefs[leadRef] {
-			detail := fmt.Sprintf("createGroups[%d].leadRef %q must be included in memberRefs", i, leadRef)
-			auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-			return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+			return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createGroups[%d].leadRef %q must be included in memberRefs", i, leadRef))
 		}
 
 		_, _, leadWSID, leadWSPath, _ := resolveMemberInfo(leadRef)
@@ -1521,34 +1502,27 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		}
 		gWS, wsStatus, wsErr := o.resolveAdminWorkspace(effGrpWSID, rawGrp.WorkspacePath, leadWSPath, wsByID, wsByPath)
 		if wsErr != nil {
-			auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, wsStatus, nil, wsErr.Error())
-			return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: wsStatus, AuditID: auditID, Message: wsErr.Error()}
+			return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, wsStatus, nil, wsErr.Error())
 		}
 		if scopeStatus, scopeErr := validateAdminTargetWorkspace(gWS); scopeErr != nil {
-			auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, scopeStatus, nil, scopeErr.Error())
-			return http.StatusForbidden, AdminApplyPlanResult{OK: false, Status: scopeStatus, AuditID: auditID, Message: scopeErr.Error()}
+			return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, req.Summary, scopeStatus, nil, scopeErr.Error())
 		}
 
-		pg := preparedGroup{
-			Name:       gName,
-			Workspace:  gWS,
-			MemberRefs: dedupRefs,
-			LeadRef:    leadRef,
+		runMode, rmErr := resolveCreateGroupRunMode(rawGrp)
+		if rmErr != nil {
+			return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createGroups[%d].%s", i, rmErr.Error()))
 		}
+		pg := preparedGroup{Name: gName, Workspace: gWS, MemberRefs: dedupRefs, LeadRef: leadRef, RunMode: runMode}
 		if rawGrp.Workflow != nil {
 			if len(rawGrp.Workflow.Steps) < minWorkflowSteps || len(rawGrp.Workflow.Steps) > maxWorkflowSteps {
-				detail := fmt.Sprintf("createGroups[%d].workflow.steps must have %d-%d steps", i, minWorkflowSteps, maxWorkflowSteps)
-				auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-				return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+				return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createGroups[%d].workflow.steps must have %d-%d steps", i, minWorkflowSteps, maxWorkflowSteps))
 			}
 			gm := strings.ToLower(strings.TrimSpace(rawGrp.Workflow.GateMode))
 			if gm == "" {
 				gm = string(protocol.WorkflowGateCheckpoint)
 			}
 			if gm != string(protocol.WorkflowGateCheckpoint) && gm != string(protocol.WorkflowGateAuto) {
-				detail := fmt.Sprintf("createGroups[%d].workflow.gateMode %q is invalid", i, rawGrp.Workflow.GateMode)
-				auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-				return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+				return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createGroups[%d].workflow.gateMode %q is invalid", i, rawGrp.Workflow.GateMode))
 			}
 			pg.HasWorkflow = true
 			pg.GateMode = protocol.WorkflowGateMode(gm)
@@ -1557,21 +1531,15 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 				sTitle := strings.TrimSpace(st.Title)
 				sAgent := strings.TrimSpace(st.AgentRef)
 				if sTitle == "" || utf8.RuneCountInString(sTitle) > 64 {
-					detail := fmt.Sprintf("createGroups[%d].workflow.steps[%d].title is required (1-64 chars)", i, si)
-					auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-					return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+					return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createGroups[%d].workflow.steps[%d].title is required (1-64 chars)", i, si))
 				}
 				if !seenRefs[sAgent] {
-					detail := fmt.Sprintf("createGroups[%d].workflow.steps[%d].agentRef %q must belong to group memberRefs", i, si, sAgent)
-					auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-					return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+					return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createGroups[%d].workflow.steps[%d].agentRef %q must belong to group memberRefs", i, si, sAgent))
 				}
 				if st.IsReviewStep && st.RejectTargetStepIndex != nil {
 					idx := *st.RejectTargetStepIndex
 					if idx < 0 || idx >= si {
-						detail := fmt.Sprintf("createGroups[%d].workflow.steps[%d].rejectTargetStepIndex %d out of range", i, si, idx)
-						auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-						return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+						return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createGroups[%d].workflow.steps[%d].rejectTargetStepIndex %d out of range", i, si, idx))
 					}
 				}
 				pg.Steps = append(pg.Steps, preparedStep{
@@ -1585,7 +1553,11 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		prepGroups = append(prepGroups, pg)
 	}
 
-	// Step 5A: Validate incremental updateGroups & controlled deletions (4 non-negotiable guardrails).
+	// Step 5A: Validate updateAgents, updateGroups & controlled deletions.
+	prepAgentUpdates, auCode, auStatus, auDetail := o.validateAdminUpdateAgents(aid, callerScopeID, req.UpdateAgents, delAgentIDs, wsByID, wsByPath)
+	if auCode != 0 {
+		return o.failAdminPlan(auCode, aid, callerName, tid, req.Summary, auStatus, nil, auDetail)
+	}
 	prepUpdates, updCode, updStatus, updDetail := o.validateAdminUpdateGroups(req.UpdateGroups, callerScopeID, resolveMemberInfo, delAgentIDs, delGroupIDs, wsByID, wsByPath)
 	if updCode != 0 {
 		return o.failAdminPlan(updCode, aid, callerName, tid, req.Summary, updStatus, nil, updDetail)
@@ -1595,14 +1567,17 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		return o.failAdminPlan(delCode, aid, callerName, tid, req.Summary, delStatus, buildAdminDeleteAuditSummary(prepDeletes, false), delDetail)
 	}
 
-	// Step 5B: Non-user / relayed / system turns route to immutable draft_plans (never free-delete on relayed turns).
+	// Step 5B: Non-user / relayed / system turns route to immutable draft_plans (never free-delete or direct-update on relayed turns).
 	if nonUserTurn {
-		if len(prepUpdates) > 0 || len(delAgentIDs) > 0 || len(delGroupIDs) > 0 {
+		if len(prepAgentUpdates) > 0 || len(prepUpdates) > 0 || len(delAgentIDs) > 0 || len(delGroupIDs) > 0 {
 			return o.finalizeExtendedAdminPlanAsDraft(aid, callerName, tid, callerScopeID, callerWSPath, req, prepDeletes)
 		}
 		return o.finalizeAdminPlanAsDraft(aid, callerName, tid, callerScopeID, callerWSPath, req)
 	}
-	// Step 5C: Option B free-delete fast path (same-workspace <= 30m newly created pure-delete on direct user turn).
+	// Step 5C: Direct fast paths on active direct user turns (Option B free-delete / metadata-only updateAgents).
+	if isEligibleForAdminDirectUpdateAgents(req, nonUserTurn, prepAgentUpdates, delAgentIDs, delGroupIDs) {
+		return o.executeAdminDirectUpdateAgents(ctx, aid, callerName, tid, callerScopeID, turnKey, req.Summary, prepAgentUpdates, wsByID, wsByPath)
+	}
 	if isEligibleForAdminFreeDelete(req, nonUserTurn, prepDeletes) {
 		return o.executeAdminFreeDelete(ctx, aid, callerName, tid, callerScopeID, turnKey, req.Summary, prepDeletes, wsByID, wsByPath)
 	}
@@ -1621,7 +1596,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	o.mu.Unlock()
 
 	// Step 7: Build sanitized AdminPlanPreview and suspend for single Owner approval card.
-	preview := &protocol.AdminPlanPreview{Summary: req.Summary}
+	preview := &protocol.AdminPlanPreview{Summary: req.Summary, UpdateAgents: buildAdminUpdateAgentPreviews(prepAgentUpdates)}
 	for _, pa := range prepAgents {
 		var gradPtr *int
 		summary := ""
@@ -1785,6 +1760,12 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	}
 
 	// Step 8: TOCTOU guardrail re-check, secondary per-turn applied check, sequential execution, receipt & immutable audit.
+	if code, status, detail := o.reverifyAdminUpdateAgentsGuardrails(aid, callerScopeID, prepAgentUpdates, wsByID, wsByPath); code != 0 {
+		o.sendEnv("agent.event", tid, aid, map[string]any{
+			"kind": "permission.resolved", "requestId": reqID, "permissionKind": "platform_admin_plan", "decision": "declined",
+		})
+		return o.failAdminPlan(code, aid, callerName, tid, req.Summary, status, nil, detail)
+	}
 	if code, status, detail := o.reverifyAdminDeleteGuardrails(aid, callerScopeID, prepDeletes, wsByID, wsByPath); code != 0 {
 		o.sendEnv("agent.event", tid, aid, map[string]any{
 			"kind": "permission.resolved", "requestId": reqID, "permissionKind": "platform_admin_plan", "decision": "declined",
@@ -1923,6 +1904,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		if callerIsRegistered {
 			o.bindThreadWorkspaceID(createdThread.ID, callerScopeID)
 		}
+		o.applyAdminGroupRunMode(createdThread.ID, pg.RunMode)
 		createdGroups = append(createdGroups, protocol.AdminCreatedGroupRef{
 			ThreadID:    createdThread.ID,
 			Name:        createdThread.Name,
@@ -1931,6 +1913,8 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		})
 	}
 
+	updatedAgents, auErrs := o.executeAdminUpdateAgents(ctx, prepAgentUpdates)
+	partialErrors = append(partialErrors, auErrs...)
 	updatedGroups, updErrs := o.executeAdminUpdateGroups(prepUpdates, resolveFinalAgentID)
 	partialErrors = append(partialErrors, updErrs...)
 	deletedAgents, deletedGroups, delErrs := o.executeAdminDeletions(ctx, prepDeletes)
@@ -1955,10 +1939,14 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	}
 	auditPayload := map[string]any{
 		"createdAgentCount": len(createdAgents),
+		"updatedAgentCount": len(updatedAgents),
 		"createdGroupCount": len(createdGroups),
 		"updatedGroupCount": len(updatedGroups),
 		"agentIds":          agentIDs,
 		"groupIds":          groupIDs,
+	}
+	for k, v := range buildAdminUpdateAgentsAuditSummary(updatedAgents, false) {
+		auditPayload[k] = v
 	}
 	for k, v := range buildAdminDeleteAuditSummary(prepDeletes, false) {
 		auditPayload[k] = v
@@ -1973,6 +1961,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		Status:        receiptStatus,
 		ErrorMessage:  errMsg,
 		CreatedAgents: createdAgents,
+		UpdatedAgents: updatedAgents,
 		CreatedGroups: createdGroups,
 		CreatedAt:     time.Now().UnixMilli(),
 	}
@@ -1990,7 +1979,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	o.sendEnv("agent.event", tid, aid, map[string]any{"kind": "permission.resolved", "requestId": reqID, "permissionKind": "platform_admin_plan", "decision": "approved"})
 	o.MarkSyncDirty()
 
-	resultMsg := fmt.Sprintf("Applied plan: created %d employee(s), %d group(s); updated %d group(s); deleted %d employee(s), %d group(s).", len(createdAgents), len(createdGroups), len(updatedGroups), len(deletedAgents), len(deletedGroups))
+	resultMsg := fmt.Sprintf("Applied plan: created %d employee(s), %d group(s); updated %d employee(s), %d group(s); deleted %d employee(s), %d group(s).", len(createdAgents), len(createdGroups), len(updatedAgents), len(updatedGroups), len(deletedAgents), len(deletedGroups))
 	if errMsg != "" {
 		resultMsg += " Partial failure: " + errMsg
 	}
@@ -1999,6 +1988,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		Status:        receiptStatus,
 		AuditID:       auditID,
 		CreatedAgents: createdAgents,
+		UpdatedAgents: updatedAgents,
 		CreatedGroups: createdGroups,
 		UpdatedGroups: updatedGroups,
 		DeletedAgents: deletedAgents,

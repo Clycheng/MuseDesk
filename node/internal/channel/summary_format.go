@@ -241,15 +241,34 @@ func (b *Bridge) SetWebURL(rawURL string) {
 	b.mu.Unlock()
 }
 
-func (b *Bridge) prepareOutboundText(key, rawText string) string {
+// ExtractDetailsForExpand extracts the collapsed details section from a full assistant
+// message so IM users can expand details even after a musedesk-node restart.
+func ExtractDetailsForExpand(rawText string) (string, bool) {
 	sp := SplitMessageDetails(rawText)
-	if !sp.HasDetails {
-		return sp.Summary
+	if !sp.HasDetails || strings.TrimSpace(sp.Details) == "" {
+		return "", false
 	}
+	return sp.Details, true
+}
+
+func isExpandDetailsCommand(text string) bool {
+	switch strings.TrimSpace(text) {
+	case "展开", "详情", "看详情", "查看详情":
+		return true
+	default:
+		return false
+	}
+}
+
+func (b *Bridge) cacheDetailsForChat(key, threadID, details string) string {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	webURL := normalizeWebURL(b.webURL)
 	if b.cachedDetails == nil {
 		b.cachedDetails = map[string]detailsCacheEntry{}
+	}
+	if b.lastDetailThreadID == nil {
+		b.lastDetailThreadID = map[string]string{}
 	}
 	if _, ok := b.cachedDetails[key]; !ok && len(b.cachedDetails) >= maxCachedDetails {
 		oldestKey, oldestSeq := "", ^uint64(0)
@@ -259,25 +278,64 @@ func (b *Bridge) prepareOutboundText(key, rawText string) string {
 			}
 		}
 		delete(b.cachedDetails, oldestKey)
+		delete(b.lastDetailThreadID, oldestKey)
 	}
-	b.cachedDetails[key] = detailsCacheEntry{details: sp.Details, seq: detailsCacheSeq.Add(1)}
-	b.mu.Unlock()
+	b.cachedDetails[key] = detailsCacheEntry{details: details, seq: detailsCacheSeq.Add(1)}
+	if strings.TrimSpace(threadID) != "" {
+		b.lastDetailThreadID[key] = strings.TrimSpace(threadID)
+	}
+	return webURL
+}
+
+func (b *Bridge) prepareOutboundText(key, rawText string) string {
+	return b.prepareOutboundTextForThread(key, "", rawText)
+}
+
+func (b *Bridge) prepareOutboundTextForThread(key, threadID, rawText string) string {
+	sp := SplitMessageDetails(rawText)
+	if !sp.HasDetails {
+		return sp.Summary
+	}
+	webURL := b.cacheDetailsForChat(key, threadID, sp.Details)
 	riskLine := ""
 	if len(sp.HiddenRiskHits) > 0 {
 		riskLine = fmt.Sprintf("\n\n⚠️ 详情含风险提示（%s）", strings.Join(sp.HiddenRiskHits, " · "))
 	}
-	return fmt.Sprintf("%s%s\n\n📄 展开完整详情（约 %d 字）：回复 /more 或前往 %s", sp.Summary, riskLine, sp.DetailRuneCount, webURL)
+	return fmt.Sprintf("%s%s\n\n📄 展开完整详情（约 %d 字）：回复 /more 或前往 %s（也可直接回复「展开」）", sp.Summary, riskLine, sp.DetailRuneCount, webURL)
 }
 
 func (b *Bridge) handleMoreCommand(target OutboundTarget, key string) {
 	b.mu.Lock()
 	entry := b.cachedDetails[key]
+	detailThreadID := b.lastDetailThreadID[key]
 	b.mu.Unlock()
-	if entry.details == "" {
-		b.sendReply(target, "完整详情", "当前会话暂无可展开的折叠详情。")
-		return
+
+	details := entry.details
+	if details == "" {
+		threadID := detailThreadID
+		if threadID == "" {
+			if cur, _ := b.resolveThreadForChat(target.Channel, target.ChatID); cur != nil {
+				threadID = cur.ID
+			}
+		}
+		if threadID == "" || b.backend == nil {
+			b.sendReply(target, "完整详情", "当前会话暂无可展开的折叠详情。")
+			return
+		}
+		fullText, ok := b.backend.GetLatestAssistantMessage(threadID)
+		if !ok || strings.TrimSpace(fullText) == "" {
+			b.sendReply(target, "完整详情", "当前会话暂无可展开的折叠详情。")
+			return
+		}
+		extracted, hasDetails := ExtractDetailsForExpand(fullText)
+		if !hasDetails {
+			b.sendReply(target, "完整详情", "当前最新一条回复没有可展开的折叠详情。")
+			return
+		}
+		details = extracted
+		b.cacheDetailsForChat(key, threadID, details)
 	}
-	chunks := splitRunes(entry.details, moreChunkRunes)
+	chunks := splitRunes(details, moreChunkRunes)
 	for i, chunk := range chunks {
 		title := "完整详情"
 		if len(chunks) > 1 {

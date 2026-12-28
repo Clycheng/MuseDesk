@@ -102,6 +102,8 @@ type adminGenesisBatchState struct {
 	req             AdminGenesisBatchRequest
 	cancel          context.CancelFunc
 	cancelRequested bool
+	reservedMu      sync.Mutex
+	reservedNames   map[string]struct{}
 }
 
 type genesisBatchManager struct {
@@ -289,13 +291,19 @@ func (o *Orchestrator) EnqueueAdminGenesisBatch(ctx context.Context, req AdminGe
 	normReq.Locale = firstNonEmpty(req.Locale, "zh-CN")
 	normReq.Engine, normReq.Items = defaultEngine, itemsCopy
 
+	reservedNames := make(map[string]struct{}, len(itemsCopy))
+	for _, it := range itemsCopy {
+		if n := strings.TrimSpace(it.Name); n != "" {
+			reservedNames[n] = struct{}{}
+		}
+	}
 	parentCtx := o.baseCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
 	jobCtx, jobCancel := context.WithCancel(parentCtx)
 	state := &adminGenesisBatchState{
-		req: normReq, cancel: jobCancel,
+		req: normReq, cancel: jobCancel, reservedNames: reservedNames,
 		job: AdminGenesisBatchJob{
 			JobID: jobID, TaskRunID: jobID, WorkspaceID: wsScope, WorkspacePath: wsPath,
 			CallerAgentID: strings.TrimSpace(req.CallerAgentID), CallerThreadID: strings.TrimSpace(req.CallerThreadID),

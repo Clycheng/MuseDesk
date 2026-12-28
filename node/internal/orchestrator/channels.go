@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/musedesk/musedesk/node/internal/channel"
 	"github.com/musedesk/musedesk/node/internal/protocol"
+	"github.com/musedesk/musedesk/node/internal/storage"
 )
 
 type weixinQRPollFlight struct {
@@ -35,9 +38,13 @@ func (o *Orchestrator) AttachChannelBridge(b *channel.Bridge) {
 
 // ListChannelThreads implements channel.HostBackend.
 func (o *Orchestrator) ListChannelThreads() []channel.ThreadInfo {
+	type rawThread struct {
+		info          channel.ThreadInfo
+		workspaceID   string
+		workspacePath string
+	}
 	o.mu.Lock()
-	defer o.mu.Unlock()
-	out := make([]channel.ThreadInfo, 0, len(o.threads))
+	raw := make([]rawThread, 0, len(o.threads))
 	for _, th := range o.threads {
 		name := th.Name
 		eng := ""
@@ -50,15 +57,66 @@ func (o *Orchestrator) ListChannelThreads() []channel.ThreadInfo {
 		if name == "" {
 			name = th.ID
 		}
-		out = append(out, channel.ThreadInfo{
-			ID:      th.ID,
-			Type:    th.Type,
-			Name:    name,
-			AgentID: th.AgentID,
-			Engine:  eng,
+		raw = append(raw, rawThread{
+			info: channel.ThreadInfo{
+				ID:      th.ID,
+				Type:    th.Type,
+				Name:    name,
+				AgentID: th.AgentID,
+				Engine:  eng,
+			},
+			workspaceID:   strings.TrimSpace(th.WorkspaceID),
+			workspacePath: strings.TrimSpace(th.WorkspacePath),
 		})
 	}
+	o.mu.Unlock()
+
+	sort.Slice(raw, func(i, j int) bool {
+		return raw[i].info.ID < raw[j].info.ID
+	})
+
+	out := make([]channel.ThreadInfo, 0, len(raw))
+	for _, item := range raw {
+		wsName := ""
+		if storage.IsGeneralWorkspaceID(item.workspaceID) {
+			wsName = "通用空间"
+		} else if row := o.resolveWorkspaceRowForThread(item.info.ID, item.workspacePath); row != nil && strings.TrimSpace(row.Name) != "" {
+			wsName = strings.TrimSpace(row.Name)
+		} else if item.workspacePath != "" {
+			base := filepath.Base(item.workspacePath)
+			if base != "" && base != "." && base != "/" {
+				wsName = base
+			}
+		}
+		item.info.WorkspaceName = wsName
+		out = append(out, item.info)
+	}
 	return out
+}
+
+// GetLatestAssistantMessage implements channel.HostBackend.
+// Strictly scoped to the exact threadID (zero cross-thread or cross-workspace lookup).
+func (o *Orchestrator) GetLatestAssistantMessage(threadID string) (string, bool) {
+	tid := strings.TrimSpace(threadID)
+	if tid == "" {
+		return "", false
+	}
+	o.mu.Lock()
+	if th, ok := o.threads[tid]; ok && th != nil {
+		for i := len(th.Messages) - 1; i >= 0; i-- {
+			m := th.Messages[i]
+			if m.From != "" && m.From != "user" && m.From != "system" && strings.TrimSpace(m.Text) != "" {
+				o.mu.Unlock()
+				return m.Text, true
+			}
+		}
+	}
+	store := o.store
+	o.mu.Unlock()
+	if store != nil {
+		return store.GetLatestAssistantMessage(tid)
+	}
+	return "", false
 }
 
 // FormatQuotasSummary implements channel.HostBackend.

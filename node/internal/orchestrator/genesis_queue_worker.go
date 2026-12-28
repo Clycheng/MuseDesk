@@ -93,10 +93,76 @@ func buildBatchGenesisPrompt(item AdminGenesisBatchItem) string {
 	if g := strings.TrimSpace(item.Goal); g != "" && !strings.Contains(joined, g) {
 		parts = append(parts, "Goal: "+g)
 	}
-	if n := strings.TrimSpace(item.Name); n != "" && len(parts) == 0 {
-		parts = append(parts, "Name: "+n)
+	if n := strings.TrimSpace(item.Name); n != "" {
+		parts = append(parts, "Name: "+n+" (must keep this exact name)")
 	}
 	return strings.Join(parts, "\n")
+}
+
+func (st *adminGenesisBatchState) snapshotReservedNamesExcluding(ownExplicitName string) []string {
+	if st == nil {
+		return nil
+	}
+	own := strings.TrimSpace(ownExplicitName)
+	st.reservedMu.Lock()
+	out := make([]string, 0, len(st.reservedNames))
+	for name := range st.reservedNames {
+		if own != "" && strings.EqualFold(name, own) {
+			continue
+		}
+		out = append(out, name)
+	}
+	st.reservedMu.Unlock()
+	return out
+}
+
+func (st *adminGenesisBatchState) claimReservedName(name string) {
+	if st == nil {
+		return
+	}
+	clean := strings.TrimSpace(name)
+	if clean == "" {
+		return
+	}
+	st.reservedMu.Lock()
+	if st.reservedNames == nil {
+		st.reservedNames = make(map[string]struct{})
+	}
+	st.reservedNames[clean] = struct{}{}
+	st.reservedMu.Unlock()
+}
+
+func (o *Orchestrator) listBatchExistingNames(st *adminGenesisBatchState, ownExplicitName string) []string {
+	existing := o.listExistingAgentNames()
+	reserved := st.snapshotReservedNamesExcluding(ownExplicitName)
+	if len(reserved) == 0 {
+		return existing
+	}
+	out := make([]string, 0, len(existing)+len(reserved))
+	seen := make(map[string]struct{}, len(existing)+len(reserved))
+	for _, n := range existing {
+		clean := strings.TrimSpace(n)
+		if clean == "" {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if _, ok := seen[key]; !ok {
+			seen[key] = struct{}{}
+			out = append(out, clean)
+		}
+	}
+	for _, n := range reserved {
+		clean := strings.TrimSpace(n)
+		if clean == "" {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if _, ok := seen[key]; !ok {
+			seen[key] = struct{}{}
+			out = append(out, clean)
+		}
+	}
+	return out
 }
 
 func mergeBatchGenesisSkillRefs(base []protocol.SkillRef, recommended, extra []string, cloudSandbox bool) []protocol.SkillRef {
@@ -171,7 +237,7 @@ func (o *Orchestrator) forgeGenesisBatchItem(
 		GenesisID: fmt.Sprintf("%s_i%d", st.job.JobID, idx+1), Mode: mode,
 		Prompt: buildBatchGenesisPrompt(item), Engine: engineID, Locale: st.req.Locale,
 		BasePreset: item.BasePreset, OfficialSkills: o.listOfficialGenesisSkillsForMode(cloudSandbox),
-		ExistingNames: o.listExistingAgentNames(), Invoke: invoker,
+		ExistingNames: o.listBatchExistingNames(st, item.Name), Invoke: invoker,
 	})
 	if err != nil {
 		if jobCtx.Err() != nil || errors.Is(err, context.Canceled) {
@@ -198,8 +264,9 @@ func (o *Orchestrator) forgeGenesisBatchItem(
 	}
 
 	mgr.commitMu.Lock()
+	resolvedName := genesis.ResolveUniqueName(firstNonEmpty(item.Name, draft.Name), o.listBatchExistingNames(st, item.Name))
 	agent := o.CreateAgentWithOptions(CreateAgentOptions{
-		Name:           genesis.ResolveUniqueName(firstNonEmpty(draft.Name, item.Name), o.listExistingAgentNames()),
+		Name:           resolvedName,
 		Role:           firstNonEmpty(draft.Role, item.Role),
 		Engine:         engineID,
 		WorkspacePath:  st.job.WorkspacePath,
@@ -208,6 +275,9 @@ func (o *Orchestrator) forgeGenesisBatchItem(
 		Greeting:       draft.Greeting,
 		Source:         "admin_genesis_batch",
 	})
+	if agent != nil {
+		st.claimReservedName(agent.Name)
+	}
 	mgr.commitMu.Unlock()
 	if agent == nil {
 		res.Status, res.Error = GenesisItemStatusFailed, "failed to persist forged agent"
