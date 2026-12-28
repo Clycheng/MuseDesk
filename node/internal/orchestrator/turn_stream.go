@@ -23,6 +23,7 @@ type turnStepRecord struct {
 
 type turnStreamResult struct {
 	reply             string
+	lastErrorMsg      string
 	completedEmitted  bool
 	compactedThisTurn bool
 	sawRealUsage      bool
@@ -222,7 +223,8 @@ func (o *Orchestrator) handleTurnEventMeta(
 		o.mu.Unlock()
 	}
 	if ev.Kind == "error" && strings.TrimSpace(ev.Message) != "" {
-		o.recordWorkflowTurnError(threadID, strings.TrimSpace(ev.Message))
+		res.lastErrorMsg = strings.TrimSpace(ev.Message)
+		o.recordWorkflowTurnError(threadID, res.lastErrorMsg)
 	}
 	if ev.Kind == "system.notice" && strings.TrimSpace(ev.Message) != "" {
 		o.appendMessage(threadID, MessageRecord{From: "system", Text: strings.TrimSpace(ev.Message), TS: time.Now().UnixMilli()})

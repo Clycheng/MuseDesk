@@ -731,40 +731,67 @@ func (h *Hub) BuildSmartSkillCatalog() string {
 	return h.BuildSmartSkillCatalogForAgent("")
 }
 
-// BuildSmartSkillCatalogForAgent generates a lightweight skill index prioritizing
-// agentID's own exclusive skills alongside enabled official and private skills.
+// BuildSmartSkillCatalogForAgent generates a lazy skill catalog expanding ONLY
+// agentID's own exclusive skills (up to 8); unbound skills stay on demand via musedesk_list_skills.
 func (h *Hub) BuildSmartSkillCatalogForAgent(agentID string) string {
-	skills := h.ListForAgent(agentID)
-	var enabled []Skill
-	for _, s := range skills {
-		if s.Enabled {
-			enabled = append(enabled, s)
+	return h.BuildSmartSkillCatalogForAgentBound(agentID, nil)
+}
+
+const maxBoundSkillCatalogItems = 8
+
+// BuildSmartSkillCatalogForAgentBound expands ONLY skills explicitly bound to agentID
+// (agent-exclusive skills plus enabled global skills listed in boundSkillIDs, capped at 8).
+// Unbound global skills are omitted from the cold-start prompt to minimize prompt bloat
+// and preserve Prefix Cache stability, leaving a single static on-demand hint.
+func (h *Hub) BuildSmartSkillCatalogForAgentBound(agentID string, boundSkillIDs []string) string {
+	all := h.ListForAgent(agentID)
+	boundSet := make(map[string]bool, len(boundSkillIDs))
+	for _, id := range boundSkillIDs {
+		if key := strings.ToLower(strings.TrimSpace(id)); key != "" {
+			boundSet[key] = true
 		}
 	}
-	if len(enabled) == 0 {
+	var expanded []Skill
+	seen := make(map[string]bool, maxBoundSkillCatalogItems)
+	hasOtherEnabled := false
+	for _, s := range all {
+		if !s.Enabled {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(s.Name))
+		isBound := (agentID != "" && s.Source == SourceAgent && s.AgentID == agentID) || boundSet[key]
+		if isBound {
+			if !seen[key] && len(expanded) < maxBoundSkillCatalogItems {
+				seen[key] = true
+				expanded = append(expanded, s)
+			} else if !seen[key] {
+				hasOtherEnabled = true
+			}
+		} else {
+			hasOtherEnabled = true
+		}
+	}
+	if len(expanded) == 0 && !hasOtherEnabled {
 		return ""
 	}
 	var sb strings.Builder
-	sb.WriteString("## Global Installed Skills (Auto-Invocation Enabled)\n")
-	sb.WriteString("The user installed these skills in MuseDesk and expects you to invoke them AUTOMATICALLY whenever a task matches—never ask the user to manually type a skill command.\n")
-	sb.WriteString("If a skill matches the current request, call MCP tool `musedesk_read_skill(name)` (or read its SKILL.md path directly) first, then follow its workflow. Ignore unrelated skills.\n")
-	limit := len(enabled)
-	if limit > 25 {
-		limit = 25
-	}
-	for _, s := range enabled[:limit] {
-		desc := strings.TrimSpace(s.Description)
-		if desc == "" {
-			desc = "Reusable skill"
+	sb.WriteString("## Bound Skills (Auto-Invocation Enabled)\n")
+	if len(expanded) > 0 {
+		sb.WriteString("Invoke matching bound skills automatically via `musedesk_read_skill(name)` (or read `SKILL.md` directly):\n")
+		for _, s := range expanded {
+			desc := strings.TrimSpace(s.Description)
+			if desc == "" {
+				desc = "Reusable skill"
+			}
+			label := s.Name
+			if s.DisplayName != "" {
+				label = fmt.Sprintf("%s (%s)", s.Name, s.DisplayName)
+			}
+			fmt.Fprintf(&sb, "- **%s**: %s (`%s`)\n", label, desc, filepath.Join(s.Path, "SKILL.md"))
 		}
-		label := s.Name
-		if s.DisplayName != "" {
-			label = fmt.Sprintf("%s (%s)", s.Name, s.DisplayName)
-		}
-		sb.WriteString(fmt.Sprintf("- **%s**: %s (`%s`)\n", label, desc, filepath.Join(s.Path, "SKILL.md")))
 	}
-	if len(enabled) > limit {
-		sb.WriteString(fmt.Sprintf("- ...(%d more skills available via `musedesk_list_skills`)\n", len(enabled)-limit))
+	if hasOtherEnabled {
+		sb.WriteString("- Additional installed skills are available on demand via `musedesk_list_skills` and `musedesk_read_skill`.\n")
 	}
 	return strings.TrimSpace(sb.String())
 }

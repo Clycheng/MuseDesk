@@ -79,10 +79,13 @@ test('mapDiagnosticsReportFromWire preserves Go DiagnosticsReport schema fields 
 test('extractRelayMaxTurnsFromWire reads Go relayMaxTurns and supports legacy maxTurns fallback', () => {
   // Primary Go/Schema key: `group.relayLimit.updated` -> { threadId, relayMaxTurns }
   assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', relayMaxTurns: 15 }), 15);
+  assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', relayMaxTurns: 30 }), 30);
+  assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', relayMaxTurns: -1 }), -1);
   assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', relayMaxTurns: 8 }), 8);
   // Fallback compatibility
   assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', maxTurns: 15 }), 15);
   // Invalid values ignored
   assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', relayMaxTurns: 0 }), undefined);
+  assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', relayMaxTurns: -2 }), undefined);
   assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1' }), undefined);
 });

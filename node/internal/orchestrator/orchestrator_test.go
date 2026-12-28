@@ -238,8 +238,10 @@ func TestRoundTripEngineWatermarkAttachmentsAndSmartSkills(t *testing.T) {
 	}, hub, nil)
 	defer orch.Close()
 
-	// Create general-workspace agent (no project bound)
-	a := orch.CreateAgent("通用搭档", "全栈助手", protocol.EngineClaude, GeneralWorkspaceKey)
+	// Create general-workspace agent (no project bound) with explicit bound skill so P0-2 lazy catalog expands it.
+	a := orch.CreateAgentWithProfile("通用搭档", "全栈助手", protocol.EngineClaude, GeneralWorkspaceKey, &protocol.AgentProfile{
+		BoundSkills: []string{"clean-api-audit"},
+	})
 	if !storage.IsPseudoWorkspace("", a.WorkspacePath) {
 		t.Fatalf("expected general workspace path, got %q", a.WorkspacePath)
 	}

@@ -230,7 +230,10 @@ export function handleHostStateEnvelope(
     }
 
     const workflow = mapWorkflowFromWire(hostId, t.workflow);
-    const wireRelayMaxTurns = typeof t.relayMaxTurns === 'number' && t.relayMaxTurns > 0 ? t.relayMaxTurns : undefined;
+    const wireRelayMaxTurns =
+      typeof t.relayMaxTurns === 'number' && (t.relayMaxTurns > 0 || t.relayMaxTurns === -1)
+        ? t.relayMaxTurns
+        : undefined;
     const wireRelayCheckpoint = mapRelayCheckpointFromWire(t.relayCheckpoint);
     const wireRunMode =
       t.runMode === 'execution' || t.runMode === 'discussion'
@@ -263,7 +266,7 @@ export function handleHostStateEnvelope(
       writer: null,
       typing,
       ...(workflow ? { workflow } : {}),
-      ...(wireRelayMaxTurns ? { relayMaxTurns: wireRelayMaxTurns } : {}),
+      ...(wireRelayMaxTurns !== undefined ? { relayMaxTurns: wireRelayMaxTurns } : {}),
       ...(relayCheckpoint !== undefined ? { relayCheckpoint } : {}),
       ...(wireRunMode ? { runMode: wireRunMode } : {}),
       ...(wireRunStatus ? { runStatus: wireRunStatus } : {}),

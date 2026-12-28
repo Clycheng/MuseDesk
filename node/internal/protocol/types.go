@@ -308,10 +308,12 @@ type ContextHealth struct {
 }
 
 const (
-	DefaultGroupRelayTurns     = 8
-	DeepDiscussGroupRelayTurns = 15
-	DefaultRelayContinueBonus  = 10
-	RelayCheckpointPaused      = "paused"
+	DefaultGroupRelayTurns         = 8
+	DeepDiscussGroupRelayTurns     = 15
+	ExtendedDiscussGroupRelayTurns = 30
+	UnlimitedGroupRelayTurns       = -1
+	DefaultRelayContinueBonus      = 10
+	RelayCheckpointPaused          = "paused"
 )
 
 // RelayPendingStep stores a single queued teammate handoff suspended at a relay checkpoint.

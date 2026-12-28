@@ -24,11 +24,11 @@ const (
 	defaultContextWindowTokens = 200000
 	maxAutoWorkingSetItems     = 12
 	maxAutoSlotItems           = 12
-	maxHotWindowMessageRunes   = 2400
-	maxFileHashBytes           = 4 << 20 // 4 MiB
-	handoffMarkerPrefix        = "[[MUSEDESK_HANDOFF]]"
-	rescueMarkerPrefix         = "[[MUSEDESK_RESCUE]]"
-	errHandoffActiveTurn       = "当前任务正在执行中，请等它完成或先点击停止后再整理记忆"
+	maxHotWindowMessageRunes = 2400
+	maxFileHashBytes         = 4 << 20 // 4 MiB
+	handoffMarkerPrefix      = "[[MUSEDESK_HANDOFF]]"
+	rescueMarkerPrefix       = "[[MUSEDESK_RESCUE]]"
+	errHandoffActiveTurn     = "当前任务正在执行中，请等它完成或先点击停止后再整理记忆"
 )
 
 var (
@@ -39,12 +39,6 @@ var (
 )
 
 var (
-	constraintCuesCN = []string{
-		"不要", "别动", "不能", "禁止", "严禁", "必须", "务必", "保留", "千万别", "绝对不", "只允许", "绝不",
-	}
-	constraintCuesEN = []string{
-		"never ", "must not", "do not ", "don't ", "always ", "strictly ",
-	}
 	decisionCuesCN = []string{
 		"就按", "定下来", "采用", "决定用", "方案选", "确认用", "统一用",
 	}
@@ -56,9 +50,6 @@ var (
 	}
 	questionNoisePrefixesEN = []string{
 		"can we ", "could we ", "should we ", "would we ", "do we need ", "why not ", "is it okay ", "is it ok ",
-	}
-	colloquialNoisePhrasesCN = []string{
-		"不要紧", "不要问", "不要客气", "不要急", "不要慌", "不要担心", "不要怕", "不能算", "不能说", "不得不说", "必须承认", "必须说",
 	}
 	verifiedFactKeywords = []string{
 		"go test", "pnpm build", "npm run build", "tsc", "pytest", "cargo test", "pass",
@@ -498,21 +489,20 @@ func (o *Orchestrator) broadcastMemoryState(threadID string) {
 		items = o.listThreadMemoryItems(threadID, false)
 		epochs, _ = o.store.ListSessionEpochs(threadID, 50)
 		if docs, err := o.store.ListSharedDocs(docScope, ""); err == nil {
-			unpinned := 0
+			pinnedCount := 0
 			for _, d := range docs {
-				if d.Pinned || unpinned < 6 {
-					injectedDocs = append(injectedDocs, map[string]any{
-						"id":           d.ID,
-						"title":        d.Title,
-						"pinned":       d.Pinned,
-						"sourceEngine": d.SourceEngine,
-						"workspaceId":  d.WorkspaceID,
-						"summary":      d.Summary,
-					})
-					if !d.Pinned {
-						unpinned++
-					}
+				if !d.Pinned || pinnedCount >= maxL0PinnedDocs {
+					continue
 				}
+				injectedDocs = append(injectedDocs, map[string]any{
+					"id":           d.ID,
+					"title":        d.Title,
+					"pinned":       d.Pinned,
+					"sourceEngine": d.SourceEngine,
+					"workspaceId":  d.WorkspaceID,
+					"summary":      d.Summary,
+				})
+				pinnedCount++
 			}
 		}
 	}
@@ -536,8 +526,9 @@ func (o *Orchestrator) broadcastMemoryState(threadID string) {
 	})
 }
 
-// extractMemoryFromUserMessage runs zero-LLM deterministic extraction for hard constraints
-// and explicit decisions from a user message.
+// extractMemoryFromUserMessage runs zero-LLM deterministic extraction for explicit decisions
+// from a user message. Broad keyword regex constraint auto-extraction is intentionally disabled
+// (P0-2) so casual chat, schedules, system notices, and relays never pollute Hard Constraints.
 func (o *Orchestrator) extractMemoryFromUserMessage(threadID, wsID, text string, refSeq int) int {
 	if o.store == nil || threadID == "" {
 		return 0
@@ -548,7 +539,7 @@ func (o *Orchestrator) extractMemoryFromUserMessage(threadID, wsID, text string,
 		wsID = storage.NormalizeWorkspaceScope(wsID)
 	}
 	trimmed := strings.TrimSpace(text)
-	if trimmed == "" || strings.HasPrefix(trimmed, handoffMarkerPrefix) || strings.HasPrefix(trimmed, rescueMarkerPrefix) {
+	if isBlockedMemoryPromptText(trimmed) {
 		return 0
 	}
 	cleaned := reFencedCodeBlock.ReplaceAllString(trimmed, "\n")
@@ -650,30 +641,13 @@ func classifyUserClause(clause string) string {
 			return ""
 		}
 	}
-	// Strip benign colloquial phrases so "不要紧" / "不要问" don't false-trigger "不要",
-	// while preserving any genuine constraint later in the same clause.
-	sanitized := trimmed
-	for _, noise := range colloquialNoisePhrasesCN {
-		sanitized = strings.ReplaceAll(sanitized, noise, "")
-	}
-	sanitizedLow := strings.ToLower(sanitized)
-	for _, cue := range constraintCuesCN {
-		if strings.Contains(sanitized, cue) {
-			return "constraint"
-		}
-	}
-	for _, cue := range constraintCuesEN {
-		if strings.Contains(sanitizedLow, cue) {
-			return "constraint"
-		}
-	}
 	for _, cue := range decisionCuesCN {
-		if strings.Contains(sanitized, cue) {
+		if strings.Contains(trimmed, cue) {
 			return "decision"
 		}
 	}
 	for _, cue := range decisionCuesEN {
-		if strings.Contains(sanitizedLow, cue) {
+		if strings.Contains(low, cue) {
 			return "decision"
 		}
 	}
@@ -1074,6 +1048,10 @@ func (o *Orchestrator) buildConstraintHeartbeat(threadID string) string {
 		}
 		return constraints[i].UpdatedAt > constraints[j].UpdatedAt
 	})
+	constraints = dedupeAndFilterConstraints(constraints, maxInjectedConstraints)
+	if len(constraints) == 0 {
+		return ""
+	}
 
 	var sb strings.Builder
 	sb.WriteString("<active_constraints_heartbeat>\n")
@@ -1176,26 +1154,29 @@ func (o *Orchestrator) BuildAntiAmnesiaContext(threadID, agentID string) string 
 	}
 	if o.store != nil {
 		docs, _ := o.store.ListSharedDocs(wsScope, "")
-		if len(docs) > 0 {
-			sb.WriteString("## L0 Shared Project Documents (readable directly from disk)\n")
-			unpinnedCount := 0
-			for _, d := range docs {
+		var pinnedDocs []storage.SharedDocRow
+		for _, d := range docs {
+			if d.Pinned {
+				pinnedDocs = append(pinnedDocs, d)
+				if len(pinnedDocs) >= maxL0PinnedDocs {
+					break
+				}
+			}
+		}
+		if len(pinnedDocs) > 0 {
+			sb.WriteString("## L0 Pinned Project Documents (readable directly from disk)\n")
+			for _, d := range pinnedDocs {
 				docPath := d.MirrorPath
 				if docPath == "" {
 					docPath = d.SourcePath
 				}
-				if d.Pinned {
-					sb.WriteString(fmt.Sprintf("- [PINNED] %s (source: %s, path: %s)\n", d.Title, d.SourceEngine, docPath))
-					if o.harvester != nil {
-						if body, err := o.harvester.ReadDocContent(&d); err == nil && strings.TrimSpace(body) != "" {
-							sb.WriteString("  ```markdown\n  ")
-							sb.WriteString(strings.ReplaceAll(truncateRunes(strings.TrimSpace(body), 1400), "\n", "\n  "))
-							sb.WriteString("\n  ```\n")
-						}
+				fmt.Fprintf(&sb, "- [PINNED] %s (source: %s, path: %s)\n", d.Title, d.SourceEngine, docPath)
+				if o.harvester != nil {
+					if body, err := o.harvester.ReadDocContent(&d); err == nil && strings.TrimSpace(body) != "" {
+						sb.WriteString("  ```markdown\n  ")
+						sb.WriteString(strings.ReplaceAll(truncateRunes(strings.TrimSpace(body), maxL0PinnedDocRunes), "\n", "\n  "))
+						sb.WriteString("\n  ```\n")
 					}
-				} else if unpinnedCount < 6 {
-					sb.WriteString(fmt.Sprintf("- %s (source: %s, path: %s) — %s\n", d.Title, d.SourceEngine, docPath, d.Summary))
-					unpinnedCount++
 				}
 			}
 			sb.WriteString("\n")
@@ -1218,8 +1199,8 @@ func (o *Orchestrator) BuildAntiAmnesiaContext(threadID, agentID string) string 
 		bySlot[slot] = list
 	}
 
-	// 3. Hard Constraints (NEVER VIOLATE)
-	if constraints := bySlot["constraint"]; len(constraints) > 0 {
+	// 3. Hard Constraints (NEVER VIOLATE) — hash-deduped, filtered, capped <= 8.
+	if constraints := dedupeAndFilterConstraints(bySlot["constraint"], maxInjectedConstraints); len(constraints) > 0 {
 		sb.WriteString("## Hard Constraints (NEVER VIOLATE)\n")
 		for _, c := range constraints {
 			var tags []string
@@ -1773,30 +1754,13 @@ func (o *Orchestrator) performContextHandoffLocked(ctx context.Context, threadID
 	if o.store != nil {
 		cfg, _ := o.store.GetThreadMemoryConfig(threadID)
 		cfg.LastHandoffMsgCount = o.threadMessageCount(threadID)
+		cfg.LastHandoffAt = time.Now().UnixMilli()
 		_ = o.store.SaveThreadMemoryConfig(cfg)
 	}
 
 	o.recordContextUsage(threadID, agentID, engine, afterTokens, window, true)
 	o.broadcastMemoryState(threadID)
 	return nil
-}
-
-func (o *Orchestrator) maybeAutoHandoffAtSafePoint(ctx context.Context, threadID, agentID string) {
-	if o.store == nil || threadID == "" {
-		return
-	}
-	cfg, err := o.store.GetThreadMemoryConfig(threadID)
-	if err != nil || !cfg.AutoHandoff {
-		return
-	}
-	health, ok := o.getAgentHealth(threadID, agentID)
-	if !ok {
-		health = o.buildThreadHealth(threadID)
-	}
-	msgCount := o.threadMessageCount(threadID)
-	if health.UsedPercent >= float64(cfg.HardThreshold) && (msgCount-cfg.LastHandoffMsgCount) >= 3 {
-		_ = o.performContextHandoffLocked(ctx, threadID, agentID, "auto_safepoint")
-	}
 }
 
 // handleNativeCompaction (Defense 3) reacts to an engine's native context compaction event:

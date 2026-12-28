@@ -85,10 +85,13 @@ describe('core wireMappers contracts', () => {
     expect(mapped?.recentErrors[0]?.code).toBe('timeout');
   });
 
-  it('extracts relayMaxTurns and ignores non-positive values', () => {
-    expect(extractRelayMaxTurnsFromWire({ relayMaxTurns: 12 })).toBe(12);
+  it('extracts relayMaxTurns including unlimited (-1) and ignores 0 or invalid values', () => {
+    expect(extractRelayMaxTurnsFromWire({ relayMaxTurns: 15 })).toBe(15);
+    expect(extractRelayMaxTurnsFromWire({ relayMaxTurns: 30 })).toBe(30);
+    expect(extractRelayMaxTurnsFromWire({ relayMaxTurns: -1 })).toBe(-1);
     expect(extractRelayMaxTurnsFromWire({ maxTurns: 6 })).toBe(6);
     expect(extractRelayMaxTurnsFromWire({ relayMaxTurns: 0 })).toBeUndefined();
+    expect(extractRelayMaxTurnsFromWire({ relayMaxTurns: -2 })).toBeUndefined();
     expect(extractRelayMaxTurnsFromWire({})).toBeUndefined();
   });
 });

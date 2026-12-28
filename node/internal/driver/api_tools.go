@@ -19,12 +19,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/musedesk/musedesk/node/internal/config"
+	"github.com/musedesk/musedesk/node/internal/diagnostics"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
 
 const (
 	apiMaxToolSteps       = 12
-	apiMaxToolOutputBytes = 32 * 1024
+	apiMaxToolOutputBytes = diagnostics.MaxInlineToolOutputBytes
 	apiMaxWriteBytes      = 512 * 1024
 	apiMaxCmdTimeout      = 60 * time.Second
 	apiMaxCmdCaptureBytes = 64 * 1024
@@ -868,15 +869,7 @@ func isBinarySample(data []byte) bool {
 
 func sanitizeAndTruncateToolOutput(raw string, secrets ...string) string {
 	clean := config.SanitizeSecret(raw, secrets...)
-	if len(clean) <= apiMaxToolOutputBytes {
-		return clean
-	}
-	total := len(clean)
-	cutoff := apiMaxToolOutputBytes
-	for cutoff > 0 && !utf8.ValidString(clean[:cutoff]) {
-		cutoff--
-	}
-	return clean[:cutoff] + fmt.Sprintf("\n\n[output truncated: showing %d of %d bytes]", cutoff, total)
+	return diagnostics.SpillLargeToolOutput("api_tool", clean, !strings.HasPrefix(clean, "Error: "), "")
 }
 
 func compactToolSummary(s string, maxRunes int) string {

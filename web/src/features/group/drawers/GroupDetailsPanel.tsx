@@ -22,7 +22,7 @@ export interface GroupDetailsPanelProps {
   setConfirmDelete: (v: boolean) => void;
   onClose: () => void;
   onUpdateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead' | 'rename', agentRawId: string) => void;
-  onSetGroupRelayLimit?: (threadId: string, maxTurns: 8 | 15) => void;
+  onSetGroupRelayLimit?: (threadId: string, maxTurns: 8 | 15 | 30 | -1) => void;
   onClearThread?: (threadId: string) => void;
   onDeleteGroup?: (threadId: string) => void;
 }

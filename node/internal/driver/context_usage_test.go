@@ -142,14 +142,27 @@ func TestAntigravityUsageUpdateAndResultUsage(t *testing.T) {
 		t.Fatalf("unexpected second usage_update event (should inherit remembered 1M window): %+v", evs[1])
 	}
 
-	inTok, outTok, ctxTok, ctxWin := parseAgyPromptUsage(json.RawMessage(`{"usage":{"inputTokens":33000,"outputTokens":1200}}`), 0)
-	if inTok != 33000 || outTok != 1200 || ctxTok != 33000 || ctxWin != 200000 {
-		t.Fatalf("unexpected parseAgyPromptUsage default result: in=%d out=%d ctx=%d win=%d", inTok, outTok, ctxTok, ctxWin)
+	// P0-1: When Used == 0, multi-step cumulative InputTokens + CachedReadTokens must NEVER
+	// be treated as current context window occupancy (ctxTok stays 0 to prevent false 100% handoff).
+	inTok, outTok, ctxTok, ctxWin := parseAgyPromptUsage(json.RawMessage(`{"usage":{"inputTokens":180000,"cachedReadTokens":250000,"outputTokens":1200}}`), 0)
+	if inTok != 180000 || outTok != 1200 || ctxTok != 0 || ctxWin != 200000 {
+		t.Fatalf("expected Used=0 cumulative billing to report ctxTok=0, got in=%d out=%d ctx=%d win=%d", inTok, outTok, ctxTok, ctxWin)
 	}
 
-	_, _, ctxTok2, ctxWin2 := parseAgyPromptUsage(json.RawMessage(`{"usage":{"inputTokens":88000,"outputTokens":500}}`), 1000000)
+	// Explicit Used > 0 reports real occupancy, and Gemini model family defaults to 1,000,000 window.
+	_, _, ctxTok2, ctxWin2 := parseAgyPromptUsageWithModel(json.RawMessage(`{"usage":{"used":88000,"inputTokens":400000,"outputTokens":500}}`), "gemini-2.5-pro", 0)
 	if ctxTok2 != 88000 || ctxWin2 != 1000000 {
-		t.Fatalf("unexpected parseAgyPromptUsage 1M fallback result: ctx=%d win=%d", ctxTok2, ctxWin2)
+		t.Fatalf("expected real Used=88000 and Gemini 1M window, got ctx=%d win=%d", ctxTok2, ctxWin2)
+	}
+
+	// Claude family defaults to 200K; unknown model respects fallbackWindow.
+	_, _, ctxTok3, ctxWin3 := parseAgyPromptUsageWithModel(json.RawMessage(`{"usage":{"used":42000}}`), "claude-sonnet-4-5", 1000000)
+	if ctxTok3 != 42000 || ctxWin3 != 200000 {
+		t.Fatalf("expected Claude family default 200K window, got ctx=%d win=%d", ctxTok3, ctxWin3)
+	}
+	_, _, ctxTok4, ctxWin4 := parseAgyPromptUsageWithModel(json.RawMessage(`{"usage":{"used":42000}}`), "custom-model", 512000)
+	if ctxTok4 != 42000 || ctxWin4 != 512000 {
+		t.Fatalf("expected unknown model to respect fallbackWindow=512000, got ctx=%d win=%d", ctxTok4, ctxWin4)
 	}
 }
 

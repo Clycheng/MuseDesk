@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/musedesk/musedesk/node/internal/diagnostics"
 	"github.com/musedesk/musedesk/node/internal/harvester"
 	"github.com/musedesk/musedesk/node/internal/skillhub"
 	"github.com/musedesk/musedesk/node/internal/storage"
@@ -144,6 +145,7 @@ func (s *Server) handleRequest(req rpcRequest) *rpcResponse {
 			_ = json.Unmarshal(p.Arguments, &args)
 		}
 		text, isErr := s.callTool(p.Name, args, p.Arguments)
+		text = diagnostics.SpillLargeToolOutput(p.Name, text, !isErr, "")
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,

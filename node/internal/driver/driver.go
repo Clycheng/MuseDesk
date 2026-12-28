@@ -96,6 +96,7 @@ type SessionOptions struct {
 	AdminAuthorized    AdminAuthorizedFunc
 	AdminListResources AdminListResourcesFunc
 	AdminApplyPlan     AdminApplyPlanFunc
+	TurnWatchdog       *TurnWatchdogConfig
 }
 
 // EngineSession represents one live engine conversation (backed by ACP, JSON-RPC, or stream-json).

@@ -13,7 +13,7 @@ import (
 
 const (
 	StallNoProgressTurns        = 2
-	ExecutionSafetyValveTurns   = 30
+	ExecutionSafetyValveTurns   = 60
 	DiscussionDefaultRelayTurns = protocol.DeepDiscussGroupRelayTurns // 15
 	MaxBrokenChainNudges        = 2
 )

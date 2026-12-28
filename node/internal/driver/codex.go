@@ -290,11 +290,15 @@ type codexSession struct {
 	nextID            atomic.Int64
 	lastContextWindow atomic.Int64
 	threadID          string
+	turnMu            sync.Mutex
 	activeTurn        string
+	timedOutTurn      string
 	systemAppend      string
 	bootstrap         string
 	usedBoot          bool
 	stderrBuf         *boundedTailBuffer
+	watchdogCfg       TurnWatchdogConfig
+	watchdog          sessionWatchdogSlot
 	pendingResp       sync.Map // int64 -> chan json.RawMessage
 	pendingPerm       sync.Map // requestID -> json.RawMessage (rpc id)
 	done              chan struct{}
@@ -334,17 +338,18 @@ func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, envOverrid
 		return nil, err
 	}
 	stderrBuf := newBoundedTailBuffer(4096)
-	cmd.Stderr = stderrBuf
+	s := &codexSession{
+		driver:      d,
+		cmd:         cmd,
+		stdin:       stdin,
+		events:      make(chan protocol.AgentEvent, 128),
+		done:        make(chan struct{}),
+		stderrBuf:   stderrBuf,
+		watchdogCfg: DefaultTurnWatchdogConfig(),
+	}
+	cmd.Stderr = &heartbeatWriter{dst: stderrBuf, onBeat: s.watchdog.Beat}
 	if err := cmd.Start(); err != nil {
 		return nil, err
-	}
-	s := &codexSession{
-		driver:    d,
-		cmd:       cmd,
-		stdin:     stdin,
-		events:    make(chan protocol.AgentEvent, 128),
-		done:      make(chan struct{}),
-		stderrBuf: stderrBuf,
 	}
 	go s.readLoop(stdout)
 
@@ -372,6 +377,7 @@ func (d *CodexDriver) OpenSession(ctx context.Context, opts SessionOptions) (Eng
 	}
 	s.systemAppend = opts.SystemAppend
 	s.bootstrap = opts.BootstrapCtx
+	s.watchdogCfg = resolveWatchdogConfig(opts.TurnWatchdog)
 
 	// Mount unified ~/.agents/skills natively via Codex app-server API
 	if opts.SkillsDir != "" {
@@ -510,6 +516,7 @@ func (s *codexSession) readLoop(r io.Reader) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for sc.Scan() {
+		s.watchdog.Beat()
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
@@ -552,8 +559,10 @@ func (s *codexSession) readLoop(r io.Reader) {
 			}
 			if json.Unmarshal(msg.Params, &p) == nil {
 				if isCodexImageGenItem(p.Item.Type, p.Item.Kind) {
+					s.watchdog.ToolStarted()
 					s.emit(protocol.AgentEvent{Kind: "tool.started", CallID: p.Item.ID, Name: "image_gen", Summary: "生成图片"})
 				} else if p.Item.Type == "commandExecution" || p.Item.Type == "fileChange" || p.Item.Type == "mcpToolCall" {
+					s.watchdog.ToolStarted()
 					name := p.Item.Type
 					summary := p.Item.Command
 					if p.Item.Type == "mcpToolCall" {
@@ -588,6 +597,7 @@ func (s *codexSession) readLoop(r io.Reader) {
 			}
 			if json.Unmarshal(msg.Params, &p) == nil {
 				if isCodexImageGenItem(p.Item.Type, p.Item.Kind) {
+					s.watchdog.ToolCompleted()
 					ok := true
 					s.emit(protocol.AgentEvent{Kind: "tool.completed", CallID: p.Item.ID, Name: "image_gen", OK: &ok, Summary: "生成图片"})
 					tid := p.ThreadID
@@ -601,6 +611,7 @@ func (s *codexSession) readLoop(r io.Reader) {
 						})
 					}
 				} else if p.Item.Type == "commandExecution" || p.Item.Type == "fileChange" || p.Item.Type == "mcpToolCall" {
+					s.watchdog.ToolCompleted()
 					ok := true
 					name := p.Item.Type
 					summary := p.Item.Command
@@ -712,6 +723,7 @@ func (s *codexSession) readLoop(r io.Reader) {
 				}
 			}
 		case "turn/completed":
+			s.watchdog.Stop(nil)
 			var p struct {
 				Turn struct {
 					ID     string               `json:"id"`
@@ -729,6 +741,16 @@ func (s *codexSession) readLoop(r io.Reader) {
 				ModelContextWindow int `json:"modelContextWindow"`
 			}
 			_ = json.Unmarshal(msg.Params, &p)
+			s.turnMu.Lock()
+			if p.Turn.ID != "" && s.timedOutTurn == p.Turn.ID {
+				s.timedOutTurn = ""
+				s.turnMu.Unlock()
+				continue
+			}
+			if p.Turn.ID == "" || s.activeTurn == p.Turn.ID {
+				s.activeTurn = ""
+			}
+			s.turnMu.Unlock()
 			var u *codexTokenBreakdown
 			win := p.ModelContextWindow
 			if p.TokenUsage != nil {
@@ -889,8 +911,34 @@ func (s *codexSession) SendPrompt(ctx context.Context, text string, attachments 
 		} `json:"turn"`
 	}
 	_ = json.Unmarshal(raw, &res)
-	s.activeTurn = res.Turn.ID
-	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: res.Turn.ID, Engine: protocol.EngineCodex})
+	turnID := res.Turn.ID
+	s.turnMu.Lock()
+	s.activeTurn = turnID
+	s.timedOutTurn = ""
+	s.turnMu.Unlock()
+	s.watchdog.Start(ctx, s.watchdogCfg, func(reason string) {
+		s.turnMu.Lock()
+		stillActive := turnID != "" && s.activeTurn == turnID
+		if stillActive {
+			s.activeTurn = ""
+			s.timedOutTurn = turnID
+		}
+		s.turnMu.Unlock()
+		if !stillActive {
+			return
+		}
+		s.emit(protocol.AgentEvent{Kind: "error", TurnID: turnID, Engine: protocol.EngineCodex, Code: "turn_watchdog_timeout", Message: watchdogTimeoutMessage(reason)})
+		s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: turnID, Engine: protocol.EngineCodex, Status: "failed"})
+		go func(tid string) {
+			ictx, icancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer icancel()
+			_, _ = s.call(ictx, "turn/interrupt", map[string]any{
+				"threadId": s.threadID,
+				"turnId":   tid,
+			})
+		}(turnID)
+	})
+	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: turnID, Engine: protocol.EngineCodex})
 	return nil
 }
 
@@ -911,12 +959,15 @@ func (s *codexSession) AnswerPermission(_ context.Context, requestID string, all
 }
 
 func (s *codexSession) Interrupt(ctx context.Context) error {
-	if s.activeTurn == "" {
+	s.turnMu.Lock()
+	tid := s.activeTurn
+	s.turnMu.Unlock()
+	if tid == "" {
 		return nil
 	}
 	_, err := s.call(ctx, "turn/interrupt", map[string]any{
 		"threadId": s.threadID,
-		"turnId":   s.activeTurn,
+		"turnId":   tid,
 	})
 	return err
 }
@@ -925,6 +976,7 @@ func (s *codexSession) Events() <-chan protocol.AgentEvent { return s.events }
 
 func (s *codexSession) Close() error {
 	s.closed.Do(func() {
+		s.watchdog.Stop(nil)
 		if s.done != nil {
 			close(s.done)
 		}
