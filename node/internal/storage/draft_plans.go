@@ -185,6 +185,32 @@ FROM draft_plans WHERE workspace_id=? ORDER BY created_at DESC LIMIT ?`, ws, lim
 	return out, nil
 }
 
+// ListAllPendingDraftPlans returns pending draft plans across all workspaces on this local node
+// so host.state can hydrate approval cards across page reloads without dropping workspace scopes.
+func (s *Store) ListAllPendingDraftPlans(limit int) ([]DraftPlanRow, error) {
+	out := make([]DraftPlanRow, 0)
+	if s == nil || s.db == nil {
+		return out, nil
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`
+SELECT id, workspace_id, source_thread_id, eval_run_id, title, payload_json, payload_hash,
+       kickoff_prompt, status, owner_note, kickoff_dispatched, created_group_id, created_at, decided_at
+FROM draft_plans WHERE status=? ORDER BY created_at DESC LIMIT ?`, DraftStatusPending, limit)
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		if r, serr := scanDraftPlanRow(rows); serr == nil {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) RejectDraftPlan(id, workspaceID, ownerNote string, decidedAt int64) (bool, error) {
 	if s == nil || s.db == nil {
 		return false, fmt.Errorf("store unavailable")

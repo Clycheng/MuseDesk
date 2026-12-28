@@ -19,6 +19,7 @@ import { handleGenesisEnvelope } from '@/stores/slices/wsDispatchGenesis';
 import { handleHostStateEnvelope } from '@/stores/slices/wsDispatchHostState';
 import { handleFsAndArchiveEnvelope } from '@/stores/slices/wsDispatchFs';
 import { handleEntityAndWorkspaceEnvelope } from '@/stores/slices/wsDispatchWorkspace';
+import { handleDraftEnvelope } from '@/stores/slices/wsDispatchDrafts';
 import { handleAgentEventEnvelope } from '@/stores/slices/wsDispatchAgentEvent';
 import type { QueuedMessageItem, StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
 import type {
@@ -285,6 +286,7 @@ export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchS
       }
 
       if (handleFsAndArchiveEnvelope(env, hostId, b, set, get)) return;
+      if (handleDraftEnvelope(env, hostId, b, set, get)) return;
       if (handleEntityAndWorkspaceEnvelope(env, hostId, b, set, get)) return;
 
       if (env.type !== 'agent.event') return;

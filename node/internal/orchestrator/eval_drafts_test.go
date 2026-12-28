@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -394,5 +395,75 @@ func TestDraftPlansImmutableHashAtomicApproveConcurrentIdempotencyAndLimits(t *t
 	nkSaved, _ := orch.Store().GetDraftPlan(noKickoffDraft.ID, wsScope)
 	if nkSaved == nil || nkSaved.KickoffDispatched {
 		t.Fatalf("expected DB kickoff_dispatched=0 when no kickoff was sent, got %+v", nkSaved)
+	}
+}
+
+func TestHostStateIncludesAndClearsPendingDrafts(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "musedesk", "data")
+	wsDir := t.TempDir()
+	var mu sync.Mutex
+	var envs []protocol.Envelope
+	orch := New("h_draft_hs", dataDir, wsDir, nil, nil, func(env protocol.Envelope) {
+		mu.Lock()
+		envs = append(envs, env)
+		mu.Unlock()
+	})
+	defer func() { _ = orch.Close() }()
+
+	if err := orch.Store().UpsertWorkspace(storage.WorkspaceRow{
+		ID: "ws_draft_hs", Name: "DraftHS", RootPath: wsDir, LastActiveAt: time.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatalf("UpsertWorkspace: %v", err)
+	}
+	draft, err := orch.CreateDraftPlan(CreateDraftPlanRequest{
+		WorkspaceID:    "ws_draft_hs",
+		SourceThreadID: "dm-sec",
+		Title:          "建 Bug 反馈群",
+		Payload: DraftPlanPayload{
+			WorkspaceID: "ws_draft_hs", WorkspacePath: wsDir, Title: "建 Bug 反馈群", Summary: "建 Bug 反馈群",
+			CreateAgents: []AdminCreateAgentInput{{ClientRef: "a1", Name: "负责人", Role: "开发"}, {ClientRef: "a2", Name: "测试", Role: "QA"}},
+			CreateGroups: []AdminCreateGroupInput{{Name: "Bug反馈群", MemberRefs: []string{"a1", "a2"}, LeadRef: "a1"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateDraftPlan: %v", err)
+	}
+
+	readLastHostStateDrafts := func() []storage.DraftPlanRow {
+		mu.Lock()
+		envs = nil
+		mu.Unlock()
+		orch.handleSync(context.Background())
+		mu.Lock()
+		defer mu.Unlock()
+		for i := len(envs) - 1; i >= 0; i-- {
+			if envs[i].Type != "host.state" {
+				continue
+			}
+			raw, err := json.Marshal(envs[i].Body["pendingDrafts"])
+			if err != nil {
+				t.Fatalf("marshal pendingDrafts: %v", err)
+			}
+			var out []storage.DraftPlanRow
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Fatalf("unmarshal pendingDrafts: %v (%s)", err, string(raw))
+			}
+			return out
+		}
+		t.Fatalf("expected host.state envelope")
+		return nil
+	}
+
+	before := readLastHostStateDrafts()
+	if len(before) != 1 || before[0].ID != draft.ID || before[0].SourceThreadID != "dm-sec" {
+		t.Fatalf("expected 1 pending draft in host.state, got %+v", before)
+	}
+
+	if err := orch.RejectDraftPlan(draft.ID, "ws_draft_hs", "已另行创建"); err != nil {
+		t.Fatalf("RejectDraftPlan: %v", err)
+	}
+	after := readLastHostStateDrafts()
+	if len(after) != 0 {
+		t.Fatalf("expected 0 pending drafts in host.state after reject, got %+v", after)
 	}
 }
