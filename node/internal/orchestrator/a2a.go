@@ -633,6 +633,21 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 		o.mu.Unlock()
 	}
 
+	// Gate 3C (US-03F8): Fail fast before spawning ACP or persisting ghost messages when the target thread is latched in user_stopped.
+	if o.isTargetThreadUserStopped(targetThreadID) {
+		refundSlot()
+		return A2ASendResult{
+			OK:             false,
+			Status:         "blocked_user_stopped",
+			TargetThreadID: targetThreadID,
+			TargetName:     targetName,
+			Mode:           string(mode),
+			HopCount:       turnHop,
+			CorrelationID:  corrID,
+			Message:        fmt.Sprintf("blocked: target thread %q is paused by user stop (user_stopped); ask the Owner to send any message inside that thread to resume before relaying", targetName),
+		}
+	}
+
 	// Step 5: Sensitive artifact path guard (before any approval prompt!).
 	cleanArtifacts, artErr := expandAndValidateA2AArtifacts(callerWS, req.ArtifactPaths)
 	if artErr != nil {

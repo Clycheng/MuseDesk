@@ -203,6 +203,35 @@ func (o *Orchestrator) isUserStoppedLatched(threadID string) bool {
 	return latched
 }
 
+// isTargetThreadUserStopped checks both the in-memory user-stopped latch and persisted thread_runs status
+// without holding o.mu across runtimeMu (preserving lock order runtimeMu -> o.mu).
+func (o *Orchestrator) isTargetThreadUserStopped(threadID string) bool {
+	tid := strings.TrimSpace(threadID)
+	if tid == "" {
+		return false
+	}
+	if o.isUserStoppedLatched(tid) {
+		return true
+	}
+	o.mu.Lock()
+	th := o.threads[tid]
+	memStopped := th != nil && th.RunStatus == storage.RunStatusUserStopped
+	wsScope := ""
+	if th != nil {
+		wsScope = o.resolveThreadWorkspaceScopeLocked(th)
+	}
+	o.mu.Unlock()
+	if memStopped {
+		return true
+	}
+	if o.store != nil {
+		if row, err := o.store.GetThreadRun(tid, wsScope); err == nil && row != nil && row.Status == storage.RunStatusUserStopped {
+			return true
+		}
+	}
+	return false
+}
+
 func (o *Orchestrator) persistUserStopped(threadID, reason string) {
 	o.auto.runtimeMu.Lock()
 	if o.auto.userStoppedLatch == nil {

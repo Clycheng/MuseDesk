@@ -73,6 +73,7 @@ import { ChatHeaderBar } from '@/features/chat/ChatHeaderBar';
 import { EmptyDmWelcomeView, OfflineHostState, OnlineEmptyHostState } from '@/features/chat/ChatEmptyStates';
 import { ChatMessageFeed } from '@/features/chat/ChatMessageFeed';
 import { ImageLightbox } from '@/features/chat/ImageLightbox';
+import { applyMentionInsertion } from '@/features/chat/mentionComposer';
 import { ChatComposer } from '@/features/composer/ChatComposer';
 import type { Agent, ArchivedSession, ChatMessage, PendingAttachment, ReferencedLocalFile, Thread } from '@/types/musedesk';
 
@@ -679,17 +680,16 @@ export function WorkspacePage() {
   }, [activeThread, agents, mentionQuery]);
 
   const insertMention = (agentName: string) => {
-    setInput((prev) => {
-      const m = prev.match(/(^|[\s\n])@([^\s@]*)$/);
-      if (m) {
-        return `${prev.slice(0, prev.length - m[2].length - 1)}@${agentName} `;
-      }
-      return `${prev}${prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : ''}@${agentName} `;
-    });
+    const cursor = textareaRef.current?.selectionStart ?? input.length;
+    const next = applyMentionInsertion(input, cursor, agentName);
+    setInput(next.text);
     setMentionOpen(false);
     setMentionQuery('');
     setMentionIndex(0);
-    requestAnimationFrame(() => textareaRef.current?.focus());
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(next.cursorPos, next.cursorPos);
+    });
   };
 
   const formatMessagePreview = (rawText: string) => {
@@ -720,7 +720,6 @@ export function WorkspacePage() {
       ? pick(`部分已完成 · ${last.summary}`, `Partially completed · ${last.summary}`)
       : pick(`已完成组建 · ${last.summary}`, `Created · ${last.summary}`);
   };
-
 
   const lastText = (t?: Thread) => {
     if (!t) return '';
@@ -1786,6 +1785,7 @@ export function WorkspacePage() {
         onClearReader={clearDocReader}
         onPin={pinDoc}
         onSave={saveDoc}
+        onOpenLocalFile={(p) => openLocalFile(p)}
       />
 
       <MemoryDrawer
@@ -1979,6 +1979,8 @@ export function WorkspacePage() {
         uiMode={uiMode}
         canCite={Boolean(activeThread)}
         onCiteFile={handleCiteFile}
+        workspaceRoot={topbarWorkspace?.rootPath || activeWorkspace?.rootPath || activeThread?.workspace || ''}
+        onOpenLocalFile={(p) => openLocalFile(p)}
       />
 
       <LocalImageLightbox

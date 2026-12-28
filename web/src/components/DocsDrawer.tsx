@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowLeft, BookOpen, Check, Code2, Copy, Eye, FileText, Loader2, Pin, Plus, X } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
 import { AppleSelect } from '@/components/AppleSelect';
-import { MarkdownBody } from '@/components/MarkdownBody';
+import { DocumentPreviewFrame } from '@/components/DocumentPreviewFrame';
 import type { DocReaderState, SharedDoc, WorkspaceInfo } from '@/types/musedesk';
 
 function sourceLabel(src: string): string {
@@ -34,6 +34,7 @@ export function DocsDrawer({
   onClearReader,
   onPin,
   onSave,
+  onOpenLocalFile,
 }: {
   open: boolean;
   onClose: () => void;
@@ -45,6 +46,7 @@ export function DocsDrawer({
   onClearReader: () => void;
   onPin: (docId: string, pinned: boolean) => void;
   onSave: (workspaceId: string, title: string, content: string, pinned: boolean) => boolean;
+  onOpenLocalFile?: (localPath: string) => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
@@ -55,6 +57,11 @@ export function DocsDrawer({
   const [pinned, setPinned] = useState(true);
   const [copiedPath, setCopiedPath] = useState(false);
   const [rawView, setRawView] = useState(false);
+  const [wideMode, setWideMode] = useState(false);
+  const readerWorkspaceRoot = useMemo(
+    () => workspaces.find((w) => w.id === reader.doc?.workspaceId)?.rootPath,
+    [workspaces, reader.doc?.workspaceId],
+  );
 
   useEffect(() => {
     setRawView(false);
@@ -110,7 +117,11 @@ export function DocsDrawer({
             exit={{ x: '105%' }}
             transition={APPLE_SPRING}
             className={`absolute top-3 right-3 bottom-3 flex flex-col overflow-hidden rounded-[26px] bg-[var(--surface-solid)] shadow-[0_32px_70px_-16px_rgba(0,0,0,0.3)] ring-1 ring-black/5 transition-[width] duration-200 dark:ring-white/10 ${
-              reader.docId ? 'w-[min(720px,calc(100%-24px))]' : 'w-[min(480px,calc(100%-24px))]'
+              reader.docId
+                ? wideMode
+                  ? 'w-[min(1080px,calc(100%-24px))]'
+                  : 'w-[min(760px,calc(100%-24px))]'
+                : 'w-[min(480px,calc(100%-24px))]'
             }`}
           >
             {/* Header */}
@@ -302,9 +313,14 @@ export function DocsDrawer({
                         {reader.content}
                       </pre>
                     ) : (
-                      <div className="rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)] p-4 sm:p-5">
-                        <MarkdownBody text={reader.content} />
-                      </div>
+                      <DocumentPreviewFrame
+                        content={reader.content}
+                        currentFilePath={reader.doc?.sourcePath || reader.doc?.mirrorPath}
+                        workspaceRoot={readerWorkspaceRoot}
+                        onOpenLocalFile={onOpenLocalFile}
+                        wide={wideMode}
+                        onWideChange={setWideMode}
+                      />
                     )}
                   </div>
                 )
