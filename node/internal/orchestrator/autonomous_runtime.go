@@ -29,6 +29,9 @@ type autonomousState struct {
 	recoveryDelay          time.Duration
 	brokenChainDelay       time.Duration
 	watchdogInterval       time.Duration
+	evalHardTimeout        time.Duration
+	evalDailyLimit         int
+	evalLaneInvoker        EvalLaneInvoker
 }
 
 func newAutonomousState() autonomousState {

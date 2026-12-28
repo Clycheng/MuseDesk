@@ -79,7 +79,16 @@ func (s *Store) initExtraTables() error {
 	if err := s.initMemoryTables(); err != nil {
 		return err
 	}
-	return s.initAutonomousTables()
+	if err := s.initAutonomousTables(); err != nil {
+		return err
+	}
+	if err := s.initEvalAndDraftTables(); err != nil {
+		return err
+	}
+	if err := s.initTaskRunsAndOrgPolicyTables(); err != nil {
+		return err
+	}
+	return s.initScheduleProbeColumns()
 }
 
 func (s *Store) initAutonomousTables() error {

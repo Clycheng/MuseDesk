@@ -79,15 +79,18 @@ type RelayReceipt struct {
 
 // RelayApprovalPreview carries structured context for handoff permission prompts.
 type RelayApprovalPreview struct {
-	TargetThreadID      string `json:"targetThreadId"`
-	TargetName          string `json:"targetName"`
-	TargetType          string `json:"targetType"` // "dm" | "group"
-	CrossWorkspace      bool   `json:"crossWorkspace,omitempty"`
-	TargetWorkspaceName string `json:"targetWorkspaceName,omitempty"`
-	Summary             string `json:"summary"`
-	FullContent         string `json:"fullContent,omitempty"`
-	ArtifactCount       int    `json:"artifactCount,omitempty"`
-	SenderReadonly      bool   `json:"senderReadonly,omitempty"`
+	TargetThreadID      string         `json:"targetThreadId"`
+	TargetName          string         `json:"targetName"`
+	TargetType          string         `json:"targetType"` // "dm" | "group"
+	CrossWorkspace      bool           `json:"crossWorkspace,omitempty"`
+	TargetWorkspaceName string         `json:"targetWorkspaceName,omitempty"`
+	Summary             string         `json:"summary"`
+	FullContent         string         `json:"fullContent,omitempty"`
+	ArtifactCount       int            `json:"artifactCount,omitempty"`
+	SenderReadonly      bool           `json:"senderReadonly,omitempty"`
+	ChainMinPerm        PermissionMode `json:"chainMinPerm,omitempty"`
+	TargetPerm          PermissionMode `json:"targetPerm,omitempty"`
+	IsEscalation        bool           `json:"isEscalation,omitempty"`
 }
 
 // AdminPlanAgentPreview describes a single employee to be created inside an L2 platform admin plan card.

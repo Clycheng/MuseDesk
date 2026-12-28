@@ -29,6 +29,8 @@ const (
 
 type a2aTurnMeta struct {
 	HopCount          int
+	GroupRelayHop     int
+	ChainMinPerm      protocol.PermissionMode
 	CorrelationID     string
 	TriggerMode       string // "user" | "notify" | "handoff" | "system"
 	VisitedThreads    []string
@@ -43,8 +45,10 @@ type activeTurnState struct {
 	ThreadID         string
 	AgentID          string
 	HopCount         int
+	GroupRelayHop    int
+	ChainMinPerm     protocol.PermissionMode
 	CorrelationID    string
-	TriggerMode      string // "user" | "notify" | "handoff"
+	TriggerMode      string // "user" | "notify" | "handoff" | "system"
 	VisitedThreads   []string
 	SendCount        int
 	Receipts         []protocol.RelayReceipt
@@ -573,9 +577,9 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 
 	callerAgentName := callerAgent.Name
 	callerWS := callerAgent.WorkspacePath
-	senderReadonly := callerAgent.PermissionMode == protocol.PermissionReadOnly
-	fromSystem := turn.TriggerMode == TriggerModeSystem
-	isTrusted := !fromSystem && containsString(callerAgent.TrustedRelayTargets, targetThreadID)
+	policyDec := o.evaluateA2AHandoffPolicyLocked(callerScope, callerThreadID, callerAgentID, callerAgent, turn, targetThread, mode)
+	senderReadonly := policyDec.SenderReadonly
+	fromSystem := policyDec.FromSystem
 	targetType := targetThread.Type
 	targetName := targetThread.Name
 	if targetType == "dm" && strings.TrimSpace(targetName) == "" {
@@ -643,8 +647,8 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 		}
 	}
 
-	// Step 7: Guardrail 3 — tiered authorization + read-only & system-turn anti-escalation.
-	needApproval := mode == protocol.RelayModeHandoff && (senderReadonly || fromSystem || !isTrusted)
+	// Step 7: Guardrail 3 — 2-layer org permission watermark + anti-escalation policy.
+	needApproval := policyDec.NeedApproval
 	shouldTrust := false
 	if needApproval {
 		reqID := fmt.Sprintf("rperm_%d_%s", time.Now().UnixNano(), randomHexToken(4))
@@ -654,7 +658,7 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 			CallerAgentID:  callerAgentID,
 			TargetThreadID: targetThreadID,
 			TargetName:     targetName,
-			SenderReadonly: senderReadonly,
+			SenderReadonly: senderReadonly || policyDec.IsEscalation,
 			FromSystem:     fromSystem,
 			Ch:             make(chan relayApprovalDecision, 1),
 		}
@@ -676,6 +680,9 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 			FullContent:         truncateRunes(content, 2000),
 			ArtifactCount:       len(cleanArtifacts),
 			SenderReadonly:      senderReadonly,
+			ChainMinPerm:        policyDec.ChainMinPerm,
+			TargetPerm:          policyDec.TargetPerm,
+			IsEscalation:        policyDec.IsEscalation,
 		}
 
 		o.mu.Lock()
@@ -728,8 +735,8 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 			}
 		}
 
-		// Trust target ONLY when explicitly requested AND sender is NOT read-only / NOT system-triggered.
-		shouldTrust = dec.TrustTarget && !senderReadonly && !fromSystem
+		// Trust target ONLY when explicitly requested AND permitted by watermark policy.
+		shouldTrust = dec.TrustTarget && policyDec.CanTrustTarget
 	}
 
 	// Atomically record side-effect on the caller thread before dispatching cross-thread relay.
@@ -886,6 +893,7 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 	relayedPrompt := buildRelayedTargetPrompt(callerAgentName, mode, nextHop, content, cleanArtifacts)
 	relayMeta := a2aTurnMeta{
 		HopCount:       nextHop,
+		ChainMinPerm:   policyDec.ChainMinPerm,
 		CorrelationID:  corrID,
 		TriggerMode:    string(mode),
 		VisitedThreads: nextVisited,
