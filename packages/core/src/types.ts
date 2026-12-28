@@ -508,7 +508,26 @@ export interface Thread {
   runStatus?: ThreadRunStatus;
   runPausedReason?: string;
   runHasSideEffect?: boolean;
+  pendingDraftCount?: number;
   messages: ChatMessage[];
+}
+
+export interface DraftPlanItem {
+  id: string;
+  hostId: string;
+  workspaceId: string;
+  sourceThreadId: string;
+  evalRunId?: string;
+  title: string;
+  payloadJson: string;
+  payloadHash: string;
+  kickoffPrompt?: string;
+  status: 'pending' | 'approved' | 'rejected' | 'expired';
+  ownerNote?: string;
+  kickoffDispatched?: boolean;
+  createdGroupId?: string;
+  createdAt: number;
+  decidedAt?: number;
 }
 
 export interface ReferencedLocalFile {

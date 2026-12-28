@@ -891,6 +891,7 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 	workspaces, _ := o.store.ListRealWorkspaces()
 	stats, _ := o.store.ArchiveSummary()
 	docs, _ := o.store.ListSharedDocs("all", "")
+	pendingDrafts, _ := o.store.ListAllPendingDraftPlans(50)
 
 	body := map[string]any{
 		"workspace":      o.defaultWorkspace,
@@ -903,6 +904,7 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 		"workspaces":     workspaces,
 		"archiveStats":   stats,
 		"docs":           docs,
+		"pendingDrafts":  pendingDrafts,
 	}
 	if len(activeAdminPerms) > 0 {
 		body["activeAdminPermissions"] = activeAdminPerms

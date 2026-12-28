@@ -56,6 +56,7 @@ import { createThreadsSlice } from '@/stores/slices/threads';
 import { createMessagesSlice } from '@/stores/slices/messages';
 import { createAgentsSlice } from '@/stores/slices/agents';
 import { createWorkflowsSlice } from '@/stores/slices/workflows';
+import { createDraftActionsSlice } from '@/stores/slices/wsDispatchDrafts';
 import { createWsDispatchSlice } from '@/stores/slices/wsDispatch';
 import type { DownloadsManifest, Host, Skill, ThreadMemoryState } from '@/types/musedesk';
 
@@ -86,6 +87,7 @@ const EMPTY_HOST_SCOPED_RESET: Partial<WorkspaceStore> = {
   readStateHydratedHostKey: null,
   pendingJump: null,
   runtimeRecoveryByThread: {},
+  draftActionBusyById: {},
 };
 
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
@@ -136,6 +138,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   notifyLevel: parseNotifyLevel(safeGetLocalStorage(NOTIFY_LEVEL_STORAGE_KEY)),
   pendingJump: null,
   hostDiagnosticsByHostId: {},
+  pendingDraftsByHost: {},
+  draftActionBusyById: {},
 
   flash: (text) => {
     set({ flashText: text });
@@ -250,6 +254,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         creatingGroup: false,
         createGroupError: null,
         runtimeRecoveryByThread: {},
+        pendingDraftsByHost: {},
+        draftActionBusyById: {},
       });
       return;
     }
@@ -315,6 +321,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       probingEngines: false,
       creatingAgent: false,
       selectedWorkspaceId: 'all',
+      pendingDraftsByHost: {},
     });
   },
 
@@ -388,6 +395,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   ...createMessagesSlice(set, get),
   ...createAgentsSlice(set, get),
   ...createWorkflowsSlice(set, get),
+  ...createDraftActionsSlice(set, get),
   ...createWsDispatchSlice(set, get),
 
   refreshQuotas: () => {
