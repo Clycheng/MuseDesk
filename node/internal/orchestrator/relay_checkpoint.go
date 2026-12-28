@@ -587,7 +587,7 @@ func (o *Orchestrator) finalizeOrThrowbackChain(
 		}
 	}
 	o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusIdle, "")
-	if isFreeGroup && executedTurns >= 2 && strings.TrimSpace(lastReplyText) != "" && ctx.Err() == nil && !o.isUserStopped(threadID) {
+	if isFreeGroup && executedTurns >= 2 && strings.TrimSpace(lastReplyText) != "" && ctx.Err() == nil && !o.isTargetThreadUserStopped(threadID) {
 		o.sendEnv(protocol.EnvelopeTypeAgentEvent, threadID, lastSpeakerID, map[string]any{
 			"kind":          protocol.EventKindGroupConcluded,
 			"code":          protocol.CodeGroupConcluded,

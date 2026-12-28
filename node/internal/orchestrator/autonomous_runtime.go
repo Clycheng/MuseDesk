@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/storage"
 )
 

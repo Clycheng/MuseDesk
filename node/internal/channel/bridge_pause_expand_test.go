@@ -345,19 +345,27 @@ func TestBridgeExpandRestartFallbackAndSwitchIsolation(t *testing.T) {
 }
 
 func TestBridgeGroupTerminalStatePushAndDedupe(t *testing.T) {
-	backend := newFakeBackend()
-	backend.threads = []ThreadInfo{
-		{ID: "g_brainstorm", Type: "group", Name: "头脑风暴群", WorkspaceName: "通用空间"},
-		{ID: "dm-a1", Type: "dm", Name: "秘书", AgentID: "a1", WorkspaceName: "通用空间"},
+	backend := &fakeBackend{
+		threads: []ThreadInfo{
+			{ID: "g_brainstorm", Type: "group", Name: "头脑风暴群", WorkspaceName: "通用空间"},
+			{ID: "dm-a1", Type: "dm", Name: "秘书", AgentID: "a1", WorkspaceName: "通用空间"},
+		},
+		latestAssist: map[string]string{
+			"g_brainstorm": "核心结论：选方案 A 并分两波推进。\n<!--MUSEDESK_DETAILS-->\n完整脑暴纪要与风险清单。",
+			"dm-a1":        "私聊消息",
+		},
 	}
-	backend.latestAssistant["g_brainstorm"] = "核心结论：选方案 A 并分两波推进。\n<!--MUSEDESK_DETAILS-->\n完整脑暴纪要与风险清单。"
-	backend.latestAssistant["dm-a1"] = "私聊消息"
 
-	wx := &fakeAdapter{kind: KindWeixin, enabled: true}
+	b := NewBridge(t.TempDir(), backend, nil)
+	wx := &fakeChannelAdapter{kind: KindWeixin}
 	now := time.Date(2026, 12, 28, 16, 30, 0, 0, time.UTC)
-	b := newTestBridge(t, backend, wx)
+	b.mu.Lock()
 	b.nowFn = func() time.Time { return now }
-	b.cfg.LastTargets[string(KindWeixin)] = OutboundTarget{Channel: KindWeixin, ChatID: "wx_owner", ContextToken: "ctx_o"}
+	b.adapters[KindWeixin] = wx
+	b.cfg.LastTargets = map[string]OutboundTarget{
+		string(KindWeixin): {Channel: KindWeixin, ChatID: "wx_owner", ContextToken: "ctx_o"},
+	}
+	b.mu.Unlock()
 
 	// 1. Group awaiting_approval pushes 3-line summary + workspace/group name + allows immediate 展开.
 	b.ObserveEnvelope(protocol.Envelope{
