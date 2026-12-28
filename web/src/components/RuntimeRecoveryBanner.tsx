@@ -168,19 +168,19 @@ export function RuntimeRecoveryBanner({
         </p>
       )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <div className="flex flex-col-reverse gap-2 sm:flex-row-reverse sm:flex-wrap sm:items-center sm:justify-start">
         {mode !== 'stalled' ? (
           <>
-            {actions.includes('stop') && (
+            {actions.includes('continue') && (
               <button
                 type="button"
-                data-testid="runtime-recovery-stop-btn"
+                data-testid="runtime-recovery-continue-btn"
                 disabled={disabled}
-                onClick={() => triggerAction('stop')}
-                className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55"
+                onClick={() => triggerAction('continue')}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-55 sm:min-h-[36px] sm:w-auto dark:bg-[#0068d6]"
               >
-                {submittingAction === 'stop' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
-                <span>{pick('到此停止', 'Stop')}</span>
+                {submittingAction === 'continue' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
+                <span>{pick('确认继续执行', 'Continue')}</span>
               </button>
             )}
             {actions.includes('skip') && (
@@ -189,22 +189,22 @@ export function RuntimeRecoveryBanner({
                 data-testid="runtime-recovery-skip-btn"
                 disabled={disabled}
                 onClick={() => triggerAction('skip')}
-                className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55 sm:min-h-[36px] sm:w-auto"
               >
                 {submittingAction === 'skip' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
                 <span>{pick('跳过当前步', 'Skip Step')}</span>
               </button>
             )}
-            {actions.includes('continue') && (
+            {actions.includes('stop') && (
               <button
                 type="button"
-                data-testid="runtime-recovery-continue-btn"
+                data-testid="runtime-recovery-stop-btn"
                 disabled={disabled}
-                onClick={() => triggerAction('continue')}
-                className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-55 dark:bg-[#0068d6]"
+                onClick={() => triggerAction('stop')}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55 sm:min-h-[36px] sm:w-auto"
               >
-                {submittingAction === 'continue' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
-                <span>{pick('确认继续执行', 'Continue')}</span>
+                {submittingAction === 'stop' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
+                <span>{pick('到此停止', 'Stop')}</span>
               </button>
             )}
           </>
@@ -212,23 +212,23 @@ export function RuntimeRecoveryBanner({
           <>
             <button
               type="button"
-              data-testid="runtime-stall-stop-btn"
-              disabled={disabled}
-              onClick={() => triggerAction('stop')}
-              className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55"
-            >
-              {submittingAction === 'stop' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
-              <span>{pick('到此停止', 'Stop')}</span>
-            </button>
-            <button
-              type="button"
               data-testid="runtime-stall-clear-btn"
               disabled={disabled}
               onClick={() => triggerAction('clear_stall')}
-              className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-55 dark:bg-[#0068d6]"
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-55 sm:min-h-[36px] sm:w-auto dark:bg-[#0068d6]"
             >
               {submittingAction === 'clear_stall' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
               <span>{pick('解除挂起并继续', 'Clear Stall & Resume')}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="runtime-stall-stop-btn"
+              disabled={disabled}
+              onClick={() => triggerAction('stop')}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55 sm:min-h-[36px] sm:w-auto"
+            >
+              {submittingAction === 'stop' && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
+              <span>{pick('到此停止', 'Stop')}</span>
             </button>
           </>
         )}

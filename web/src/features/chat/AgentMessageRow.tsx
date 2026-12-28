@@ -145,7 +145,7 @@ export function AgentMessageRow({
               />
             </div>
             {!m.streaming && m.text.trim() && (
-              <div className="absolute -bottom-3 left-2 z-10 opacity-75 transition-opacity duration-150 md:pointer-events-none md:opacity-0 md:group-hover/bubble:pointer-events-auto md:group-hover/bubble:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
+              <div className="mt-1.5 flex justify-start md:pointer-events-none md:absolute md:-bottom-3 md:left-2 md:z-10 md:mt-0 md:opacity-0 md:transition-opacity md:duration-150 md:group-hover/bubble:pointer-events-auto md:group-hover/bubble:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
                 <button
                   type="button"
                   data-testid="save-message-memory-btn"

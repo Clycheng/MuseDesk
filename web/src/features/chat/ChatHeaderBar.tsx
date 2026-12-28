@@ -11,6 +11,7 @@ import { DynamicIsland } from '@/components/DynamicIsland';
 import { SimpleStatusPill } from '@/components/SimpleStatusPill';
 import { ThreadRunStatusBadge } from '@/components/ThreadRunStatusBadge';
 import { ChatHeaderActions } from '@/features/chat/ChatHeaderActions';
+import { MobileAttentionBar } from '@/features/chat/MobileAttentionBar';
 import type { Agent, Host, Thread, ThreadMemoryState, User, WorkspaceInfo } from '@/types/musedesk';
 
 export interface ChatHeaderBarProps {
@@ -146,12 +147,14 @@ export function ChatHeaderBar({
   const { pick } = useT();
 
   return (
+    <>
     <header className="safe-pt relative z-30 flex min-h-16 shrink-0 items-center gap-2 border-b border-[var(--sep)] bg-[var(--surface)] px-3 backdrop-blur-2xl sm:gap-3 sm:px-5">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <button
           type="button"
+          data-testid="mobile-sidebar-menu-btn"
           onClick={onOpenSidebar}
-          className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] md:hidden"
+          className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] md:hidden"
           aria-label={pick('打开列表', 'Open sidebar')}
         >
           <Menu size={16} />
@@ -369,5 +372,14 @@ export function ChatHeaderBar({
         onOpenDiff={onOpenDiff}
       />
     </header>
+    {user && activeHost && (
+      <MobileAttentionBar
+        tier1Total={attentionSummary.tier1Total}
+        tier1Items={attentionSummary.tier1Items}
+        activeThreadId={activeThread?.id ?? null}
+        onJumpToAttention={onJumpToAttention}
+      />
+    )}
+    </>
   );
 }

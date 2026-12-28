@@ -24,6 +24,7 @@ export interface ChatComposerProps {
   activeHost: Host;
   activeThread: Thread;
   isSimple: boolean;
+  keyboardOpen?: boolean;
   input: string;
   setInput: (v: string) => void;
   dragActive: boolean;
@@ -75,6 +76,7 @@ export function ChatComposer({
   activeHost,
   activeThread,
   isSimple,
+  keyboardOpen = false,
   input,
   setInput,
   dragActive,
@@ -127,7 +129,11 @@ export function ChatComposer({
   const hasPayload = Boolean(input.trim() || pendingAttachments.length > 0 || referencedFiles.length > 0);
 
   return (
-    <div className="safe-pb relative z-20 shrink-0 px-4 pt-2 pb-2 sm:px-6 sm:pb-3">
+    <div
+      data-testid="chat-composer-shell"
+      data-keyboard-open={keyboardOpen ? 'true' : 'false'}
+      className={`relative z-20 shrink-0 px-3 pt-2 sm:px-6 sm:pb-3 ${keyboardOpen ? 'pb-1.5' : 'safe-pb pb-2'}`}
+    >
       <div
         className="relative mx-auto w-full max-w-[780px]"
         onClick={(e) => e.stopPropagation()}
@@ -236,8 +242,13 @@ export function ChatComposer({
 
           <textarea
             ref={textareaRef}
-            rows={2}
+            rows={1}
             value={input}
+            onFocus={() => {
+              if (typeof window !== 'undefined' && window.innerWidth < 768 && typeof requestAnimationFrame !== 'undefined') {
+                requestAnimationFrame(() => scrollToBottom(true));
+              }
+            }}
             onChange={(e) => {
               const v = e.target.value;
               setInput(v);
@@ -304,7 +315,7 @@ export function ChatComposer({
                         name: dmAgent?.name || (isSimple ? pick('成员', 'Member') : 'Agent'),
                       })
             }
-            className="max-h-[220px] min-h-[54px] w-full resize-none bg-transparent px-2 py-1 text-[15px] leading-relaxed outline-none placeholder:text-[var(--ink-3)]"
+            className="max-h-[220px] min-h-[42px] w-full resize-none bg-transparent px-2 py-1 text-[16px] leading-relaxed outline-none placeholder:text-[var(--ink-3)] sm:min-h-[54px] sm:text-[15px]"
           />
 
           <ComposerToolbar

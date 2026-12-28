@@ -1,4 +1,5 @@
-import { Check, Copy, History, Loader2, Plug, UserPlus } from 'lucide-react';
+import { useState } from 'react';
+import { Check, Copy, History, Loader2, Plug, Sparkles, UserPlus } from 'lucide-react';
 import {
   getEngineDisplayName,
   getHostEngineList,
@@ -11,6 +12,7 @@ import type { WsConnectionStatus } from '@/lib/ws';
 import type { GenesisSessionView } from '@/stores/useWorkspaceStore';
 import { HostIcon } from '@/components/Avatar';
 import { TalentStudio } from '@/components/TalentStudio';
+import { shouldShowStarterTeamWizard, StarterTeamWizard } from '@/features/onboarding/StarterTeamWizard';
 export { EmptyDmWelcomeView } from '@/features/chat/EmptyDmWelcomeView';
 import type {
   Agent,
@@ -19,8 +21,10 @@ import type {
   EngineKey,
   GenesisBasePresetInput,
   GenesisMode,
+  GroupWorkflowCreateInput,
   Host,
   Skill,
+  WorkflowAutoHirePreset,
   WorkspaceInfo,
 } from '@/types/musedesk';
 import type { GenesisPendingFile } from '@/lib/genesisDraft';
@@ -135,35 +139,12 @@ export function OfflineHostState({
   );
 }
 
-export function OnlineEmptyHostState({
-  activeHost,
-  hostAgents,
-  skills,
-  wsStatus,
-  probingEngines,
-  uiMode,
-  isSimple,
-  activeWorkspace,
-  activeGenesis,
-  archiveStats,
-  canOnlineUpgrade,
-  onSwitchToGeek,
-  onOpenManualCreate,
-  onOpenEngines,
-  onOpenWizard,
-  onOpenSkills,
-  onOpenArchive,
-  onOpenDocs,
-  onTriggerNodeUpgrade,
-  onCreateCurated,
-  onStartGenesis,
-  onConfirmGenesis,
-  onCancelGenesis,
-  onMinimizeGenesis,
-  onResumeGenesisView,
-}: {
+export function OnlineEmptyHostState(props: {
   activeHost: Host;
   hostAgents: Agent[];
+  totalHostGroups?: number;
+  creatingGroup?: boolean;
+  createGroupError?: string | null;
   skills: Skill[];
   wsStatus: WsConnectionStatus;
   probingEngines: boolean;
@@ -181,57 +162,95 @@ export function OnlineEmptyHostState({
   onOpenArchive: () => void;
   onOpenDocs: () => void;
   onTriggerNodeUpgrade: () => void;
+  onCreateGroup?: (name: string, memberRawIds: string[], leadRawId: string, workspacePath?: string, workflow?: GroupWorkflowCreateInput, autoHirePresets?: WorkflowAutoHirePreset[]) => boolean;
+  onClearCreateGroupError?: () => void;
   onCreateCurated: (n: string, r: string, e: EngineKey, wsPath?: string, profile?: AgentProfile, greeting?: string) => boolean;
-  onStartGenesis: (payload: {
-    mode: GenesisMode;
-    prompt: string;
-    engine?: EngineKey;
-    locale: string;
-    basePreset?: GenesisBasePresetInput;
-    files?: GenesisPendingFile[];
-  }) => Promise<boolean>;
-  onConfirmGenesis: (payload: {
-    genesisId: string;
-    name: string;
-    role: string;
-    engine?: EngineKey;
-    workspacePath?: string;
-    greeting?: string;
-    profile: AgentProfile;
-    includeCustomSkill?: boolean;
-  }) => boolean;
+  onStartGenesis: (payload: { mode: GenesisMode; prompt: string; engine?: EngineKey; locale: string; basePreset?: GenesisBasePresetInput; files?: GenesisPendingFile[] }) => Promise<boolean>;
+  onConfirmGenesis: (payload: { genesisId: string; name: string; role: string; engine?: EngineKey; workspacePath?: string; greeting?: string; profile: AgentProfile; includeCustomSkill?: boolean }) => boolean;
   onCancelGenesis: (gid?: string) => void;
   onMinimizeGenesis: () => void;
   onResumeGenesisView: () => void;
 }) {
+  const {
+    activeHost, hostAgents, totalHostGroups = 0, creatingGroup = false, createGroupError = null,
+    skills, wsStatus, probingEngines, uiMode, isSimple, activeWorkspace, activeGenesis, archiveStats, canOnlineUpgrade,
+    onSwitchToGeek, onOpenManualCreate, onOpenEngines, onOpenWizard, onOpenSkills, onOpenArchive, onOpenDocs,
+    onTriggerNodeUpgrade, onCreateGroup, onClearCreateGroupError, onCreateCurated, onStartGenesis, onConfirmGenesis,
+    onCancelGenesis, onMinimizeGenesis, onResumeGenesisView,
+  } = props;
   const { pick } = useT();
+  const [wizardSkipped, setWizardSkipped] = useState(false);
+
+  const canUseStarterWizard =
+    Boolean(onCreateGroup) &&
+    shouldShowStarterTeamWizard({
+      hostStatus: activeHost.status,
+      wsStatus,
+      probingEngines,
+      totalHostAgents: hostAgents.length,
+      totalHostGroups,
+      skipped: false,
+    });
+
+  if (canUseStarterWizard && !wizardSkipped && onCreateGroup) {
+    return (
+      <StarterTeamWizard
+        activeHost={activeHost}
+        hostAgents={hostAgents}
+        activeWorkspace={activeWorkspace}
+        archiveStats={archiveStats}
+        creatingGroup={creatingGroup}
+        createGroupError={createGroupError}
+        onCreateGroup={onCreateGroup}
+        onClearCreateGroupError={onClearCreateGroupError || (() => {})}
+        onOpenEngines={onOpenEngines}
+        onOpenArchive={onOpenArchive}
+        onSkipToManual={() => setWizardSkipped(true)}
+      />
+    );
+  }
 
   if (isSimple) {
     return (
-      <TalentStudio
-        variant="embedded"
-        open
-        host={activeHost}
-        agents={hostAgents}
-        skills={skills}
-        wsStatus={wsStatus}
-        uiMode={uiMode}
-        defaultWorkspacePath={activeWorkspace?.rootPath || ''}
-        genesisSession={activeGenesis}
-        onClose={() => {}}
-        onSwitchToGeek={onSwitchToGeek}
-        onOpenManualCreate={onOpenManualCreate}
-        onOpenEngines={onOpenEngines}
-        onOpenWizard={onOpenWizard}
-        onTriggerNodeUpgrade={onTriggerNodeUpgrade}
-        canOnlineUpgrade={canOnlineUpgrade}
-        onCreateCurated={onCreateCurated}
-        onStartGenesis={onStartGenesis}
-        onConfirmGenesis={onConfirmGenesis}
-        onCancelGenesis={onCancelGenesis}
-        onMinimizeGenesis={onMinimizeGenesis}
-        onResumeGenesisView={onResumeGenesisView}
-      />
+      <>
+        {canUseStarterWizard && wizardSkipped && (
+          <div className="mb-2 flex justify-end">
+            <button
+              type="button"
+              data-testid="starter-reopen-btn"
+              onClick={() => setWizardSkipped(false)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent)] hover:brightness-95"
+            >
+              <Sparkles size={13} />
+              <span>{pick('使用预设团队 1 键组建', 'Use Starter Team Wizard')}</span>
+            </button>
+          </div>
+        )}
+        <TalentStudio
+          variant="embedded"
+          open
+          host={activeHost}
+          agents={hostAgents}
+          skills={skills}
+          wsStatus={wsStatus}
+          uiMode={uiMode}
+          defaultWorkspacePath={activeWorkspace?.rootPath || ''}
+          genesisSession={activeGenesis}
+          onClose={() => {}}
+          onSwitchToGeek={onSwitchToGeek}
+          onOpenManualCreate={onOpenManualCreate}
+          onOpenEngines={onOpenEngines}
+          onOpenWizard={onOpenWizard}
+          onTriggerNodeUpgrade={onTriggerNodeUpgrade}
+          canOnlineUpgrade={canOnlineUpgrade}
+          onCreateCurated={onCreateCurated}
+          onStartGenesis={onStartGenesis}
+          onConfirmGenesis={onConfirmGenesis}
+          onCancelGenesis={onCancelGenesis}
+          onMinimizeGenesis={onMinimizeGenesis}
+          onResumeGenesisView={onResumeGenesisView}
+        />
+      </>
     );
   }
 
@@ -312,6 +331,17 @@ export function OnlineEmptyHostState({
       )}
 
       <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+        {canUseStarterWizard && wizardSkipped && (
+          <button
+            type="button"
+            data-testid="starter-reopen-btn"
+            onClick={() => setWizardSkipped(false)}
+            className="inline-flex h-10.5 items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-4 text-sm font-semibold text-[var(--accent)]"
+          >
+            <Sparkles size={14} />
+            <span>{pick('使用预设团队', 'Starter Team')}</span>
+          </button>
+        )}
         <button
           type="button"
           disabled={wsStatus !== 'connected' || probingEngines}
