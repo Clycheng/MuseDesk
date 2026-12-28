@@ -514,7 +514,7 @@ func (o *Orchestrator) pauseFreeGroupAtCheckpoint(threadID string, queue []relay
 	seenPendingName := map[string]bool{}
 	o.mu.Lock()
 	for _, st := range queue {
-		pendingSteps = append(pendingSteps, protocol.RelayPendingStep{AgentID: st.agentID, Prompt: st.prompt, Hop: st.hop})
+		pendingSteps = append(pendingSteps, protocol.RelayPendingStep{AgentID: st.agentID, Prompt: st.prompt, Hop: st.hop, ChainMinPerm: st.chainMinPerm})
 		name := st.agentID
 		if a, ok := o.agents[st.agentID]; ok && a != nil && strings.TrimSpace(a.Name) != "" {
 			name = strings.TrimSpace(a.Name)
@@ -601,10 +601,15 @@ func (o *Orchestrator) HandleRelayCheckpointAction(ctx context.Context, threadID
 		}
 		for _, ps := range cp.PendingQueue {
 			if memberSet[ps.AgentID] && o.agents[ps.AgentID] != nil {
+				stepHop := ps.Hop
+				if stepHop == 0 && ps.ChainMinPerm != "" {
+					stepHop = 1
+				}
 				validSteps = append(validSteps, relayStep{
-					agentID: ps.AgentID,
-					prompt:  ps.Prompt,
-					hop:     ps.Hop,
+					agentID:      ps.AgentID,
+					prompt:       ps.Prompt,
+					hop:          stepHop,
+					chainMinPerm: ps.ChainMinPerm,
 				})
 			}
 		}

@@ -70,7 +70,7 @@ func (o *Orchestrator) evaluateScheduleProbe(ctx context.Context, job storage.Sc
 
 	switch probeType {
 	case ProbeTypeStalledTask:
-		return o.probeStalledTasks(wsScope, cfg)
+		return o.probeStalledTasks(wsScope, cfg, job.LastProbeFingerprint)
 	case ProbeTypeGitChanged:
 		return o.probeGitChanged(ctx, wsPath, cfg, job.LastProbeFingerprint)
 	case ProbeTypeDiagError:
@@ -80,7 +80,7 @@ func (o *Orchestrator) evaluateScheduleProbe(ctx context.Context, job storage.Sc
 	}
 }
 
-func (o *Orchestrator) probeStalledTasks(wsScope string, cfg scheduleProbeConfig) (bool, string, string) {
+func (o *Orchestrator) probeStalledTasks(wsScope string, cfg scheduleProbeConfig, prevFingerprint string) (bool, string, string) {
 	if o.store == nil {
 		return false, "none", ""
 	}
@@ -109,7 +109,11 @@ func (o *Orchestrator) probeStalledTasks(wsScope string, cfg scheduleProbeConfig
 		fmt.Fprintf(&fpBuilder, "thread:%s:%s:%d;", tr.ThreadID, tr.Status, tr.UpdatedAt)
 		fmt.Fprintf(&summaryBuilder, "- [thread_run:%s] 线程停滞（原因：%s）\n", tr.ThreadID, tr.PausedReason)
 	}
-	return true, sha256HexString(fpBuilder.String()), strings.TrimSpace(summaryBuilder.String())
+	fp := sha256HexString(fpBuilder.String())
+	if prevFingerprint != "" && fp == prevFingerprint {
+		return false, fp, ""
+	}
+	return true, fp, strings.TrimSpace(summaryBuilder.String())
 }
 
 func (o *Orchestrator) probeGitChanged(ctx context.Context, wsPath string, cfg scheduleProbeConfig, prevFingerprint string) (bool, string, string) {
@@ -174,14 +178,17 @@ func (o *Orchestrator) probeDiagErrors(prevFingerprint string) (bool, string, st
 }
 
 // runConditionalScheduleProbe performs the 0-Token check before any LLM session is opened.
-// Returns (shouldWake, probeSummary). On miss, records last_checked_at and skips silently.
-func (o *Orchestrator) runConditionalScheduleProbe(ctx context.Context, job storage.ScheduleRow, manual bool) (bool, string) {
-	if strings.TrimSpace(job.ProbeType) == ProbeTypeNone {
+// Synchronously updates in-memory job.LastCheckedAt and job.LastProbeFingerprint so subsequent
+// UpsertSchedule(*job) calls never overwrite the newly recorded fingerprint with stale values.
+func (o *Orchestrator) runConditionalScheduleProbe(ctx context.Context, job *storage.ScheduleRow, manual bool) (bool, string) {
+	if job == nil || strings.TrimSpace(job.ProbeType) == ProbeTypeNone {
 		return true, ""
 	}
 	nowMs := time.Now().UnixMilli()
-	hit, fp, summary := o.evaluateScheduleProbe(ctx, job)
+	hit, fp, summary := o.evaluateScheduleProbe(ctx, *job)
 	_ = o.store.UpdateScheduleProbeCheck(job.ID, nowMs, fp)
+	job.LastCheckedAt = nowMs
+	job.LastProbeFingerprint = fp
 	if !hit && !manual {
 		return false, ""
 	}

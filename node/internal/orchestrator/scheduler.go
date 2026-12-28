@@ -387,7 +387,7 @@ func (o *Orchestrator) executeScheduleJob(ctx context.Context, scheduleID string
 		return
 	}
 
-	shouldWake, probeSummary := o.runConditionalScheduleProbe(ctx, *job, manual)
+	shouldWake, probeSummary := o.runConditionalScheduleProbe(ctx, job, manual)
 	if !shouldWake {
 		return
 	}

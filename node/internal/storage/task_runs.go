@@ -3,9 +3,15 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+)
+
+var (
+	ErrTaskNotFound               = errors.New("task run not found")
+	ErrTaskCrossWorkspaceConflict = errors.New("task run id belongs to another workspace")
 )
 
 const (
@@ -153,7 +159,7 @@ func (s *Store) UpsertTaskRun(r TaskRunRow) error {
 	now := time.Now().UnixMilli()
 	r = normalizeTaskRunRow(r, now)
 	r.UpdatedAt = now
-	_, err := s.db.Exec(`
+	res, err := s.db.Exec(`
 INSERT INTO task_runs(
   id, workspace_id, thread_id, title, stage, owner_agent_id, status,
   qa_bounces, max_bounces, artifact_path, anchor_msg_id, summary, updated_at, created_at
@@ -173,7 +179,64 @@ WHERE task_runs.workspace_id = excluded.workspace_id`,
 		r.ID, r.WorkspaceID, r.ThreadID, r.Title, r.Stage, r.OwnerAgentID, r.Status,
 		r.QABounces, r.MaxBounces, r.ArtifactPath, r.AnchorMsgID, r.Summary, r.UpdatedAt, r.CreatedAt,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrTaskCrossWorkspaceConflict
+	}
+	return nil
+}
+
+// IncrementTaskQABounceAtomic atomically increments qa_bounces inside one SQLite transaction
+// and enforces status='blocked' when qa_bounces exceeds max_bounces.
+func (s *Store) IncrementTaskQABounceAtomic(taskID, workspaceID, reason string) (*TaskRunRow, bool, error) {
+	if s == nil || s.db == nil {
+		return nil, false, fmt.Errorf("store unavailable")
+	}
+	ws := NormalizeWorkspaceScope(workspaceID)
+	tid := strings.TrimSpace(taskID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	row := tx.QueryRow(`
+SELECT id, workspace_id, thread_id, title, stage, owner_agent_id, status,
+       qa_bounces, max_bounces, artifact_path, anchor_msg_id, summary, updated_at, created_at
+FROM task_runs WHERE id=? AND workspace_id=?`, tid, ws)
+	cur, err := scanTaskRunRow(row)
+	if err == sql.ErrNoRows {
+		return nil, false, ErrTaskNotFound
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	cur.QABounces++
+	if cur.MaxBounces <= 0 {
+		cur.MaxBounces = DefaultTaskMaxBounces
+	}
+	if strings.TrimSpace(reason) != "" {
+		cur.Summary = strings.TrimSpace(reason)
+	}
+	blockedNow := false
+	if cur.QABounces > cur.MaxBounces && cur.Status != TaskStatusDone && cur.Status != TaskStatusCancelled {
+		cur.Status = TaskStatusBlocked
+		blockedNow = true
+	}
+	cur.UpdatedAt = time.Now().UnixMilli()
+	if _, err := tx.Exec(`
+UPDATE task_runs SET qa_bounces=?, max_bounces=?, status=?, summary=?, updated_at=?
+WHERE id=? AND workspace_id=?`,
+		cur.QABounces, cur.MaxBounces, cur.Status, cur.Summary, cur.UpdatedAt, cur.ID, ws,
+	); err != nil {
+		return nil, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, err
+	}
+	return &cur, blockedNow, nil
 }
 
 func scanTaskRunRow(scanner interface{ Scan(dest ...any) error }) (TaskRunRow, error) {

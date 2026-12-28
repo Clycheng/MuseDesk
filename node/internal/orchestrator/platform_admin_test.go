@@ -592,23 +592,26 @@ func TestPlatformAdminFiveSecurityGuardrailsAndImmutableAudit(t *testing.T) {
 		}
 	}
 
-	// Red Line 3B: Relayed turn indirect escalation blocked (notify, handoff, hopCount > 0, or no active turn).
+	// Red Line 3B: No active turn blocked; relayed/non-user active turns route to immutable draft_plans
+	// (zero direct execution, zero 10-min synchronous permission.requested blocking).
+	orch.mu.Lock()
+	delete(orch.activeTurns, sessionKey(secThread, secretary.ID))
+	orch.mu.Unlock()
+	if code, res := orch.ExecuteAdminApplyPlan(context.Background(), []byte(`{"summary":"no-turn","createAgents":[{"name":"A","role":"R"}]}`), secThread, secretary.ID); code != http.StatusForbidden || res.Status != "blocked_relayed_turn" {
+		t.Fatalf("expected blocked_relayed_turn for nil activeTurn, got code=%d res=%+v", code, res)
+	}
 	for _, meta := range []*activeTurnState{
 		{TurnID: "t1", ThreadID: secThread, AgentID: secretary.ID, TriggerMode: "notify", HopCount: 1},
 		{TurnID: "t2", ThreadID: secThread, AgentID: secretary.ID, TriggerMode: "handoff", HopCount: 1},
 		{TurnID: "t3", ThreadID: secThread, AgentID: secretary.ID, TriggerMode: "user", HopCount: 1},
-		nil,
+		{TurnID: "t4", ThreadID: secThread, AgentID: secretary.ID, TriggerMode: "user", HopCount: 0, GroupRelayHop: 1},
 	} {
 		orch.mu.Lock()
-		if meta == nil {
-			delete(orch.activeTurns, sessionKey(secThread, secretary.ID))
-		} else {
-			orch.activeTurns[sessionKey(secThread, secretary.ID)] = meta
-		}
+		orch.activeTurns[sessionKey(secThread, secretary.ID)] = meta
 		orch.mu.Unlock()
 		code, res := orch.ExecuteAdminApplyPlan(context.Background(), []byte(`{"summary":"relay","createAgents":[{"name":"A","role":"R"}]}`), secThread, secretary.ID)
-		if code != http.StatusForbidden || res.Status != "blocked_relayed_turn" {
-			t.Fatalf("expected blocked_relayed_turn for meta=%+v, got code=%d res=%+v", meta, code, res)
+		if code != http.StatusOK || !res.OK || res.Status != "draft_created" || res.DraftID == "" || res.PayloadHash == "" {
+			t.Fatalf("expected draft_created for non-user turn meta=%+v, got code=%d res=%+v", meta, code, res)
 		}
 	}
 

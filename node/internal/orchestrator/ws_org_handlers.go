@@ -69,7 +69,11 @@ func (o *Orchestrator) handleWSEvalList(env protocol.Envelope) {
 	if f, ok := env.Body["limit"].(float64); ok && int(f) > 0 {
 		limit = int(f)
 	}
-	go func() {
+	o.spawnBG(func() {
+		if o.store == nil {
+			o.sendEnv("eval.list.result", "", "", map[string]any{"ok": false, "error": "store unavailable"})
+			return
+		}
 		runs, err := o.store.ListEvalRuns(wsID, limit)
 		o.sendEnv("eval.list.result", "", "", map[string]any{
 			"ok":          err == nil,
@@ -77,20 +81,24 @@ func (o *Orchestrator) handleWSEvalList(env protocol.Envelope) {
 			"evalRuns":    runs,
 			"error":       errString(err),
 		})
-	}()
+	})
 }
 
 func (o *Orchestrator) handleWSEvalGet(env protocol.Envelope) {
 	evalRunID, _ := env.Body["evalRunId"].(string)
 	wsID, _ := env.Body["workspaceId"].(string)
-	go func() {
+	o.spawnBG(func() {
+		if o.store == nil {
+			o.sendEnv("eval.get.result", "", "", map[string]any{"ok": false, "error": "store unavailable"})
+			return
+		}
 		run, err := o.GetEvalRunWithOpinions(evalRunID, wsID)
 		o.sendEnv("eval.get.result", "", "", map[string]any{
 			"ok":      err == nil && run != nil,
 			"evalRun": run,
 			"error":   errString(err),
 		})
-	}()
+	})
 }
 
 func (o *Orchestrator) handleWSDraftCreate(env protocol.Envelope) {
@@ -107,14 +115,14 @@ func (o *Orchestrator) handleWSDraftCreate(env protocol.Envelope) {
 	if req.SourceThreadID == "" {
 		req.SourceThreadID = resolveEnvelopeThreadID(env)
 	}
-	go func() {
+	o.spawnBG(func() {
 		draft, cerr := o.CreateDraftPlan(req)
 		o.sendEnv("draft.create.result", req.SourceThreadID, "", map[string]any{
 			"ok":    cerr == nil,
 			"draft": draft,
 			"error": errString(cerr),
 		})
-	}()
+	})
 }
 
 func (o *Orchestrator) handleWSDraftList(env protocol.Envelope) {
@@ -124,7 +132,11 @@ func (o *Orchestrator) handleWSDraftList(env protocol.Envelope) {
 	if f, ok := env.Body["limit"].(float64); ok && int(f) > 0 {
 		limit = int(f)
 	}
-	go func() {
+	o.spawnBG(func() {
+		if o.store == nil {
+			o.sendEnv("draft.list.result", "", "", map[string]any{"ok": false, "error": "store unavailable"})
+			return
+		}
 		drafts, err := o.store.ListDraftPlans(wsID, status, limit)
 		o.sendEnv("draft.list.result", "", "", map[string]any{
 			"ok":          err == nil,
@@ -132,7 +144,7 @@ func (o *Orchestrator) handleWSDraftList(env protocol.Envelope) {
 			"drafts":      drafts,
 			"error":       errString(err),
 		})
-	}()
+	})
 }
 
 func (o *Orchestrator) handleWSDraftApprove(ctx context.Context, env protocol.Envelope) {
@@ -161,14 +173,14 @@ func (o *Orchestrator) handleWSDraftReject(env protocol.Envelope) {
 	draftID, _ := env.Body["draftId"].(string)
 	wsID, _ := env.Body["workspaceId"].(string)
 	ownerNote, _ := env.Body["ownerNote"].(string)
-	go func() {
+	o.spawnBG(func() {
 		err := o.RejectDraftPlan(draftID, wsID, ownerNote)
 		o.sendEnv("draft.reject.result", "", "", map[string]any{
 			"ok":      err == nil,
 			"draftId": strings.TrimSpace(draftID),
 			"error":   errString(err),
 		})
-	}()
+	})
 }
 
 func (o *Orchestrator) handleWSTaskList(env protocol.Envelope) {
@@ -178,7 +190,11 @@ func (o *Orchestrator) handleWSTaskList(env protocol.Envelope) {
 	if f, ok := env.Body["limit"].(float64); ok && int(f) > 0 {
 		limit = int(f)
 	}
-	go func() {
+	o.spawnBG(func() {
+		if o.store == nil {
+			o.sendEnv("task.list.result", "", "", map[string]any{"ok": false, "error": "store unavailable"})
+			return
+		}
 		tasks, err := o.ListTaskRuns(wsID, status, limit)
 		o.sendEnv("task.list.result", "", "", map[string]any{
 			"ok":          err == nil,
@@ -186,7 +202,7 @@ func (o *Orchestrator) handleWSTaskList(env protocol.Envelope) {
 			"tasks":       tasks,
 			"error":       errString(err),
 		})
-	}()
+	})
 }
 
 func (o *Orchestrator) handleWSTaskUpsert(env protocol.Envelope) {
@@ -203,20 +219,20 @@ func (o *Orchestrator) handleWSTaskUpsert(env protocol.Envelope) {
 	if row.ThreadID == "" {
 		row.ThreadID = resolveEnvelopeThreadID(env)
 	}
-	go func() {
+	o.spawnBG(func() {
 		saved, uerr := o.UpsertTaskRun(row)
 		o.sendEnv("task.upsert.result", row.ThreadID, "", map[string]any{
 			"ok":    uerr == nil,
 			"task":  saved,
 			"error": errString(uerr),
 		})
-	}()
+	})
 }
 
 func (o *Orchestrator) handleWSFactPackGet(env protocol.Envelope) {
 	wsID, _ := env.Body["workspaceId"].(string)
 	reqID, _ := env.Body["requestId"].(string)
-	go func() {
+	o.spawnBG(func() {
 		pack, err := o.BuildWorkspaceFactPack(wsID)
 		o.sendEnv("factpack.result", "", "", map[string]any{
 			"ok":        err == nil,
@@ -224,7 +240,7 @@ func (o *Orchestrator) handleWSFactPackGet(env protocol.Envelope) {
 			"factPack":  pack,
 			"error":     errString(err),
 		})
-	}()
+	})
 }
 
 func (o *Orchestrator) handleWSOrgWhitelistSet(env protocol.Envelope) {
@@ -232,18 +248,22 @@ func (o *Orchestrator) handleWSOrgWhitelistSet(env protocol.Envelope) {
 	srcID, _ := env.Body["sourceThreadId"].(string)
 	dstID, _ := env.Body["targetThreadId"].(string)
 	allow, _ := env.Body["allow"].(bool)
-	go func() {
+	o.spawnBG(func() {
 		err := o.SetOrgRelayWhitelist(wsID, srcID, dstID, allow)
 		o.sendEnv("org.whitelist.set.result", "", "", map[string]any{
 			"ok":    err == nil,
 			"error": errString(err),
 		})
-	}()
+	})
 }
 
 func (o *Orchestrator) handleWSOrgWhitelistList(env protocol.Envelope) {
 	wsID, _ := env.Body["workspaceId"].(string)
-	go func() {
+	o.spawnBG(func() {
+		if o.store == nil {
+			o.sendEnv("org.whitelist.list.result", "", "", map[string]any{"ok": false, "error": "store unavailable"})
+			return
+		}
 		rules, err := o.ListOrgRelayWhitelist(wsID)
 		o.sendEnv("org.whitelist.list.result", "", "", map[string]any{
 			"ok":          err == nil,
@@ -251,5 +271,5 @@ func (o *Orchestrator) handleWSOrgWhitelistList(env protocol.Envelope) {
 			"rules":       rules,
 			"error":       errString(err),
 		})
-	}()
+	})
 }

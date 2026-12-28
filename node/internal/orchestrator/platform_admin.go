@@ -188,6 +188,8 @@ type AdminApplyPlanResult struct {
 	OK            bool                            `json:"ok"`
 	Status        string                          `json:"status"`
 	AuditID       string                          `json:"auditId,omitempty"`
+	DraftID       string                          `json:"draftId,omitempty"`
+	PayloadHash   string                          `json:"payloadHash,omitempty"`
 	CreatedAgents []protocol.AdminCreatedAgentRef `json:"createdAgents,omitempty"`
 	CreatedGroups []protocol.AdminCreatedGroupRef `json:"createdGroups,omitempty"`
 	Message       string                          `json:"message"`
@@ -1186,21 +1188,17 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		}
 	}
 
-	// Step 4: Active turn provenance check (block relayed / non-user turns).
+	// Step 4: Active turn existence check (non-user active turns route to immutable draft_plans after Step 5 validation).
 	turnKey := sessionKey(tid, aid)
 	o.mu.Lock()
 	turn := o.activeTurns[turnKey]
-	if turn == nil || turn.TriggerMode != "user" || turn.HopCount > 0 {
+	if turn == nil {
 		o.mu.Unlock()
-		detail := "L2 orchestration plans can only be executed during a direct user-initiated turn (hopCount == 0)"
+		detail := "L2 orchestration plans require an active turn bound to the caller"
 		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "blocked_relayed_turn", nil, detail)
-		return http.StatusForbidden, AdminApplyPlanResult{
-			OK:      false,
-			Status:  "blocked_relayed_turn",
-			AuditID: auditID,
-			Message: detail,
-		}
+		return http.StatusForbidden, AdminApplyPlanResult{OK: false, Status: "blocked_relayed_turn", AuditID: auditID, Message: detail}
 	}
+	nonUserTurn := turn.HopCount > 0 || turn.GroupRelayHop > 0 || turn.TriggerMode == TriggerModeSystem || turn.TriggerMode != "user"
 	o.mu.Unlock()
 
 	// Step 5: Plan count limits, path security guard, and full referential integrity pre-check.
@@ -1614,10 +1612,14 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		prepGroups = append(prepGroups, pg)
 	}
 
+	// Step 5B: Non-user / relayed / system turns route to immutable draft_plans (no 10m sync block).
+	if nonUserTurn {
+		return o.finalizeAdminPlanAsDraft(aid, callerName, tid, callerScopeID, callerWSPath, req)
+	}
 	// Step 6: Per-turn rate limit check & prompt slot reservation (not refunded on decline).
 	o.mu.Lock()
 	turn = o.activeTurns[turnKey]
-	if turn == nil || turn.TriggerMode != "user" || turn.HopCount > 0 {
+	if turn == nil || turn.TriggerMode != "user" || turn.HopCount > 0 || turn.GroupRelayHop > 0 {
 		o.mu.Unlock()
 		detail := "active user turn ended before plan approval could start"
 		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "blocked_relayed_turn", nil, detail)
@@ -1633,9 +1635,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	o.mu.Unlock()
 
 	// Step 7: Build sanitized AdminPlanPreview and suspend for single Owner approval card.
-	preview := &protocol.AdminPlanPreview{
-		Summary: req.Summary,
-	}
+	preview := &protocol.AdminPlanPreview{Summary: req.Summary}
 	for _, pa := range prepAgents {
 		var gradPtr *int
 		summary := ""

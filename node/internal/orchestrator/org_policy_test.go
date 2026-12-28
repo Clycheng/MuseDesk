@@ -330,4 +330,40 @@ func TestOrgPolicyChainWatermarkAntiTwoHopLaundering(t *testing.T) {
 	if gotRules < 2 {
 		t.Fatalf("unexpected rule count: %d", gotRules)
 	}
+
+	// 8. Approved escalation with trustTarget=true MUST NOT persist into TrustedRelayTargets.
+	orch.mu.Lock()
+	orch.activeTurns[sessionKey("dm-"+agAsk.ID, agAsk.ID)] = &activeTurnState{
+		TurnID: "t_ask_trust_guard", ThreadID: "dm-" + agAsk.ID, AgentID: agAsk.ID,
+		HopCount: 0, GroupRelayHop: 0, ChainMinPerm: protocol.PermissionAsk, TriggerMode: "user",
+	}
+	orch.mu.Unlock()
+	go func() {
+		resCh <- orch.ExecuteA2ASend(context.Background(), A2ASendRequest{
+			CallerThreadID: "dm-" + agAsk.ID, CallerAgentID: agAsk.ID, TargetThreadID: "dm-" + agTargetAuto.ID,
+			Mode: "handoff", Content: "半自动向高权提权审批测试",
+		})
+	}()
+	evEscApprove := <-permReqCh
+	_ = orch.AnswerPermissionWithOptions(context.Background(), evEscApprove["requestId"].(string), true, true)
+	if r := <-resCh; !r.OK {
+		t.Fatalf("expected one-time approved escalation delivered, got %+v", r)
+	}
+	orch.mu.Lock()
+	askTrusted := append([]string(nil), orch.agents[agAsk.ID].TrustedRelayTargets...)
+	orch.mu.Unlock()
+	if containsString(askTrusted, "dm-"+agTargetAuto.ID) {
+		t.Fatalf("approved escalation must NEVER persist target into TrustedRelayTargets: %v", askTrusted)
+	}
+
+	// 9. Checkpoint pause & restore preserves ChainMinPerm on RelayPendingStep.
+	orch.pauseFreeGroupAtCheckpoint(grp1.ID, []relayStep{
+		{agentID: agAuto.ID, prompt: "继续讨论", hop: 1, chainMinPerm: protocol.PermissionReadOnly},
+	}, 8, 8, nil)
+	orch.mu.Lock()
+	savedCP := orch.threads[grp1.ID].RelayCheckpoint
+	orch.mu.Unlock()
+	if savedCP == nil || len(savedCP.PendingQueue) != 1 || savedCP.PendingQueue[0].ChainMinPerm != protocol.PermissionReadOnly {
+		t.Fatalf("expected checkpoint to persist ChainMinPerm=readonly, got %+v", savedCP)
+	}
 }

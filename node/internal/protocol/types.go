@@ -319,9 +319,10 @@ const (
 
 // RelayPendingStep stores a single queued teammate handoff suspended at a relay checkpoint.
 type RelayPendingStep struct {
-	AgentID string `json:"agentId"`
-	Prompt  string `json:"prompt"`
-	Hop     int    `json:"hop,omitempty"`
+	AgentID      string         `json:"agentId"`
+	Prompt       string         `json:"prompt"`
+	Hop          int            `json:"hop,omitempty"`
+	ChainMinPerm PermissionMode `json:"chainMinPerm,omitempty"`
 }
 
 // RelaySummaryItem stores a compact zero-LLM progress excerpt from a member's latest turn.

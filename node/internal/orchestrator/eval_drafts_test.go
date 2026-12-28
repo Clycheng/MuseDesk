@@ -154,11 +154,46 @@ func TestEvalEngineDynamicBlindReviewAndColdStartFallback(t *testing.T) {
 	if agentCountAfter != agentCountBefore {
 		t.Fatalf("cold-start ephemeral lenses must NEVER persist agents: before=%d after=%d", agentCountBefore, agentCountAfter)
 	}
+
+	// 3. 0-employee workspace cold-start: strictly 3 ephemeral read-only lenses, zero cross-space borrow, zero persisted agents.
+	wsZero := filepath.Join(tmp, "space-zero")
+	_ = os.MkdirAll(wsZero, 0o755)
+	wsZeroScope := orch.resolveWorkspacePathScope(wsZero)
+	runZero, err := orch.StartEvalRun(context.Background(), EvalStartRequest{
+		WorkspaceID: wsZeroScope,
+		Topic:       "零员工冷启动空间评审",
+	})
+	if err != nil {
+		t.Fatalf("StartEvalRun wsZero: %v", err)
+	}
+	if len(runZero.Participants) != EvalMaxParticipants {
+		t.Fatalf("expected %d ephemeral lenses for 0-employee workspace, got %d", EvalMaxParticipants, len(runZero.Participants))
+	}
+	for _, p := range runZero.Participants {
+		if !p.IsTemporary || p.AgentID != "" {
+			t.Fatalf("0-employee workspace must ONLY use ephemeral read-only lenses, got %+v", p)
+		}
+	}
+	orch.mu.Lock()
+	agentCountZeroAfter := len(orch.agents)
+	orch.mu.Unlock()
+	if agentCountZeroAfter != agentCountAfter {
+		t.Fatalf("0-employee cold-start must never persist temporary agents: before=%d after=%d", agentCountAfter, agentCountZeroAfter)
+	}
+
+	// 4. parseEvalStance safety: unknown defaults to conditional; "不反对" must NOT misfire as reject.
+	if st := parseEvalStance("", "我不反对该方向，但需要再核对细节"); st != storage.EvalStanceConditional {
+		t.Fatalf("expected unknown/ambiguous content to default to conditional (not reject/approve), got %q", st)
+	}
+	if st := parseEvalStance("", "STANCE: approve\n通过"); st != storage.EvalStanceApprove {
+		t.Fatalf("expected explicit STANCE: approve, got %q", st)
+	}
 }
 
 func TestDraftPlansImmutableHashAtomicApproveConcurrentIdempotencyAndLimits(t *testing.T) {
+	musedeskHome := t.TempDir()
+	dataDir := filepath.Join(musedeskHome, "data")
 	tmp := t.TempDir()
-	dataDir := filepath.Join(tmp, "data")
 	wsDir := filepath.Join(tmp, "proj-drafts")
 	_ = os.MkdirAll(wsDir, 0o755)
 
@@ -296,10 +331,14 @@ func TestDraftPlansImmutableHashAtomicApproveConcurrentIdempotencyAndLimits(t *t
 		t.Fatalf("kickoff prompt missing base text or ownerNote: %s", joined)
 	}
 
-	// Verify persisted draft state in SQLite.
+	// Verify persisted draft state AND atomic thread_runs.run_mode == "execution" in SQLite!
 	savedDraft, err := orch.Store().GetDraftPlan(target.ID, wsScope)
 	if err != nil || savedDraft == nil || savedDraft.Status != storage.DraftStatusApproved || !savedDraft.KickoffDispatched || savedDraft.CreatedGroupID != winRes.CreatedGroupID {
 		t.Fatalf("unexpected persisted approved draft: %+v err=%v", savedDraft, err)
+	}
+	groupRunRow, err := orch.Store().GetThreadRun(winRes.CreatedGroupID, wsScope)
+	if err != nil || groupRunRow == nil || groupRunRow.RunMode != storage.RunModeExecution {
+		t.Fatalf("expected approved draft group persisted with thread_runs.run_mode=execution, got %+v err=%v", groupRunRow, err)
 	}
 
 	// 5. Reject second draft cleanly.
@@ -310,5 +349,50 @@ func TestDraftPlansImmutableHashAtomicApproveConcurrentIdempotencyAndLimits(t *t
 		DraftID: drafts[1].ID, WorkspaceID: wsScope, PayloadHash: drafts[1].PayloadHash,
 	}); !errors.Is(err, storage.ErrDraftAlreadyDecided) {
 		t.Fatalf("expected ErrDraftAlreadyDecided after reject, got %v", err)
+	}
+
+	// 6. __general__ workspace draft MUST reject out-of-bounds target paths (e.g. external project dir).
+	outsideDir := filepath.Join(tmp, "outside-secret-proj")
+	_ = os.MkdirAll(outsideDir, 0o755)
+	if _, err := orch.CreateDraftPlan(CreateDraftPlanRequest{
+		WorkspaceID: storage.GeneralWorkspaceID,
+		Title:       "通用空间越界路径测试",
+		Payload: DraftPlanPayload{
+			WorkspaceID:   storage.GeneralWorkspaceID,
+			WorkspacePath: outsideDir,
+			Title:         "越界草案",
+			CreateAgents:  []AdminCreateAgentInput{{Name: "越界员工", Role: "开发", WorkspacePath: outsideDir}},
+		},
+	}); err == nil {
+		t.Fatal("expected __general__ draft targeting external directory to be rejected")
+	}
+
+	// 7. Empty kickoffPrompt + empty ownerNote must NOT set kickoff_dispatched=1.
+	noKickoffDraft, err := orch.CreateDraftPlan(CreateDraftPlanRequest{
+		WorkspaceID: wsScope,
+		Title:       "无开工语草案",
+		Payload: DraftPlanPayload{
+			WorkspaceID: wsScope, WorkspacePath: wsDir, Title: "无开工语草案",
+			CreateAgents: []AdminCreateAgentInput{
+				{ClientRef: "nk1", Name: "员工1", Role: "开发"},
+				{ClientRef: "nk2", Name: "员工2", Role: "测试"},
+			},
+			CreateGroups: []AdminCreateGroupInput{
+				{Name: "无开工语群", MemberRefs: []string{"nk1", "nk2"}, LeadRef: "nk1"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateDraftPlan noKickoff: %v", err)
+	}
+	nkRes, err := orch.ApproveDraftPlan(context.Background(), ApproveDraftPlanRequest{
+		DraftID: noKickoffDraft.ID, WorkspaceID: wsScope, PayloadHash: noKickoffDraft.PayloadHash,
+	})
+	if err != nil || nkRes.KickoffDispatched {
+		t.Fatalf("expected kickoffDispatched=false when kickoffPrompt and ownerNote are both empty, got res=%+v err=%v", nkRes, err)
+	}
+	nkSaved, _ := orch.Store().GetDraftPlan(noKickoffDraft.ID, wsScope)
+	if nkSaved == nil || nkSaved.KickoffDispatched {
+		t.Fatalf("expected DB kickoff_dispatched=0 when no kickoff was sent, got %+v", nkSaved)
 	}
 }

@@ -18,8 +18,9 @@ import (
 )
 
 func TestTaskRunsWorkflowBridgeQABounceCircuitBreakerAndFactPackIsolation(t *testing.T) {
+	musedeskHome := t.TempDir()
+	dataDir := filepath.Join(musedeskHome, "data")
 	tmp := t.TempDir()
-	dataDir := filepath.Join(tmp, "data")
 	wsA := filepath.Join(tmp, "ws-fact-a")
 	wsB := filepath.Join(tmp, "ws-fact-b")
 	_ = os.MkdirAll(wsA, 0o755)
@@ -108,6 +109,13 @@ func TestTaskRunsWorkflowBridgeQABounceCircuitBreakerAndFactPackIsolation(t *tes
 	})
 	if err != nil {
 		t.Fatalf("CreateDraftPlan wsB: %v", err)
+	}
+
+	// 3B. UpsertTaskRun across workspaces with colliding task ID MUST return ErrTaskCrossWorkspaceConflict.
+	if err := orch.Store().UpsertTaskRun(storage.TaskRunRow{
+		ID: taskA.ID, WorkspaceID: wsBScope, ThreadID: "dm-" + agB1.ID, Title: "跨空间覆盖尝试", Status: storage.TaskStatusDone,
+	}); err != storage.ErrTaskCrossWorkspaceConflict {
+		t.Fatalf("expected ErrTaskCrossWorkspaceConflict, got %v", err)
 	}
 
 	// 4. Verify BuildWorkspaceFactPack returns stable refIds and ZERO cross-workspace leakage.
@@ -238,6 +246,11 @@ func TestSchedulerZeroTokenConditionalProbesAndSystemTrigger(t *testing.T) {
 	if llmCalls.Load() != 1 {
 		t.Fatalf("expected 1 LLM wakeup when stalled task exists, got %d", llmCalls.Load())
 	}
+	// Second tick with UNCHANGED stalled state MUST dedup at 0 Token (fingerprint NOT overwritten by UpsertSchedule)!
+	orch.executeScheduleJob(context.Background(), stalledJob.ID, false)
+	if llmCalls.Load() != 1 {
+		t.Fatalf("expected 0 extra LLM calls on unchanged stalled_task fingerprint, got %d", llmCalls.Load())
+	}
 
 	// 2. git_changed probe: clean repo baseline check -> 0 Token; second clean check -> 0 Token; file change -> wakes with TriggerMode="system"!
 	gitJob := storage.ScheduleRow{
@@ -259,13 +272,17 @@ func TestSchedulerZeroTokenConditionalProbesAndSystemTrigger(t *testing.T) {
 		t.Fatalf("expected 0 extra LLM calls on unchanged clean git repo, got total %d", llmCalls.Load())
 	}
 
-	// Modify a tracked file -> git_changed probe hits!
+	// Modify a tracked file -> git_changed probe hits ONCE, then next tick with no new diff skips at 0 Token!
 	if err := os.WriteFile(filepath.Join(wsGit, "README.md"), []byte("updated content\n"), 0o600); err != nil {
 		t.Fatalf("modify README: %v", err)
 	}
 	orch.executeScheduleJob(context.Background(), gitJob.ID, false)
 	if llmCalls.Load() != 2 {
 		t.Fatalf("expected LLM wakeup on git change, got total %d", llmCalls.Load())
+	}
+	orch.executeScheduleJob(context.Background(), gitJob.ID, false)
+	if llmCalls.Load() != 2 {
+		t.Fatalf("expected 0 extra LLM calls on second tick after git_changed wakeup (fingerprint persisted), got %d", llmCalls.Load())
 	}
 
 	// Verify ALL probe-triggered LLM wakeups ran strictly under TriggerMode="system" (never "user")!

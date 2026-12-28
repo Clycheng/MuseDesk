@@ -177,38 +177,19 @@ func (o *Orchestrator) UpsertTaskRun(row storage.TaskRunRow) (*storage.TaskRunRo
 	return saved, nil
 }
 
-// RecordTaskQABounce increments qa_bounces on a task run. When qa_bounces exceeds max_bounces,
-// it automatically forces status="blocked" and pauses automatic rework.
+// RecordTaskQABounce atomically increments qa_bounces on a task run inside a single SQLite transaction.
+// When qa_bounces exceeds max_bounces, it automatically forces status="blocked" and pauses auto-rework.
 func (o *Orchestrator) RecordTaskQABounce(taskID, workspaceID, reason string) (*storage.TaskRunRow, bool, error) {
 	if o.store == nil {
 		return nil, false, fmt.Errorf("store unavailable")
 	}
-	ws := storage.NormalizeWorkspaceScope(workspaceID)
-	existing, err := o.store.GetTaskRun(strings.TrimSpace(taskID), ws)
+	cleanReason := truncateRunes(strings.TrimSpace(reason), 320)
+	updated, blockedNow, err := o.store.IncrementTaskQABounceAtomic(taskID, workspaceID, cleanReason)
 	if err != nil {
 		return nil, false, err
 	}
-	if existing == nil {
-		return nil, false, fmt.Errorf("task run %s not found in workspace %s", taskID, ws)
-	}
-	existing.QABounces++
-	if strings.TrimSpace(reason) != "" {
-		existing.Summary = truncateRunes(strings.TrimSpace(reason), 320)
-	}
-	blockedNow := false
-	if existing.MaxBounces <= 0 {
-		existing.MaxBounces = storage.DefaultTaskMaxBounces
-	}
-	if existing.QABounces > existing.MaxBounces {
-		existing.Status = storage.TaskStatusBlocked
-		blockedNow = true
-	}
-	existing.UpdatedAt = time.Now().UnixMilli()
-	if err := o.store.UpsertTaskRun(*existing); err != nil {
-		return nil, false, err
-	}
-	o.sendEnv("task.updated", existing.ThreadID, existing.OwnerAgentID, map[string]any{"task": existing})
-	return existing, blockedNow, nil
+	o.sendEnv("task.updated", updated.ThreadID, updated.OwnerAgentID, map[string]any{"task": updated})
+	return updated, blockedNow, nil
 }
 
 // ListTaskRuns returns workspace-isolated task runs.

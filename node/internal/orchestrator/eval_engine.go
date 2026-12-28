@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/storage"
 )
@@ -30,23 +29,23 @@ const (
 )
 
 var (
-	ErrDailyEvalLimitReached = errors.New("daily workspace evaluation limit reached")
+	ErrDailyEvalLimitReached = storage.ErrDailyEvalLimitReached
 	evalStanceLineRe         = regexp.MustCompile(`(?im)^\s*(?:STANCE|表态)\s*[:：]\s*(approve|conditional|reject|赞成|有条件赞成|反对)\b`)
 )
 
 // EvalLaneRequest describes one isolated read-only reviewer invocation.
 type EvalLaneRequest struct {
-	EvalRunID        string
-	WorkspaceID      string
-	WorkspacePath    string
-	Topic            string
-	Round            int
-	Participant      protocol.EvalParticipant
-	Prompt           string
-	MaxToolCalls     int
-	MaxToolRunes     int
-	MaxOutputRunes   int
-	PriorR1Opinions  []protocol.EvalOpinion
+	EvalRunID       string
+	WorkspaceID     string
+	WorkspacePath   string
+	Topic           string
+	Round           int
+	Participant     protocol.EvalParticipant
+	Prompt          string
+	MaxToolCalls    int
+	MaxToolRunes    int
+	MaxOutputRunes  int
+	PriorR1Opinions []protocol.EvalOpinion
 }
 
 // EvalLaneResponse is the raw output from a single reviewer lane.
@@ -152,10 +151,7 @@ func (o *Orchestrator) selectEvalParticipantsLocked(wsScope string, preferredAge
 
 	candidates := make([]*AgentRecord, 0)
 	for _, ag := range o.agents {
-		if ag == nil {
-			continue
-		}
-		if o.resolveAgentWorkspaceScopeLocked(ag) != wsScope {
+		if ag == nil || o.resolveAgentWorkspaceScopeLocked(ag) != wsScope {
 			continue
 		}
 		candidates = append(candidates, ag)
@@ -204,8 +200,6 @@ func (o *Orchestrator) selectEvalParticipantsLocked(wsScope string, preferredAge
 	if len(selected) >= 2 {
 		return selected, false
 	}
-
-	// Cold-start graceful degradation: keep 0-1 real employee(s) + ephemeral read-only lenses (never cross-space).
 	for _, ep := range ephemeralColdStartLenses() {
 		if len(selected) >= EvalMaxParticipants {
 			break
@@ -224,6 +218,8 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
+// parseEvalStance strictly extracts an explicit STANCE/表态 verdict and fails safely to
+// "conditional" when no explicit stance is provided (avoiding substring false positives).
 func parseEvalStance(rawStance, content string) string {
 	norm := func(s string) string {
 		switch strings.ToLower(strings.TrimSpace(s)) {
@@ -247,64 +243,11 @@ func parseEvalStance(rawStance, content string) string {
 			return s
 		}
 	}
-	low := strings.ToLower(content)
-	switch {
-	case strings.Contains(low, "有条件赞成") || strings.Contains(low, "conditional"):
-		return storage.EvalStanceConditional
-	case strings.Contains(low, "反对") || strings.Contains(low, "reject"):
-		return storage.EvalStanceReject
-	default:
-		return storage.EvalStanceApprove
-	}
-}
-
-func buildEvalRound1Prompt(topic string, p protocol.EvalParticipant) string {
-	var sb strings.Builder
-	sb.WriteString("【独立盲评 · 第 1 轮（只读模式）】\n")
-	fmt.Fprintf(&sb, "你的评审角色：%s\n", p.RoleName)
-	fmt.Fprintf(&sb, "评审视角：%s\n", p.Lens)
-	fmt.Fprintf(&sb, "待评估议题：%s\n\n", strings.TrimSpace(topic))
-	fmt.Fprintf(&sb, "要求：严格只读，最多调用 %d 次只读检索（每次返回截断至 %d 字）；先指明关键风险/漏洞，再给结论，正文不超过 %d 字。\n",
-		EvalMaxToolCallsPerLaneR1, EvalMaxToolResultRunesR1, EvalMaxRound1OutputRunes)
-	sb.WriteString("第一行必须给出明确表态：STANCE: approve | conditional | reject")
-	return sb.String()
-}
-
-func buildEvalRound2Prompt(topic string, p protocol.EvalParticipant, r1 []protocol.EvalOpinion) string {
-	var sb strings.Builder
-	sb.WriteString("【交叉补刀 · 第 2 轮（严禁调用任何工具）】\n")
-	fmt.Fprintf(&sb, "你的评审角色：%s\n", p.RoleName)
-	fmt.Fprintf(&sb, "议题：%s\n\n第 1 轮各方只读原始结论：\n", strings.TrimSpace(topic))
-	for _, op := range r1 {
-		fmt.Fprintf(&sb, "- [%s | %s]: %s\n", op.RoleName, op.Stance, truncateRunes(op.Content, EvalMaxRound1OutputRunes))
-	}
-	fmt.Fprintf(&sb, "\n要求：不调用任何工具，针对分歧点补充关键反驳或收敛条件，不超过 %d 字。\n", EvalMaxRound2OutputRunes)
-	sb.WriteString("第一行必须给出更新后表态：STANCE: approve | conditional | reject")
-	return sb.String()
-}
-
-func synthesizeEvalSummary(topic string, roundCount int, r1, r2 []protocol.EvalOpinion) string {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "议题「%s」已完成 %d 轮动态盲评：", truncateRunes(strings.TrimSpace(topic), 60), roundCount)
-	counts := map[string]int{}
-	latest := r1
-	if len(r2) > 0 {
-		latest = r2
-	}
-	for _, op := range latest {
-		counts[op.Stance]++
-	}
-	fmt.Fprintf(&sb, "赞成 %d / 有条件赞成 %d / 反对 %d / 超时 %d。",
-		counts[storage.EvalStanceApprove],
-		counts[storage.EvalStanceConditional],
-		counts[storage.EvalStanceReject],
-		counts[storage.EvalStanceTimeout],
-	)
-	return sb.String()
+	return storage.EvalStanceConditional
 }
 
 // StartEvalRun executes a workspace-scoped parallel blind evaluation (Round 1 + conditional Round 2),
-// writing immutable per-lane opinions directly to SQLite.
+// enforcing the daily limit atomically and writing immutable per-lane opinions directly to SQLite.
 func (o *Orchestrator) StartEvalRun(ctx context.Context, req EvalStartRequest) (*protocol.EvalRun, error) {
 	if o.store == nil {
 		return nil, fmt.Errorf("store unavailable")
@@ -315,15 +258,6 @@ func (o *Orchestrator) StartEvalRun(ctx context.Context, req EvalStartRequest) (
 	}
 
 	wsScope, wsPath := o.resolveEvalWorkspace(req.WorkspaceID, req.ThreadID)
-	dayStart := time.Now().Truncate(24 * time.Hour).UnixMilli()
-	todayCount, err := o.store.CountTodayEvalRuns(wsScope, dayStart)
-	if err != nil {
-		return nil, err
-	}
-	if todayCount >= o.effectiveDailyEvalLimit() {
-		return nil, ErrDailyEvalLimitReached
-	}
-
 	o.mu.Lock()
 	participants, _ := o.selectEvalParticipantsLocked(wsScope, req.PreferredAgentIDs)
 	invoker := o.auto.evalLaneInvoker
@@ -334,6 +268,7 @@ func (o *Orchestrator) StartEvalRun(ctx context.Context, req EvalStartRequest) (
 
 	partJSONBytes, _ := json.Marshal(participants)
 	now := time.Now().UnixMilli()
+	dayStart := time.Now().Truncate(24 * time.Hour).UnixMilli()
 	runID := fmt.Sprintf("eval_%d_%d", now, o.seq.Add(1))
 	row := storage.EvalRunRow{
 		ID:               runID,
@@ -346,7 +281,7 @@ func (o *Orchestrator) StartEvalRun(ctx context.Context, req EvalStartRequest) (
 		CreatedAt:        now,
 		UpdatedAt:        now,
 	}
-	if err := o.store.CreateEvalRun(row); err != nil {
+	if err := o.store.CreateEvalRunAtomic(row, dayStart, o.effectiveDailyEvalLimit()); err != nil {
 		return nil, err
 	}
 	o.sendEnv("eval.started", row.ThreadID, "", map[string]any{
@@ -359,7 +294,6 @@ func (o *Orchestrator) StartEvalRun(ctx context.Context, req EvalStartRequest) (
 	runCtx, cancel := context.WithTimeout(ctx, o.effectiveEvalHardTimeout())
 	defer cancel()
 
-	// Round 1: Parallel blind review (max 2 read-only tool calls per lane, <= 400 runes output).
 	r1Opinions := o.runEvalRound(runCtx, runID, wsScope, wsPath, topic, 1, participants, nil, invoker)
 
 	needRound2 := false
@@ -433,10 +367,8 @@ func (o *Orchestrator) runEvalRound(
 		wg.Add(1)
 		go func(i int, part protocol.EvalParticipant) {
 			defer wg.Done()
-			var prompt string
-			if round == 1 {
-				prompt = buildEvalRound1Prompt(topic, part)
-			} else {
+			prompt := buildEvalRound1Prompt(topic, part)
+			if round >= 2 {
 				prompt = buildEvalRound2Prompt(topic, part, r1Opinions)
 			}
 			resp, err := invoker(ctx, EvalLaneRequest{
@@ -466,9 +398,8 @@ func (o *Orchestrator) runEvalRound(
 			}
 
 			opNow := time.Now().UnixMilli()
-			opID := fmt.Sprintf("evop_%d_%d", opNow, o.seq.Add(1))
 			op := protocol.EvalOpinion{
-				ID:            opID,
+				ID:            fmt.Sprintf("evop_%d_%d", opNow, o.seq.Add(1)),
 				EvalRunID:     runID,
 				WorkspaceID:   wsScope,
 				Round:         round,
@@ -480,182 +411,13 @@ func (o *Orchestrator) runEvalRound(
 				CreatedAt:     opNow,
 			}
 			_ = o.store.InsertEvalOpinion(storage.EvalOpinionRow{
-				ID:            op.ID,
-				EvalRunID:     op.EvalRunID,
-				WorkspaceID:   op.WorkspaceID,
-				Round:         op.Round,
-				ParticipantID: op.ParticipantID,
-				RoleName:      op.RoleName,
-				Lens:          op.Lens,
-				Stance:        op.Stance,
-				Content:       op.Content,
-				CreatedAt:     op.CreatedAt,
+				ID: op.ID, EvalRunID: op.EvalRunID, WorkspaceID: op.WorkspaceID,
+				Round: op.Round, ParticipantID: op.ParticipantID, RoleName: op.RoleName,
+				Lens: op.Lens, Stance: op.Stance, Content: op.Content, CreatedAt: op.CreatedAt,
 			})
 			results[i] = op
 		}(idx, p)
 	}
 	wg.Wait()
 	return results
-}
-
-func (o *Orchestrator) resolveEvalWorkspace(wsID, threadID string) (string, string) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if strings.TrimSpace(threadID) != "" {
-		if th, ok := o.threads[strings.TrimSpace(threadID)]; ok && th != nil {
-			return o.resolveThreadWorkspaceScopeLocked(th), th.WorkspacePath
-		}
-	}
-	wsScope := storage.NormalizeWorkspaceScope(wsID)
-	wsPath := o.defaultWorkspace
-	if strings.HasPrefix(wsScope, "path:") {
-		if p := strings.TrimSpace(strings.TrimPrefix(wsScope, "path:")); p != "" {
-			wsPath = p
-		}
-	} else if wsScope != storage.GeneralWorkspaceID && o.store != nil {
-		if w, err := o.store.GetWorkspace(wsScope); err == nil && w != nil && strings.TrimSpace(w.RootPath) != "" {
-			wsPath = w.RootPath
-		}
-	}
-	return wsScope, wsPath
-}
-
-// defaultEvalLaneInvoker runs a strictly read-only ephemeral session on an available engine driver
-// with zero write tools, zero MCP write escalation, and strict tool call / rune truncation bounds.
-func (o *Orchestrator) defaultEvalLaneInvoker(ctx context.Context, req EvalLaneRequest) (EvalLaneResponse, error) {
-	drv := o.pickEvalDriver(req.Participant.AgentID)
-	if drv == nil {
-		return EvalLaneResponse{}, fmt.Errorf("no engine driver available for eval lane")
-	}
-
-	var memSearch driver.MemorySearchFunc
-	if req.MaxToolCalls > 0 && o.store != nil {
-		var calls int
-		wsScope := req.WorkspaceID
-		memSearch = func(_ context.Context, query string, limit int) (string, error) {
-			if calls >= req.MaxToolCalls {
-				return "tool call limit reached for this evaluation round", nil
-			}
-			calls++
-			hits, _ := o.store.SearchGlobalSessionsScoped(wsScope, strings.TrimSpace(query), "", "all", 4)
-			var sb strings.Builder
-			for _, h := range hits {
-				fmt.Fprintf(&sb, "- %s: %s\n", truncateRunes(h.Title, 60), truncateRunes(h.Preview, 180))
-			}
-			out := strings.TrimSpace(sb.String())
-			if out == "" {
-				return "no matching workspace records", nil
-			}
-			return truncateRunes(out, req.MaxToolRunes), nil
-		}
-	}
-
-	opts := driver.SessionOptions{
-		WorkspacePath: req.WorkspacePath,
-		Permission:    protocol.PermissionReadOnly,
-		SystemAppend:  fmt.Sprintf("You are an isolated read-only evaluator (%s). Lens: %s.", req.Participant.RoleName, req.Participant.Lens),
-		MemorySearch:  memSearch,
-	}
-	sess, err := drv.OpenSession(ctx, opts)
-	if err != nil {
-		return EvalLaneResponse{}, err
-	}
-	defer func() { _ = sess.Close() }()
-
-	if err := sess.SendPrompt(ctx, req.Prompt); err != nil {
-		return EvalLaneResponse{}, err
-	}
-
-	var reply strings.Builder
-	for {
-		select {
-		case <-ctx.Done():
-			_ = sess.Interrupt(context.Background())
-			return EvalLaneResponse{}, ctx.Err()
-		case ev, ok := <-sess.Events():
-			if !ok {
-				txt := strings.TrimSpace(reply.String())
-				if txt == "" {
-					return EvalLaneResponse{}, fmt.Errorf("empty eval lane response")
-				}
-				return EvalLaneResponse{Content: txt}, nil
-			}
-			switch ev.Kind {
-			case "message.delta":
-				reply.WriteString(ev.Delta)
-			case "turn.completed":
-				txt := strings.TrimSpace(reply.String())
-				if txt == "" {
-					return EvalLaneResponse{}, fmt.Errorf("empty eval lane response")
-				}
-				return EvalLaneResponse{Content: txt}, nil
-			case "error":
-				return EvalLaneResponse{}, fmt.Errorf("%s", ev.Message)
-			}
-		}
-	}
-}
-
-func (o *Orchestrator) pickEvalDriver(agentID string) driver.EngineDriver {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if agentID != "" {
-		if a, ok := o.agents[agentID]; ok && a != nil {
-			if d, dok := o.drivers[a.Engine]; dok && d != nil {
-				return d
-			}
-		}
-	}
-	for _, eid := range o.deterministicDriverOrderLocked() {
-		if d, ok := o.drivers[eid]; ok && d != nil {
-			return d
-		}
-	}
-	return nil
-}
-
-// GetEvalRunWithOpinions returns a workspace-scoped eval run with its immutable opinions.
-func (o *Orchestrator) GetEvalRunWithOpinions(evalRunID, workspaceID string) (*protocol.EvalRun, error) {
-	if o.store == nil {
-		return nil, fmt.Errorf("store unavailable")
-	}
-	ws := storage.NormalizeWorkspaceScope(workspaceID)
-	row, err := o.store.GetEvalRun(evalRunID, ws)
-	if err != nil || row == nil {
-		return nil, err
-	}
-	var parts []protocol.EvalParticipant
-	_ = json.Unmarshal([]byte(row.ParticipantsJSON), &parts)
-	opRows, err := o.store.ListEvalOpinions(evalRunID, ws)
-	if err != nil {
-		return nil, err
-	}
-	ops := make([]protocol.EvalOpinion, 0, len(opRows))
-	for _, r := range opRows {
-		ops = append(ops, protocol.EvalOpinion{
-			ID:            r.ID,
-			EvalRunID:     r.EvalRunID,
-			WorkspaceID:   r.WorkspaceID,
-			Round:         r.Round,
-			ParticipantID: r.ParticipantID,
-			RoleName:      r.RoleName,
-			Lens:          r.Lens,
-			Stance:        r.Stance,
-			Content:       r.Content,
-			CreatedAt:     r.CreatedAt,
-		})
-	}
-	return &protocol.EvalRun{
-		ID:           row.ID,
-		WorkspaceID:  row.WorkspaceID,
-		ThreadID:     row.ThreadID,
-		Topic:        row.Topic,
-		Status:       row.Status,
-		RoundCount:   row.RoundCount,
-		Participants: parts,
-		Opinions:     ops,
-		Summary:      row.Summary,
-		CreatedAt:    row.CreatedAt,
-		UpdatedAt:    row.UpdatedAt,
-	}, nil
 }
