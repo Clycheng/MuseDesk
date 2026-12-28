@@ -184,9 +184,42 @@ export function WorkflowPipelineBar({
                     {inner}
                   </span>
                 )}
-                {idx < workflow.steps.length - 1 && (
-                  <ChevronRight className="h-3 w-3 shrink-0 text-[var(--ink-3)]" />
-                )}
+                {idx < workflow.steps.length - 1 && (() => {
+                  const next = workflow.steps[idx + 1];
+                  const active = step.status === 'done' && (next.status === 'running' || next.status === 'waiting_approval' || next.status === 'blocked');
+                  if (active) {
+                    const track =
+                      next.status === 'blocked'
+                        ? 'from-emerald-500/45 via-red-500/70 to-red-500'
+                        : next.status === 'waiting_approval'
+                          ? 'from-emerald-500/45 via-amber-500/70 to-amber-500'
+                          : 'from-emerald-500/45 via-[var(--accent)]/75 to-[var(--accent)]';
+                    const stroke = next.status === 'blocked' ? '#ef4444' : next.status === 'waiting_approval' ? '#f59e0b' : '#0a84ff';
+                    return (
+                      <span
+                        data-testid="workflow-handoff-rail"
+                        data-handoff-state={next.status}
+                        aria-hidden="true"
+                        className="relative inline-flex h-4 w-7 shrink-0 items-center sm:w-9"
+                      >
+                        <span className={`h-[2px] w-full rounded-full bg-gradient-to-r opacity-55 ${track}`} />
+                        <svg viewBox="0 0 36 8" fill="none" className="pointer-events-none absolute inset-0 h-full w-full">
+                          <line x1="2" y1="4" x2="30" y2="4" stroke={stroke} strokeWidth="1.75" strokeLinecap="round" className="animate-beam-dash" />
+                          <path d="M28.5 1.8L32 4L28.5 6.2" stroke={stroke} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </span>
+                    );
+                  }
+                  if (step.status === 'done' && next.status === 'done') {
+                    return (
+                      <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-0.5 text-emerald-600/70 dark:text-emerald-400/70">
+                        <span className="h-[1.5px] w-2.5 rounded-full bg-emerald-500/45" />
+                        <ChevronRight className="h-3 w-3" />
+                      </span>
+                    );
+                  }
+                  return <ChevronRight className="h-3 w-3 shrink-0 text-[var(--ink-3)]" />;
+                })()}
               </div>
             );
           })}

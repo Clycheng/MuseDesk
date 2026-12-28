@@ -444,7 +444,12 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 	pa := b.approvals[key]
 	b.mu.Unlock()
 	if pa != nil && text != "" {
-		isAllow := lower == "y" || lower == "yes" || lower == "1" || text == "允许" || text == "同意"
+		// Hard voice safety red line: NEVER allow voice input to approve a pending permission.
+		if msg.IsVoice && isVoiceApprovalAttempt(text) {
+			b.sendReply(target, "MuseDesk 安全红线", VoiceApprovalRefusedNotice)
+			return
+		}
+		isAllow := !msg.IsVoice && (lower == "y" || lower == "yes" || lower == "1" || text == "允许" || text == "同意" || text == "批准")
 		isDeny := lower == "n" || lower == "no" || lower == "2" || text == "拒绝" || text == "取消"
 		if isAllow || isDeny {
 			b.mu.Lock()
@@ -498,8 +503,12 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 	}
 	b.mu.Unlock()
 
+	outgoingText := text
+	if msg.IsVoice {
+		outgoingText = VoiceSafetyGuardPrefix + text
+	}
 	sendBody := map[string]any{
-		"text":        text,
+		"text":        outgoingText,
 		"clientMsgId": fmt.Sprintf("ch_%d_%d", time.Now().UnixMilli(), channelClientMsgSeq.Add(1)),
 	}
 	if len(msg.Attachments) > 0 {

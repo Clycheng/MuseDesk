@@ -1704,6 +1704,7 @@ func (o *Orchestrator) ExecuteWorkflowUpdate(ctx context.Context, req WorkflowUp
 		safeFilePath = resolved
 		safeFileName = fname
 		safeFileSize = fsize
+		o.RecordSelfWrite(safeFilePath)
 	}
 
 	o.mu.Lock()

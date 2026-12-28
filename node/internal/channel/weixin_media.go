@@ -24,6 +24,8 @@ const (
 	maxChannelMediaBytes = 12 << 20 // 12 MiB
 )
 
+var ErrMediaTooLarge = errors.New("weixin media exceeds size limit")
+
 func weixinBaseInfo() map[string]any {
 	return map[string]any{"channel_version": weixinChannelVersion, "bot_agent": "MuseDesk"}
 }
@@ -142,8 +144,17 @@ func (w *WeixinAdapter) cdnBaseURL() string {
 
 // downloadAndDecryptMedia fetches an inbound WeChat image/file from Tencent CDN and decrypts it locally.
 func (w *WeixinAdapter) downloadAndDecryptMedia(ctx context.Context, encryptQueryParam, aesKeyRaw string) ([]byte, error) {
+	return w.downloadAndDecryptMediaWithLimit(ctx, encryptQueryParam, aesKeyRaw, maxChannelMediaBytes)
+}
+
+// downloadAndDecryptMediaWithLimit enforces an explicit maxBytes cap before buffering
+// the full CDN response into memory, rejecting oversized payloads early.
+func (w *WeixinAdapter) downloadAndDecryptMediaWithLimit(ctx context.Context, encryptQueryParam, aesKeyRaw string, maxBytes int64) ([]byte, error) {
 	if strings.TrimSpace(encryptQueryParam) == "" {
 		return nil, errors.New("missing encrypt_query_param")
+	}
+	if maxBytes <= 0 {
+		maxBytes = maxChannelMediaBytes
 	}
 	u := w.cdnBaseURL() + "/c2c/download?encrypted_query_param=" + url.QueryEscape(encryptQueryParam)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -158,9 +169,15 @@ func (w *WeixinAdapter) downloadAndDecryptMedia(ctx context.Context, encryptQuer
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("weixin cdn download http %d", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxChannelMediaBytes))
+	if resp.ContentLength > maxBytes {
+		return nil, fmt.Errorf("%w: content-length %d > %d", ErrMediaTooLarge, resp.ContentLength, maxBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, fmt.Errorf("%w: downloaded payload exceeds %d bytes", ErrMediaTooLarge, maxBytes)
 	}
 	if strings.TrimSpace(aesKeyRaw) == "" {
 		return raw, nil
@@ -169,7 +186,14 @@ func (w *WeixinAdapter) downloadAndDecryptMedia(ctx context.Context, encryptQuer
 	if err != nil {
 		return nil, err
 	}
-	return aesECBDecryptPKCS7(raw, key)
+	plain, err := aesECBDecryptPKCS7(raw, key)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(plain)) > maxBytes {
+		return nil, fmt.Errorf("%w: decrypted payload exceeds %d bytes", ErrMediaTooLarge, maxBytes)
+	}
+	return plain, nil
 }
 
 // SendMedia encrypts a local image or file with AES-128-ECB, uploads it to Tencent's iLink CDN

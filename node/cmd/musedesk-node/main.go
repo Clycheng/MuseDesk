@@ -1319,6 +1319,7 @@ func startDaemon(cfg *config.NodeConfig, heldLock *config.InstanceLock) error {
 		},
 	)
 	orch.SetNodeVersion(version)
+	orch.EnsureDefaultSecretary()
 	defer orch.Close()
 	if err := orch.StartIPC(); err != nil {
 		slog.Warn("failed to start local a2a ipc bridge", "err", err)

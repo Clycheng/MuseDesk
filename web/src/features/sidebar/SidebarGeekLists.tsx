@@ -19,7 +19,7 @@ import {
   SidebarGroupMembersList,
   SidebarPinButton,
 } from '@/features/sidebar/SidebarGroupMembers';
-import { filterScopedPinnedIds } from '@/features/sidebar/sidebarPins';
+import { filterScopedPinnedIds, mergeDefaultSecretaryPin } from '@/features/sidebar/sidebarPins';
 import { partitionFoldableDms } from '@/features/sidebar/workspaceScope';
 
 export interface GeekAgentSidebarItem {
@@ -39,13 +39,14 @@ export interface SidebarGeekListsProps {
   attentionByThreadId: Record<string, ThreadAttentionInfo | undefined>;
   pinnedIds: string[];
   pinnedSet: ReadonlySet<string>;
+  dismissedPinIds?: readonly string[];
   search: string;
   agentById: (id: string) => Agent | undefined;
   dmOf: (agentId: string) => Thread | undefined;
   lastText: (t?: Thread) => string;
   dmPreviewText: (t?: Thread) => string;
   onSelectThread: (threadId: string) => void;
-  onTogglePin: (threadId: string) => void;
+  onTogglePin: (threadId: string, currentlyPinned?: boolean) => void;
   onCloseSidebar: () => void;
   onChangeFilter: (mode: SidebarFilterMode) => void;
   onMarkThreadRead: (threadId: string) => void;
@@ -63,6 +64,7 @@ export function SidebarGeekLists({
   attentionByThreadId,
   pinnedIds,
   pinnedSet,
+  dismissedPinIds,
   search,
   agentById,
   dmOf,
@@ -84,10 +86,11 @@ export function SidebarGeekLists({
     setExpandedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
   };
 
-  const { scopedPinnedEntries, regularGroups, regularAgents } = useMemo(() => {
+  const { scopedPinnedEntries, regularGroups, regularAgents, effectivePinnedSet } = useMemo(() => {
     const groupMap = new Map<string, Thread>();
     const agentMap = new Map<string, GeekAgentSidebarItem>();
     const visibleIds = new Set<string>();
+    let secretaryDmId: string | null = null;
     for (const g of sortedGeekGroups) {
       groupMap.set(g.id, g);
       visibleIds.add(g.id);
@@ -96,8 +99,10 @@ export function SidebarGeekLists({
       if (!item.dm) continue;
       agentMap.set(item.dm.id, item);
       visibleIds.add(item.dm.id);
+      if (!secretaryDmId && item.a.isPlatformAdmin) secretaryDmId = item.dm.id;
     }
-    const validPinnedIds = filterScopedPinnedIds(pinnedIds, visibleIds);
+    const mergedPinnedIds = mergeDefaultSecretaryPin(pinnedIds, secretaryDmId, dismissedPinIds);
+    const validPinnedIds = filterScopedPinnedIds(mergedPinnedIds, visibleIds);
     const validPinnedSet = new Set(validPinnedIds);
     const pinnedEntries: Array<{ kind: 'group'; g: Thread } | { kind: 'dm'; item: GeekAgentSidebarItem }> = [];
     for (const id of validPinnedIds) {
@@ -113,8 +118,9 @@ export function SidebarGeekLists({
       scopedPinnedEntries: pinnedEntries,
       regularGroups: sortedGeekGroups.filter((g) => !validPinnedSet.has(g.id)),
       regularAgents: sortedGeekAgents.filter((item) => Boolean(item.dm) && !validPinnedSet.has(item.dm!.id)),
+      effectivePinnedSet: validPinnedSet,
     };
-  }, [sortedGeekGroups, sortedGeekAgents, pinnedIds]);
+  }, [sortedGeekGroups, sortedGeekAgents, pinnedIds, dismissedPinIds]);
 
   const foldedRegularAgents = useMemo(
     () =>
@@ -135,7 +141,7 @@ export function SidebarGeekLists({
     const active = g.id === activeThreadId;
     const info = attentionByThreadId[g.id];
     const expanded = Boolean(expandedGroups[g.id]);
-    const pinned = pinnedSet.has(g.id);
+    const pinned = effectivePinnedSet.has(g.id) || pinnedSet.has(g.id);
     const memberAgents = g.members.map((id) => agentById(id)).filter((a): a is Agent => Boolean(a));
     return (
       <div key={g.id} className="mb-0.5">
@@ -190,7 +196,12 @@ export function SidebarGeekLists({
                 active={active}
                 onToggle={() => toggleGroupExpand(g.id)}
               />
-              <SidebarPinButton threadId={g.id} pinned={pinned} active={active} onTogglePin={onTogglePin} />
+              <SidebarPinButton
+                threadId={g.id}
+                pinned={pinned}
+                active={active}
+                onTogglePin={(id) => onTogglePin(id, pinned)}
+              />
             </div>
           </div>
           <QuickMarkReadButton threadId={g.id} info={info} active={active} onMarkThreadRead={onMarkThreadRead} />
@@ -214,7 +225,7 @@ export function SidebarGeekLists({
   const renderAgentRow = ({ a, dm, info }: GeekAgentSidebarItem) => {
     if (!dm) return null;
     const active = dm.id === activeThreadId;
-    const pinned = pinnedSet.has(dm.id);
+    const pinned = effectivePinnedSet.has(dm.id) || pinnedSet.has(dm.id);
     const roleLine = a.profile?.summary || a.role;
     const previewLine = dmPreviewText(dm);
     const hasAttention = Boolean(info && info.kind !== 'none');
@@ -289,7 +300,12 @@ export function SidebarGeekLists({
             </span>
           </button>
           <div className="shrink-0 self-start pt-2">
-            <SidebarPinButton threadId={dm.id} pinned={pinned} active={active} onTogglePin={onTogglePin} />
+            <SidebarPinButton
+              threadId={dm.id}
+              pinned={pinned}
+              active={active}
+              onTogglePin={(id) => onTogglePin(id, pinned)}
+            />
           </div>
         </div>
         <QuickMarkReadButton threadId={dm.id} info={info} active={active} onMarkThreadRead={onMarkThreadRead} />

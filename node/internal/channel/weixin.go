@@ -165,6 +165,7 @@ type WeixinAdapter struct {
 	onCursorSave func(cursor string)
 	httpClient   *http.Client
 	pollClient   *http.Client
+	transcriber  VoiceTranscriber
 	ctxTokens    map[string]string // from_user_id -> latest context_token
 }
 
@@ -179,8 +180,15 @@ func NewWeixinAdapter(cfg WeixinConfig, onCursorSave func(cursor string)) *Weixi
 		onCursorSave: onCursorSave,
 		httpClient:   &http.Client{Timeout: 20 * time.Second},
 		pollClient:   &http.Client{Timeout: 45 * time.Second},
+		transcriber:  NewEnvVoiceTranscriber(),
 		ctxTokens:    map[string]string{},
 	}
+}
+
+func (w *WeixinAdapter) SetVoiceTranscriber(t VoiceTranscriber) {
+	w.mu.Lock()
+	w.transcriber = t
+	w.mu.Unlock()
 }
 
 func (w *WeixinAdapter) Kind() ChannelKind { return KindWeixin }
@@ -339,7 +347,14 @@ func (w *WeixinAdapter) getUpdatesOnce(ctx context.Context) ([]InboundMessage, s
 					Text string `json:"text"`
 				} `json:"text_item"`
 				VoiceItem *struct {
-					Text string `json:"text"`
+					Text        string `json:"text"`
+					PlayTime    int    `json:"play_time"`
+					VoiceLength int    `json:"voice_length"`
+					AESKey      string `json:"aeskey"`
+					Media       *struct {
+						EncryptQueryParam string `json:"encrypt_query_param"`
+						AESKey            string `json:"aes_key"`
+					} `json:"media"`
 				} `json:"voice_item"`
 				ImageItem *struct {
 					Media *struct {
@@ -377,7 +392,9 @@ func (w *WeixinAdapter) getUpdatesOnce(ctx context.Context) ([]InboundMessage, s
 		}
 		var parts []string
 		var atts []InboundAttachment
+		hasVoice := false
 		hasUntranscribedVoice := false
+		voiceNotice := ""
 		for _, item := range m.ItemList {
 			switch item.Type {
 			case 1:
@@ -385,8 +402,40 @@ func (w *WeixinAdapter) getUpdatesOnce(ctx context.Context) ([]InboundMessage, s
 					parts = append(parts, strings.TrimSpace(item.TextItem.Text))
 				}
 			case 3:
+				hasVoice = true
 				if item.VoiceItem != nil && strings.TrimSpace(item.VoiceItem.Text) != "" {
 					parts = append(parts, strings.TrimSpace(item.VoiceItem.Text))
+					continue
+				}
+				if item.VoiceItem != nil && normalizeVoiceDurationSeconds(item.VoiceItem.PlayTime, item.VoiceItem.VoiceLength) > MaxWeixinVoiceSeconds {
+					voiceNotice = VoiceTooLongNotice
+					continue
+				}
+				w.mu.RLock()
+				asr := w.transcriber
+				w.mu.RUnlock()
+				if item.VoiceItem != nil && item.VoiceItem.Media != nil && asr != nil {
+					key := item.VoiceItem.Media.AESKey
+					if key == "" {
+						key = item.VoiceItem.AESKey
+					}
+					audioBytes, derr := w.downloadAndDecryptMediaWithLimit(ctx, item.VoiceItem.Media.EncryptQueryParam, key, MaxWeixinVoiceBytes)
+					if derr != nil {
+						if errors.Is(derr, ErrMediaTooLarge) {
+							voiceNotice = VoiceTooLargeNotice
+						} else {
+							slog.Warn("weixin voice download failed", "err", derr)
+							voiceNotice = VoiceFallbackFailedNotice
+						}
+						continue
+					}
+					transcript, terr := asr.Transcribe(ctx, audioBytes, "wechat-voice.silk")
+					if terr != nil || strings.TrimSpace(transcript) == "" {
+						slog.Warn("weixin voice transcribe failed", "err", terr)
+						voiceNotice = VoiceFallbackFailedNotice
+						continue
+					}
+					parts = append(parts, strings.TrimSpace(transcript))
 				} else {
 					hasUntranscribedVoice = true
 				}
@@ -435,14 +484,19 @@ func (w *WeixinAdapter) getUpdatesOnce(ctx context.Context) ([]InboundMessage, s
 			continue
 		}
 		if text == "" && len(atts) == 0 {
-			if hasUntranscribedVoice {
+			if voiceNotice != "" || hasUntranscribedVoice {
+				notice := voiceNotice
+				if notice == "" {
+					notice = "收到你的语音，但微信未返回转写文字，请再发一次或改发文字。"
+				}
 				inbound = append(inbound, InboundMessage{
 					Channel:      KindWeixin,
 					ChatID:       m.FromUserID,
 					SenderID:     m.FromUserID,
-					Notice:       "收到你的语音，但微信未返回转写文字，请再发一次或改发文字。",
+					Notice:       notice,
 					ContextToken: m.ContextToken,
 					MessageID:    fmt.Sprint(m.MessageID),
+					IsVoice:      hasVoice,
 				})
 			}
 			continue
@@ -455,6 +509,7 @@ func (w *WeixinAdapter) getUpdatesOnce(ctx context.Context) ([]InboundMessage, s
 			Attachments:  atts,
 			ContextToken: m.ContextToken,
 			MessageID:    fmt.Sprint(m.MessageID),
+			IsVoice:      hasVoice,
 		})
 	}
 	return inbound, out.GetUpdatesBuf, nil
