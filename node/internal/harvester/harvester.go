@@ -29,11 +29,12 @@ const (
 
 // Config locates local client directories (read-only) and MuseDesk's mirror root.
 type Config struct {
-	HomeDir        string
-	DataDir        string
-	ClaudeDir      string
-	CodexDir       string
-	AntigravityDir string
+	HomeDir         string
+	DataDir         string
+	ClaudeDir       string
+	CodexDir        string
+	AntigravityDir  string
+	AntigravityDirs []string
 }
 
 // NormalizedMessage represents one clean chat turn extracted from any engine transcript.
@@ -72,8 +73,9 @@ func New(cfg Config, store *storage.Store) *Harvester {
 	if cfg.CodexDir == "" && cfg.HomeDir != "" {
 		cfg.CodexDir = filepath.Join(cfg.HomeDir, ".codex")
 	}
-	if cfg.AntigravityDir == "" && cfg.HomeDir != "" {
-		cfg.AntigravityDir = filepath.Join(cfg.HomeDir, ".gemini", "antigravity")
+	cfg.AntigravityDirs = resolveAntigravityDirs(cfg)
+	if cfg.AntigravityDir == "" && len(cfg.AntigravityDirs) > 0 {
+		cfg.AntigravityDir = cfg.AntigravityDirs[0]
 	}
 	return &Harvester{
 		cfg:     cfg,
@@ -659,67 +661,11 @@ func parseCodexTranscript(path string, collectMessages bool) (parsedMeta, []Norm
 // --- 3. Antigravity Harvester (Sessions + Brain Markdown Artifacts) ---
 
 func (h *Harvester) harvestAntigravity(ctx context.Context) {
-	if h.cfg.AntigravityDir == "" {
-		return
-	}
-	brainRoot := filepath.Join(h.cfg.AntigravityDir, "brain")
-	entries, err := os.ReadDir(brainRoot)
-	if err != nil {
-		return
-	}
-	for _, ent := range entries {
+	for _, rootDir := range h.cfg.AntigravityDirs {
 		if ctx.Err() != nil {
 			return
 		}
-		if !ent.IsDir() || ent.Name() == "tempmediaStorage" {
-			continue
-		}
-		convID := ent.Name()
-		convDir := filepath.Join(brainRoot, convID)
-		trPath := filepath.Join(convDir, ".system_generated", "logs", "transcript.jsonl")
-
-		// Always index top-level Markdown artifacts inside brain/<id>/*.md!
-		mdFiles, _ := filepath.Glob(filepath.Join(convDir, "*.md"))
-		wsID := SharedWorkspaceID
-		wsPath := h.MirrorDocsDir(SharedWorkspaceID)
-
-		if st, err := os.Stat(trPath); err == nil && !st.IsDir() && st.Size() > 0 {
-			mtime := st.ModTime().UnixMilli()
-			existing, _ := h.store.GetImportedSessionByFile(trPath)
-			if existing != nil && existing.FileMtime == mtime && existing.FileSize == st.Size() {
-				wsID = existing.WorkspaceID
-			} else {
-				meta, _, perr := parseAntigravityTranscript(trPath, false)
-				if perr == nil && meta.messageCount > 0 {
-					if meta.lastTS == 0 {
-						meta.lastTS = mtime
-					}
-					if meta.cwd != "" {
-						ws := h.resolveWorkspace(meta.cwd, meta.lastTS)
-						wsID = ws.id
-						wsPath = meta.cwd
-					}
-					_ = h.store.UpsertImportedSession(storage.ImportedSessionRow{
-						ID:              stableID("imp", "agy:"+trPath),
-						WorkspaceID:     wsID,
-						WorkspacePath:   wsPath,
-						SourceEngine:    "antigravity",
-						NativeSessionID: convID,
-						SourceFile:      trPath,
-						Title:           fallbackTitle(meta.title, "Antigravity 对话 "+shortID(convID)),
-						Preview:         meta.preview,
-						MessageCount:    meta.messageCount,
-						LastActiveAt:    meta.lastTS,
-						FileMtime:       mtime,
-						FileSize:        st.Size(),
-					})
-				}
-			}
-		}
-
-		for _, md := range mdFiles {
-			h.indexDocFile(wsID, "antigravity", convID, md)
-		}
+		h.harvestAntigravityDir(ctx, rootDir)
 	}
 }
 
@@ -736,8 +682,12 @@ func parseAntigravityTranscript(path string, collectMessages bool) (parsedMeta, 
 	var msgs []NormalizedMessage
 	var firstUser string
 	explicitUserCount := 0
+	isMuseDeskInternal := false
 
 	err = streamJSONL(f, func(line []byte) {
+		if isMuseDeskInternal {
+			return
+		}
 		var raw struct {
 			Type      string          `json:"type"`
 			Source    string          `json:"source"`
@@ -765,6 +715,10 @@ func parseAntigravityTranscript(path string, collectMessages bool) (parsedMeta, 
 			if raw.Source != "" && raw.Source != "USER_EXPLICIT" {
 				return
 			}
+			if explicitUserCount == 0 && isMuseDeskInternalAntigravityInput(contentStr) {
+				isMuseDeskInternal = true
+				return
+			}
 			txt := cleanAntigravityUserText(contentStr)
 			if txt == "" {
 				return
@@ -787,8 +741,8 @@ func parseAntigravityTranscript(path string, collectMessages bool) (parsedMeta, 
 		}
 	})
 
-	// Filter out internal subagent conversations that never received direct user input
-	if explicitUserCount == 0 {
+	// Filter out MuseDesk-internal ACP/Genesis sessions and internal subagent conversations.
+	if isMuseDeskInternal || explicitUserCount == 0 {
 		meta.messageCount = 0
 		return meta, nil, err
 	}
