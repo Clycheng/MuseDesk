@@ -88,32 +88,32 @@ export function FeatureDeckScene() {
     {
       title: pick('按角色分头跑，在群里一起合', 'Real multi-agent group threads'),
       desc: pick(
-        '把负责架构、研发、审查和测试的 AI 员工拉进同一个群，也可以让平台秘书经你确认后批量搭好团队。需要谁接手就 @ 谁，每步改动都在群里留痕。',
-        'Bring architecture, engineering, review, and QA agents into one thread—or let the Platform Secretary spin up a team behind your approval card. Mention a role to hand off each step in plain view.',
+        '把负责调研、写稿、审查和执行的 AI 成员拉进同一个群，也可以让平台秘书经你确认后批量搭好团队。需要谁接手就 @ 谁，每步产出都在群里留痕。',
+        'Bring research, writing, review, and ops agents into one thread—or let the Platform Secretary spin up a team behind your approval card. Mention a role to hand off each step in plain view.',
       ),
       icon: Users,
       tag: pick('群聊协同', 'Group Thread'),
       footnote: pick('支持审批后批量建员工建群 · 群内多角色接力', 'Approval-gated batch team setup · Multi-role handoffs'),
     },
     {
-      title: pick('日常活放手跑，危险步等你拍板', 'Human approval for sensitive commands'),
+      title: pick('日常活放手跑，关键步等你拍板', 'Human approval for high-impact actions'),
       desc: pick(
-        '数据库迁移、强制推送或删目录这类高风险命令，不会在后台偷偷执行。系统会弹出确认卡片，电脑和手机都能一键允许或拦截。',
-        'Migrations, force pushes, or destructive shell commands pause for explicit approval—review and allow or block them from desktop or mobile.',
+        '对外群发通知、定价终稿定版或清理重要项目目录这类高风险动作，不会在后台偷偷执行。系统会弹出确认卡片，电脑和手机都能一键拍板或拦截。',
+        'Public announcements, final pricing sign-off, or destructive folder actions pause for explicit approval—review and allow or block them from desktop or mobile.',
       ),
       icon: ShieldCheck,
-      tag: pick('安全审批', 'Approval Gate'),
-      footnote: pick('高风险命令全部留本地记录 · 支持手机端确认', 'All sensitive commands logged locally · Mobile-ready'),
+      tag: pick('安全拍板', 'Approval Gate'),
+      footnote: pick('高风险动作全部留本地记录 · 支持手机端拍板', 'All high-impact actions logged locally · Mobile-ready'),
     },
     {
       title: pick('换个 AI 接着干，不用从头讲一遍', 'Switch AI mid-task without repeating context'),
       desc: pick(
-        'Claude 限流了，在同一聊天框直接切成 Codex、Antigravity、DeepSeek / Kimi 等兼容 API，或本机任意插件 CLI。系统自动补上刚聊过的新对话和规矩，立刻接着干。',
-        'Hit a rate limit on Claude? Switch to Codex, Antigravity, DeepSeek/Kimi compatible APIs, or any local plugin CLI in the same chat—recent turns and rules carry over automatically.',
+        '某个模型限流或想换思路时，在同一聊天框直接切成 Claude、Codex、Antigravity、DeepSeek 或 Kimi。系统自动补上刚聊过的新对话和规矩，立刻接着干。',
+        'Hit a rate limit or want a second opinion? Switch between Claude, Codex, Antigravity, DeepSeek, or Kimi in the same chat—recent turns and rules carry over automatically.',
       ),
       icon: RefreshCw,
-      tag: pick('引擎热切', 'Hot Swap'),
-      footnote: pick('支持内置 CLI、兼容 API 与本机插件 CLI · 只补增量对话', 'Built-in CLIs, compatible APIs & plugin CLIs · Delta context sync'),
+      tag: pick('模型热切', 'Hot Swap'),
+      footnote: pick('支持多模型与本机插件引擎 · 自动继承增量上下文', 'Multi-model & plugin support · Automatic delta context sync'),
     },
     {
       title: pick('多空间硬隔离，中文检索一搜即回', 'Isolated workspaces & instant memory search'),
@@ -189,9 +189,9 @@ export function FeatureDeckScene() {
         {idx === 0 && (
           <div className="space-y-2.5 rounded-2xl p-4" style={{ background: 'var(--mood-block)' }}>
             {[
-              { role: pick('负责人', 'Lead'), engine: 'Antigravity', task: pick('拆分接口与页面改动', 'Split API & UI tasks'), pct: '100%' },
-              { role: pick('后端', 'Backend'), engine: 'Codex', task: pick('实现增量游标并发锁', 'Add delta concurrency lock'), pct: '80%' },
-              { role: pick('前端', 'Frontend'), engine: 'Claude Code', task: pick('联调滚动演示与移动端适配', 'Wire scroll demo & mobile view'), pct: '65%' },
+              { role: pick('商业调研员', 'Market Researcher'), engine: 'Claude', task: pick('核对 5 家同行定价与核心卖点', 'Compare 5 peers on pricing & offer'), pct: '100%' },
+              { role: pick('毒舌主编', 'Sharp Editor'), engine: 'Antigravity', task: pick('删掉空话口号并重写推广短文案', 'Cut fluff and rewrite launch copy'), pct: '85%' },
+              { role: pick('运营交付助手', 'Launch Ops'), engine: 'Codex', task: pick('整理朋友圈、主页与私信三版终稿', 'Package final copy for 3 channels'), pct: '65%' },
             ].map((row) => (
               <div
                 key={row.role}
@@ -218,16 +218,16 @@ export function FeatureDeckScene() {
         {idx === 1 && (
           <div className="space-y-3 rounded-2xl p-4" style={{ background: 'var(--mood-block)' }}>
             {[
-              { cmd: 'pnpm db:migrate:prod', status: pick('等待人工确认', 'Waiting approval'), pending: true },
-              { cmd: 'git push origin main', status: pick('已由你允许', 'Approved by you'), pending: false },
-              { cmd: 'rm -rf ./dist-old', status: pick('已拦截', 'Blocked'), blocked: true },
+              { cmd: pick('对外发布定价调整与新品推广终稿', 'Publish final pricing & launch announcement'), status: pick('等待人工拍板', 'Waiting approval'), pending: true },
+              { cmd: pick('导出本月项目复盘与诊断文档', 'Export monthly project diagnostic doc'), status: pick('已由你允许', 'Approved by you'), pending: false },
+              { cmd: pick('清理历史客户资料与归档目录', 'Delete archived client workspace folder'), status: pick('已拦截', 'Blocked'), blocked: true },
             ].map((c) => (
               <div
                 key={c.cmd}
                 className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-[12.5px]"
                 style={{ background: 'var(--mood-surface)' }}
               >
-                <code className="truncate font-mono font-semibold text-[var(--ink)]">{c.cmd}</code>
+                <span className="truncate font-semibold text-[var(--ink)]">{c.cmd}</span>
                 <span
                   className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
                     c.pending
@@ -247,8 +247,8 @@ export function FeatureDeckScene() {
         {idx === 2 && (
           <div className="space-y-3 rounded-2xl p-4" style={{ background: 'var(--mood-block)' }}>
             <div className="flex items-center justify-between rounded-xl px-3.5 py-3 text-[13px]" style={{ background: 'var(--mood-surface)' }}>
-              <span className="font-semibold text-[var(--ink)]">Claude Code</span>
-              <span className="font-mono text-[11.5px] text-[var(--ink-2)]">seq #1 → #18 ✓</span>
+              <span className="font-semibold text-[var(--ink)]">Claude</span>
+              <span className="text-[11.5px] font-medium text-[var(--ink-2)]">{pick('前 18 轮项目共识已同步 ✓', '18 prior turns synced ✓')}</span>
             </div>
             <div className="flex items-center justify-center">
               <span
@@ -256,13 +256,13 @@ export function FeatureDeckScene() {
                 style={{ background: 'var(--mood-accent)' }}
               >
                 <RefreshCw size={11} />
-                {pick('只补刚才新聊的 3 句，直接接着写', 'Carrying only the 3 newest turns')}
+                {pick('只补刚才新聊的 3 句，换模型直接接着干', 'Carrying only the 3 newest turns')}
               </span>
             </div>
             <div className="flex items-center justify-between rounded-xl px-3.5 py-3 text-[13px]" style={{ background: 'var(--mood-surface)' }}>
-              <span className="font-semibold text-[var(--ink)]">{pick('Codex / DeepSeek / 插件 CLI', 'Codex / DeepSeek / Plugin CLI')}</span>
-              <span className="font-mono text-[11.5px] text-emerald-600 dark:text-emerald-400">
-                {pick('直接接续跑完测试 ✓', 'Resumed & passed tests ✓')}
+              <span className="font-semibold text-[var(--ink)]">{pick('DeepSeek / Kimi / Codex', 'DeepSeek / Kimi / Codex')}</span>
+              <span className="text-[11.5px] font-semibold text-emerald-600 dark:text-emerald-400">
+                {pick('无缝接力产出终稿 ✓', 'Resumed & finalized ✓')}
               </span>
             </div>
           </div>
@@ -270,15 +270,15 @@ export function FeatureDeckScene() {
 
         {idx === 3 && (
           <div className="space-y-2.5 rounded-2xl p-4" style={{ background: 'var(--mood-block)' }}>
-            <div className="rounded-xl px-3.5 py-2.5 font-mono text-[12px] text-[var(--ink-2)]" style={{ background: 'var(--mood-surface)' }}>
-              {pick('当前空间检索：“工作区隔离” → 命中 3 条记录', 'scoped search: "workspace isolation" → 3 matched sessions')}
+            <div className="rounded-xl px-3.5 py-2.5 text-[12px] font-medium text-[var(--ink-2)]" style={{ background: 'var(--mood-surface)' }}>
+              {pick('增长与内容空间检索：“定价诊断方案” → 命中 3 条记录（与主营空间彻底隔离）', 'Scoped search: "pricing diagnostic" → 3 matched items (isolated per project)')}
             </div>
             <div className="grid grid-cols-2 gap-2.5 text-[12.5px]">
               {[
-                { name: 'oil-tone', sub: pick('全局文案规范 · 多引擎通用', 'Copywriting · All engines') },
-                { name: 'cangjie', sub: pick('知识蒸馏技能 · 多引擎通用', 'Distillation · All engines') },
-                { name: 'ux-writing', sub: pick('界面微文案 · 多引擎通用', 'UI Microcopy · All engines') },
-                { name: 'frontend-design', sub: pick('视觉与排版 · 多引擎通用', 'Visual System · All engines') },
+                { name: 'market-research', sub: pick('竞品与行业调研 · 多模型通用', 'Market research · All models') },
+                { name: 'editorial-critique', sub: pick('毒舌主编审稿 · 多模型通用', 'Editorial review · All models') },
+                { name: 'plain-tone-polish', sub: pick('去 AI 味润色 · 多模型通用', 'Natural rewrite · All models') },
+                { name: 'decision-memo', sub: pick('一页纸决策备忘 · 多模型通用', 'Decision memo · All models') },
               ].map((sk) => (
                 <div key={sk.name} className="rounded-xl p-3" style={{ background: 'var(--mood-surface)' }}>
                   <div className="font-mono font-bold text-[var(--ink)]">{sk.name}</div>
