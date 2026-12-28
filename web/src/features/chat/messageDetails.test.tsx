@@ -106,13 +106,17 @@ describe('US-03S1 Part A: messageDetails parser, streaming guard, risk scanner, 
 
   it('AC-1: scans hidden detail risks without false positives on code blocks or benign zero-error phrases', () => {
     const safeDetails = [
-      '全部检查通过：0 errors、0 阻断、无风险、no errors，不阻断合并。',
+      '全部检查通过：0 errors、0 阻断、共0个报错、无风险、no errors，不阻断合并。',
       '```go',
       'if err != nil { return errors.New("BLOCKED FAIL P0") }',
       '```',
       '行内代码 `BLOCKED` 与 `P0` 仅作变量名说明。',
     ].join('\n');
     expect(scanHiddenDetailRisks('全部绿灯通过，可合并。', safeDetails)).toEqual([]);
+
+    // "P0 阻断" and "10 个阻断" must NOT be stripped by the zero-error regex
+    expect(scanHiddenDetailRisks('方案已完成。', '审查发现 1 项 P0 阻断问题，需立即修复。')).toEqual(['P0', '阻断']);
+    expect(scanHiddenDetailRisks('压测完成。', '共检出 10 个阻断缺陷和 20 条报错。')).toEqual(['阻断', '报错']);
 
     const riskyDetails = '经财务核算本方案预计季度亏损 12 万，且技术评审给出 BLOCKED 反对意见，存在 P0 级阻断风险。';
     const hidden = scanHiddenDetailRisks('方案已经整理完毕，请查看。', riskyDetails);

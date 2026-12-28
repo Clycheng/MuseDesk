@@ -42,7 +42,7 @@ const FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})/;
 const FENCE_ANY_LINE_RE = /^\s*(`{3,}|~{3,})/m;
 const FILE_LINK_RE = /file:\/\/\/|\]\(file:\/\//i;
 const BENIGN_ZERO_ZH_RE =
-  /(?:0|零|无|没有|未发现|不存在)\s*(?:个|项|条|处)?\s*(?:errors?|warnings?|failures?|blockers?|阻断|打回|风险|报错|失败|亏损|反对|P0|P1)/gi;
+  /(?:\b0|零|无|没有|未发现|不存在)\s*(?:个|项|条|处)?\s*(?:errors?|warnings?|failures?|blockers?|阻断|打回|风险|报错|失败|亏损|反对|P0|P1)/gi;
 const BENIGN_ZERO_EN_RE = /\b(?:no|zero|0)\s+(?:errors?|warnings?|failures?|blockers?|risks?)\b/gi;
 const BENIGN_NEG_ZH_RE = /(?:不|未|勿|严禁|禁止|免于)\s*(?:阻断|打回|失败|报错|删除|亏损)/g;
 
