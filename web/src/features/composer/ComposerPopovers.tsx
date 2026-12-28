@@ -1,10 +1,11 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X } from 'lucide-react';
+import { Users, X } from 'lucide-react';
 import { APPLE_SPRING, getEngineInfo } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import { AIBadge } from '@/components/AIBadge';
 import { AgentAvatar, EnginePill } from '@/components/Avatar';
+import { MENTION_ALL_TOKEN } from '@/features/chat/mentionComposer';
 import type { Agent, ArchivedSession, Host, Thread } from '@/types/musedesk';
 
 export function ComposerPopovers({
@@ -16,6 +17,8 @@ export function ComposerPopovers({
   mentionIndex,
   setMentionIndex,
   mentionCandidates,
+  showMentionAll = false,
+  groupMemberCount = 0,
   insertMention,
   citeOpen,
   setCiteOpen,
@@ -36,6 +39,8 @@ export function ComposerPopovers({
   mentionIndex: number;
   setMentionIndex: (idx: number) => void;
   mentionCandidates: Agent[];
+  showMentionAll?: boolean;
+  groupMemberCount?: number;
   insertMention: (name: string) => void;
   citeOpen: boolean;
   setCiteOpen: (v: boolean) => void;
@@ -49,6 +54,9 @@ export function ComposerPopovers({
   onClearWorkflowPromptMode: () => void;
 }) {
   const { pick } = useT();
+  const mentionOffset = showMentionAll ? 1 : 0;
+  const totalMentionCount = mentionOffset + mentionCandidates.length;
+  const clampedMentionIdx = totalMentionCount > 0 ? Math.min(mentionIndex, totalMentionCount - 1) : 0;
 
   return (
     <>
@@ -68,43 +76,78 @@ export function ComposerPopovers({
               <span className="text-[10.5px] text-[var(--ink-3)]">{pick('↑↓ 选择 · Enter 确认', '↑↓ navigate · Enter select')}</span>
             </div>
             <div className="max-h-60 divide-y divide-[var(--sep)]/40 overflow-y-auto p-1.5">
-              {mentionCandidates.length === 0 ? (
+              {totalMentionCount === 0 ? (
                 <div className="py-4 text-center text-xs text-[var(--ink-3)]">没有匹配的群成员</div>
               ) : (
-                mentionCandidates.map((a, idx) => {
-                  const highlighted = idx === Math.min(mentionIndex, mentionCandidates.length - 1);
-                  const isLead = activeThread.lead === a.id;
-                  return (
+                <>
+                  {showMentionAll && (
                     <button
-                      key={a.id}
                       type="button"
-                      onMouseEnter={() => setMentionIndex(idx)}
-                      onClick={() => insertMention(a.name)}
+                      data-testid="mention-option-all"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => setMentionIndex(0)}
+                      onClick={() => insertMention(MENTION_ALL_TOKEN)}
                       className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
-                        highlighted ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--fill-2)]'
+                        clampedMentionIdx === 0
+                          ? 'bg-amber-500/14 dark:bg-amber-500/18'
+                          : 'hover:bg-[var(--fill-2)]'
                       }`}
                     >
-                      <AgentAvatar name={a.name} grad={a.grad} size={32} status={a.status} />
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-500/18 text-amber-700 dark:bg-amber-500/22 dark:text-amber-300">
+                        <Users size={15} />
+                      </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className={`truncate text-[13.5px] font-semibold ${highlighted ? 'text-[var(--accent)]' : 'text-[var(--ink)]'}`}>
-                            {a.name}
+                          <span className="truncate text-[13.5px] font-semibold text-amber-700 dark:text-amber-300">
+                            @{MENTION_ALL_TOKEN}
                           </span>
-                          {isSimple && <AIBadge />}
-                          {isLead && (
-                            <span className="shrink-0 rounded-full bg-[var(--fill)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink-2)]">
-                              组长
-                            </span>
-                          )}
+                          <span className="shrink-0 rounded-full bg-amber-500/16 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                            {pick('群发', 'All')}
+                          </span>
                         </div>
                         <div className="truncate text-[11.5px] text-[var(--ink-2)]">
-                          {a.profile?.summary ? `${a.role} · ${a.profile.summary}` : a.role}
+                          {pick(`通知全部 ${groupMemberCount} 位成员`, `Notify all ${groupMemberCount} members`)}
                         </div>
                       </div>
-                      {!isSimple && <EnginePill engine={a.engine} info={getEngineInfo(activeHost, a.engine)} />}
                     </button>
-                  );
-                })
+                  )}
+                  {mentionCandidates.map((a, idx) => {
+                    const itemIdx = idx + mentionOffset;
+                    const highlighted = itemIdx === clampedMentionIdx;
+                    const isLead = activeThread.lead === a.id;
+                    return (
+                      <button
+                        key={a.id}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onMouseEnter={() => setMentionIndex(itemIdx)}
+                        onClick={() => insertMention(a.name)}
+                        className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
+                          highlighted ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--fill-2)]'
+                        }`}
+                      >
+                        <AgentAvatar name={a.name} grad={a.grad} size={32} status={a.status} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className={`truncate text-[13.5px] font-semibold ${highlighted ? 'text-[var(--accent)]' : 'text-[var(--ink)]'}`}>
+                              {a.name}
+                            </span>
+                            {isSimple && <AIBadge />}
+                            {isLead && (
+                              <span className="shrink-0 rounded-full bg-[var(--fill)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink-2)]">
+                                组长
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-[11.5px] text-[var(--ink-2)]">
+                            {a.profile?.summary ? `${a.role} · ${a.profile.summary}` : a.role}
+                          </div>
+                        </div>
+                        {!isSimple && <EnginePill engine={a.engine} info={getEngineInfo(activeHost, a.engine)} />}
+                      </button>
+                    );
+                  })}
+                </>
               )}
             </div>
           </motion.div>
