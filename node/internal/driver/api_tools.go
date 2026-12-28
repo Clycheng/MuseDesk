@@ -322,7 +322,7 @@ func builtinAPIToolDefs(perm protocol.PermissionMode, hasRelay bool, hasWorkflow
 			},
 			apiToolDef{
 				Name:        "musedesk_admin_apply_plan",
-				Description: "Submit one batched L2/L3 team-orchestration plan (create up to 20 employees, up to 5 project groups, updateGroups, or Option-B controlled deletion of same-workspace idle non-admin agents/groups). Presents one approval card when confirmation is required.",
+				Description: "Submit one batched L2/L3 team-orchestration plan (create up to 20 employees, updateAgents name/role/grad, up to 5 project groups, updateGroups, or Option-B controlled deletion of same-workspace idle non-admin agents/groups). Pure updateAgents on direct user turn executes immediately.",
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": func() map[string]any {
@@ -491,7 +491,7 @@ func buildAPIToolsSystemInstruction(opts SessionOptions) string {
 		sb.WriteString("- When working on an automated project group step (`<workflow_step>`), call `musedesk_workflow_update` after finishing (`action: \"complete\"`), if blocked awaiting missing user input/files (`action: \"block\"` with `reason`), or on a review step (`action: \"reject\"`).\n")
 	}
 	if opts.AdminAuthorized != nil && opts.AdminAuthorized() && opts.AdminListResources != nil && opts.AdminApplyPlan != nil {
-		sb.WriteString("- Platform Secretary Control Plane: Call `musedesk_admin_list_resources` first to inspect existing workspaces, employees, groups, skills, and ready engines, then batch creations, `updateGroups`, or Option-B same-workspace controlled deletions (`deleteAgentIds`/`deleteGroupIds`, <=30m free-delete, older requires approval) into a single `musedesk_admin_apply_plan` call. Never attempt privilege escalation, cross-workspace deletion, or cross-account access.\n")
+		sb.WriteString("- Platform Secretary Control Plane: Call `musedesk_admin_list_resources` first to inspect existing workspaces, employees, groups, skills, and ready engines, then batch creations, `updateAgents` (rename/role/grad on same-workspace non-admin employees), `updateGroups`, or Option-B same-workspace controlled deletions (`deleteAgentIds`/`deleteGroupIds`, <=30m free-delete, older requires approval) into a single `musedesk_admin_apply_plan` call. Never attempt privilege escalation, cross-workspace modification/deletion, or cross-account access.\n")
 	}
 	return strings.TrimSpace(sb.String())
 }

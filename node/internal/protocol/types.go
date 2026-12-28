@@ -134,11 +134,45 @@ type AdminPlanGroupPreview struct {
 	Steps              []AdminPlanStepPreview        `json:"steps,omitempty"`
 }
 
+// AdminUpdateAgentSpec specifies mutable identity fields for an existing employee in an admin plan.
+type AdminUpdateAgentSpec struct {
+	AgentID string `json:"agentId"`
+	Name    string `json:"name,omitempty"`
+	Role    string `json:"role,omitempty"`
+	Grad    *int   `json:"grad,omitempty"`
+}
+
+// AdminPlanUpdateAgentPreview describes a single employee metadata update inside an approval card.
+type AdminPlanUpdateAgentPreview struct {
+	AgentID       string `json:"agentId"`
+	CurrentName   string `json:"currentName"`
+	NewName       string `json:"newName,omitempty"`
+	CurrentRole   string `json:"currentRole,omitempty"`
+	NewRole       string `json:"newRole,omitempty"`
+	CurrentGrad   *int   `json:"currentGrad,omitempty"`
+	NewGrad       *int   `json:"newGrad,omitempty"`
+	WorkspaceID   string `json:"workspaceId,omitempty"`
+	WorkspaceName string `json:"workspaceName,omitempty"`
+}
+
+// AdminUpdatedAgentRef identifies an employee updated by a platform secretary plan.
+type AdminUpdatedAgentRef struct {
+	AgentID  string `json:"agentId"`
+	ThreadID string `json:"threadId"`
+	OldName  string `json:"oldName,omitempty"`
+	Name     string `json:"name"`
+	OldRole  string `json:"oldRole,omitempty"`
+	Role     string `json:"role"`
+	OldGrad  *int   `json:"oldGrad,omitempty"`
+	Grad     *int   `json:"grad,omitempty"`
+}
+
 // AdminPlanPreview carries human-readable batch creation details for L2 approval cards.
 type AdminPlanPreview struct {
-	Summary      string                  `json:"summary"`
-	CreateAgents []AdminPlanAgentPreview `json:"createAgents,omitempty"`
-	CreateGroups []AdminPlanGroupPreview `json:"createGroups,omitempty"`
+	Summary      string                        `json:"summary"`
+	CreateAgents []AdminPlanAgentPreview       `json:"createAgents,omitempty"`
+	UpdateAgents []AdminPlanUpdateAgentPreview `json:"updateAgents,omitempty"`
+	CreateGroups []AdminPlanGroupPreview       `json:"createGroups,omitempty"`
 }
 
 // AdminCreatedAgentRef identifies an employee created by a platform secretary plan.
@@ -168,6 +202,7 @@ type AdminReceipt struct {
 	Status        string                 `json:"status"` // "applied" | "partial_failed"
 	ErrorMessage  string                 `json:"errorMessage,omitempty"`
 	CreatedAgents []AdminCreatedAgentRef `json:"createdAgents,omitempty"`
+	UpdatedAgents []AdminUpdatedAgentRef `json:"updatedAgents,omitempty"`
 	CreatedGroups []AdminCreatedGroupRef `json:"createdGroups,omitempty"`
 	CreatedAt     int64                  `json:"createdAt"`
 }

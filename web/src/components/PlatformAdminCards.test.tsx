@@ -189,4 +189,24 @@ describe('PlatformAdminPlanCard (US-03L4 Track A)', () => {
     expect(html).toMatch(/33 条消息|33 msgs/);
     expect(html).toMatch(/确认删除|Confirm Delete/);
   });
+
+  it('maps and renders updateAgents preview in PlatformAdminPlanCard', () => {
+    const wirePreview = mapAdminPlanPreviewFromWire({
+      summary: '修正员工姓名与岗位',
+      updateAgents: [
+        { agentId: 'a_1', currentName: '周衡 4 2', newName: '周明', currentRole: '旧岗', newRole: '短视频总编导', newGrad: 4 },
+      ],
+    });
+    expect(wirePreview?.updateAgents).toHaveLength(1);
+    const html = renderToStaticMarkup(
+      <PlatformAdminPlanCard
+        approval={{ reqId: 'req-upd-ag', kind: 'platform_admin_plan', cmd: 'update', done: false, adminPlanPreview: wirePreview }}
+        uiMode="geek"
+        onAnswer={() => {}}
+      />,
+    );
+    expect(html).toContain('data-testid="admin-plan-update-agents"');
+    expect(html).toContain('周衡 4 2 → 周明');
+    expect(html).toContain('旧岗 → 短视频总编导');
+  });
 });

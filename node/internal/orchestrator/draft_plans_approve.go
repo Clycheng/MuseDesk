@@ -68,8 +68,8 @@ func (o *Orchestrator) ApproveDraftPlan(ctx context.Context, req ApproveDraftPla
 		return nil, err
 	}
 
-	// TOCTOU re-verification for extended draft operations (updateGroups / deleteAgentIds / deleteGroupIds).
-	prepUpdates, prepDeletes, err := o.prepareExtendedDraftOps(draft, payload)
+	// TOCTOU re-verification for extended draft operations (updateAgents / updateGroups / deleteAgentIds / deleteGroupIds).
+	prepAgentUpdates, prepUpdates, prepDeletes, err := o.prepareExtendedDraftOps(draft, payload)
 	if err != nil {
 		return nil, err
 	}
@@ -87,8 +87,8 @@ func (o *Orchestrator) ApproveDraftPlan(ctx context.Context, req ApproveDraftPla
 	// Step 2: Hydrate committed records into Orchestrator memory & emit state events.
 	o.hydrateCommittedDraftEntities(built)
 
-	// Step 2b: Apply approved updateGroups & controlled deletions with immutable audit.
-	updatedGroups, deletedAgents, deletedGroups := o.executeApprovedDraftExtendedOps(ctx, draft, payload, built, prepUpdates, prepDeletes)
+	// Step 2b: Apply approved updateAgents, updateGroups & controlled deletions with immutable audit.
+	updatedAgents, updatedGroups, deletedAgents, deletedGroups := o.executeApprovedDraftExtendedOps(ctx, draft, payload, built, prepAgentUpdates, prepUpdates, prepDeletes)
 
 	// Step 3: Post-commit idempotent CAS dispatch of kickoffPrompt (only when non-empty and spawn succeeds).
 	kickoffDispatched := o.triggerApprovedDraftKickoff(ctx, draft, built.createdGroupID, ownerNote)
@@ -99,6 +99,7 @@ func (o *Orchestrator) ApproveDraftPlan(ctx context.Context, req ApproveDraftPla
 		WorkspaceID:       draft.WorkspaceID,
 		CreatedGroupID:    built.createdGroupID,
 		CreatedAgents:     built.createdAgents,
+		UpdatedAgents:     updatedAgents,
 		CreatedGroups:     built.createdGroups,
 		UpdatedGroups:     updatedGroups,
 		DeletedAgents:     deletedAgents,
@@ -108,13 +109,24 @@ func (o *Orchestrator) ApproveDraftPlan(ctx context.Context, req ApproveDraftPla
 	}, nil
 }
 
-func (o *Orchestrator) prepareExtendedDraftOps(draft *storage.DraftPlanRow, payload DraftPlanPayload) ([]preparedUpdateGroup, *preparedDeletePlan, error) {
+func (o *Orchestrator) prepareExtendedDraftOps(draft *storage.DraftPlanRow, payload DraftPlanPayload) ([]preparedUpdateAgent, []preparedUpdateGroup, *preparedDeletePlan, error) {
+	hasAgentUpdates := len(payload.UpdateAgents) > 0
 	hasUpdates := len(payload.UpdateGroups) > 0
 	hasDeletes := len(payload.DeleteAgentIDs) > 0 || len(payload.DeleteGroupIDs) > 0
-	if !hasUpdates && !hasDeletes {
-		return nil, nil, nil
+	if !hasAgentUpdates && !hasUpdates && !hasDeletes {
+		return nil, nil, nil, nil
 	}
 	_, wsByID, wsByPath := o.loadAdminWorkspaceMaps()
+	var prepAgentUpdates []preparedUpdateAgent
+	if hasAgentUpdates {
+		var code int
+		var status, detail string
+		prepAgentUpdates, code, status, detail = o.validateAdminUpdateAgents("", draft.WorkspaceID, payload.UpdateAgents, payload.DeleteAgentIDs, wsByID, wsByPath)
+		if code != 0 {
+			o.appendAdminAudit("", "owner", draft.SourceThreadID, "approve_draft", draft.Title, status, nil, detail)
+			return nil, nil, nil, fmt.Errorf("%s: %s", status, detail)
+		}
+	}
 	var prepDeletes *preparedDeletePlan
 	if hasDeletes {
 		var code int
@@ -122,7 +134,7 @@ func (o *Orchestrator) prepareExtendedDraftOps(draft *storage.DraftPlanRow, payl
 		prepDeletes, code, status, detail = o.validateAdminDeletePlan("", draft.WorkspaceID, payload.DeleteAgentIDs, payload.DeleteGroupIDs, wsByID, wsByPath)
 		if code != 0 {
 			o.appendAdminAudit("", "owner", draft.SourceThreadID, "approve_draft", draft.Title, status, buildAdminDeleteAuditSummary(prepDeletes, false), detail)
-			return nil, nil, fmt.Errorf("%s: %s", status, detail)
+			return nil, nil, nil, fmt.Errorf("%s: %s", status, detail)
 		}
 	}
 	var prepUpdates []preparedUpdateGroup
@@ -155,10 +167,10 @@ func (o *Orchestrator) prepareExtendedDraftOps(draft *storage.DraftPlanRow, payl
 		prepUpdates, code, status, detail = o.validateAdminUpdateGroups(payload.UpdateGroups, draft.WorkspaceID, resolveMember, payload.DeleteAgentIDs, payload.DeleteGroupIDs, wsByID, wsByPath)
 		if code != 0 {
 			o.appendAdminAudit("", "owner", draft.SourceThreadID, "approve_draft", draft.Title, status, nil, detail)
-			return nil, nil, fmt.Errorf("%s: %s", status, detail)
+			return nil, nil, nil, fmt.Errorf("%s: %s", status, detail)
 		}
 	}
-	return prepUpdates, prepDeletes, nil
+	return prepAgentUpdates, prepUpdates, prepDeletes, nil
 }
 
 func (o *Orchestrator) executeApprovedDraftExtendedOps(
@@ -166,11 +178,12 @@ func (o *Orchestrator) executeApprovedDraftExtendedOps(
 	draft *storage.DraftPlanRow,
 	payload DraftPlanPayload,
 	built *preparedDraftApproval,
+	prepAgentUpdates []preparedUpdateAgent,
 	prepUpdates []preparedUpdateGroup,
 	prepDeletes *preparedDeletePlan,
-) ([]AdminUpdatedGroupRef, []AdminDeletedEntityRef, []AdminDeletedEntityRef) {
-	if len(prepUpdates) == 0 && (prepDeletes == nil || (len(prepDeletes.Agents) == 0 && len(prepDeletes.Groups) == 0)) {
-		return nil, nil, nil
+) ([]protocol.AdminUpdatedAgentRef, []AdminUpdatedGroupRef, []AdminDeletedEntityRef, []AdminDeletedEntityRef) {
+	if len(prepAgentUpdates) == 0 && len(prepUpdates) == 0 && (prepDeletes == nil || (len(prepDeletes.Agents) == 0 && len(prepDeletes.Groups) == 0)) {
+		return nil, nil, nil, nil
 	}
 	refToID := map[string]string{}
 	for _, ca := range built.createdAgents {
@@ -187,8 +200,14 @@ func (o *Orchestrator) executeApprovedDraftExtendedOps(
 		o.mu.Unlock()
 		return ref, ok
 	}
+	var updatedAgents []protocol.AdminUpdatedAgentRef
 	var updated []AdminUpdatedGroupRef
 	var errs []string
+	if len(prepAgentUpdates) > 0 {
+		var auErrs []string
+		updatedAgents, auErrs = o.executeAdminUpdateAgents(ctx, prepAgentUpdates)
+		errs = append(errs, auErrs...)
+	}
 	if len(prepUpdates) > 0 {
 		var uErrs []string
 		updated, uErrs = o.executeAdminUpdateGroups(prepUpdates, resolveFinal)
@@ -204,6 +223,9 @@ func (o *Orchestrator) executeApprovedDraftExtendedOps(
 	if auditSummary == nil {
 		auditSummary = map[string]any{}
 	}
+	for k, v := range buildAdminUpdateAgentsAuditSummary(updatedAgents, false) {
+		auditSummary[k] = v
+	}
 	auditSummary["draftId"] = draft.ID
 	auditSummary["updatedGroups"] = len(updated)
 	decision, errDetail := "draft_approved", ""
@@ -213,7 +235,7 @@ func (o *Orchestrator) executeApprovedDraftExtendedOps(
 	}
 	_ = payload
 	o.appendAdminAudit("", "owner", draft.SourceThreadID, "approve_draft", draft.Title, decision, auditSummary, errDetail)
-	return updated, delAgents, delGroups
+	return updatedAgents, updated, delAgents, delGroups
 }
 
 func (o *Orchestrator) triggerApprovedDraftKickoff(ctx context.Context, draft *storage.DraftPlanRow, createdGroupID, ownerNote string) bool {

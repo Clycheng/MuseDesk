@@ -609,6 +609,17 @@ func TestAPIToolsPlatformAdminIsolationAndDynamicAuth(t *testing.T) {
 	if !hasTool(adminDefs, "musedesk_admin_list_resources") || !hasTool(adminDefs, "musedesk_admin_apply_plan") {
 		t.Fatalf("authorized admin missing platform admin tools")
 	}
+	var applySchemaHasUpdateAgents bool
+	for _, d := range adminDefs {
+		if d.Name == "musedesk_admin_apply_plan" {
+			if props, ok := d.Parameters["properties"].(map[string]any); ok {
+				_, applySchemaHasUpdateAgents = props["updateAgents"]
+			}
+		}
+	}
+	if !applySchemaHasUpdateAgents {
+		t.Fatalf("musedesk_admin_apply_plan API tool schema missing updateAgents property")
+	}
 
 	// 3. Dynamic runtime authorization toggle & verbatim raw JSON forwarding.
 	isAdmin := false

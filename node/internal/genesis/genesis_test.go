@@ -544,3 +544,76 @@ func TestRunAct1FailureEmitsErrorAndNeverFabricatesFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveUniqueNameNoSuffixStacking(t *testing.T) {
+	cases := []struct {
+		name     string
+		desired  string
+		existing []string
+		want     string
+	}{
+		{
+			name:     "exact unused name preserved verbatim",
+			desired:  "周衡",
+			existing: []string{"陈默", "林澄"},
+			want:     "周衡",
+		},
+		{
+			name:     "exact unused name with numeric suffix preserved verbatim",
+			desired:  "周衡 4",
+			existing: []string{"周衡", "周衡 2"},
+			want:     "周衡 4",
+		},
+		{
+			name:     "first collision assigns suffix 2",
+			desired:  "周衡",
+			existing: []string{"周衡"},
+			want:     "周衡 2",
+		},
+		{
+			name:     "sequential assignment skips taken numbers",
+			desired:  "周衡",
+			existing: []string{"周衡", "周衡 2", "周衡 3"},
+			want:     "周衡 4",
+		},
+		{
+			name:     "never stacks suffix on existing numbered name",
+			desired:  "周衡 4",
+			existing: []string{"周衡", "周衡 2", "周衡 3", "周衡 4"},
+			want:     "周衡 5",
+		},
+		{
+			name:     "strips already stacked numeric suffixes before incrementing",
+			desired:  "周衡 4 2",
+			existing: []string{"周衡", "周衡 2", "周衡 3", "周衡 4", "周衡 4 2"},
+			want:     "周衡 5",
+		},
+		{
+			name:     "fills gap when middle number is free",
+			desired:  "周衡 4",
+			existing: []string{"周衡", "周衡 2", "周衡 4"},
+			want:     "周衡 3",
+		},
+		{
+			name:     "case-insensitive collision on English name without stacking",
+			desired:  "alex 2",
+			existing: []string{"Alex", "Alex 2"},
+			want:     "alex 3",
+		},
+		{
+			name:     "empty desired falls back to default",
+			desired:  "   ",
+			existing: []string{"林澄"},
+			want:     "林澄 2",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ResolveUniqueName(tc.desired, tc.existing)
+			if got != tc.want {
+				t.Fatalf("ResolveUniqueName(%q, %v) = %q, want %q", tc.desired, tc.existing, got, tc.want)
+			}
+		})
+	}
+}

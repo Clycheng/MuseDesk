@@ -23,6 +23,21 @@ func workflowUpdateToolSummary(rawAction string, completed bool) string {
 }
 
 func appendAdminApplyPlanExtendedProps(props map[string]any) {
+	props["updateAgents"] = map[string]any{
+		"type":        "array",
+		"maxItems":    20,
+		"description": "Up to 20 existing same-workspace non-admin employees to update name/role/grad (pure updateAgents on direct user turn executes immediately without approval card).",
+		"items": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"agentId": map[string]any{"type": "string"},
+				"name":    map[string]any{"type": "string"},
+				"role":    map[string]any{"type": "string"},
+				"grad":    map[string]any{"type": "integer", "minimum": 0, "maximum": 5},
+			},
+			"required": []string{"agentId"},
+		},
+	}
 	props["updateGroups"] = map[string]any{
 		"type":        "array",
 		"maxItems":    5,
