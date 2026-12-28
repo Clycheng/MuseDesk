@@ -102,9 +102,13 @@ export function handleAgentEventEnvelope(
   }
 
   if (b.kind === 'thought.delta' && b.delta) {
-    clearCompletionTimer(tid);
     const delta = String(b.delta);
     const existingId = streamingMsgId[streamKey];
+    const hasExistingMsg = Boolean(
+      existingId && get().threads.some((t) => t.id === tid && t.messages.some((m) => m.id === existingId)),
+    );
+    if (!hasExistingMsg && !delta.trim()) return;
+    clearCompletionTimer(tid);
     set({
       threads: get().threads.map((t) => {
         if (t.id !== tid) return t;
@@ -176,6 +180,7 @@ export function handleAgentEventEnvelope(
 
   if (b.kind === 'memory.retrieved' && Array.isArray(b.citations)) {
     const citations = b.citations as MemoryCitation[];
+    if (citations.length === 0) return;
     const existingId = streamingMsgId[streamKey];
     set({
       threads: get().threads.map((t) => {

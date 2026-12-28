@@ -13,6 +13,19 @@ import { ApprovalMessageCard } from '@/features/chat/ApprovalMessageCard';
 import { RelayReceiptList } from '@/features/chat/RelayMessageCard';
 import type { Agent, ChatMessage, Host, Thread } from '@/types/musedesk';
 
+export function hasVisibleAgentMessageContent(m: ChatMessage): boolean {
+  if (m.text && m.text.trim().length > 0) return true;
+  if (m.citations && m.citations.length > 0) return true;
+  const workLogEntries = m.workLog && m.workLog.length > 0 ? m.workLog : parseLegacySteps(m.steps);
+  if (workLogEntries.length > 0) return true;
+  if (m.thought && m.thought.trim().length > 0) return true;
+  if (m.attachments && m.attachments.length > 0) return true;
+  if (m.approval && (m.approval.kind === 'platform_admin_plan' || !m.approval.done)) return true;
+  if (m.relayReceipts && m.relayReceipts.length > 0) return true;
+  if (m.adminReceipts && m.adminReceipts.length > 0) return true;
+  return false;
+}
+
 export interface AgentMessageRowProps {
   message: ChatMessage;
   origIdx: number;
@@ -71,6 +84,10 @@ export function AgentMessageRow({
   const { pick } = useT();
   const eng = m.engine || sender?.engine || 'Antigravity';
   const workLogEntries = m.workLog && m.workLog.length > 0 ? m.workLog : parseLegacySteps(m.steps);
+  const hasText = Boolean(m.text && m.text.trim());
+  const hasThought = Boolean(m.thought && m.thought.trim());
+
+  if (!hasVisibleAgentMessageContent(m)) return null;
 
   return (
     <motion.div
@@ -112,12 +129,12 @@ export function AgentMessageRow({
             ))}
           </div>
         )}
-        {(workLogEntries.length > 0 || Boolean(m.thought)) && (
+        {(workLogEntries.length > 0 || hasThought) && (
           <WorkLogCard
             entries={workLogEntries}
             thought={m.thought}
             streaming={Boolean(m.streaming)}
-            hasFinalText={Boolean(m.text && m.text.trim())}
+            hasFinalText={hasText}
             uiMode={uiMode}
             onSwitchToGeek={onSwitchToGeek}
           />
@@ -134,7 +151,7 @@ export function AgentMessageRow({
             onOpenFile={onOpenInlineFilePreview}
           />
         )}
-        {m.text && (
+        {hasText && (
           <div className="group/bubble relative max-w-full">
             <div className="max-w-full overflow-hidden rounded-[20px] rounded-tl-md bg-[var(--bubble-in)] px-4 py-3 shadow-xs ring-1 ring-black/5 dark:ring-white/8">
               <MarkdownBody

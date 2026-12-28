@@ -6,8 +6,20 @@ import {
   WorkflowBlockedCard,
   WorkflowDeliverableCard,
 } from '@/components/WorkflowCards';
+import { hasVisibleAgentMessageContent } from '@/features/chat/AgentMessageRow';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
-import type { Agent, Host, Thread } from '@/types/musedesk';
+import type { Agent, ChatMessage, Host, Thread } from '@/types/musedesk';
+
+export function shouldSuppressTypingIndicator(messages: ChatMessage[], aid: string): boolean {
+  if (!aid || messages.length === 0) return false;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (!hasVisibleAgentMessageContent(m)) continue;
+    if (!m.streaming) return false;
+    if (m.from === aid) return true;
+  }
+  return false;
+}
 
 export function ChatFeedTrailingCards({
   activeHost,
@@ -146,10 +158,11 @@ export function ChatFeedTrailingCards({
       />
 
       {activeThread.typing.map((aid) => {
+        if (shouldSuppressTypingIndicator(activeThread.messages, aid)) return null;
         const a = agentById(aid);
         if (!a) return null;
         return (
-          <div key={aid} className="flex items-start gap-2.5">
+          <div key={aid} data-testid="typing-indicator-row" data-typing-agent-id={aid} className="flex items-start gap-2.5">
             <div className="w-7.5 pt-5">
               <AgentAvatar name={a.name} grad={a.grad} size={30} />
             </div>
