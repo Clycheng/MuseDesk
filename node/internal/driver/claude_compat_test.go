@@ -1,14 +1,18 @@
 package driver
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -245,5 +249,125 @@ func TestTestClaudeCompatEngineProbeRedirectAndRedaction(t *testing.T) {
 		APIKey:      secret,
 	}); err == nil || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "[REDACTED]") {
 		t.Fatalf("expected redacted probe error, got %v", err)
+	}
+}
+
+func TestTestClaudeCompatEngineNonLoopbackDNSRebindingBlocked(t *testing.T) {
+	origFind := findClaudeBinForCompat
+	origVer := probeClaudeVersionForCompat
+	origLookup := lookupCompatHostIPs
+	origProxy := compatProxyFunc
+	findClaudeBinForCompat = func() string { return "/usr/local/bin/claude" }
+	probeClaudeVersionForCompat = func(_ context.Context, _ string) string { return "1.0.99" }
+	compatProxyFunc = func(_ *http.Request) (*url.URL, error) { return nil, nil }
+	t.Cleanup(func() {
+		findClaudeBinForCompat = origFind
+		probeClaudeVersionForCompat = origVer
+		lookupCompatHostIPs = origLookup
+		compatProxyFunc = origProxy
+	})
+
+	for _, evilIP := range []string{"169.254.169.254", "10.0.0.1", "127.0.0.1"} {
+		ip := net.ParseIP(evilIP)
+		lookupCompatHostIPs = func(_ context.Context, _ string) ([]net.IPAddr, error) {
+			return []net.IPAddr{{IP: ip}}, nil
+		}
+		_, err := TestClaudeCompatEngine(context.Background(), config.CustomEngineConfig{
+			ID:          "cc-rebind",
+			DisplayName: "Rebind CC",
+			Kind:        protocol.EngineKindClaudeCompat,
+			Provider:    "custom_cc",
+			BaseURL:     "https://rebind.example.com/anthropic",
+			Model:       "deepseek-chat",
+			APIKey:      "sk-test-secret-rebind",
+		})
+		if err == nil || !strings.Contains(err.Error(), "blocked private or reserved destination IP") {
+			t.Fatalf("expected DNS rebinding SSRF block for %s, got err=%v", evilIP, err)
+		}
+	}
+}
+
+func TestTestClaudeCompatEngineHTTPSProxyAllowsLocalProxyAndBlocksPrivateTarget(t *testing.T) {
+	origFind := findClaudeBinForCompat
+	origVer := probeClaudeVersionForCompat
+	origLookup := lookupCompatHostIPs
+	origProxy := compatProxyFunc
+	findClaudeBinForCompat = func() string { return "/usr/local/bin/claude" }
+	probeClaudeVersionForCompat = func(_ context.Context, _ string) string { return "1.0.99" }
+	t.Cleanup(func() {
+		findClaudeBinForCompat = origFind
+		probeClaudeVersionForCompat = origVer
+		lookupCompatHostIPs = origLookup
+		compatProxyFunc = origProxy
+	})
+
+	// Spin up a minimal local HTTP CONNECT proxy on 127.0.0.1 simulating Clash/Surge HTTPS_PROXY.
+	var proxyConnectSeen atomic.Int32
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen proxy: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				br := bufio.NewReader(c)
+				line, _ := br.ReadString('\n')
+				if strings.HasPrefix(line, "CONNECT ") {
+					proxyConnectSeen.Add(1)
+					_, _ = c.Write([]byte("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 14\r\n\r\nproxy-reached!"))
+				}
+			}(conn)
+		}
+	}()
+
+	proxyURL, _ := url.Parse("http://" + ln.Addr().String())
+	compatProxyFunc = func(_ *http.Request) (*url.URL, error) { return proxyURL, nil }
+
+	// 1. Public target domain (resolving to public IP) MUST be allowed to dial local 127.0.0.1 proxy
+	// and must NOT fail with "blocked private or reserved destination IP for host 127.0.0.1".
+	lookupCompatHostIPs = func(_ context.Context, _ string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	_, err = TestClaudeCompatEngine(context.Background(), config.CustomEngineConfig{
+		ID:          "cc-proxy-ok",
+		DisplayName: "Proxy CC",
+		Kind:        protocol.EngineKindClaudeCompat,
+		Provider:    "deepseek_cc",
+		BaseURL:     "https://api.deepseek.com/anthropic",
+		Model:       "deepseek-chat",
+		APIKey:      "sk-proxy-secret-1234",
+	})
+	if proxyConnectSeen.Load() == 0 {
+		t.Fatalf("expected probe to dial local 127.0.0.1 HTTPS_PROXY, got err=%v", err)
+	}
+	if err != nil && strings.Contains(err.Error(), "blocked private or reserved destination IP") {
+		t.Fatalf("local HTTPS_PROXY must not be misclassified as SSRF: %v", err)
+	}
+
+	// 2. Target domain resolving to private/metadata IP MUST STILL be blocked BEFORE dialing proxy.
+	beforeCount := proxyConnectSeen.Load()
+	lookupCompatHostIPs = func(_ context.Context, _ string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("169.254.169.254")}}, nil
+	}
+	_, err = TestClaudeCompatEngine(context.Background(), config.CustomEngineConfig{
+		ID:          "cc-proxy-ssrf",
+		DisplayName: "Proxy SSRF CC",
+		Kind:        protocol.EngineKindClaudeCompat,
+		Provider:    "custom_cc",
+		BaseURL:     "https://rebind-via-proxy.example.com/anthropic",
+		Model:       "deepseek-chat",
+		APIKey:      "sk-proxy-secret-1234",
+	})
+	if err == nil || !strings.Contains(err.Error(), "blocked private or reserved destination IP") {
+		t.Fatalf("expected private target IP blocked even under HTTPS_PROXY, got err=%v", err)
+	}
+	if proxyConnectSeen.Load() != beforeCount {
+		t.Fatalf("proxy must not be dialed when target domain resolves to metadata/private IP")
 	}
 }

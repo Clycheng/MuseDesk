@@ -1,9 +1,13 @@
 package config
 
 import (
+	"context"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
@@ -113,5 +117,39 @@ func TestClaudeCompatStorePersistencePermissionsAndKindLock(t *testing.T) {
 		Model:       "deepseek-chat",
 	}); err == nil {
 		t.Fatalf("expected error for non-local claude_compat without apiKey")
+	}
+}
+
+func TestDialSafePublicHostDualStackValidationAndProxyNormalize(t *testing.T) {
+	// Mixed public + private DNS response MUST be blocked before dialing.
+	mixedLookup := func(_ context.Context, _ string) ([]net.IPAddr, error) {
+		return []net.IPAddr{
+			{IP: net.ParseIP("93.184.216.34")},
+			{IP: net.ParseIP("10.0.0.5")},
+		}, nil
+	}
+	if _, err := DialSafePublicHost(context.Background(), &net.Dialer{Timeout: 50 * time.Millisecond}, "tcp", "dual.example.com:443", mixedLookup); err == nil || !strings.Contains(err.Error(), "blocked private or reserved destination IP") {
+		t.Fatalf("expected mixed dual-stack response containing private IP to be blocked, got %v", err)
+	}
+
+	// NormalizeProxyHostPort handles IPv4, IPv6, and default ports.
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"http://127.0.0.1:7890", "127.0.0.1:7890"},
+		{"http://[::1]:7890", "[::1]:7890"},
+		{"https://Proxy.Corp.Local", "proxy.corp.local:443"},
+		{"http://proxy.corp.local", "proxy.corp.local:80"},
+		{"socks5://127.0.0.1", "127.0.0.1:1080"},
+	}
+	for _, tc := range cases {
+		u, err := url.Parse(tc.raw)
+		if err != nil {
+			t.Fatalf("parse %s: %v", tc.raw, err)
+		}
+		if got := NormalizeProxyHostPort(u); got != tc.want {
+			t.Fatalf("NormalizeProxyHostPort(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
 	}
 }

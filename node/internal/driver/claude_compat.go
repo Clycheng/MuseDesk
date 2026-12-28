@@ -20,6 +20,8 @@ import (
 var (
 	findClaudeBinForCompat      = findClaudeBinary
 	probeClaudeVersionForCompat = probeClaudeBinaryVersion
+	lookupCompatHostIPs         = net.DefaultResolver.LookupIPAddr
+	compatProxyFunc             = http.ProxyFromEnvironment
 )
 
 func probeClaudeBinaryVersion(ctx context.Context, bin string) string {
@@ -86,6 +88,15 @@ func buildClaudeCompatEnv(cfg config.CustomEngineConfig, baseOverrides map[strin
 		secrets = append(secrets, secret)
 	}
 	return overrides, secrets, missingVar
+}
+
+// QuickReady checks readiness without spawning claude --version, safe under orchestrator locks.
+func (d *ClaudeCompatDriver) QuickReady() bool {
+	if !d.cfg.Enabled || findClaudeBinForCompat() == "" {
+		return false
+	}
+	secret, _, envMissing := config.ResolveAPIKey(d.cfg.APIKey)
+	return !envMissing && (secret != "" || config.IsLocalhostURL(d.cfg.BaseURL))
 }
 
 func (d *ClaudeCompatDriver) Detect(ctx context.Context) (protocol.EngineStatus, error) {
@@ -157,35 +168,16 @@ func (w *claudeCompatSessionWrapper) SendPrompt(ctx context.Context, text string
 	return nil
 }
 
-func newClaudeCompatProbeHTTPClient(allowLoopback bool) *http.Client {
-	dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 15 * time.Second}
-	tr := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			if allowLoopback {
-				return dialer.DialContext(ctx, network, addr)
-			}
-			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-			if err != nil || len(ips) == 0 {
-				return nil, fmt.Errorf("failed to resolve host %q: %w", host, err)
-			}
-			for _, ipAddr := range ips {
-				if !config.IsSafePublicIP(ipAddr.IP) {
-					return nil, fmt.Errorf("blocked private or reserved destination IP for host %q", host)
-				}
-			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
-		},
+func newClaudeCompatProbeHTTPClient(req *http.Request, allowLoopback bool) (*http.Client, error) {
+	tr, err := config.NewSafeProbeTransport(req, allowLoopback, lookupCompatHostIPs, compatProxyFunc)
+	if err != nil {
+		return nil, err
 	}
 	return &http.Client{
 		Timeout:       15 * time.Second,
 		Transport:     tr,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	}, nil
 }
 
 // TestClaudeCompatEngine validates config, verifies local claude binary availability,
@@ -222,8 +214,12 @@ func TestClaudeCompatEngine(ctx context.Context, cfg config.CustomEngineConfig) 
 		req.Header.Set("x-api-key", secret)
 		req.Header.Set("Authorization", "Bearer "+secret)
 	}
+	client, err := newClaudeCompatProbeHTTPClient(req, config.IsLocalhostURL(cp.BaseURL))
+	if err != nil {
+		return nil, fmt.Errorf("连通性探测失败：%s", config.SanitizeSecret(err.Error(), secrets...))
+	}
 	start := time.Now()
-	resp, err := newClaudeCompatProbeHTTPClient(config.IsLocalhostURL(cp.BaseURL)).Do(req)
+	resp, err := client.Do(req)
 	latency := time.Since(start).Milliseconds()
 	if err != nil {
 		return nil, fmt.Errorf("连通性探测失败：%s", config.SanitizeSecret(err.Error(), secrets...))

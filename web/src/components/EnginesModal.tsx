@@ -279,6 +279,7 @@ export function EnginesModal({
           else setListError(msg);
           return;
         }
+        setListError(null);
         if (Array.isArray(b.customEngines)) {
           setCustomEngines(b.customEngines as PublicCustomEngineConfig[]);
         }
@@ -302,6 +303,7 @@ export function EnginesModal({
           setListError(String(b.error || pick('删除失败', 'Failed to delete engine')));
           return;
         }
+        setListError(null);
         if (Array.isArray(b.customEngines)) {
           setCustomEngines(b.customEngines as PublicCustomEngineConfig[]);
         }

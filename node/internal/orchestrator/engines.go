@@ -142,6 +142,12 @@ func (o *Orchestrator) pickFallbackEngineLocked(excluded protocol.EngineID) prot
 			}
 			continue
 		}
+		if cdrv, isCompat := drv.(*driver.ClaudeCompatDriver); isCompat {
+			if cdrv.QuickReady() {
+				return id
+			}
+			continue
+		}
 		st, err := drv.Detect(context.Background())
 		if err == nil && st.LoggedIn && (st.Enabled == nil || *st.Enabled) {
 			return id
