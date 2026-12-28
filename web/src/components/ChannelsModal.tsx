@@ -61,6 +61,8 @@ export function ChannelsModal({
   agents: Agent[];
 }) {
   const { pick } = useT();
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
   const [tab, setTab] = useState<'weixin' | 'feishu'>('weixin');
   const [snap, setSnap] = useState<ChannelsSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -103,6 +105,7 @@ export function ChannelsModal({
     if (!open) {
       stopPolling();
       qrRenderSeqRef.current += 1;
+      setQrBusy(false);
       setQrData(null);
       setQrRenderedSrc(null);
       setQrRenderError('');
@@ -112,12 +115,13 @@ export function ChannelsModal({
       return;
     }
     setLoading(true);
-    hostWS.send('channels.status', '', '', {});
+    if (!hostWS.send('channels.status', '', '', {})) setLoading(false);
 
     const onEnv = (ev: Event) => {
       const env = (ev as CustomEvent<{ type?: string; body?: Record<string, unknown> }>).detail;
       if (!env || !env.type) return;
       const b = env.body || {};
+      const p = pickRef.current;
 
       if (env.type === 'channels.status.result' || env.type === 'channels.feishu.result') {
         setLoading(false);
@@ -134,7 +138,7 @@ export function ChannelsModal({
             setFsMsg({ kind: 'err', text: String(b.error || '保存失败') });
           } else {
             setFsAppSecret('');
-            setFsMsg({ kind: 'ok', text: pick('飞书长连接配置已保存到本机并启动连接！', 'Feishu WebSocket config saved locally and started!') });
+            setFsMsg({ kind: 'ok', text: p('飞书长连接配置已保存到本机并启动连接！', 'Feishu WebSocket config saved locally and started!') });
           }
         }
       } else if (env.type === 'channels.weixin.qr.result') {
@@ -152,7 +156,7 @@ export function ChannelsModal({
         setQrRenderedSrc(null);
         setQrRenderError('');
         setQrState('wait');
-        setQrMsg(pick('请使用手机微信右上角「+ → 扫一扫」扫描下方二维码', 'Open WeChat → tap "+" → Scan to scan the QR code below'));
+        setQrMsg(p('请使用手机微信右上角「+ → 扫一扫」扫描下方二维码', 'Open WeChat → tap "+" → Scan to scan the QR code below'));
         const renderSeq = ++qrRenderSeqRef.current;
         void renderQrImageSrc(qrPayload)
           .then((src) => {
@@ -160,7 +164,7 @@ export function ChannelsModal({
           })
           .catch(() => {
             if (qrRenderSeqRef.current === renderSeq) {
-              setQrRenderError(pick('二维码绘制失败，请刷新重试或点下方链接打开。', 'Failed to render QR code. Please refresh or open link below.'));
+              setQrRenderError(p('二维码绘制失败，请刷新重试或点下方链接打开。', 'Failed to render QR code. Please refresh or open link below.'));
             }
           });
         pollCtrlRef.current?.stop();
@@ -169,7 +173,7 @@ export function ChannelsModal({
           undefined,
           () => {
             setQrState('error');
-            setQrMsg(pick('主机连接已断开，请恢复在线后刷新二维码重试。', 'Host disconnected. Reconnect and refresh QR.'));
+            setQrMsg(pickRef.current('主机连接已断开，请恢复在线后刷新二维码重试。', 'Host disconnected. Reconnect and refresh QR.'));
           },
         );
         pollCtrlRef.current = ctrl;
@@ -179,19 +183,19 @@ export function ChannelsModal({
         if (decision.kind === 'ignore') return;
         if (decision.kind === 'error') {
           if (!decision.retrying) setQrState('error');
-          setQrMsg(decision.retrying ? pick(`扫码状态检查暂遇波动（${decision.error}），正在自动重试…`, `Poll error (${decision.error}), retrying…`) : decision.error);
+          setQrMsg(decision.retrying ? p(`扫码状态检查暂遇波动（${decision.error}），正在自动重试…`, `Poll error (${decision.error}), retrying…`) : decision.error);
           return;
         }
         if (decision.kind === 'scaned') {
           setQrState('scaned');
-          setQrMsg(pick('已扫码，请在手机微信上点击「确认登录」…', 'Scanned! Please tap Confirm in WeChat…'));
+          setQrMsg(p('已扫码，请在手机微信上点击「确认登录」…', 'Scanned! Please tap Confirm in WeChat…'));
         } else if (decision.kind === 'confirmed') {
           setQrState('confirmed');
-          setQrMsg(pick('✅ 微信 ClawBot 绑定成功！现在直接在微信发消息即可指挥本机 AI。', '✅ WeChat ClawBot linked! Message your bot in WeChat anytime.'));
+          setQrMsg(p('✅ 微信 ClawBot 绑定成功！现在直接在微信发消息即可指挥本机 AI。', '✅ WeChat ClawBot linked! Message your bot in WeChat anytime.'));
           setSnap(b as unknown as ChannelsSnapshot);
         } else if (decision.kind === 'expired') {
           setQrState('expired');
-          setQrMsg(pick('二维码已过期，请点击重新生成。', 'QR expired, click to regenerate.'));
+          setQrMsg(p('二维码已过期，请点击重新生成。', 'QR expired, click to regenerate.'));
         }
       }
     };
@@ -201,7 +205,7 @@ export function ChannelsModal({
       stopPolling();
       window.removeEventListener('musedesk:ws-envelope', onEnv);
     };
-  }, [open, pick]);
+  }, [open]);
 
   const wxStatus = snap?.channels?.find((c) => c.kind === 'weixin');
   const fsStatus = snap?.channels?.find((c) => c.kind === 'feishu');
