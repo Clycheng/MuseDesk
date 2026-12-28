@@ -2,12 +2,27 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/musedesk/musedesk/node/internal/channel"
 	"github.com/musedesk/musedesk/node/internal/protocol"
+)
+
+type weixinQRPollFlight struct {
+	done chan struct{}
+	st   *channel.WeixinQRStatus
+	err  error
+}
+
+var (
+	weixinQRPollTimeout  = 40 * time.Second
+	pollWeixinQRStatusFn = channel.PollWeixinQRStatus
+	weixinQRPollMu       sync.Mutex
+	weixinQRPollFlights  = map[string]*weixinQRPollFlight{}
 )
 
 // AttachChannelBridge binds the local mobile IM Channel Bridge (WeChat ClawBot & Feishu)
@@ -134,32 +149,84 @@ func (o *Orchestrator) handleChannelsWeixinQR(baseURL string) {
 	})
 }
 
-func (o *Orchestrator) handleChannelsWeixinPoll(baseURL, qrcode string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func (o *Orchestrator) pollWeixinQRSingleFlight(baseURL, qrcode string) (*channel.WeixinQRStatus, error) {
+	key := fmt.Sprintf("%p|%s", o, qrcode)
+	weixinQRPollMu.Lock()
+	if existing, ok := weixinQRPollFlights[key]; ok {
+		weixinQRPollMu.Unlock()
+		<-existing.done
+		return existing.st, existing.err
+	}
+	flight := &weixinQRPollFlight{done: make(chan struct{})}
+	weixinQRPollFlights[key] = flight
+	weixinQRPollMu.Unlock()
+
+	defer func() {
+		weixinQRPollMu.Lock()
+		delete(weixinQRPollFlights, key)
+		weixinQRPollMu.Unlock()
+		close(flight.done)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), weixinQRPollTimeout)
 	defer cancel()
-	st, err := channel.PollWeixinQRStatus(ctx, baseURL, qrcode)
+	st, err := pollWeixinQRStatusFn(ctx, baseURL, qrcode)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			st = &channel.WeixinQRStatus{Status: "wait", BaseURL: baseURL}
+			err = nil
+		}
+	}
+	if err == nil && st != nil && st.Status == "confirmed" {
+		if strings.TrimSpace(st.BotToken) == "" {
+			err = fmt.Errorf("微信确认登录成功但未返回有效 bot_token，请刷新二维码重试")
+		} else {
+			o.mu.Lock()
+			b := o.channelBridge
+			o.mu.Unlock()
+			if b != nil {
+				if applyErr := b.ApplyWeixinLogin(st); applyErr != nil {
+					err = applyErr
+				}
+			}
+		}
+	}
+	flight.st = st
+	flight.err = err
+	return st, err
+}
+
+func (o *Orchestrator) handleChannelsWeixinPoll(baseURL, qrcode string) {
+	cleanQR := strings.TrimSpace(qrcode)
+	if cleanQR == "" {
 		o.sendEnv("channels.weixin.poll.result", "", "", map[string]any{
-			"ok":    false,
-			"error": err.Error(),
+			"ok":     false,
+			"qrcode": "",
+			"error":  "缺少微信二维码标识，请重新生成二维码",
 		})
 		return
 	}
+	st, err := o.pollWeixinQRSingleFlight(baseURL, cleanQR)
+	if err != nil {
+		resp := map[string]any{
+			"ok":     false,
+			"qrcode": cleanQR,
+			"error":  err.Error(),
+		}
+		if st != nil && st.Status != "" {
+			resp["status"] = st.Status
+		}
+		o.sendEnv("channels.weixin.poll.result", "", "", resp)
+		return
+	}
+	if st == nil {
+		st = &channel.WeixinQRStatus{Status: "wait"}
+	}
 	extra := map[string]any{
+		"qrcode":      cleanQR,
 		"status":      st.Status,
 		"ilinkBotId":  st.ILinkBotID,
 		"ilinkUserId": st.ILinkUserID,
-	}
-	if st.Status == "confirmed" && st.BotToken != "" {
-		o.mu.Lock()
-		b := o.channelBridge
-		o.mu.Unlock()
-		if b != nil {
-			if err := b.ApplyWeixinLogin(st); err != nil {
-				o.sendEnv("channels.weixin.poll.result", "", "", map[string]any{"ok": false, "error": err.Error()})
-				return
-			}
-		}
 	}
 	o.sendChannelsSnapshot("channels.weixin.poll.result", extra)
 }

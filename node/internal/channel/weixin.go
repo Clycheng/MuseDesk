@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -23,6 +24,8 @@ const (
 	weixinChannelVersion = "2.4.8"
 	weixinMaxChunkRunes  = 3600
 )
+
+var weixinQRPollHTTPTimeout = 40 * time.Second
 
 type WeixinQRCode struct {
 	QRCode     string `json:"qrcode"`
@@ -103,6 +106,7 @@ func FetchWeixinQRCode(ctx context.Context, baseURL string) (*WeixinQRCode, erro
 }
 
 // PollWeixinQRStatus checks whether the user scanned & confirmed the ClawBot QR code in WeChat.
+// Tencent iLink holds this long-poll for ~30-35s; normal timeout returns status="wait" rather than an error.
 func PollWeixinQRStatus(ctx context.Context, baseURL, qrcode string) (*WeixinQRStatus, error) {
 	base := normalizedBaseURL(baseURL)
 	endpoint := base + "/ilink/bot/get_qrcode_status?qrcode=" + url.QueryEscape(strings.TrimSpace(qrcode))
@@ -111,9 +115,15 @@ func PollWeixinQRStatus(ctx context.Context, baseURL, qrcode string) (*WeixinQRS
 		return nil, err
 	}
 	req.Header.Set("iLink-App-ClientVersion", "1")
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := &http.Client{Timeout: weixinQRPollHTTPTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			var netErr net.Error
+			if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+				return &WeixinQRStatus{Status: "wait", BaseURL: base}, nil
+			}
+		}
 		return nil, fmt.Errorf("poll weixin qr status failed: %w", err)
 	}
 	defer resp.Body.Close()

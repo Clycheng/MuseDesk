@@ -16,6 +16,7 @@ import {
 import { hostWS } from '@/lib/ws';
 import { APPLE_SPRING } from '@/lib/constants';
 import { renderQrImageSrc, sanitizeHttpUrl } from '@/lib/qrCode';
+import { WeixinQrPollController } from '@/lib/weixinQrPoll';
 import { AppleSelect } from '@/components/AppleSelect';
 import { useT } from '@/lib/i18n';
 import type { Agent, Thread } from '@/types/musedesk';
@@ -60,6 +61,8 @@ export function ChannelsModal({
   agents: Agent[];
 }) {
   const { pick } = useT();
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
   const [tab, setTab] = useState<'weixin' | 'feishu'>('weixin');
   const [snap, setSnap] = useState<ChannelsSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -71,7 +74,7 @@ export function ChannelsModal({
   const [qrRenderError, setQrRenderError] = useState('');
   const [qrState, setQrState] = useState<'idle' | 'wait' | 'scaned' | 'confirmed' | 'expired' | 'error'>('idle');
   const [qrMsg, setQrMsg] = useState('');
-  const pollTimerRef = useRef<number | null>(null);
+  const pollCtrlRef = useRef<WeixinQrPollController | null>(null);
   const qrRenderSeqRef = useRef(0);
 
   // Feishu form state
@@ -83,9 +86,18 @@ export function ChannelsModal({
   const [fsMsg, setFsMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const stopPolling = () => {
-    if (pollTimerRef.current !== null) {
-      window.clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
+    pollCtrlRef.current?.stop();
+  };
+
+  const requestWeixinQR = () => {
+    stopPolling();
+    setQrBusy(true);
+    setQrRenderError('');
+    setQrMsg('');
+    if (!hostWS.send('channels.weixin.qr', '', '', {})) {
+      setQrBusy(false);
+      setQrState('error');
+      setQrMsg(pick('主机当前离线，无法获取微信二维码，请检查本机连接后重试。', 'Host is offline. Check local connection and try again.'));
     }
   };
 
@@ -93,6 +105,7 @@ export function ChannelsModal({
     if (!open) {
       stopPolling();
       qrRenderSeqRef.current += 1;
+      setQrBusy(false);
       setQrData(null);
       setQrRenderedSrc(null);
       setQrRenderError('');
@@ -102,12 +115,13 @@ export function ChannelsModal({
       return;
     }
     setLoading(true);
-    hostWS.send('channels.status', '', '', {});
+    if (!hostWS.send('channels.status', '', '', {})) setLoading(false);
 
     const onEnv = (ev: Event) => {
       const env = (ev as CustomEvent<{ type?: string; body?: Record<string, unknown> }>).detail;
       if (!env || !env.type) return;
       const b = env.body || {};
+      const p = pickRef.current;
 
       if (env.type === 'channels.status.result' || env.type === 'channels.feishu.result') {
         setLoading(false);
@@ -124,7 +138,7 @@ export function ChannelsModal({
             setFsMsg({ kind: 'err', text: String(b.error || '保存失败') });
           } else {
             setFsAppSecret('');
-            setFsMsg({ kind: 'ok', text: pick('飞书长连接配置已保存到本机并启动连接！', 'Feishu WebSocket config saved locally and started!') });
+            setFsMsg({ kind: 'ok', text: p('飞书长连接配置已保存到本机并启动连接！', 'Feishu WebSocket config saved locally and started!') });
           }
         }
       } else if (env.type === 'channels.weixin.qr.result') {
@@ -142,40 +156,46 @@ export function ChannelsModal({
         setQrRenderedSrc(null);
         setQrRenderError('');
         setQrState('wait');
-        setQrMsg(pick('请打开手机微信「设置 → 插件 → ClawBot」扫描下方二维码', 'Open WeChat → Settings → Plugins → ClawBot to scan'));
+        setQrMsg(p('请使用手机微信右上角「+ → 扫一扫」扫描下方二维码', 'Open WeChat → tap "+" → Scan to scan the QR code below'));
         const renderSeq = ++qrRenderSeqRef.current;
         void renderQrImageSrc(qrPayload)
           .then((src) => {
-            if (qrRenderSeqRef.current === renderSeq) {
-              setQrRenderedSrc(src);
-            }
+            if (qrRenderSeqRef.current === renderSeq) setQrRenderedSrc(src);
           })
           .catch(() => {
             if (qrRenderSeqRef.current === renderSeq) {
-              setQrRenderError(pick('二维码绘制失败，请刷新重试或点下方链接打开。', 'Failed to render QR code. Please refresh or open link below.'));
+              setQrRenderError(p('二维码绘制失败，请刷新重试或点下方链接打开。', 'Failed to render QR code. Please refresh or open link below.'));
             }
           });
-        stopPolling();
-        pollTimerRef.current = window.setInterval(() => {
-          hostWS.send('channels.weixin.poll', '', '', { baseUrl, qrcode });
-        }, 2500);
+        pollCtrlRef.current?.stop();
+        const ctrl = new WeixinQrPollController(
+          (payload) => hostWS.send('channels.weixin.poll', '', '', { ...payload }),
+          undefined,
+          () => {
+            setQrState('error');
+            setQrMsg(pickRef.current('主机连接已断开，请恢复在线后刷新二维码重试。', 'Host disconnected. Reconnect and refresh QR.'));
+          },
+        );
+        pollCtrlRef.current = ctrl;
+        ctrl.start(baseUrl, qrcode);
       } else if (env.type === 'channels.weixin.poll.result') {
-        if (!b.ok) {
+        const decision = pollCtrlRef.current?.handleResult(b) ?? { kind: 'ignore' as const };
+        if (decision.kind === 'ignore') return;
+        if (decision.kind === 'error') {
+          if (!decision.retrying) setQrState('error');
+          setQrMsg(decision.retrying ? p(`扫码状态检查暂遇波动（${decision.error}），正在自动重试…`, `Poll error (${decision.error}), retrying…`) : decision.error);
           return;
         }
-        const st = String(b.status || 'wait');
-        if (st === 'scaned') {
+        if (decision.kind === 'scaned') {
           setQrState('scaned');
-          setQrMsg(pick('已扫码，请在手机微信上点击「确认登录」…', 'Scanned! Please tap Confirm in WeChat…'));
-        } else if (st === 'confirmed') {
-          stopPolling();
+          setQrMsg(p('已扫码，请在手机微信上点击「确认登录」…', 'Scanned! Please tap Confirm in WeChat…'));
+        } else if (decision.kind === 'confirmed') {
           setQrState('confirmed');
-          setQrMsg(pick('✅ 微信 ClawBot 绑定成功！现在直接在微信发消息即可指挥本机 AI。', '✅ WeChat ClawBot linked! Message your bot in WeChat anytime.'));
+          setQrMsg(p('✅ 微信 ClawBot 绑定成功！现在直接在微信发消息即可指挥本机 AI。', '✅ WeChat ClawBot linked! Message your bot in WeChat anytime.'));
           setSnap(b as unknown as ChannelsSnapshot);
-        } else if (st === 'expired') {
-          stopPolling();
+        } else if (decision.kind === 'expired') {
           setQrState('expired');
-          setQrMsg(pick('二维码已过期，请点击重新生成。', 'QR expired, click to regenerate.'));
+          setQrMsg(p('二维码已过期，请点击重新生成。', 'QR expired, click to regenerate.'));
         }
       }
     };
@@ -185,18 +205,14 @@ export function ChannelsModal({
       stopPolling();
       window.removeEventListener('musedesk:ws-envelope', onEnv);
     };
-  }, [open, pick]);
+  }, [open]);
 
   const wxStatus = snap?.channels?.find((c) => c.kind === 'weixin');
   const fsStatus = snap?.channels?.find((c) => c.kind === 'feishu');
 
   const statusPill = (st?: ChannelStatusItem) => {
     if (!st || st.state === 'disabled' || !st.configured) {
-      return (
-        <span className="rounded-full bg-[var(--fill)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-2)]">
-          {pick('未接入', 'Not Linked')}
-        </span>
-      );
+      return <span className="rounded-full bg-[var(--fill)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-2)]">{pick('未接入', 'Not Linked')}</span>;
     }
     if (st.state === 'connected') {
       return (
@@ -214,11 +230,7 @@ export function ChannelsModal({
         </span>
       );
     }
-    return (
-      <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400">
-        {st.state === 'error' ? pick('异常', 'Error') : pick('已暂停', 'Paused')}
-      </span>
-    );
+    return <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400">{st.state === 'error' ? pick('异常', 'Error') : pick('已暂停', 'Paused')}</span>;
   };
 
   const threadLabel = (th: Thread) => {
@@ -368,12 +380,7 @@ export function ChannelsModal({
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          onClick={() =>
-                            hostWS.send('channels.weixin.toggle', '', '', {
-                              enabled: !snap.weixin?.enabled,
-                              logout: false,
-                            })
-                          }
+                          onClick={() => hostWS.send('channels.weixin.toggle', '', '', { enabled: !snap.weixin?.enabled, logout: false })}
                           className="h-9 rounded-full bg-[var(--fill)] px-4 text-xs font-semibold hover:bg-[var(--fill-strong)]"
                         >
                           {snap.weixin.enabled ? pick('暂停轮询', 'Pause') : pick('恢复连接', 'Resume')}
@@ -412,12 +419,7 @@ export function ChannelsModal({
                             <button
                               type="button"
                               disabled={qrBusy}
-                              onClick={() => {
-                                stopPolling();
-                                setQrBusy(true);
-                                setQrRenderError('');
-                                hostWS.send('channels.weixin.qr', '', '', {});
-                              }}
+                              onClick={requestWeixinQR}
                               className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-2)] hover:text-[var(--ink)] disabled:opacity-50"
                             >
                               <RefreshCw size={11} className={qrBusy ? 'animate-spin' : ''} />
@@ -444,11 +446,7 @@ export function ChannelsModal({
                           <button
                             type="button"
                             disabled={qrBusy}
-                            onClick={() => {
-                              setQrBusy(true);
-                              setQrMsg('');
-                              hostWS.send('channels.weixin.qr', '', '', {});
-                            }}
+                            onClick={requestWeixinQR}
                             className="mt-3 inline-flex h-9.5 items-center gap-1.5 rounded-full bg-emerald-500 px-5 text-xs font-semibold text-white shadow-sm transition hover:brightness-105 disabled:opacity-50"
                           >
                             {qrBusy ? <Loader2 size={14} className="animate-spin" /> : <QrCode size={14} />}
