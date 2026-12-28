@@ -408,7 +408,7 @@ describe('US-03M1-Web: 0-Token Live Pulse & 30s CEO Command Center', () => {
       agents: [agentDev],
       pendingDrafts: [deleteDraft],
       activeWorkspaceId: 'ws_a',
-      workspaces,
+      workspaces: [{ id: 'ws_a', name: '空间 A', rootPath: '/tmp/ws-a', sessionCount: 1, docCount: 0, lastActiveAt: 1 }],
       hostId: 'h1',
       locale: 'zh-CN',
     });
