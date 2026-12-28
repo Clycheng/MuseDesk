@@ -105,6 +105,7 @@ type relayStep struct {
 	prompt          string
 	agentID         string
 	hop             int
+	chainMinPerm    protocol.PermissionMode
 	attachments     []driver.PromptAttachment
 	citedSessionIDs []string
 }
@@ -389,12 +390,13 @@ func (o *Orchestrator) registerActiveTurn(threadID, agentID string, engineID pro
 	}
 	turnState := &activeTurnState{
 		TurnID: fmt.Sprintf("aturn_%d_%s", startedAt.UnixNano(), randomHexToken(4)),
-		ThreadID: threadID, AgentID: agentID, HopCount: meta.HopCount,
+		ThreadID: threadID, AgentID: agentID, HopCount: meta.HopCount, GroupRelayHop: meta.GroupRelayHop,
 		CorrelationID: meta.CorrelationID, TriggerMode: triggerMode, VisitedThreads: visited,
 	}
 	liveSnap := &liveTurnSnapshot{ThreadID: threadID, AgentID: agentID, Engine: engineID, StartedAt: startedAt.UnixMilli()}
 	sKey := sessionKey(threadID, agentID)
 	o.mu.Lock()
+	turnState.ChainMinPerm = o.resolveTurnChainMinPermLocked(meta, agentID, meta.GroupRelayHop)
 	if o.activeTurns == nil {
 		o.activeTurns = map[string]*activeTurnState{}
 	}

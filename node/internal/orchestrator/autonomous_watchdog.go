@@ -597,6 +597,7 @@ func (o *Orchestrator) syncThreadRunFromWorkflow(threadID string, wf *protocol.W
 	if wf == nil || strings.TrimSpace(threadID) == "" {
 		return
 	}
+	o.syncTaskRunFromWorkflow(threadID, wf)
 	switch wf.Status {
 	case protocol.WorkflowStatusCompleted:
 		o.clearWorkflowRecoverySystem(threadID)

@@ -25,6 +25,7 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 	}
 	if o.handleIncomingCore(ctx, env) ||
 		o.handleIncomingRuntime(ctx, env) ||
+		o.handleIncomingAutonomousOrg(ctx, env) ||
 		o.handleIncomingAgent(ctx, env) ||
 		o.handleIncomingGroupAndWorkflow(ctx, env) ||
 		o.handleIncomingWorkspaceAndSkills(ctx, env) ||

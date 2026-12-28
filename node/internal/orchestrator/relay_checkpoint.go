@@ -237,6 +237,10 @@ func extractMentionedGroupMembers(replyText, senderID string, members []string, 
 // enqueueOrMergeRelayStep appends a handoff for targetAgentID, or merges into the existing
 // queued entry for the same targetAgentID in-wave so duplicate pings coalesce into ONE turn.
 func enqueueOrMergeRelayStep(queue []relayStep, targetAgentID, senderName, replyText string, hop int) []relayStep {
+	return enqueueOrMergeRelayStepWithPerm(queue, targetAgentID, senderName, replyText, hop, "")
+}
+
+func enqueueOrMergeRelayStepWithPerm(queue []relayStep, targetAgentID, senderName, replyText string, hop int, chainMinPerm protocol.PermissionMode) []relayStep {
 	cleanSender := strings.TrimSpace(senderName)
 	if cleanSender == "" {
 		cleanSender = "同事"
@@ -244,6 +248,12 @@ func enqueueOrMergeRelayStep(queue []relayStep, targetAgentID, senderName, reply
 	segment := fmt.Sprintf("来自 %s 的回复并 @ 了你：\n%s", cleanSender, replyText)
 	for i := range queue {
 		if queue[i].agentID == targetAgentID {
+			if chainMinPerm != "" {
+				queue[i].chainMinPerm = minPerm(queue[i].chainMinPerm, chainMinPerm)
+			}
+			if hop > queue[i].hop {
+				queue[i].hop = hop
+			}
 			if !strings.Contains(queue[i].prompt, segment) {
 				curRunes := utf8.RuneCountInString(queue[i].prompt)
 				if curRunes < maxMergedRelayPromptRunes {
@@ -258,9 +268,10 @@ func enqueueOrMergeRelayStep(queue []relayStep, targetAgentID, senderName, reply
 		}
 	}
 	return append(queue, relayStep{
-		agentID: targetAgentID,
-		prompt:  fmt.Sprintf("上一位同事（%s）回复并 @ 了你：\n%s", cleanSender, replyText),
-		hop:     hop,
+		agentID:      targetAgentID,
+		prompt:       fmt.Sprintf("上一位同事（%s）回复并 @ 了你：\n%s", cleanSender, replyText),
+		hop:          hop,
+		chainMinPerm: chainMinPerm,
 	})
 }
 
@@ -441,11 +452,17 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 			return
 		}
 
-		replyText, madeProgress := o.runAgentTurnWithProgress(ctx, threadID, step.agentID, step.prompt, step.attachments, step.citedSessionIDs, meta)
+		stepMeta := meta
+		stepMeta.GroupRelayHop = step.hop
+		if step.chainMinPerm != "" {
+			stepMeta.ChainMinPerm = minPerm(stepMeta.ChainMinPerm, step.chainMinPerm)
+		}
+		replyText, madeProgress := o.runAgentTurnWithProgress(ctx, threadID, step.agentID, step.prompt, step.attachments, step.citedSessionIDs, stepMeta)
 		if replyText == "" || ctx.Err() != nil {
 			continue
 		}
 		executedTurns++
+		postPerm := o.effectiveStepChainMinPerm(stepMeta, step.agentID)
 
 		o.mu.Lock()
 		senderName := step.agentID
@@ -491,7 +508,7 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 		}
 		if len(next) > 0 {
 			for _, mid := range next {
-				queue = enqueueOrMergeRelayStep(queue, mid, senderName, replyText, step.hop+1)
+				queue = enqueueOrMergeRelayStepWithPerm(queue, mid, senderName, replyText, step.hop+1, postPerm)
 			}
 		}
 	}
@@ -512,7 +529,7 @@ func (o *Orchestrator) pauseFreeGroupAtCheckpoint(threadID string, queue []relay
 	seenPendingName := map[string]bool{}
 	o.mu.Lock()
 	for _, st := range queue {
-		pendingSteps = append(pendingSteps, protocol.RelayPendingStep{AgentID: st.agentID, Prompt: st.prompt, Hop: st.hop})
+		pendingSteps = append(pendingSteps, protocol.RelayPendingStep{AgentID: st.agentID, Prompt: st.prompt, Hop: st.hop, ChainMinPerm: st.chainMinPerm})
 		name := st.agentID
 		if a, ok := o.agents[st.agentID]; ok && a != nil && strings.TrimSpace(a.Name) != "" {
 			name = strings.TrimSpace(a.Name)
@@ -599,10 +616,15 @@ func (o *Orchestrator) HandleRelayCheckpointAction(ctx context.Context, threadID
 		}
 		for _, ps := range cp.PendingQueue {
 			if memberSet[ps.AgentID] && o.agents[ps.AgentID] != nil {
+				stepHop := ps.Hop
+				if stepHop == 0 && ps.ChainMinPerm != "" {
+					stepHop = 1
+				}
 				validSteps = append(validSteps, relayStep{
-					agentID: ps.AgentID,
-					prompt:  ps.Prompt,
-					hop:     ps.Hop,
+					agentID:      ps.AgentID,
+					prompt:       ps.Prompt,
+					hop:          stepHop,
+					chainMinPerm: ps.ChainMinPerm,
 				})
 			}
 		}

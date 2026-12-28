@@ -30,6 +30,9 @@ type autonomousState struct {
 	brokenChainDelay       time.Duration
 	watchdogInterval       time.Duration
 	quotaBreaker           *QuotaCircuitBreaker
+	evalHardTimeout        time.Duration
+	evalDailyLimit         int
+	evalLaneInvoker        EvalLaneInvoker
 }
 
 func newAutonomousState() autonomousState {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -339,8 +341,9 @@ func TestAutonomousCrashRecoverySideEffectGuardAndSystemRestrictions(t *testing.
 	})
 
 	t.Run("system_trigger_blocks_admin_apply_and_requires_handoff_approval", func(t *testing.T) {
-		dataDir := t.TempDir()
-		wsDir := t.TempDir()
+		dataDir := filepath.Join(t.TempDir(), "musedesk", "data")
+		wsDir := filepath.Join(t.TempDir(), "proj")
+		_ = os.MkdirAll(wsDir, 0o755)
 		var mu sync.Mutex
 		var permReqID string
 
@@ -375,11 +378,15 @@ func TestAutonomousCrashRecoverySideEffectGuardAndSystemRestrictions(t *testing.
 		}
 		o.mu.Unlock()
 
-		// 1. Platform admin apply_plan MUST be blocked under TriggerMode="system".
-		planPayload := []byte(`{"summary":"试图在 system 回合建群","createAgents":[{"name":"非法员工","role":"开发"}]}`)
+		// 1. Platform admin apply_plan under TriggerMode="system" routes to immutable draft_plans
+		//    (zero direct creation, zero synchronous permission.requested blocking).
+		planPayload := []byte(`{"summary":"试图在 system 回合建群","createAgents":[{"name":"待审员工","role":"开发"}]}`)
 		statusCode, adminRes := o.ExecuteAdminApplyPlan(context.Background(), planPayload, callerThreadID, sec.ID)
-		if statusCode != 403 || adminRes.OK || adminRes.Status != "blocked_relayed_turn" {
-			t.Fatalf("expected system turn blocked (403 blocked_relayed_turn) from ExecuteAdminApplyPlan, got code=%d res=%+v", statusCode, adminRes)
+		if statusCode != 200 || !adminRes.OK || adminRes.Status != "draft_created" || adminRes.DraftID == "" || adminRes.PayloadHash == "" {
+			t.Fatalf("expected system turn routed to draft_created from ExecuteAdminApplyPlan, got code=%d res=%+v", statusCode, adminRes)
+		}
+		if len(adminRes.CreatedAgents) != 0 || len(adminRes.CreatedGroups) != 0 {
+			t.Fatalf("system turn must NOT create agents/groups directly before owner approval: %+v", adminRes)
 		}
 
 		// 2. A2A handoff MUST NOT bypass approval via TrustedRelayTargets under TriggerMode="system".

@@ -387,6 +387,11 @@ func (o *Orchestrator) executeScheduleJob(ctx context.Context, scheduleID string
 		return
 	}
 
+	shouldWake, probeSummary := o.runConditionalScheduleProbe(ctx, job, manual)
+	if !shouldWake {
+		return
+	}
+
 	job.LastRunMs = time.Now().UnixMilli()
 	job.LastStatus = "running"
 	_ = o.store.UpsertSchedule(*job)
@@ -410,10 +415,17 @@ func (o *Orchestrator) executeScheduleJob(ctx context.Context, scheduleID string
 		triggerLabel = "定时任务 · 手动试跑"
 	}
 	fullPrompt := fmt.Sprintf("[%s：%s]%s\n%s", triggerLabel, job.Name, fallbackNote, job.Prompt)
+	if probeSummary != "" {
+		fullPrompt = fmt.Sprintf("[%s：%s · 条件守夜触发]%s\n%s\n\n%s", triggerLabel, job.Name, fallbackNote, probeSummary, job.Prompt)
+	}
 
 	runCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	o.HandleUserMessageWithOptions(runCtx, job.ThreadID, fullPrompt, SendOptions{})
+	if strings.TrimSpace(job.ProbeType) != ProbeTypeNone {
+		o.dispatchSystemScheduleTurn(runCtx, job.ThreadID, fullPrompt)
+	} else {
+		o.HandleUserMessageWithOptions(runCtx, job.ThreadID, fullPrompt, SendOptions{})
+	}
 
 	// Collect latest agent reply generated during this scheduled run
 	var latestReply string
@@ -504,6 +516,16 @@ func (o *Orchestrator) handleScheduleUpsert(body map[string]any) {
 	if b, ok := body["notifyChannels"].(bool); ok {
 		notifyChannels = b
 	}
+	rawProbeType, _ := body["probeType"].(string)
+	probeType, pErr := normalizeScheduleProbeType(rawProbeType)
+	if pErr != nil {
+		o.sendEnv("schedules.action.result", "", "", map[string]any{"ok": false, "error": pErr.Error()})
+		return
+	}
+	probeConfigJSON, _ := body["probeConfigJson"].(string)
+	if strings.TrimSpace(probeConfigJSON) == "" {
+		probeConfigJSON = "{}"
+	}
 
 	if name == "" || threadID == "" || prompt == "" {
 		o.sendEnv("schedules.action.result", "", "", map[string]any{
@@ -528,18 +550,22 @@ func (o *Orchestrator) handleScheduleUpsert(body map[string]any) {
 	}
 
 	row := storage.ScheduleRow{
-		ID:             id,
-		Name:           name,
-		ThreadID:       threadID,
-		Prompt:         prompt,
-		Kind:           kind,
-		CronExpr:       cronExpr,
-		RunAtMs:        runAtMs,
-		Enabled:        enabled,
-		FallbackEngine: fallbackEngine,
-		NotifyChannels: notifyChannels,
+		ID:              id,
+		Name:            name,
+		ThreadID:        threadID,
+		Prompt:          prompt,
+		Kind:            kind,
+		CronExpr:        cronExpr,
+		RunAtMs:         runAtMs,
+		Enabled:         enabled,
+		FallbackEngine:  fallbackEngine,
+		NotifyChannels:  notifyChannels,
+		ProbeType:       probeType,
+		ProbeConfigJSON: probeConfigJSON,
 	}
 	if existing != nil {
+		row.LastCheckedAt = existing.LastCheckedAt
+		row.LastProbeFingerprint = existing.LastProbeFingerprint
 		row.LastRunMs = existing.LastRunMs
 		row.LastStatus = existing.LastStatus
 		row.LastSummary = existing.LastSummary
