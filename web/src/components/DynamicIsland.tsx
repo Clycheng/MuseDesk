@@ -16,6 +16,7 @@ import { useT } from '@/lib/i18n';
 import type { WsConnectionStatus } from '@/lib/ws';
 import { EngineLogo } from '@/components/Avatar';
 import { QuotaRing } from '@/components/QuotaRing';
+import { CommandCenterPopover, DynamicIslandDecisionBadge, useLiveCommandCenter } from '@/features/command-center/CommandCenterPopover';
 import type { Agent, EngineKey, Host } from '@/types/musedesk';
 
 interface DynamicIslandProps {
@@ -62,7 +63,7 @@ export function DynamicIsland({
     if (typeof window === 'undefined' || !buttonRef.current) return;
     const EDGE = 12;
     const vw = window.innerWidth;
-    const width = Math.min(400, Math.max(260, vw - EDGE * 2));
+    const width = Math.min(416, Math.max(260, vw - EDGE * 2));
     const btnRect = buttonRef.current.getBoundingClientRect();
     const headerRect = rootRef.current?.closest('header')?.getBoundingClientRect();
     const top = Math.max(btnRect.bottom + 8, (headerRect?.bottom ?? btnRect.bottom) + 6);
@@ -107,6 +108,10 @@ export function DynamicIsland({
 
   const waiting = host ? agents.find((a) => a.hostId === host.id && a.status === 'waiting') : undefined;
   const working = host ? agents.filter((a) => a.hostId === host.id && a.status === 'working') : [];
+  const { summary: pulseSummary, draftActionBusyById, selectThread, approveDraftPlan, rejectDraftPlan } = useLiveCommandCenter(host?.id, agents);
+  const liveWorkingCount = Math.max(working.length, pulseSummary.workingAgents.length);
+  const firstWorkingName = working[0]?.name || pulseSummary.workingAgents[0]?.agentName || '';
+  const decisionCount = pulseSummary.proposalItems.length;
   const customEngines = getCustomHostEngines(host);
   const readyCustomEngines = customEngines.filter((e) => isEngineReady(host, e.engine));
   const builtinLoggedCount = host ? BUILTIN_ENGINES.filter((e) => host.engines[e]?.logged).length : 0;
@@ -183,7 +188,7 @@ export function DynamicIsland({
             <span className="h-2 w-2 shrink-0 rounded-full bg-[#ff9f0a] animate-ping" />
             <span className={compactTextClass}>{pick(`${waiting.name} 等你确认`, `${waiting.name} needs approval`)}</span>
           </>
-        ) : working.length > 0 ? (
+        ) : liveWorkingCount > 0 ? (
           <>
             <span className="inline-flex h-3 shrink-0 items-end gap-0.5">
               <i className="eq-bar block h-full w-0.5 rounded bg-[#0a84ff]" />
@@ -191,9 +196,9 @@ export function DynamicIsland({
               <i className="eq-bar block h-full w-0.5 rounded bg-[#64d2ff]" />
             </span>
             <span className={compactTextClass}>
-              {working.length === 1
-                ? pick(`${working[0].name} 正在工作`, `${working[0].name} working`)
-                : pick(`${working.length} 位 Agent 工作中`, `${working.length} agents working`)}
+              {liveWorkingCount === 1
+                ? pick(`${firstWorkingName} 正在工作`, `${firstWorkingName} working`)
+                : pick(`${liveWorkingCount} 位员工协同中`, `${liveWorkingCount} agents active`)}
             </span>
           </>
         ) : (
@@ -237,6 +242,8 @@ export function DynamicIsland({
             </span>
           </>
         )}
+
+        {host && <DynamicIslandDecisionBadge count={decisionCount} urgent={pulseSummary.hasUrgentDecision} />}
 
         {host && (
           <span
@@ -296,7 +303,7 @@ export function DynamicIsland({
                   left: panelPos.left,
                   width: panelPos.width,
                 }}
-                className="z-50 max-h-[calc(100dvh-84px)] overflow-y-auto rounded-[28px] bg-black p-4.5 text-white shadow-[0_24px_60px_-16px_rgba(0,0,0,0.75)] ring-1 ring-white/15"
+                className="z-50 max-h-[calc(100dvh-84px)] overflow-y-auto rounded-[28px] bg-black/95 p-4.5 text-white shadow-[0_24px_60px_-16px_rgba(0,0,0,0.75)] ring-1 ring-white/15 backdrop-blur-2xl"
               >
             {!host ? (
               <div>
@@ -325,6 +332,7 @@ export function DynamicIsland({
               </div>
             ) : (
               <div>
+                <CommandCenterPopover summary={pulseSummary} draftActionBusyById={draftActionBusyById} hostOffline={host.status !== 'online' || wsStatus !== 'connected'} onSelectThread={selectThread} onApproveDraft={(id) => approveDraftPlan(id)} onRejectDraft={(id) => rejectDraftPlan(id)} onClose={() => setOpen(false)} />
                 <div className="mb-2 flex items-baseline justify-between">
                   <span className="flex items-center gap-2 text-[16px] font-semibold tracking-tight">
                     <span>{pick('AI 实时状态', 'Live AI Status')}</span>
