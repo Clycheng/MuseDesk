@@ -36,7 +36,7 @@ func TestExtractMentionedGroupMembersAntiMisfireAndDedup(t *testing.T) {
 		"~~~",
 		"> 引用原文里提到 @Dev 和 @测试，不应触发",
 		"  > 缩进引用 @Alex 也不应触发",
-		"行内代码 `@Dev` 与双反引号 ``@测试`` 不应触发。",
+		"行内代码 `const x = \"@Dev\"` 与双反引号 ``@测试`` 不应触发。",
 		"联系邮箱 owner@Alex.com 以及标识符 foo_@Dev 不应触发。",
 		"请 @测试专家 复核一下（不能因前缀误触短名）。",
 		"再次确认交给 @测试专家 处理。",
@@ -56,6 +56,42 @@ func TestExtractMentionedGroupMembersAntiMisfireAndDedup(t *testing.T) {
 	}
 	if !strings.Contains(q[0].prompt, "前端A") || !strings.Contains(q[0].prompt, "后端B") {
 		t.Fatalf("expected merged prompt to retain both sender attributions, got:\n%s", q[0].prompt)
+	}
+}
+
+func TestExtractMentionedGroupMembersBacktickExactMember(t *testing.T) {
+	agents := map[string]*AgentRecord{
+		"a_sender": {ID: "a_sender", Name: "主控"},
+		"a_review": {ID: "a_review", Name: "代码审查"},
+		"a_qa":     {ID: "a_qa", Name: "测试工程师"},
+	}
+	members := []string{"a_sender", "a_review", "a_qa"}
+
+	// 1. Standalone backtick-wrapped exact member DOES trigger relay handoff.
+	got := extractMentionedGroupMembers("请 `@代码审查` 开始审查", "a_sender", members, agents)
+	if len(got) != 1 || got[0] != "a_review" {
+		t.Fatalf("expected [`a_review`] for standalone backtick exact mention, got %v", got)
+	}
+
+	// 2. Multi-token code snippet containing "@代码审查" does NOT trigger.
+	if got := extractMentionedGroupMembers("在代码里写 `const x = \"@代码审查\"` 不要触发", "a_sender", members, agents); len(got) != 0 {
+		t.Fatalf("expected multi-token inline code not to trigger, got %v", got)
+	}
+
+	// 3. Fenced code block containing `@代码审查` does NOT trigger.
+	fenced := "```\n`@代码审查`\n```"
+	if got := extractMentionedGroupMembers(fenced, "a_sender", members, agents); len(got) != 0 {
+		t.Fatalf("expected fenced code block not to trigger, got %v", got)
+	}
+
+	// 4. Broadcast aliases wrapped in backticks (`@全体成员` / `@所有人` / `@All`) do NOT trigger.
+	if got := extractMentionedGroupMembers("通知 `@全体成员` `@所有人` `@All` 查看结果", "a_sender", members, agents); len(got) != 0 {
+		t.Fatalf("expected backtick broadcast aliases not to trigger, got %v", got)
+	}
+
+	// 5. Quoted line containing `@代码审查` still does NOT trigger.
+	if got := extractMentionedGroupMembers("> 上文提到 `@代码审查`", "a_sender", members, agents); len(got) != 0 {
+		t.Fatalf("expected blockquote backtick mention not to trigger, got %v", got)
 	}
 }
 

@@ -3,10 +3,14 @@ import { describe, expect, it } from 'vitest';
 import {
   filterScopedPinnedIds,
   MAX_PINNED_THREADS,
+  mergeDefaultSecretaryPin,
+  readDismissedDefaultPinIds,
   readPinnedThreadIds,
   sanitizePinnedIds,
+  sidebarDismissedPinsStorageKey,
   sidebarPinsStorageKey,
   togglePinnedThreadId,
+  writeDismissedDefaultPinIds,
   writePinnedThreadIds,
 } from '@/features/sidebar/sidebarPins';
 import { SidebarGeekLists } from '@/features/sidebar/SidebarGeekLists';
@@ -228,5 +232,110 @@ describe('sidebarPins', () => {
     expect(simpleHtml.match(/data-thread-id="h1:dm1"/g)?.length).toBe(1);
     expect(simpleHtml.match(/data-thread-id="h1:g1"/g)?.length).toBe(1);
     expect(simpleHtml.match(/data-thread-id="h1:dm2"/g)?.length).toBe(1);
+  });
+
+  it('pins the dedicated platform secretary DM at top by default unless explicitly dismissed', () => {
+    expect(mergeDefaultSecretaryPin(['h1:g1'], 'h1:dm-sec')).toEqual(['h1:dm-sec', 'h1:g1']);
+    // No duplicate when user already pinned it explicitly
+    expect(mergeDefaultSecretaryPin(['h1:g1', 'h1:dm-sec'], 'h1:dm-sec')).toEqual(['h1:g1', 'h1:dm-sec']);
+    // Respects explicit user dismissal
+    expect(mergeDefaultSecretaryPin(['h1:g1'], 'h1:dm-sec', ['h1:dm-sec'])).toEqual(['h1:g1']);
+    // Null secretary thread is a no-op
+    expect(mergeDefaultSecretaryPin(['h1:g1'], null)).toEqual(['h1:g1']);
+
+    // Dismissed storage is host-scoped
+    const storage = new MemoryStorage();
+    expect(sidebarDismissedPinsStorageKey('host-a')).toBe('musedesk:pins-dismissed:v1:host-a');
+    writeDismissedDefaultPinIds('host-a', ['h1:dm-sec'], storage);
+    expect(readDismissedDefaultPinIds('host-a', storage)).toEqual(['h1:dm-sec']);
+    expect(readDismissedDefaultPinIds('host-b', storage)).toEqual([]);
+
+    const sec: Agent = { ...makeAgent('sec', '全局秘书'), isPlatformAdmin: true };
+    const dev = makeAgent('dev', '周航');
+    const dmSec = makeThread('dm-sec', 'dm', '全局秘书', sec.id, [sec.id]);
+    const dmDev = makeThread('dm-dev', 'dm', '周航', dev.id, [dev.id]);
+    const agentMap = new Map([
+      [sec.id, sec],
+      [dev.id, dev],
+    ]);
+    const dmMap = new Map([
+      [sec.id, dmSec],
+      [dev.id, dmDev],
+    ]);
+
+    // Simple mode: empty pinnedIds still renders platform secretary inside pinned section (strictly once)
+    const simpleHtml = renderToStaticMarkup(
+      <SidebarSimpleLists
+        simpleTab="chats"
+        sidebarFilter="all"
+        scopedNeedsMeStats={{ count: 0, hasTier1: false, unreadCount: 0, unreadThreadIds: [] }}
+        simpleMixedChats={[
+          { kind: 'dm', thread: dmDev, agent: dev, lastTs: 200, busy: false, order: 0 },
+          { kind: 'dm', thread: dmSec, agent: sec, lastTs: 100, busy: false, order: 1 },
+        ]}
+        hostGroups={[]}
+        filteredAgents={[dev, sec]}
+        activeThreadId={null}
+        pinnedIds={[]}
+        pinnedSet={new Set()}
+        search=""
+        enabledSkillsCount={0}
+        agentById={(id) => agentMap.get(id)}
+        dmOf={(id) => dmMap.get(id)}
+        lastText={() => ''}
+        dmPreviewText={() => ''}
+        formatShortTime={() => ''}
+        onSelectThread={() => {}}
+        onTogglePin={() => {}}
+        onSetSimpleTab={() => {}}
+        onCloseSidebar={() => {}}
+        onChangeFilter={() => {}}
+        onMarkThreadRead={() => {}}
+        onMarkThreadsRead={() => 0}
+        onFlash={() => {}}
+        onOpenHireFlow={() => {}}
+        onOpenGroupModal={() => {}}
+        onOpenSkillsModal={() => {}}
+        onOpenAgentProfile={() => {}}
+      />,
+    );
+    expect(simpleHtml).toContain('data-testid="sidebar-pinned-section"');
+    expect(simpleHtml.match(/data-thread-id="h1:dm-sec"/g)?.length).toBe(1);
+    expect(simpleHtml.indexOf('data-thread-id="h1:dm-sec"')).toBeLessThan(
+      simpleHtml.indexOf('data-thread-id="h1:dm-dev"'),
+    );
+
+    // Dismissing secretary removes pinned section cleanly in Simple & Geek modes
+    const dismissedGeekHtml = renderToStaticMarkup(
+      <SidebarGeekLists
+        activeHost={host}
+        activeThreadId={null}
+        sidebarFilter="all"
+        scopedNeedsMeStats={{ count: 0, hasTier1: false, unreadCount: 0, unreadThreadIds: [] }}
+        sortedGeekGroups={[]}
+        sortedGeekAgents={[
+          { a: dev, dm: dmDev, order: 0, info: undefined },
+          { a: sec, dm: dmSec, order: 1, info: undefined },
+        ]}
+        attentionByThreadId={{}}
+        pinnedIds={[]}
+        pinnedSet={new Set()}
+        dismissedPinIds={[dmSec.id]}
+        search=""
+        agentById={(id) => agentMap.get(id)}
+        dmOf={(id) => dmMap.get(id)}
+        lastText={() => ''}
+        dmPreviewText={() => ''}
+        onSelectThread={() => {}}
+        onTogglePin={() => {}}
+        onCloseSidebar={() => {}}
+        onChangeFilter={() => {}}
+        onMarkThreadRead={() => {}}
+        onMarkThreadsRead={() => 0}
+        onFlash={() => {}}
+      />,
+    );
+    expect(dismissedGeekHtml).not.toContain('data-testid="sidebar-pinned-section"');
+    expect(dismissedGeekHtml.match(/data-thread-id="h1:dm-sec"/g)?.length).toBe(1);
   });
 });

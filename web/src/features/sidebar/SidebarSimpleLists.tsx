@@ -21,7 +21,7 @@ import {
   SidebarPinButton,
 } from '@/features/sidebar/SidebarGroupMembers';
 import { SidebarSimpleTeamTab } from '@/features/sidebar/SidebarSimpleTeamTab';
-import { filterScopedPinnedIds } from '@/features/sidebar/sidebarPins';
+import { filterScopedPinnedIds, mergeDefaultSecretaryPin } from '@/features/sidebar/sidebarPins';
 import { DEFAULT_VISIBLE_DM_LIMIT, partitionFoldableDms } from '@/features/sidebar/workspaceScope';
 
 export type SimpleMixedChatEntry =
@@ -38,6 +38,7 @@ export interface SidebarSimpleListsProps {
   activeThreadId: string | null;
   pinnedIds: string[];
   pinnedSet: ReadonlySet<string>;
+  dismissedPinIds?: readonly string[];
   search: string;
   enabledSkillsCount: number;
   agentById: (id: string) => Agent | undefined;
@@ -46,7 +47,7 @@ export interface SidebarSimpleListsProps {
   dmPreviewText: (t?: Thread) => string;
   formatShortTime: (ts: number) => string;
   onSelectThread: (threadId: string) => void;
-  onTogglePin: (threadId: string) => void;
+  onTogglePin: (threadId: string, currentlyPinned?: boolean) => void;
   onSetSimpleTab: (tab: 'chats' | 'team') => void;
   onCloseSidebar: () => void;
   onChangeFilter: (mode: SidebarFilterMode) => void;
@@ -69,6 +70,7 @@ export function SidebarSimpleLists({
   activeThreadId,
   pinnedIds,
   pinnedSet,
+  dismissedPinIds,
   search,
   enabledSkillsCount,
   agentById,
@@ -97,14 +99,17 @@ export function SidebarSimpleLists({
     setExpandedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
   };
 
-  const { pinnedEntries, regularVisibleEntries, hiddenDmCount, unpinnedDmTotal } = useMemo(() => {
+  const { pinnedEntries, regularVisibleEntries, hiddenDmCount, unpinnedDmTotal, effectivePinnedSet } = useMemo(() => {
     const byId = new Map<string, SimpleMixedChatEntry>();
-    for (const entry of simpleMixedChats) byId.set(entry.thread.id, entry);
-    const validPinnedIds = filterScopedPinnedIds(pinnedIds, new Set(byId.keys()));
+    let secretaryDmId: string | null = null;
+    for (const entry of simpleMixedChats) {
+      byId.set(entry.thread.id, entry);
+      if (!secretaryDmId && entry.kind === 'dm' && entry.agent.isPlatformAdmin) secretaryDmId = entry.thread.id;
+    }
+    const mergedPinnedIds = mergeDefaultSecretaryPin(pinnedIds, secretaryDmId, dismissedPinIds);
+    const validPinnedIds = filterScopedPinnedIds(mergedPinnedIds, new Set(byId.keys()));
     const validPinnedSet = new Set(validPinnedIds);
-    const pinnedList = validPinnedIds
-      .map((id) => byId.get(id))
-      .filter((e): e is SimpleMixedChatEntry => Boolean(e));
+    const pinnedList = validPinnedIds.map((id) => byId.get(id)).filter((e): e is SimpleMixedChatEntry => Boolean(e));
     const regularAll = simpleMixedChats.filter((e) => !validPinnedSet.has(e.thread.id));
     const regularDms = regularAll.filter((e) => e.kind === 'dm');
     const fold = partitionFoldableDms(regularDms, {
@@ -123,8 +128,9 @@ export function SidebarSimpleLists({
       regularVisibleEntries: regularAll.filter((e) => !hiddenSet.has(e.thread.id)),
       hiddenDmCount: fold.hidden.length,
       unpinnedDmTotal: regularDms.length,
+      effectivePinnedSet: validPinnedSet,
     };
-  }, [simpleMixedChats, pinnedIds, activeThreadId, search, dmsExpanded]);
+  }, [simpleMixedChats, pinnedIds, dismissedPinIds, activeThreadId, search, dmsExpanded]);
 
   const renderGroupPreview = (g: Thread) => {
     if (g.workflow) {
@@ -155,7 +161,7 @@ export function SidebarSimpleLists({
     const active = entry.thread.id === activeThreadId;
     const shortTime = formatShortTime(entry.lastTs);
     const info = entry.info;
-    const pinned = pinnedSet.has(entry.thread.id);
+    const pinned = effectivePinnedSet.has(entry.thread.id) || pinnedSet.has(entry.thread.id);
 
     if (entry.kind === 'group') {
       const g = entry.thread;
@@ -228,7 +234,12 @@ export function SidebarSimpleLists({
                   active={active}
                   onToggle={() => toggleGroupExpand(g.id)}
                 />
-                <SidebarPinButton threadId={g.id} pinned={pinned} active={active} onTogglePin={onTogglePin} />
+                <SidebarPinButton
+                  threadId={g.id}
+                  pinned={pinned}
+                  active={active}
+                  onTogglePin={(id) => onTogglePin(id, pinned)}
+                />
               </div>
             </div>
             <QuickMarkReadButton threadId={g.id} info={info} active={active} onMarkThreadRead={onMarkThreadRead} />
@@ -315,7 +326,12 @@ export function SidebarSimpleLists({
             </span>
           </button>
           <div className="shrink-0 self-start pt-2">
-            <SidebarPinButton threadId={dm.id} pinned={pinned} active={active} onTogglePin={onTogglePin} />
+            <SidebarPinButton
+              threadId={dm.id}
+              pinned={pinned}
+              active={active}
+              onTogglePin={(id) => onTogglePin(id, pinned)}
+            />
           </div>
         </div>
         <QuickMarkReadButton threadId={dm.id} info={info} active={active} onMarkThreadRead={onMarkThreadRead} />

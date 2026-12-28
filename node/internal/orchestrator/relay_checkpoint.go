@@ -35,10 +35,9 @@ var (
 	mdHorizontalRuleRe  = regexp.MustCompile(`^\s*([-*_]\s*){3,}$`)
 )
 
-// stripNonMentionMarkdown masks fenced code blocks (``` and ~~~), Markdown blockquotes (> ...),
-// and inline backtick code spans (`...` / ``...``) with equal-length ASCII spaces so mention
-// scanning never misfires on quoted examples, JSON snippets, or inline code.
-func stripNonMentionMarkdown(raw string) string {
+// stripFencedAndQuotedMarkdown masks fenced code blocks (``` and ~~~) and Markdown blockquotes
+// (> ...) with equal-length ASCII spaces while preserving newlines and byte offsets.
+func stripFencedAndQuotedMarkdown(raw string) string {
 	if raw == "" {
 		return ""
 	}
@@ -76,8 +75,95 @@ func stripNonMentionMarkdown(raw string) string {
 		}
 	}
 
-	joined := strings.Join(lines, "\n")
-	return stripInlineCodeSpans(joined)
+	return strings.Join(lines, "\n")
+}
+
+// stripNonMentionMarkdown masks fenced code blocks (``` and ~~~), Markdown blockquotes (> ...),
+// and inline backtick code spans (`...` / ``...``) with equal-length ASCII spaces so mention
+// scanning never misfires on quoted examples, JSON snippets, or inline code.
+func stripNonMentionMarkdown(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	return stripInlineCodeSpans(stripFencedAndQuotedMarkdown(raw))
+}
+
+func isBroadcastMentionAlias(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "全体成员", "所有人", "all", "everyone", "here":
+		return true
+	default:
+		return false
+	}
+}
+
+func findClosingBacktickRun(b []byte, start, tickCount int) (int, int) {
+	n := len(b)
+	for j := start; j < n; {
+		if b[j] != '`' {
+			j++
+			continue
+		}
+		runStart := j
+		for j < n && b[j] == '`' {
+			j++
+		}
+		if j-runStart == tickCount {
+			return runStart, j
+		}
+	}
+	return -1, -1
+}
+
+func canUnwrapExactBacktickMention(b []byte, tickStart, contentStart, closeStart, closeEnd int, exactNames map[string]struct{}) bool {
+	if closeStart <= contentStart+1 || b[contentStart] != '@' {
+		return false
+	}
+	if tickStart > 0 && isMentionWordByte(b[tickStart-1]) {
+		return false
+	}
+	if closeEnd < len(b) && isMentionWordByte(b[closeEnd]) {
+		return false
+	}
+	inner := string(b[contentStart+1 : closeStart])
+	if strings.ContainsAny(inner, "\r\n") || isBroadcastMentionAlias(inner) {
+		return false
+	}
+	_, ok := exactNames[inner]
+	return ok
+}
+
+// unwrapExactBacktickMentions unwraps standalone single-backtick tokens (`@ExactName`) that
+// exactly match a known group member name (excluding broadcast aliases), replacing only the
+// surrounding backticks with ASCII spaces so subsequent inline-code stripping preserves them
+// while still masking multi-token code snippets, double-backticks, and unknown tokens.
+func unwrapExactBacktickMentions(s string, exactNames map[string]struct{}) string {
+	if len(exactNames) == 0 || !strings.ContainsRune(s, '`') {
+		return s
+	}
+	b := []byte(s)
+	n := len(b)
+	for i := 0; i < n; {
+		if b[i] != '`' {
+			i++
+			continue
+		}
+		tickStart := i
+		for i < n && b[i] == '`' {
+			i++
+		}
+		tickCount := i - tickStart
+		closeStart, closeEnd := findClosingBacktickRun(b, i, tickCount)
+		if closeStart < 0 {
+			continue
+		}
+		if tickCount == 1 && canUnwrapExactBacktickMention(b, tickStart, i, closeStart, closeEnd, exactNames) {
+			b[tickStart] = ' '
+			b[closeStart] = ' '
+		}
+		i = closeEnd
+	}
+	return string(b)
 }
 
 func countLeadingChar(s string, ch byte) int {
@@ -140,20 +226,17 @@ func isMentionWordByte(b byte) bool {
 }
 
 // extractMentionedGroupMembers finds @Member mentions in a group reply after stripping
-// fenced code blocks, Markdown quote lines, and inline code spans.
+// fenced code blocks, Markdown quote lines, and inline code spans (while preserving standalone
+// single-backtick `@ExactMember` handoffs that match a known group member name).
 // Candidates are matched longest-name-first with byte-span consumption (preventing short
 // prefix names from misfiring on longer names) and left-boundary checking (blocking emails).
 func extractMentionedGroupMembers(replyText, senderID string, members []string, agents map[string]*AgentRecord) []string {
-	cleaned := stripNonMentionMarkdown(replyText)
-	if !strings.ContainsRune(cleaned, '@') {
-		return nil
-	}
-
 	type candidate struct {
 		id   string
 		name string
 	}
 	seenCand := make(map[string]struct{}, len(members))
+	exactNames := make(map[string]struct{}, len(members))
 	cands := make([]candidate, 0, len(members))
 	for _, mid := range members {
 		if mid == senderID {
@@ -172,6 +255,16 @@ func extractMentionedGroupMembers(replyText, senderID string, members []string, 
 		}
 		seenCand[mid] = struct{}{}
 		cands = append(cands, candidate{id: mid, name: name})
+		if !isBroadcastMentionAlias(name) {
+			exactNames[name] = struct{}{}
+		}
+	}
+
+	noFenceOrQuote := stripFencedAndQuotedMarkdown(replyText)
+	unwrapped := unwrapExactBacktickMentions(noFenceOrQuote, exactNames)
+	cleaned := stripInlineCodeSpans(unwrapped)
+	if !strings.ContainsRune(cleaned, '@') {
+		return nil
 	}
 	sort.Slice(cands, func(i, j int) bool {
 		if len(cands[i].name) != len(cands[j].name) {

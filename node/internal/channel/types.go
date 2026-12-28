@@ -35,6 +35,7 @@ type InboundMessage struct {
 	ContextToken string // WeChat iLink context_token (must be echoed on reply)
 	MessageID    string
 	IsGroup      bool
+	IsVoice      bool
 }
 
 type OutboundTarget struct {

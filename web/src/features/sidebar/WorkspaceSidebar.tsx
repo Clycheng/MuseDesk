@@ -96,9 +96,9 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     userInitial,
   } = props;
 
-  const { pinnedIds, pinnedSet, togglePin } = useSidebarPins(props.activeHostId);
-  const handleTogglePin = (threadId: string) => {
-    const nowPinned = togglePin(threadId);
+  const { pinnedIds, pinnedSet, dismissedDefaultPinIds, togglePin } = useSidebarPins(props.activeHostId);
+  const handleTogglePin = (threadId: string, currentlyPinned?: boolean) => {
+    const nowPinned = togglePin(threadId, currentlyPinned);
     props.onFlash(nowPinned ? pick('已置顶到「常用」', 'Pinned to Favorites') : pick('已取消置顶', 'Unpinned'));
   };
 
@@ -230,6 +230,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
             activeThreadId={props.activeThreadId}
             pinnedIds={pinnedIds}
             pinnedSet={pinnedSet}
+            dismissedPinIds={dismissedDefaultPinIds}
             search={search}
             enabledSkillsCount={enabledSkillsCount}
             agentById={props.agentById}
@@ -261,6 +262,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
             attentionByThreadId={attentionSummary.byThreadId}
             pinnedIds={pinnedIds}
             pinnedSet={pinnedSet}
+            dismissedPinIds={dismissedDefaultPinIds}
             search={search}
             agentById={props.agentById}
             dmOf={props.dmOf}
