@@ -344,4 +344,36 @@ describe('wsDispatch envelope handling', () => {
       expect(grad).toBeLessThan(12);
     }
   });
+
+  it('flashes banner and preserves errorCode on cloud_quota_exhausted and cloud_seat_expired events', () => {
+    sendEnv({
+      type: 'host.state',
+      hostId: 'h1',
+      body: {
+        agents: [{ id: 'a1', name: 'Alice', role: 'Analyst', engine: 'managed_api', status: 'busy' }],
+        threads: [{ id: 'dm-a1', type: 'dm', name: 'Alice', agentId: 'a1', members: ['a1'], messages: [] }],
+      },
+    });
+    for (const code of ['cloud_quota_exhausted', 'cloud_seat_expired'] as const) {
+      sendEnv({
+        type: 'agent.event',
+        hostId: 'h1',
+        threadId: 'dm-a1',
+        agentId: 'a1',
+        body: {
+          agentId: 'a1',
+          kind: 'error',
+          code,
+          message: `cloud-err:${code}`,
+        },
+      });
+      const st = useWorkspaceStore.getState();
+      const th = st.threads.find((t) => t.id === 'h1:dm-a1');
+      const lastMsg = th?.messages[th.messages.length - 1];
+      expect(lastMsg?.from).toBe('system');
+      expect(lastMsg?.errorCode).toBe(code);
+      expect(lastMsg?.text).toContain(`cloud-err:${code}`);
+      expect(st.flashText).toContain(`cloud-err:${code}`);
+    }
+  });
 });

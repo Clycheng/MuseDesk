@@ -41,6 +41,9 @@ const version = "0.6.12"
 const defaultUpgradeServerURL = "https://musedesk.cc"
 
 func buildDrivers() map[protocol.EngineID]driver.EngineDriver {
+	if config.IsCloudSandboxMode() {
+		return map[protocol.EngineID]driver.EngineDriver{}
+	}
 	return map[protocol.EngineID]driver.EngineDriver{
 		protocol.EngineClaude:      driver.NewClaudeDriver(),
 		protocol.EngineCodex:       driver.NewCodexDriver(),

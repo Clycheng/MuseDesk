@@ -124,6 +124,9 @@ func resolveLocalPath(raw string) string {
 }
 
 func (o *Orchestrator) buildFSShortcuts(workspacePath string) []fsShortcut {
+	if isCloudSandboxMode() {
+		return cloudSandboxShortcuts()
+	}
 	out := make([]fsShortcut, 0, 6)
 	seen := map[string]bool{}
 	add := func(label, p, kind string) {
@@ -183,9 +186,23 @@ func (o *Orchestrator) handleFSList(rawPath, workspacePath string, showHidden bo
 	if target == "" {
 		if len(shortcuts) > 0 {
 			target = shortcuts[0].Path
-		} else if home, err := os.UserHomeDir(); err == nil {
-			target = home
+		} else if !isCloudSandboxMode() {
+			if home, err := os.UserHomeDir(); err == nil {
+				target = home
+			}
 		}
+	}
+	if sandboxed, serr := validateCloudSandboxFSPath(target); serr != nil {
+		o.sendEnv("fs.list.result", "", "", map[string]any{
+			"ok":        false,
+			"path":      "",
+			"shortcuts": shortcuts,
+			"entries":   []fsEntry{},
+			"error":     serr.Error(),
+		})
+		return
+	} else if isCloudSandboxMode() {
+		target = sandboxed
 	}
 
 	st, err := os.Stat(target)
@@ -436,6 +453,12 @@ func (o *Orchestrator) handleFSReadFile(rawPath, requestID string) {
 		fail(clean, "出于安全策略，已拦截敏感凭证/密钥文件的远程读取")
 		return
 	}
+	if sandboxed, serr := validateCloudSandboxFSPath(clean); serr != nil {
+		fail(clean, serr.Error())
+		return
+	} else if isCloudSandboxMode() {
+		clean = sandboxed
+	}
 	info, err := os.Stat(clean)
 	if err != nil {
 		fail(clean, "本机找不到该文件")
@@ -550,6 +573,12 @@ func (o *Orchestrator) handleFSReadImage(rawPath, requestID string) {
 		fail(clean, "需要有效的本机图片绝对路径")
 		return
 	}
+	if sandboxed, serr := validateCloudSandboxFSPath(clean); serr != nil {
+		fail(clean, serr.Error())
+		return
+	} else if isCloudSandboxMode() {
+		clean = sandboxed
+	}
 	mime := localImageMime(clean)
 	if mime == "" {
 		fail(clean, "仅支持预览图片文件（PNG / JPG / WebP / GIF / SVG / AVIF）")
@@ -587,6 +616,9 @@ func (o *Orchestrator) handleFSReadImage(rawPath, requestID string) {
 }
 
 func (o *Orchestrator) allowedUploadRoots() []string {
+	if isCloudSandboxMode() {
+		return cloudSandboxUploadRoots()
+	}
 	candidates := make([]string, 0, 12)
 	if strings.TrimSpace(o.defaultWorkspace) != "" {
 		candidates = append(candidates, o.defaultWorkspace)
@@ -715,6 +747,11 @@ func (o *Orchestrator) validateUploadDir(rawDir, _ string) (string, error) {
 	realDir = filepath.Clean(realDir)
 	if isSensitiveUploadDir(realDir) {
 		return "", fmt.Errorf("出于安全策略，不允许向敏感配置目录上传文件")
+	}
+	if sandboxed, serr := validateCloudSandboxFSPath(realDir); serr != nil {
+		return "", serr
+	} else if isCloudSandboxMode() {
+		realDir = sandboxed
 	}
 	roots := o.allowedUploadRoots()
 	if !isWithinAnyRoot(realDir, roots) {

@@ -135,6 +135,17 @@ export function handleAgentCompletionEvent(
           : t,
       ),
     });
+    if (errCode === 'cloud_quota_exhausted' || errCode === 'cloud_seat_expired') {
+      clearCompletionTimer(tid);
+      get().flash(
+        String(
+          b.message ||
+            (errCode === 'cloud_seat_expired'
+              ? '云端席位已到期：请在 7 天保留期内导出数据或续费继续使用'
+              : '云端席位预算已达硬熔断上限：请续费或导出数据切回免费本地版'),
+        ),
+      );
+    }
     if (errCode === 'relay_limit_reached') {
       clearCompletionTimer(tid);
       if (isActivelyReadingThread(get, tid)) {

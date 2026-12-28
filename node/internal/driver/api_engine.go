@@ -337,11 +337,15 @@ func (s *apiSession) SendPrompt(_ context.Context, text string, attachments ...P
 				return
 			}
 			safeMsg := config.SanitizeSecret(err.Error(), s.secret, s.cfg.APIKey)
+			errCode := "api_error"
+			if coded, ok := extractAPICodedError(err); ok {
+				errCode = coded
+			}
 			s.emit(protocol.AgentEvent{
 				Kind:    "error",
 				TurnID:  turnID,
 				Engine:  protocol.EngineID(s.cfg.ID),
-				Code:    "api_error",
+				Code:    errCode,
 				Message: safeMsg,
 			})
 			s.emit(protocol.AgentEvent{
@@ -471,6 +475,9 @@ func (s *apiSession) runTurnLoop(ctx context.Context, turnID string, snapshot []
 		}
 
 		if step.Err != nil {
+			if codedErr, ok := parseCloudQuotaHTTP402(step.HTTPStatus, step.RawErrBody); ok {
+				return replyBuf.String(), lastInTok, totalOutTok, lastTotalTok, codedErr
+			}
 			return replyBuf.String(), lastInTok, totalOutTok, lastTotalTok, step.Err
 		}
 
