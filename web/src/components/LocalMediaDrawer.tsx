@@ -41,7 +41,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { MarkdownBody } from '@/components/MarkdownBody';
+import { DocumentPreviewFrame } from '@/components/DocumentPreviewFrame';
 import { APPLE_SPRING } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
@@ -1465,17 +1465,15 @@ export function LocalImageLightbox({
 }
 
 export function LocalFilePreviewModal({
-  viewer,
-  onClose,
-  uiMode = 'geek',
-  canCite = false,
-  onCiteFile,
+  viewer, onClose, uiMode = 'geek', canCite = false, onCiteFile, workspaceRoot, onOpenLocalFile,
 }: {
   viewer: LocalFileViewerState;
   onClose: () => void;
   uiMode?: UIMode;
   canCite?: boolean;
   onCiteFile?: (file: ReferencedLocalFile) => void;
+  workspaceRoot?: string;
+  onOpenLocalFile?: (localPath: string) => void;
 }) {
   const { pick } = useT();
   const isSimple = uiMode === 'simple';
@@ -1995,9 +1993,7 @@ export function LocalFilePreviewModal({
                   }`}
                 />
               ) : showRendered && isMarkdown ? (
-                <div className="mx-auto max-w-[780px] rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)] p-5 shadow-xs sm:p-7">
-                  <MarkdownBody text={viewer.textContent} />
-                </div>
+                <DocumentPreviewFrame content={viewer.textContent} currentFilePath={viewer.path} workspaceRoot={workspaceRoot} onOpenLocalFile={onOpenLocalFile} wide={expanded} onWideChange={setExpanded} />
               ) : viewer.isText ? (
                 <pre
                   data-testid="file-source-pre"
