@@ -32,13 +32,14 @@ func (b *Bridge) ObserveEnvelope(env protocol.Envelope) {
 	b.mu.Lock()
 	p := b.pending[env.ThreadID]
 	if p == nil {
-		if kind == protocol.EventKindError {
+		switch kind {
+		case protocol.EventKindError:
 			code, _ := env.Body["code"].(string)
 			if protocol.IsAutoPauseEventCode(code) {
 				b.handleAutoPausePushLocked(env, code, nil)
 				return
 			}
-		} else if kind == protocol.EventKindGroupConcluded {
+		case protocol.EventKindGroupConcluded:
 			summary, _ := env.Body["summary"].(string)
 			b.handleGroupTerminalPushLocked(env.ThreadID, protocol.CodeGroupConcluded, summary)
 			return
@@ -356,61 +357,64 @@ func (b *Bridge) handleGroupTerminalPushLocked(threadID, code, rawHint string) {
 	b.lastPauseNotify[debounceKey] = now
 	b.mu.Unlock()
 
-	go func() {
-		if b.backend == nil {
-			return
+	go b.dispatchGroupTerminalPush(threadID, code, rawHint, targets)
+}
+
+func (b *Bridge) dispatchGroupTerminalPush(threadID, code, rawHint string, targets []OutboundTarget) {
+	if b.backend == nil {
+		return
+	}
+	var matched *ThreadInfo
+	threadIdx := 0
+	for i, th := range b.backend.ListChannelThreads() {
+		if th.ID == threadID {
+			cp := th
+			matched = &cp
+			threadIdx = i + 1
+			break
 		}
-		var matched *ThreadInfo
-		threadIdx := 0
-		for i, th := range b.backend.ListChannelThreads() {
-			if th.ID == threadID {
-				cp := th
-				matched = &cp
-				threadIdx = i + 1
-				break
+	}
+	// Only proactively notify on group threads so routine 1:1 DM turns never spam IM.
+	if matched == nil || matched.Type != "group" {
+		return
+	}
+	threadName := strings.TrimSpace(matched.Name)
+	if threadName == "" {
+		threadName = threadID
+	}
+	wsName := strings.TrimSpace(matched.WorkspaceName)
+	header := fmt.Sprintf("群聊：**%s**", threadName)
+	if wsName != "" {
+		header = fmt.Sprintf("群聊：**%s**（空间：%s）", threadName, wsName)
+	}
+
+	title := "🔔 群聊等待你拍板"
+	switch code {
+	case protocol.CodeGroupCompleted:
+		title = "✅ 群聊已收口出结论"
+	case protocol.CodeGroupConcluded:
+		title = "🔔 群聊讨论已收口"
+	}
+
+	rawSummary := strings.TrimSpace(rawHint)
+	if latest, ok := b.backend.GetLatestAssistantMessage(threadID); ok && strings.TrimSpace(latest) != "" {
+		rawSummary = strings.TrimSpace(latest)
+	}
+
+	tip := "回复 /agents 查看会话或前往网页端查看详情"
+	if threadIdx > 0 {
+		tip = fmt.Sprintf("回复 `展开` 查看全文，或 `/switch %d` 直接切入该群拍板", threadIdx)
+	}
+	for _, tg := range targets {
+		go func(target OutboundTarget) {
+			ck := chatKey(target.Channel, target.ChatID)
+			summaryBlock := ""
+			if rawSummary != "" {
+				summaryBlock = "\n\n" + b.prepareOutboundTextForThread(ck, threadID, rawSummary)
 			}
-		}
-		// Only proactively notify on group threads so routine 1:1 DM turns never spam IM.
-		if matched == nil || matched.Type != "group" {
-			return
-		}
-		threadName := strings.TrimSpace(matched.Name)
-		if threadName == "" {
-			threadName = threadID
-		}
-		wsName := strings.TrimSpace(matched.WorkspaceName)
-		header := fmt.Sprintf("群聊：**%s**", threadName)
-		if wsName != "" {
-			header = fmt.Sprintf("群聊：**%s**（空间：%s）", threadName, wsName)
-		}
-
-		title := "🔔 群聊等待你拍板"
-		if code == protocol.CodeGroupCompleted {
-			title = "✅ 群聊已收口出结论"
-		} else if code == protocol.CodeGroupConcluded {
-			title = "🔔 群聊讨论已收口"
-		}
-
-		rawSummary := strings.TrimSpace(rawHint)
-		if latest, ok := b.backend.GetLatestAssistantMessage(threadID); ok && strings.TrimSpace(latest) != "" {
-			rawSummary = strings.TrimSpace(latest)
-		}
-
-		tip := "回复 /agents 查看会话或前往网页端查看详情"
-		if threadIdx > 0 {
-			tip = fmt.Sprintf("回复 `展开` 查看全文，或 `/switch %d` 直接切入该群拍板", threadIdx)
-		}
-		for _, tg := range targets {
-			go func(target OutboundTarget) {
-				ck := chatKey(target.Channel, target.ChatID)
-				summaryBlock := ""
-				if rawSummary != "" {
-					summaryBlock = "\n\n" + b.prepareOutboundTextForThread(ck, threadID, rawSummary)
-				}
-				b.sendReply(target, title, fmt.Sprintf("%s%s\n\n%s", header, summaryBlock, tip))
-			}(tg)
-		}
-	}()
+			b.sendReply(target, title, fmt.Sprintf("%s%s\n\n%s", header, summaryBlock, tip))
+		}(tg)
+	}
 }
 
 // NotifyScheduledResult pushes a completed scheduled task report (and any linked
