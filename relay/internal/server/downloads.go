@@ -16,7 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const defaultNodeVersion = "0.6.7"
+const defaultNodeVersion = "0.6.8"
 
 type nodeTarget struct {
 	OS       string
