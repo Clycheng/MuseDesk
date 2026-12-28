@@ -327,13 +327,37 @@ export interface AdminPlanDeleteTargetPreview {
   withinFreeWindow?: boolean;
 }
 
+export interface AdminPlanUpdateAgentPreview {
+  agentId: string;
+  currentName: string;
+  newName?: string;
+  currentRole?: string;
+  newRole?: string;
+  currentGrad?: number;
+  newGrad?: number;
+  workspaceId?: string;
+  workspaceName?: string;
+}
+
 export interface AdminPlanPreview {
   summary: string;
   createAgents?: AdminPlanAgentPreview[];
+  updateAgents?: AdminPlanUpdateAgentPreview[];
   createGroups?: AdminPlanGroupPreview[];
   updateGroups?: AdminPlanUpdateGroupPreview[];
   deleteAgents?: AdminPlanDeleteTargetPreview[];
   deleteGroups?: AdminPlanDeleteTargetPreview[];
+}
+
+export interface AdminUpdatedAgentRef {
+  agentId: string;
+  threadId: string;
+  oldName?: string;
+  name: string;
+  oldRole?: string;
+  role: string;
+  oldGrad?: number;
+  grad?: number;
 }
 
 export interface AdminCreatedAgentRef {
@@ -360,6 +384,7 @@ export interface AdminReceipt {
   status: 'applied' | 'partial_failed';
   errorMessage?: string;
   createdAgents?: AdminCreatedAgentRef[];
+  updatedAgents?: AdminUpdatedAgentRef[];
   createdGroups?: AdminCreatedGroupRef[];
   createdAt: number;
 }

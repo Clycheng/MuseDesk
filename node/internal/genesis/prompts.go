@@ -107,6 +107,9 @@ func buildUnifiedCreateUserPrompt(req RunRequest, official []OfficialSkillOption
 		lang = "en"
 	}
 	fmt.Fprintf(&sb, "Target Language: %s\n", lang)
+	if existing := sanitizeNonEmptySlice(req.ExistingNames, 40); len(existing) > 0 {
+		fmt.Fprintf(&sb, "Existing Employee Names (DO NOT reuse any of these unless User Request explicitly mandates a specific Name): %s\n", strings.Join(existing, ", "))
+	}
 	fmt.Fprintf(&sb, "User Request:\n%s\n", strings.TrimSpace(req.Prompt))
 	if len(official) > 0 {
 		sb.WriteString("\nOfficial Skills Catalog (choose ONLY from these exact IDs):\n")
@@ -128,6 +131,9 @@ func buildAct1UserPrompt(req RunRequest, materialSummary string) string {
 		lang = "en"
 	}
 	fmt.Fprintf(&sb, "Target Language: %s\n", lang)
+	if existing := sanitizeNonEmptySlice(req.ExistingNames, 40); len(existing) > 0 {
+		fmt.Fprintf(&sb, "Existing Employee Names (DO NOT reuse any of these unless User Request explicitly mandates a specific Name): %s\n", strings.Join(existing, ", "))
+	}
 	fmt.Fprintf(&sb, "User Request:\n%s\n", strings.TrimSpace(req.Prompt))
 	if materialSummary != "" {
 		fmt.Fprintf(&sb, "\nLocal Reference Materials (studied locally):\n%s\n", sliceHeadTailRunes(materialSummary, 6000))
@@ -490,7 +496,40 @@ func buildSkillRefsFromIDs(officialIDs []string, baseRefs []protocol.SkillRef) [
 	return out
 }
 
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func stripTrailingNumericSuffix(s string) string {
+	cur := strings.TrimSpace(s)
+	for {
+		idx := strings.LastIndexAny(cur, " \t")
+		if idx <= 0 {
+			return cur
+		}
+		tail := strings.TrimSpace(cur[idx+1:])
+		if !isASCIIDigits(tail) {
+			return cur
+		}
+		prefix := strings.TrimSpace(cur[:idx])
+		if prefix == "" {
+			return cur
+		}
+		cur = prefix
+	}
+}
+
 // ResolveUniqueName deduplicates desiredName against existingNames (case-insensitive).
+// If desiredName is unused it is returned verbatim; otherwise trailing numeric duplicate
+// suffixes (e.g. "周衡 4", "周衡 3 2") are stripped before picking the next unused "<base> <n>".
 func ResolveUniqueName(desiredName string, existingNames []string) string {
 	base := strings.TrimSpace(desiredName)
 	if base == "" {
@@ -505,13 +544,14 @@ func ResolveUniqueName(desiredName string, existingNames []string) string {
 	if !taken[strings.ToLower(base)] {
 		return base
 	}
-	for i := 2; i <= 99; i++ {
-		cand := fmt.Sprintf("%s %d", base, i)
+	root := stripTrailingNumericSuffix(base)
+	for i := 2; i <= 999; i++ {
+		cand := fmt.Sprintf("%s %d", root, i)
 		if !taken[strings.ToLower(cand)] {
 			return cand
 		}
 	}
-	return base + " 100"
+	return root + " 1000"
 }
 
 // DefaultSpecializedName creates `<baseName> · 业务特训` (or ` · Custom`) deduplicated against existingNames.

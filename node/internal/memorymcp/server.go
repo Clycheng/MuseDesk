@@ -358,7 +358,7 @@ func adminToolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "musedesk_admin_apply_plan",
-			"description": "Submit one batched L2/L3 team-orchestration plan (create up to 20 employees, create up to 5 project groups, incrementally updateGroups, or perform Option-B controlled deletion of same-workspace agents/groups: <=30m direct user turn free-delete, older/mixed/relayed require confirmation). Presents one human-readable approval card when confirmation is required.",
+			"description": "Submit one batched L2/L3 team-orchestration plan (create up to 20 employees, update up to 20 same-workspace non-admin employees' name/role/grad via updateAgents, create up to 5 project groups, incrementally updateGroups, or perform Option-B controlled deletion of same-workspace agents/groups: <=30m direct user turn free-delete, older/mixed/relayed require confirmation). Pure updateAgents on a direct user turn applies immediately without an approval card.",
 			"inputSchema": map[string]any{
 				"type":     "object",
 				"required": []string{"summary"},
@@ -442,6 +442,21 @@ func adminToolDefinitions() []map[string]any {
 										},
 									},
 								},
+							},
+						},
+					},
+					"updateAgents": map[string]any{
+						"type":        "array",
+						"maxItems":    20,
+						"description": "Up to 20 existing same-workspace non-admin employees to rename or update role/grad without changing permissions, engine, or workspace. Pure updateAgents on a direct user turn executes immediately without approval card.",
+						"items": map[string]any{
+							"type":     "object",
+							"required": []string{"agentId"},
+							"properties": map[string]any{
+								"agentId": map[string]any{"type": "string", "description": "Existing same-workspace non-admin agentId."},
+								"name":    map[string]any{"type": "string", "description": "Optional new display name (1-40 chars)."},
+								"role":    map[string]any{"type": "string", "description": "Optional new role/title (1-60 chars)."},
+								"grad":    map[string]any{"type": "integer", "minimum": 0, "maximum": 5, "description": "Optional avatar gradient index (0-5)."},
 							},
 						},
 					},

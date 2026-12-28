@@ -35,7 +35,7 @@ function formatWorkspaceLabel(
 }
 
 function buildPlanCountPills(
-  c: { aCount: number; gCount: number; uCount: number; daCount: number; dgCount: number },
+  c: { aCount: number; uaCount: number; gCount: number; uCount: number; daCount: number; dgCount: number },
   pick: (zh: string, en: string) => string,
 ): string {
   const zh: string[] = [];
@@ -49,6 +49,10 @@ function buildPlanCountPills(
   } else if (c.gCount > 0) {
     zh.push(`新建 ${c.gCount} 个群`);
     en.push(pl(c.gCount, 'group', 'groups'));
+  }
+  if (c.uaCount > 0) {
+    zh.push(`更新 ${c.uaCount} 位员工`);
+    en.push(`update ${pl(c.uaCount, 'employee', 'employees')}`);
   }
   if (c.uCount > 0) {
     zh.push(`调整 ${c.uCount} 个群`);
@@ -168,14 +172,17 @@ export function PlatformAdminPlanCard({
   }
 
   const agents = preview?.createAgents ?? [];
+  const updateAgents = preview?.updateAgents ?? [];
   const groups = preview?.createGroups ?? [];
   const updateGroups = preview?.updateGroups ?? [];
   const deleteAgents = preview?.deleteAgents ?? [];
   const deleteGroups = preview?.deleteGroups ?? [];
-  const [aCount, gCount, uCount, daCount, dgCount] = [agents.length, groups.length, updateGroups.length, deleteAgents.length, deleteGroups.length];
+  const [aCount, uaCount, gCount, uCount, daCount, dgCount] = [
+    agents.length, updateAgents.length, groups.length, updateGroups.length, deleteAgents.length, deleteGroups.length,
+  ];
   const hasDeletes = daCount > 0 || dgCount > 0;
-  const hasNonDeletes = aCount > 0 || gCount > 0 || uCount > 0;
-  const countPill = buildPlanCountPills({ aCount, gCount, uCount, daCount, dgCount }, pick);
+  const hasNonDeletes = aCount > 0 || uaCount > 0 || gCount > 0 || uCount > 0;
+  const countPill = buildPlanCountPills({ aCount, uaCount, gCount, uCount, daCount, dgCount }, pick);
 
   const handleTrigger = (allow: boolean) => {
     if (submittingDecision !== null) return;
@@ -269,6 +276,18 @@ export function PlatformAdminPlanCard({
               );
             })}
           </div>
+        </div>
+      )}
+
+      {uaCount > 0 && (
+        <div data-testid="admin-plan-update-agents" className="space-y-1.5 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] p-3">
+          <div className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">{pick(`拟更新员工信息（${uaCount} 位）`, `Update Employees (${uaCount})`)}</div>
+          {updateAgents.map((ua, idx) => (
+            <div key={`${ua.agentId}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--surface-solid)] px-3 py-2 text-xs ring-1 ring-amber-500/20">
+              <span className="truncate font-semibold text-[var(--ink)]">{ua.newName && ua.newName !== ua.currentName ? `${ua.currentName} → ${ua.newName}` : ua.currentName}</span>
+              {ua.newRole && <span className="truncate text-[11px] text-[var(--ink-2)]">{ua.currentRole ? `${ua.currentRole} → ${ua.newRole}` : ua.newRole}</span>}
+            </div>
+          ))}
         </div>
       )}
 
@@ -473,7 +492,8 @@ export function PlatformAdminReceiptCard({
   const isPartial = receipt.status === 'partial_failed';
   const createdGroups = receipt.createdGroups ?? [];
   const createdAgents = receipt.createdAgents ?? [];
-  const [aCount, gCount] = [createdAgents.length, createdGroups.length];
+  const updatedAgents = receipt.updatedAgents ?? [];
+  const [aCount, uaCount, gCount] = [createdAgents.length, updatedAgents.length, createdGroups.length];
   const appliedHeader = pick(
     aCount > 0 && gCount > 0
       ? `已完成组建 · 新建 ${aCount} 位员工、${gCount} 个群`
@@ -481,20 +501,24 @@ export function PlatformAdminReceiptCard({
         ? `已完成组建 · 新建 ${aCount} 位员工`
         : gCount > 0
           ? `已完成组建 · 新建 ${gCount} 个群`
-          : /删除|清理|移除/.test(receipt.summary || '')
-            ? '已完成清理'
-            : /调整|更新|成员|组长/.test(receipt.summary || '')
-              ? '已完成调整'
-              : '已完成编排变更',
+          : uaCount > 0
+            ? `已完成更新 · 更新 ${uaCount} 位员工`
+            : /删除|清理|移除/.test(receipt.summary || '')
+              ? '已完成清理'
+              : /调整|更新|成员|组长/.test(receipt.summary || '')
+                ? '已完成调整'
+                : '已完成编排变更',
     aCount > 0 && gCount > 0
       ? `Created · ${pl(aCount, 'employee', 'employees')}, ${pl(gCount, 'group', 'groups')}`
       : aCount > 0
         ? `Created · ${pl(aCount, 'employee', 'employees')}`
         : gCount > 0
           ? `Created · ${pl(gCount, 'group', 'groups')}`
-          : /delete|clean|remove|删除|清理/i.test(receipt.summary || '')
-            ? 'Deletion Applied'
-            : 'Changes Applied',
+          : uaCount > 0
+            ? `Updated · ${pl(uaCount, 'employee', 'employees')}`
+            : /delete|clean|remove|删除|清理/i.test(receipt.summary || '')
+              ? 'Deletion Applied'
+              : 'Changes Applied',
   );
   const rawErr = (receipt.errorMessage || '').trim();
   const displayError =
