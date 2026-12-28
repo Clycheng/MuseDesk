@@ -301,6 +301,7 @@ export function DemoPage() {
                 )}
                 <span className="relative z-10">
                   <GroupAvatar
+                    threadId={t.id}
                     members={t.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
                     fallbackName={t.name}
                     size={42}
@@ -368,6 +369,7 @@ export function DemoPage() {
             <span className="shrink-0">
               {activeThread.type === 'group' ? (
                 <GroupAvatar
+                  threadId={activeThread.id}
                   members={activeThread.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
                   fallbackName={activeThread.name}
                   size={34}

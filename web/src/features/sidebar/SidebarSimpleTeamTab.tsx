@@ -112,6 +112,7 @@ export function SidebarSimpleTeamTab({
                   }`}
                 >
                   <GroupAvatar
+                    threadId={g.rawId || g.id}
                     members={g.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
                     fallbackName={g.name}
                     size={36}

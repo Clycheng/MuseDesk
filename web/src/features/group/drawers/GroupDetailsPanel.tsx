@@ -54,6 +54,7 @@ export function GroupDetailsPanel({
     <div className="space-y-4">
       <div className="flex flex-col items-center py-2 text-center">
         <GroupAvatar
+          threadId={thread.rawId || thread.id}
           members={thread.members.map((id) => agents.find((x) => x.id === id)).filter(Boolean) as Agent[]}
           fallbackName={thread.name}
           size={74}

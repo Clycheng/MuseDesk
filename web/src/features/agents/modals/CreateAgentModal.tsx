@@ -177,7 +177,11 @@ export function CreateAgentModal({
   return (
     <ModalShell open={open} wide onClose={creating ? () => {} : onClose}>
       <div className="flex flex-col items-center text-center">
-        <AgentAvatar name={name.trim() || activeDefaultName || '?'} grad={existingCount} size={72} />
+        <AgentAvatar
+          name={name.trim() || activeDefaultName || '?'}
+          rawId={name.trim() || activeDefaultName || 'new-agent'}
+          size={72}
+        />
         <h2 className="mt-3 text-[21px] font-bold tracking-tight">
           {isSimple ? pick('雇佣 AI 员工', 'Hire AI Employee') : pick('创建 Agent', 'Create Agent')}
         </h2>

@@ -151,7 +151,7 @@ export function WorkflowEmptyWelcome({
                   <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[11px] font-bold text-[var(--accent)] dark:text-[#60a5fa]">
                     {idx + 1}
                   </span>
-                  <AgentAvatar name={owner?.name || '?'} grad={owner?.grad ?? idx} size={28} />
+                  <AgentAvatar name={owner?.name || '?'} rawId={owner?.rawId || step.agentId} grad={owner?.grad} size={28} />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1">

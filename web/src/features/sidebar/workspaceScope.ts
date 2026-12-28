@@ -121,3 +121,30 @@ export function filterWorkspaceAgents(
         (a.profile?.strengths || []).some((s) => s.toLowerCase().includes(q))),
   );
 }
+
+export function filterWorkspaceGroups(
+  threads: Thread[],
+  hostId: string | undefined,
+  hostAgents: Agent[],
+  selectedWorkspaceId: string,
+  workspaces: WorkspaceInfo[],
+  search: string,
+): Thread[] {
+  if (!hostId) return [];
+  const q = search.trim().toLowerCase();
+  const agentNameById = q ? new Map<string, string>() : null;
+  if (agentNameById) {
+    for (const a of hostAgents) {
+      const lower = a.name.toLowerCase();
+      agentNameById.set(a.id, lower);
+      if (a.rawId) agentNameById.set(a.rawId, lower);
+    }
+  }
+  return threads.filter((t) => {
+    if (t.type !== 'group' || t.hostId !== hostId) return false;
+    if (!matchesSelectedWorkspace(selectedWorkspaceId, workspaces, t.workspace, t.workspaceId)) return false;
+    if (!q) return true;
+    if (t.name.toLowerCase().includes(q)) return true;
+    return t.members.some((mid) => (agentNameById?.get(mid) || '').includes(q));
+  });
+}

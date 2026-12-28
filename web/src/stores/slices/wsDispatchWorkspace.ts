@@ -1,6 +1,7 @@
 import { reconcileSelectedWorkspaceId } from '@/features/sidebar/workspaceScope';
 import { showDesktopNotification } from '@/lib/browserNotifications';
-import { GRADS, normalizeAgentProfile } from '@/lib/constants';
+import { resolveAvatarGradIndex } from '@/lib/avatarIdentity';
+import { normalizeAgentProfile } from '@/lib/constants';
 import { useI18nStore } from '@/lib/i18n';
 import { hostWS } from '@/lib/ws';
 import {
@@ -86,7 +87,9 @@ export function handleEntityAndWorkspaceEnvelope(
                   ? { permissionMode: a.permissionMode }
                   : {}),
                 ...(a.profile !== undefined ? { profile: parsedProfile } : {}),
-                ...(typeof parsedProfile?.grad === 'number' ? { grad: parsedProfile.grad % GRADS.length } : {}),
+                ...(typeof parsedProfile?.grad === 'number'
+                  ? { grad: resolveAvatarGradIndex(rawAid, parsedProfile.grad) }
+                  : {}),
                 ...(nextTrusted !== undefined ? { trustedRelayTargets: nextTrusted } : {}),
                 ...(typeof a.isPlatformAdmin === 'boolean' ? { isPlatformAdmin: a.isPlatformAdmin } : {}),
               }

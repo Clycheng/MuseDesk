@@ -65,7 +65,7 @@ import {
   threadLastTs,
 } from '@/features/chat/chatHelpers';
 import { WorkspaceSidebar } from '@/features/sidebar/WorkspaceSidebar';
-import { filterWorkspaceAgents, matchesSelectedWorkspace } from '@/features/sidebar/workspaceScope';
+import { filterWorkspaceAgents, filterWorkspaceGroups } from '@/features/sidebar/workspaceScope';
 import { ChatHeaderBar } from '@/features/chat/ChatHeaderBar';
 import { EmptyDmWelcomeView, OfflineHostState, OnlineEmptyHostState } from '@/features/chat/ChatEmptyStates';
 import { ChatMessageFeed } from '@/features/chat/ChatMessageFeed';
@@ -409,21 +409,9 @@ export function WorkspacePage() {
     [activeThread, selectedWorkspaceId, workspaces],
   );
   const hostAgents = useMemo(() => (activeHost ? agents.filter((a) => a.hostId === activeHost.id) : []), [agents, activeHost]);
-  const matchesWorkspace = (wsPath?: string, wsId?: string) =>
-    matchesSelectedWorkspace(selectedWorkspaceId, workspaces, wsPath, wsId);
   const hostGroups = useMemo(
-    () =>
-      activeHost
-        ? threads.filter(
-            (t) =>
-              t.type === 'group' &&
-              t.hostId === activeHost.id &&
-              matchesWorkspace(t.workspace, t.workspaceId) &&
-              (!search.trim() || t.name.includes(search.trim())),
-          )
-        : [],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [threads, activeHost, selectedWorkspaceId, workspaces, search],
+    () => filterWorkspaceGroups(threads, activeHost?.id, hostAgents, selectedWorkspaceId, workspaces, search),
+    [threads, activeHost, hostAgents, selectedWorkspaceId, workspaces, search],
   );
   const filteredAgents = useMemo(
     () => filterWorkspaceAgents(hostAgents, threads, selectedWorkspaceId, workspaces, search),

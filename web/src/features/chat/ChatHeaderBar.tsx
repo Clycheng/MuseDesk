@@ -199,6 +199,7 @@ export function ChatHeaderBar({
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <span className="shrink-0">
               <GroupAvatar
+                threadId={activeThread.rawId || activeThread.id}
                 members={activeThread.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
                 fallbackName={activeThread.name}
                 size={34}

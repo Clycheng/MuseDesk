@@ -296,4 +296,52 @@ describe('wsDispatch envelope handling', () => {
     expect(useWorkspaceStore.getState().workspaces.map((w) => w.id)).toEqual(['ws_beta']);
     expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('all');
   });
+
+  it('stably orders agents/threads and preserves deterministic grads regardless of host.state payload order', () => {
+    const agentsA = [
+      { id: 'a_zeta', name: 'MuseDesk前端工程师', role: 'Frontend', engine: 'claude', status: 'idle' },
+      { id: 'a_alpha', name: 'MuseDesk 负责人', role: 'Lead', engine: 'codex', status: 'idle' },
+      { id: 'a_mid', name: '顾言', role: 'PM', engine: 'antigravity', status: 'idle', profile: { grad: -5 } },
+    ];
+    const threadsA = [
+      { id: 'g_02', type: 'group', name: '设计评审群', members: ['a_alpha', 'a_mid'], messages: [] },
+      { id: 'dm-a_zeta', type: 'dm', name: 'MuseDesk前端工程师', agentId: 'a_zeta', members: ['a_zeta'], messages: [] },
+      { id: 'g_01', type: 'group', name: 'MuseDesk项目', members: ['a_alpha', 'a_zeta'], messages: [] },
+    ];
+
+    sendEnv({
+      type: 'host.state',
+      hostId: 'h1',
+      body: { agents: agentsA, threads: threadsA },
+    });
+    const firstSnapshot = {
+      agentIds: useWorkspaceStore.getState().agents.map((a) => a.id),
+      agentGrads: useWorkspaceStore.getState().agents.map((a) => [a.rawId, a.grad]),
+      threadIds: useWorkspaceStore.getState().threads.map((t) => t.id),
+    };
+
+    // Resend the exact same payload in reversed/shuffled order
+    sendEnv({
+      type: 'host.state',
+      hostId: 'h1',
+      body: {
+        agents: [agentsA[1], agentsA[2], agentsA[0]],
+        threads: [threadsA[2], threadsA[0], threadsA[1]],
+      },
+    });
+    const secondSnapshot = {
+      agentIds: useWorkspaceStore.getState().agents.map((a) => a.id),
+      agentGrads: useWorkspaceStore.getState().agents.map((a) => [a.rawId, a.grad]),
+      threadIds: useWorkspaceStore.getState().threads.map((t) => t.id),
+    };
+
+    expect(firstSnapshot.agentIds).toEqual(['h1:a_alpha', 'h1:a_mid', 'h1:a_zeta']);
+    expect(firstSnapshot.threadIds).toEqual(['h1:dm-a_zeta', 'h1:g_01', 'h1:g_02']);
+    expect(secondSnapshot).toEqual(firstSnapshot);
+    for (const [, grad] of secondSnapshot.agentGrads) {
+      expect(typeof grad).toBe('number');
+      expect(grad).toBeGreaterThanOrEqual(0);
+      expect(grad).toBeLessThan(12);
+    }
+  });
 });
