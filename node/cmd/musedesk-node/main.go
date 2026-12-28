@@ -300,45 +300,9 @@ func runDoctorExport(ctx context.Context, cmd *cobra.Command, exportPath string)
 
 	if baseDir, err := config.BaseDir(); err == nil {
 		dbStats = diagnostics.CollectSQLiteStats(filepath.Join(baseDir, "data"))
-		engStore := config.NewEngineConfigStore(baseDir)
-		if ef, err := engStore.Load(); err == nil && ef != nil {
-			for _, raw := range ef.Engines {
-				if strings.TrimSpace(raw.APIKey) != "" {
-					knownSecrets = append(knownSecrets, strings.TrimSpace(raw.APIKey))
-				}
-				for _, v := range raw.Env {
-					if strings.TrimSpace(v) != "" && !strings.HasPrefix(strings.TrimSpace(v), "$") {
-						knownSecrets = append(knownSecrets, strings.TrimSpace(v))
-					}
-				}
-				pub := raw.ToPublic()
-				item := diagnostics.EngineItem{
-					ID:          pub.ID,
-					DisplayName: pub.DisplayName,
-					Kind:        string(pub.Kind),
-					Enabled:     pub.Enabled,
-					Model:       pub.Model,
-				}
-				if pub.Kind == protocol.EngineKindAPIOpenAI || pub.Kind == protocol.EngineKindAPIAnthropic {
-					item.Installed = true
-					if pub.HasAPIKey {
-						item.APIKeyStatus = "configured"
-					} else {
-						item.APIKeyStatus = "none"
-					}
-					item.Ready = pub.Enabled && pub.HasAPIKey && !pub.EnvVarMissing
-				} else if pub.Kind == protocol.EngineKindPluginCLI {
-					item.EnvKeyCount = len(pub.EnvKeys)
-					st, _ := driver.NewPluginCLIDriver(raw, "").Detect(ctx)
-					item.Installed = st.Installed
-					if st.Version != nil {
-						item.Version = strings.TrimSpace(*st.Version)
-					}
-					item.Ready = pub.Enabled && st.Installed && !pub.EnvVarMissing
-				}
-				engines = append(engines, item)
-			}
-		}
+		customEngines, customSecrets := collectDoctorCustomEngines(ctx, baseDir)
+		engines = append(engines, customEngines...)
+		knownSecrets = append(knownSecrets, customSecrets...)
 	}
 
 	rep := &diagnostics.Report{

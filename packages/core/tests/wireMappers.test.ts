@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  CLAUDE_COMPAT_PRESETS,
+  getClaudeCompatPreset,
+  isClaudeCompatEngine,
+  normalizeEngineCatalog,
+} from '../src/constants.ts';
+import {
   extractRelayMaxTurnsFromWire,
   mapDiagnosticsReportFromWire,
 } from '../src/wireMappers.ts';
@@ -88,4 +94,33 @@ test('extractRelayMaxTurnsFromWire reads Go relayMaxTurns and supports legacy ma
   assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', relayMaxTurns: 0 }), undefined);
   assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1', relayMaxTurns: -2 }), undefined);
   assert.equal(extractRelayMaxTurnsFromWire({ threadId: 'g_1' }), undefined);
+});
+
+test('normalizeEngineCatalog normalizes claude_compat presets and capabilities', () => {
+  assert.equal(CLAUDE_COMPAT_PRESETS.length, 6);
+  const deepseek = getClaudeCompatPreset('deepseek_cc');
+  assert.ok(deepseek);
+  assert.equal(deepseek.defaultBaseUrl, 'https://api.deepseek.com/anthropic');
+  assert.equal(deepseek.defaultModel, 'deepseek-chat');
+
+  const catalog = normalizeEngineCatalog([
+    {
+      engine: 'cc-deepseek',
+      installed: true,
+      loggedIn: true,
+      displayName: 'DeepSeek CC',
+      kind: 'claude_compat',
+      provider: 'deepseek_cc',
+      model: 'deepseek-chat',
+    },
+  ]);
+  const item = catalog.find((e) => e.engine === 'cc-deepseek');
+  assert.ok(item, 'expected cc-deepseek in normalized catalog');
+  assert.equal(isClaudeCompatEngine(item), true);
+  assert.deepEqual(item.capabilities, {
+    supportsQuota: false,
+    supportsTools: true,
+    supportsThinking: true,
+    supportsVision: true,
+  });
 });

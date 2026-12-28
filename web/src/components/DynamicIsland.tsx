@@ -7,6 +7,7 @@ import {
   BUILTIN_ENGINES,
   ENGINE_HEX,
   getCustomHostEngines,
+  isClaudeCompatEngine,
   isEngineReady,
   isPluginCliEngine,
   toUIEngineKey,
@@ -207,14 +208,21 @@ export function DynamicIsland({
                 : builtinLoggedCount === 0 && readyCustomEngines.length > 0
                   ? (() => {
                       const readyCliCount = readyCustomEngines.filter((ce) => isPluginCliEngine(ce)).length;
-                      const readyApiCount = readyCustomEngines.length - readyCliCount;
-                      if (readyCliCount > 0 && readyApiCount === 0) {
+                      const readyCcCount = readyCustomEngines.filter((ce) => isClaudeCompatEngine(ce)).length;
+                      const readyApiCount = readyCustomEngines.length - readyCliCount - readyCcCount;
+                      if (readyCcCount > 0 && readyCliCount === 0 && readyApiCount === 0) {
+                        return pick(
+                          `${host.name} 在线 · ${readyCcCount} 个 CC 直连`,
+                          `${host.name} online · ${readyCcCount} CC direct`,
+                        );
+                      }
+                      if (readyCliCount > 0 && readyApiCount === 0 && readyCcCount === 0) {
                         return pick(
                           `${host.name} 在线 · ${readyCliCount} 个插件 CLI`,
                           `${host.name} online · ${readyCliCount} plugin CLI`,
                         );
                       }
-                      if (readyApiCount > 0 && readyCliCount === 0) {
+                      if (readyApiCount > 0 && readyCliCount === 0 && readyCcCount === 0) {
                         return pick(
                           `${host.name} 在线 · ${readyApiCount} 个 API`,
                           `${host.name} online · ${readyApiCount} API`,
@@ -448,11 +456,14 @@ export function DynamicIsland({
                             const ready = isEngineReady(host, ce.engine);
                             const today = host.usage[uiKey]?.today ?? 0;
                             const isCli = isPluginCliEngine(ce);
-                            const protoLbl = isCli
-                              ? pick('本机 CLI', 'Plugin CLI')
-                              : ce.kind === 'api_anthropic'
-                                ? 'Anthropic API'
-                                : 'OpenAI API';
+                            const isCc = isClaudeCompatEngine(ce);
+                            const protoLbl = isCc
+                              ? 'CC 直连'
+                              : isCli
+                                ? pick('本机 CLI', 'Plugin CLI')
+                                : ce.kind === 'api_anthropic'
+                                  ? 'Anthropic API'
+                                  : 'OpenAI API';
                             const subtitle = isCli
                               ? `${ce.command || ce.accountLabel || ce.engine}${ce.version ? ` · ${ce.version}` : ''} · ${protoLbl}`
                               : `${ce.model || ce.accountLabel || protoLbl} · ${protoLbl}`;

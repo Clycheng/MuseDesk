@@ -10,7 +10,7 @@
     },
     "EngineKind": {
       "type": "string",
-      "enum": ["builtin_cli", "api_openai", "api_anthropic", "plugin_cli"]
+      "enum": ["builtin_cli", "api_openai", "api_anthropic", "plugin_cli", "claude_compat"]
     },
     "EngineCapabilities": {
       "type": "object",
@@ -37,7 +37,7 @@
       "properties": {
         "id": { "$ref": "#/definitions/EngineId" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 32 },
-        "kind": { "type": "string", "enum": ["api_openai", "api_anthropic", "plugin_cli"] },
+        "kind": { "type": "string", "enum": ["api_openai", "api_anthropic", "plugin_cli", "claude_compat"] },
         "provider": { "type": "string" },
         "baseUrl": { "type": "string" },
         "model": { "type": "string" },

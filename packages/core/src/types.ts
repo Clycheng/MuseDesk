@@ -1,7 +1,7 @@
 export type BuiltinEngineKey = 'Claude' | 'Codex' | 'Antigravity';
 export type EngineKey = BuiltinEngineKey | (string & {});
 export type BackendEngineID = 'claude' | 'codex' | 'antigravity' | (string & {});
-export type EngineKind = 'builtin_cli' | 'api_openai' | 'api_anthropic' | 'plugin_cli';
+export type EngineKind = 'builtin_cli' | 'api_openai' | 'api_anthropic' | 'plugin_cli' | 'claude_compat';
 export type AuthMode = 'self-hosted' | 'cloud';
 
 export interface EngineCapabilities {
@@ -90,7 +90,7 @@ export interface PluginCliPreset {
 export interface PublicCustomEngineConfig {
   id: string;
   displayName: string;
-  kind: 'api_openai' | 'api_anthropic' | 'plugin_cli';
+  kind: 'api_openai' | 'api_anthropic' | 'plugin_cli' | 'claude_compat';
   provider: string;
   baseUrl?: string;
   model?: string;
@@ -118,6 +118,18 @@ export interface PublicCustomEngineConfig {
   resolvedPath?: string;
   createdAt?: number;
   updatedAt?: number;
+}
+
+export interface ClaudeCompatPreset {
+  provider: string;
+  labelZh: string;
+  labelEn: string;
+  defaultSlug: string;
+  defaultBaseUrl: string;
+  defaultModel: string;
+  suggestedModels: string[];
+  defaultContextWindow: number;
+  accentColor: string;
 }
 
 export interface ApiEnginePreset {

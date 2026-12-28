@@ -5,6 +5,7 @@ import {
   getHostEngineList,
   getRolePreset,
   isBuiltinEngine,
+  isClaudeCompatEngine,
   isEngineReady,
   isPluginCliEngine,
   isProfileEmpty,
@@ -161,12 +162,14 @@ export function AgentEditForm({
                       className={`shrink-0 rounded px-1 text-[9.5px] font-bold ${
                         selected
                           ? 'bg-white/20 text-white'
-                          : isPluginCliEngine(info)
-                            ? 'bg-teal-500/14 text-[#0f766e] dark:bg-teal-500/20 dark:text-[#5eead4]'
-                            : 'bg-[var(--fill)] text-[var(--ink-2)]'
+                          : isClaudeCompatEngine(info)
+                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            : isPluginCliEngine(info)
+                              ? 'bg-teal-500/14 text-[#0f766e] dark:bg-teal-500/20 dark:text-[#5eead4]'
+                              : 'bg-[var(--fill)] text-[var(--ink-2)]'
                       }`}
                     >
-                      {isPluginCliEngine(info) ? 'CLI' : 'API'}
+                      {isClaudeCompatEngine(info) ? 'CC 直连' : isPluginCliEngine(info) ? 'CLI' : 'API'}
                     </span>
                   )}
                 </button>

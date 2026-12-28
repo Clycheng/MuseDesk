@@ -4,6 +4,7 @@ import type {
   ArchiveStats,
   BackendEngineID,
   BuiltinEngineKey,
+  ClaudeCompatPreset,
   EngineInfo,
   EngineKey,
   EngineKind,
@@ -43,6 +44,12 @@ export const ENGINE_HEX: Record<string, string> = {
   aider: '#0d9488',
   opencode: '#334155',
   custom_cli: '#0f766e',
+  deepseek_cc: '#2563eb',
+  kimi_cc: '#7c3aed',
+  zhipu_cc: '#0ea5e9',
+  minimax_cc: '#ec4899',
+  qwen_cc: '#0891b2',
+  custom_cc: '#d97706',
 };
 
 export const ENG_TO_UI: Record<string, BuiltinEngineKey> = {
@@ -148,6 +155,75 @@ export const API_ENGINE_PRESETS: ApiEnginePreset[] = [
     accentColor: '#0284c7',
     allowEmptyKey: false,
     defaultSlug: 'custom-api',
+  },
+];
+
+export const CLAUDE_COMPAT_PRESETS: ClaudeCompatPreset[] = [
+  {
+    provider: 'deepseek_cc',
+    labelZh: 'DeepSeek',
+    labelEn: 'DeepSeek',
+    defaultSlug: 'cc-deepseek',
+    defaultBaseUrl: 'https://api.deepseek.com/anthropic',
+    defaultModel: 'deepseek-chat',
+    suggestedModels: ['deepseek-chat', 'deepseek-reasoner'],
+    defaultContextWindow: 128000,
+    accentColor: '#2563eb',
+  },
+  {
+    provider: 'kimi_cc',
+    labelZh: 'Kimi',
+    labelEn: 'Kimi',
+    defaultSlug: 'cc-kimi',
+    defaultBaseUrl: 'https://api.moonshot.cn/anthropic',
+    defaultModel: 'kimi-k2-turbo-preview',
+    suggestedModels: ['kimi-k2-turbo-preview'],
+    defaultContextWindow: 256000,
+    accentColor: '#7c3aed',
+  },
+  {
+    provider: 'zhipu_cc',
+    labelZh: '智谱 GLM',
+    labelEn: 'Zhipu GLM',
+    defaultSlug: 'cc-glm',
+    defaultBaseUrl: 'https://open.bigmodel.cn/api/anthropic',
+    defaultModel: 'glm-4.7',
+    suggestedModels: ['glm-4.7', 'glm-4.6'],
+    defaultContextWindow: 128000,
+    accentColor: '#0ea5e9',
+  },
+  {
+    provider: 'minimax_cc',
+    labelZh: 'MiniMax',
+    labelEn: 'MiniMax',
+    defaultSlug: 'cc-minimax',
+    defaultBaseUrl: 'https://api.minimaxi.com/anthropic',
+    defaultModel: 'MiniMax-M2.5',
+    suggestedModels: ['MiniMax-M2.5'],
+    defaultContextWindow: 200000,
+    accentColor: '#ec4899',
+  },
+  {
+    provider: 'qwen_cc',
+    labelZh: '通义千问',
+    labelEn: 'Qwen',
+    defaultSlug: 'cc-qwen',
+    defaultBaseUrl: 'https://dashscope.aliyuncs.com/apps/anthropic',
+    defaultModel: 'qwen3-coder-plus',
+    suggestedModels: ['qwen3-coder-plus'],
+    defaultContextWindow: 256000,
+    accentColor: '#0891b2',
+  },
+  {
+    provider: 'custom_cc',
+    labelZh: '自定义 Anthropic 兼容',
+    labelEn: 'Custom Anthropic Compatible',
+    defaultSlug: 'cc-custom',
+    defaultBaseUrl: '',
+    defaultModel: '',
+    suggestedModels: [],
+    defaultContextWindow: 200000,
+    accentColor: '#d97706',
   },
 ];
 
@@ -295,6 +371,19 @@ export function getPluginCliPreset(provider: string): PluginCliPreset | undefine
   return PLUGIN_CLI_PRESETS.find((p) => p.provider === q);
 }
 
+export function getClaudeCompatPreset(provider: string): ClaudeCompatPreset | undefined {
+  const q = String(provider || '').trim().toLowerCase();
+  return CLAUDE_COMPAT_PRESETS.find((p) => p.provider === q);
+}
+
+export function isClaudeCompatEngine(
+  target?: Pick<EngineInfo, 'kind'> | Pick<PublicCustomEngineConfig, 'kind'> | EngineKind | null,
+): boolean {
+  if (!target) return false;
+  const kind = typeof target === 'string' ? target : target.kind;
+  return kind === 'claude_compat';
+}
+
 export function isPluginCliEngine(
   target?: Pick<EngineInfo, 'kind'> | Pick<PublicCustomEngineConfig, 'kind'> | EngineKind | null,
 ): boolean {
@@ -344,28 +433,32 @@ export function normalizeEngineCatalog(list?: EngineInfo[]): EngineInfo[] {
     const uiKey = toUIEngineKey(id);
     const normalizedKind: EngineKind = item.kind || (isBuiltin ? 'builtin_cli' : 'api_openai');
     const isPluginCli = normalizedKind === 'plugin_cli';
+    const isClaudeCompat = normalizedKind === 'claude_compat';
     const normalized: EngineInfo = {
       ...item,
       engine: id,
       displayName: item.displayName || (isBuiltin ? uiKey : id),
       kind: normalizedKind,
-      provider: item.provider || (isBuiltin ? id : isPluginCli ? 'custom_cli' : 'custom'),
+      provider:
+        item.provider || (isBuiltin ? id : isPluginCli ? 'custom_cli' : isClaudeCompat ? 'custom_cc' : 'custom'),
       command: item.command,
       version: item.version,
       accentColor:
         item.accentColor ||
         ENGINE_HEX[item.provider || ''] ||
         ENGINE_HEX[uiKey] ||
-        (isPluginCli ? '#0f766e' : '#0284c7'),
-      contextWindow: item.contextWindow || (isBuiltin ? 200000 : 128000),
+        (isPluginCli ? '#0f766e' : isClaudeCompat ? '#d97706' : '#0284c7'),
+      contextWindow: item.contextWindow || (isBuiltin || isClaudeCompat ? 200000 : 128000),
       enabled: item.enabled !== undefined ? item.enabled : true,
       capabilities:
         item.capabilities ||
         (isBuiltin
           ? { supportsQuota: true, supportsTools: true, supportsThinking: true, supportsVision: true }
-          : isPluginCli
-            ? { supportsQuota: false, supportsTools: true, supportsThinking: false, supportsVision: false }
-            : { supportsQuota: false, supportsTools: false, supportsThinking: true, supportsVision: true }),
+          : isClaudeCompat
+            ? { supportsQuota: false, supportsTools: true, supportsThinking: true, supportsVision: true }
+            : isPluginCli
+              ? { supportsQuota: false, supportsTools: true, supportsThinking: false, supportsVision: false }
+              : { supportsQuota: false, supportsTools: false, supportsThinking: true, supportsVision: true }),
       source: item.source || 'local',
     };
     if (!isBuiltin && !byId.has(id)) {
@@ -943,6 +1036,7 @@ export function getHostEngineList(host: Host | null | undefined): EngineInfo[] {
   for (const [k, st] of Object.entries(host.engines ?? {})) {
     if (isBuiltinEngine(k)) continue;
     const isCli = st.kind === 'plugin_cli';
+    const isCompat = st.kind === 'claude_compat';
     synthesized.push({
       engine: toBackendEngineId(k),
       installed: Boolean(st.installed ?? true),
@@ -951,17 +1045,19 @@ export function getHostEngineList(host: Host | null | undefined): EngineInfo[] {
       accountLabel: st.account || st.model || st.command,
       displayName: st.displayName || k,
       kind: st.kind || 'api_openai',
-      provider: st.provider || (isCli ? 'custom_cli' : 'custom'),
+      provider: st.provider || (isCli ? 'custom_cli' : isCompat ? 'custom_cc' : 'custom'),
       model: st.model,
       command: st.command,
       accentColor: st.accentColor,
-      contextWindow: st.contextWindow || 128000,
+      contextWindow: st.contextWindow || (isCompat ? 200000 : 128000),
       enabled: st.enabled !== undefined ? st.enabled : true,
       capabilities:
         st.capabilities ||
-        (isCli
-          ? { supportsQuota: false, supportsTools: true, supportsThinking: false, supportsVision: false }
-          : { supportsQuota: false, supportsTools: false, supportsThinking: true, supportsVision: true }),
+        (isCompat
+          ? { supportsQuota: false, supportsTools: true, supportsThinking: true, supportsVision: true }
+          : isCli
+            ? { supportsQuota: false, supportsTools: true, supportsThinking: false, supportsVision: false }
+            : { supportsQuota: false, supportsTools: false, supportsThinking: true, supportsVision: true }),
       source: st.source || 'local',
     });
   }
@@ -973,7 +1069,11 @@ export function getCustomHostEngines(host: Host | null | undefined): EngineInfo[
 }
 
 export function getCustomApiEngines(host: Host | null | undefined): EngineInfo[] {
-  return getCustomHostEngines(host).filter((e) => !isPluginCliEngine(e));
+  return getCustomHostEngines(host).filter((e) => isApiEngine(e));
+}
+
+export function getCustomClaudeCompatEngines(host: Host | null | undefined): EngineInfo[] {
+  return getCustomHostEngines(host).filter((e) => isClaudeCompatEngine(e));
 }
 
 export function getCustomPluginCliEngines(host: Host | null | undefined): EngineInfo[] {

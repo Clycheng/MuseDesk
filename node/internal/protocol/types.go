@@ -209,6 +209,7 @@ const (
 	EngineKindAPIOpenAI    EngineKind = "api_openai"
 	EngineKindAPIAnthropic EngineKind = "api_anthropic"
 	EngineKindPluginCLI    EngineKind = "plugin_cli"
+	EngineKindClaudeCompat EngineKind = "claude_compat"
 )
 
 type EngineCapabilities struct {

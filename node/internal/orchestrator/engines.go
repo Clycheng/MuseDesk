@@ -20,6 +20,9 @@ func (o *Orchestrator) newCustomDriver(cfg config.CustomEngineConfig) driver.Eng
 	if cfg.Kind == protocol.EngineKindPluginCLI {
 		return driver.NewPluginCLIDriver(cfg, o.pluginTmpDir())
 	}
+	if cfg.Kind == protocol.EngineKindClaudeCompat {
+		return driver.NewClaudeCompatDriver(cfg)
+	}
 	return driver.NewAPIEngineDriver(cfg)
 }
 
@@ -139,6 +142,12 @@ func (o *Orchestrator) pickFallbackEngineLocked(excluded protocol.EngineID) prot
 			}
 			continue
 		}
+		if cdrv, isCompat := drv.(*driver.ClaudeCompatDriver); isCompat {
+			if cdrv.QuickReady() {
+				return id
+			}
+			continue
+		}
 		st, err := drv.Detect(context.Background())
 		if err == nil && st.LoggedIn && (st.Enabled == nil || *st.Enabled) {
 			return id
@@ -201,51 +210,6 @@ func (o *Orchestrator) handleEnginesList(ctx context.Context) {
 		"builtinEngines": builtins,
 		"customEngines":  custom,
 	})
-}
-
-func (o *Orchestrator) enrichPublicCustomEngines(ctx context.Context, list []config.PublicEngineConfig, cachedEngines []protocol.EngineStatus) []config.PublicEngineConfig {
-	if len(list) == 0 {
-		return list
-	}
-	statusByID := make(map[protocol.EngineID]protocol.EngineStatus, len(cachedEngines))
-	for _, st := range cachedEngines {
-		statusByID[st.Engine] = st
-	}
-	o.mu.Lock()
-	drvs := make(map[protocol.EngineID]driver.EngineDriver, len(list))
-	for _, item := range list {
-		eid := protocol.EngineID(item.ID)
-		if d, ok := o.drivers[eid]; ok {
-			drvs[eid] = d
-		}
-	}
-	o.mu.Unlock()
-
-	out := make([]config.PublicEngineConfig, len(list))
-	for i, item := range list {
-		if item.Kind == protocol.EngineKindPluginCLI {
-			eid := protocol.EngineID(item.ID)
-			st, ok := statusByID[eid]
-			if !ok {
-				if drv, hasDrv := drvs[eid]; hasDrv {
-					st, _ = drv.Detect(ctx)
-					ok = true
-				}
-			}
-			if ok {
-				inst := st.Installed
-				item.Installed = &inst
-				if st.Version != nil {
-					item.Version = *st.Version
-				}
-				if st.BinPath != nil {
-					item.ResolvedPath = *st.BinPath
-				}
-			}
-		}
-		out[i] = item
-	}
-	return out
 }
 
 func parseUpsertEngineInput(body map[string]any) config.UpsertEngineInput {
@@ -500,198 +464,4 @@ func (o *Orchestrator) handleEnginesDelete(ctx context.Context, id string) {
 		"affectedAgentIds": affectedIDs,
 		"customEngines":    customList,
 	})
-}
-
-func (o *Orchestrator) handleEnginesTest(ctx context.Context, body map[string]any) {
-	in := parseUpsertEngineInput(body)
-	targetID := strings.ToLower(strings.TrimSpace(in.ID))
-	var existing *config.CustomEngineConfig
-	if targetID != "" && o.engineStore != nil {
-		if ex, ok := o.engineStore.Get(targetID); ok && ex != nil {
-			existing = ex
-		}
-	}
-
-	testID := targetID
-	if testID == "" {
-		testID = "test-preview"
-	}
-	displayName := strings.TrimSpace(in.DisplayName)
-	if displayName == "" {
-		displayName = "Test Engine"
-	}
-
-	effectiveKind := in.Kind
-	if effectiveKind == "" && existing != nil {
-		effectiveKind = existing.Kind
-	}
-
-	if effectiveKind == protocol.EngineKindPluginCLI {
-		var existingEnv map[string]string
-		if existing != nil && existing.Kind == protocol.EngineKindPluginCLI {
-			existingEnv = existing.Env
-		}
-		mergedEnv := config.MergePluginEnv(existingEnv, in.Env, in.RemoveEnvKeys, in.ClearEnv)
-		versionArgs := in.VersionArgs
-		if versionArgs == nil && existing != nil && existing.VersionArgs != nil {
-			versionArgs = append([]string(nil), existing.VersionArgs...)
-		}
-		cmdStr := in.Command
-		if strings.TrimSpace(cmdStr) == "" && existing != nil {
-			cmdStr = existing.Command
-		}
-		args := in.Args
-		if args == nil && existing != nil {
-			args = append([]string(nil), existing.Args...)
-		}
-		resumeArgs := in.ResumeArgs
-		if resumeArgs == nil && existing != nil {
-			resumeArgs = append([]string(nil), existing.ResumeArgs...)
-		}
-		promptMode := in.PromptMode
-		if promptMode == "" && existing != nil {
-			promptMode = existing.PromptMode
-		}
-		outputMode := in.OutputMode
-		if outputMode == "" && existing != nil {
-			outputMode = existing.OutputMode
-		}
-		jsonlField := in.JSONLTextField
-		if jsonlField == "" && existing != nil {
-			jsonlField = existing.JSONLTextField
-		}
-		timeoutSec := in.TimeoutSec
-		if timeoutSec <= 0 && existing != nil {
-			timeoutSec = existing.TimeoutSec
-		}
-
-		cfg := config.CustomEngineConfig{
-			ID:             testID,
-			DisplayName:    displayName,
-			Kind:           protocol.EngineKindPluginCLI,
-			Provider:       in.Provider,
-			ContextWindow:  in.ContextWindow,
-			AccentColor:    in.AccentColor,
-			Enabled:        true,
-			Source:         "local",
-			Command:        cmdStr,
-			Args:           args,
-			PromptMode:     promptMode,
-			OutputMode:     outputMode,
-			JSONLTextField: jsonlField,
-			ResumeArgs:     resumeArgs,
-			VersionArgs:    versionArgs,
-			TimeoutSec:     timeoutSec,
-			Env:            mergedEnv,
-		}
-
-		allSecrets := append(config.CollectEnvSecrets(in.Env), config.CollectEnvSecrets(mergedEnv)...)
-		res, err := driver.TestPluginCLIEngine(ctx, cfg)
-		if err != nil {
-			o.sendEnv("engines.test.result", "", "", map[string]any{
-				"ok":    false,
-				"id":    targetID,
-				"error": config.SanitizeSecret(err.Error(), allSecrets...),
-			})
-			return
-		}
-
-		// If probing an already-saved plugin CLI engine, invalidate its probe cache and refresh capabilities.
-		if targetID != "" && existing != nil && existing.Kind == protocol.EngineKindPluginCLI {
-			eid := protocol.EngineID(targetID)
-			o.mu.Lock()
-			drv := o.drivers[eid]
-			o.mu.Unlock()
-			if pdrv, ok := drv.(*driver.PluginCLIDriver); ok {
-				pdrv.InvalidateProbeCache()
-				o.broadcastEngineCapabilitiesAndQuota(ctx, eid, pdrv)
-			}
-		}
-
-		o.sendEnv("engines.test.result", "", "", map[string]any{
-			"ok":           true,
-			"id":           targetID,
-			"latencyMs":    res.LatencyMs,
-			"version":      res.Version,
-			"resolvedPath": res.ResolvedPath,
-		})
-		return
-	}
-
-	apiKey := strings.TrimSpace(in.APIKey)
-	if apiKey == "" && !in.ClearAPIKey && existing != nil {
-		apiKey = existing.APIKey
-	}
-
-	cfg := config.CustomEngineConfig{
-		ID:            testID,
-		DisplayName:   displayName,
-		Kind:          effectiveKind,
-		Provider:      in.Provider,
-		BaseURL:       in.BaseURL,
-		Model:         in.Model,
-		APIKey:        apiKey,
-		ContextWindow: in.ContextWindow,
-		AccentColor:   in.AccentColor,
-		Enabled:       true,
-		Source:        "local",
-	}
-
-	latencyMs, err := driver.TestAPIEngine(ctx, cfg)
-	if err != nil {
-		o.sendEnv("engines.test.result", "", "", map[string]any{
-			"ok":    false,
-			"id":    targetID,
-			"error": config.SanitizeSecret(err.Error(), in.APIKey, apiKey),
-		})
-		return
-	}
-	o.sendEnv("engines.test.result", "", "", map[string]any{
-		"ok":        true,
-		"id":        targetID,
-		"latencyMs": latencyMs,
-	})
-}
-
-func (o *Orchestrator) broadcastEngineCapabilitiesAndQuota(ctx context.Context, eid protocol.EngineID, drv driver.EngineDriver) {
-	st, _ := drv.Detect(ctx)
-	q, _ := drv.Quota(ctx)
-	todayCounts := map[string]int{}
-	if o.store != nil {
-		todayCounts = o.store.CountTodayMessagesByEngine()
-	}
-	if q != nil {
-		if persisted := todayCounts[string(eid)]; persisted > q.TodayMessages {
-			q.TodayMessages = persisted
-		}
-	}
-
-	o.mu.Lock()
-	if q != nil {
-		o.lastQuotas[eid] = q
-	}
-	updated := false
-	for i := range o.lastEngines {
-		if o.lastEngines[i].Engine == eid {
-			o.lastEngines[i] = st
-			updated = true
-			break
-		}
-	}
-	if !updated && len(o.lastEngines) > 0 {
-		o.lastEngines = append(o.lastEngines, st)
-	}
-	caps := append([]protocol.EngineStatus(nil), o.lastEngines...)
-	o.mu.Unlock()
-
-	if len(caps) == 0 {
-		caps = o.DetectAll(ctx)
-	}
-	o.sendHostCapabilities(caps)
-	if q != nil {
-		o.sendEnv("agent.event", "", "", map[string]any{
-			"kind":  "quota.updated",
-			"quota": q,
-		})
-	}
 }

@@ -25,6 +25,11 @@ func (k EngineKind) IsAPI() bool {
 	return k == EngineKindAPIOpenAI || k == EngineKindAPIAnthropic
 }
 
+// IsClaudeCompat returns true when the engine kind runs native Claude Code against an Anthropic-compatible endpoint.
+func (k EngineKind) IsClaudeCompat() bool {
+	return k == EngineKindClaudeCompat
+}
+
 // IsBuiltinEngineID returns true if id is one of the three built-in CLI engines.
 func IsBuiltinEngineID(id EngineID) bool {
 	switch EngineID(strings.ToLower(strings.TrimSpace(string(id)))) {
