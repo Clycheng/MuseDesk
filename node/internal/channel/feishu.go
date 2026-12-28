@@ -144,7 +144,7 @@ func (f *FeishuAdapter) Start(ctx context.Context, onInbound func(InboundMessage
 				senderID = derefStr(event.Event.Sender.SenderId.OpenId)
 			}
 
-			var cleanText string
+			var cleanText, notice string
 			var atts []InboundAttachment
 
 			switch msgType {
@@ -156,6 +156,10 @@ func (f *FeishuAdapter) Start(ctx context.Context, onInbound func(InboundMessage
 					return nil
 				}
 				cleanText = strings.TrimSpace(feishuMentionPlaceholderRe.ReplaceAllString(body.Text, ""))
+			case "post":
+				cleanText = parseFeishuPostText(derefStr(msg.Content))
+			case "audio":
+				notice = "飞书暂不支持直接解析语音消息，请使用输入法语音转文字或改发文字。"
 			case "image":
 				var body struct {
 					ImageKey string `json:"image_key"`
@@ -203,7 +207,7 @@ func (f *FeishuAdapter) Start(ctx context.Context, onInbound func(InboundMessage
 				return nil
 			}
 
-			if cleanText == "" && len(atts) == 0 {
+			if cleanText == "" && notice == "" && len(atts) == 0 {
 				return nil
 			}
 			f.mu.Lock()
@@ -218,6 +222,7 @@ func (f *FeishuAdapter) Start(ctx context.Context, onInbound func(InboundMessage
 					ChatID:      chatID,
 					SenderID:    senderID,
 					Text:        cleanText,
+					Notice:      notice,
 					Attachments: atts,
 					MessageID:   msgID,
 					IsGroup:     derefStr(msg.ChatType) == "group",
@@ -444,4 +449,33 @@ func derefStr(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+func parseFeishuPostText(raw string) string {
+	var body struct {
+		Title   string `json:"title"`
+		Content [][]struct {
+			Tag  string `json:"tag"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(raw), &body); err != nil {
+		return ""
+	}
+	var lines []string
+	if t := strings.TrimSpace(body.Title); t != "" {
+		lines = append(lines, t)
+	}
+	for _, para := range body.Content {
+		var sb strings.Builder
+		for _, node := range para {
+			if node.Tag == "text" || node.Tag == "a" {
+				sb.WriteString(node.Text)
+			}
+		}
+		if line := strings.TrimSpace(feishuMentionPlaceholderRe.ReplaceAllString(sb.String(), "")); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }

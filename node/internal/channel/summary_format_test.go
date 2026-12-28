@@ -198,7 +198,7 @@ func TestBridgeSummaryOutboundAttachmentsAndMoreCommand(t *testing.T) {
 	bridge.ObserveEnvelope(protocol.Envelope{
 		Type:     "agent.event",
 		ThreadID: "th_1",
-		Body:     map[string]any{"kind": "text.delta", "delta": fullReply},
+		Body:     map[string]any{"kind": "message.delta", "delta": fullReply},
 	})
 	bridge.ObserveEnvelope(protocol.Envelope{
 		Type:     "agent.event",

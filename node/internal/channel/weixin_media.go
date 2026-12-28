@@ -24,6 +24,32 @@ const (
 	maxChannelMediaBytes = 12 << 20 // 12 MiB
 )
 
+func weixinBaseInfo() map[string]any {
+	return map[string]any{"channel_version": weixinChannelVersion, "bot_agent": "MuseDesk"}
+}
+
+func checkILinkAPIResponse(raw []byte) error {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	var res struct {
+		Ret     int    `json:"ret"`
+		ErrCode int    `json:"errcode"`
+		ErrMsg  string `json:"errmsg"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil
+	}
+	if res.Ret != 0 || res.ErrCode != 0 {
+		msg := strings.TrimSpace(res.ErrMsg)
+		if msg == "" {
+			msg = fmt.Sprintf("ilink api error ret=%d errcode=%d", res.Ret, res.ErrCode)
+		}
+		return errors.New(msg)
+	}
+	return nil
+}
+
 func aesECBEncryptPKCS7(plain, key []byte) ([]byte, error) {
 	if len(key) != 16 {
 		return nil, errors.New("aes-128 key must be 16 bytes")
@@ -193,6 +219,7 @@ func (w *WeixinAdapter) SendMedia(ctx context.Context, target OutboundTarget, fi
 
 	// Step 1: Request upload credentials from /ilink/bot/getuploadurl
 	upReqBody, _ := json.Marshal(map[string]any{
+		"base_info":     weixinBaseInfo(),
 		"filekey":       fileKeyHex,
 		"media_type":    mediaType,
 		"to_user_id":    target.ChatID,
@@ -281,6 +308,7 @@ func (w *WeixinAdapter) SendMedia(ctx context.Context, target OutboundTarget, fi
 	}
 
 	sendBody, _ := json.Marshal(map[string]any{
+		"base_info": weixinBaseInfo(),
 		"msg": map[string]any{
 			"from_user_id":  "",
 			"to_user_id":    target.ChatID,
@@ -304,6 +332,9 @@ func (w *WeixinAdapter) SendMedia(ctx context.Context, target OutboundTarget, fi
 	_ = resp3.Body.Close()
 	if resp3.StatusCode < 200 || resp3.StatusCode >= 300 {
 		return fmt.Errorf("ilink sendmessage media http %d: %s", resp3.StatusCode, strings.TrimSpace(string(raw3)))
+	}
+	if apiErr := checkILinkAPIResponse(raw3); apiErr != nil {
+		return fmt.Errorf("ilink sendmessage media failed: %w", apiErr)
 	}
 	return nil
 }
