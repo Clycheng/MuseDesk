@@ -2,9 +2,64 @@ import { scopeAgentId, scopedThreadKey } from '@/stores/slices/storeHelpers';
 import type {
   AdminCreatedAgentRef,
   AdminCreatedGroupRef,
+  AdminPlanDeleteTargetPreview,
   AdminPlanPreview,
+  AdminPlanUpdateGroupPreview,
   AdminReceipt,
 } from '@/types/musedesk';
+
+function mapStringList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = (raw as unknown[]).map((s) => String(s || '').trim()).filter(Boolean);
+  return out.length > 0 ? out : undefined;
+}
+
+function mapDeleteTargetsFromWire(raw: unknown): AdminPlanDeleteTargetPreview[] {
+  if (!Array.isArray(raw)) return [];
+  return (raw as Array<Record<string, unknown>>)
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => ({
+      id: String(item.id || '').trim(),
+      name: String(item.name || item.id || '').trim(),
+      ...(item.role ? { role: String(item.role) } : {}),
+      ...(item.workspaceId ? { workspaceId: String(item.workspaceId) } : {}),
+      ...(item.workspaceName ? { workspaceName: String(item.workspaceName) } : {}),
+      ...(item.workspaceLabel ? { workspaceLabel: String(item.workspaceLabel) } : {}),
+      ...(typeof item.isGeneralWorkspace === 'boolean' ? { isGeneralWorkspace: item.isGeneralWorkspace } : {}),
+      ...(typeof item.messageCount === 'number' ? { messageCount: item.messageCount } : {}),
+      ...(typeof item.memoryCount === 'number' ? { memoryCount: item.memoryCount } : {}),
+      ...(typeof item.ageMinutes === 'number' ? { ageMinutes: item.ageMinutes } : {}),
+      ...(typeof item.withinFreeWindow === 'boolean' ? { withinFreeWindow: item.withinFreeWindow } : {}),
+    }));
+}
+
+function mapUpdateGroupsFromWire(raw: unknown): AdminPlanUpdateGroupPreview[] {
+  if (!Array.isArray(raw)) return [];
+  return (raw as Array<Record<string, unknown>>)
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => {
+      const addMembers = mapStringList(item.addMembers);
+      const addMemberNames = mapStringList(item.addMemberNames);
+      const removeMembers = mapStringList(item.removeMembers);
+      const removeMemberNames = mapStringList(item.removeMemberNames);
+      return {
+        ...(item.groupId ? { groupId: String(item.groupId) } : {}),
+        ...(item.id ? { id: String(item.id) } : {}),
+        name: String(item.name || item.groupId || '').trim(),
+        ...(item.workspaceId ? { workspaceId: String(item.workspaceId) } : {}),
+        ...(item.workspaceName ? { workspaceName: String(item.workspaceName) } : {}),
+        ...(item.workspaceLabel ? { workspaceLabel: String(item.workspaceLabel) } : {}),
+        ...(typeof item.isGeneralWorkspace === 'boolean' ? { isGeneralWorkspace: item.isGeneralWorkspace } : {}),
+        ...(addMembers ? { addMembers } : {}),
+        ...(addMemberNames ? { addMemberNames } : {}),
+        ...(removeMembers ? { removeMembers } : {}),
+        ...(removeMemberNames ? { removeMemberNames } : {}),
+        ...(item.leadAgentName ? { leadAgentName: String(item.leadAgentName) } : {}),
+        ...(item.leadAgentId ? { leadAgentId: String(item.leadAgentId) } : {}),
+        ...(item.summary ? { summary: String(item.summary) } : {}),
+      };
+    });
+}
 
 export function mapAdminPlanPreviewFromWire(raw: unknown): AdminPlanPreview | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -12,7 +67,19 @@ export function mapAdminPlanPreviewFromWire(raw: unknown): AdminPlanPreview | un
   const summary = String(r.summary || '').trim();
   const rawAgents = Array.isArray(r.createAgents) ? (r.createAgents as Array<Record<string, unknown>>) : [];
   const rawGroups = Array.isArray(r.createGroups) ? (r.createGroups as Array<Record<string, unknown>>) : [];
-  if (!summary && rawAgents.length === 0 && rawGroups.length === 0) return undefined;
+  const updateGroups = mapUpdateGroupsFromWire(r.updateGroups);
+  const deleteAgents = mapDeleteTargetsFromWire(r.deleteAgents);
+  const deleteGroups = mapDeleteTargetsFromWire(r.deleteGroups);
+  if (
+    !summary &&
+    rawAgents.length === 0 &&
+    rawGroups.length === 0 &&
+    updateGroups.length === 0 &&
+    deleteAgents.length === 0 &&
+    deleteGroups.length === 0
+  ) {
+    return undefined;
+  }
   return {
     summary,
     ...(rawAgents.length > 0
@@ -64,6 +131,9 @@ export function mapAdminPlanPreviewFromWire(raw: unknown): AdminPlanPreview | un
           })),
         }
       : {}),
+    ...(updateGroups.length > 0 ? { updateGroups } : {}),
+    ...(deleteAgents.length > 0 ? { deleteAgents } : {}),
+    ...(deleteGroups.length > 0 ? { deleteGroups } : {}),
   };
 }
 

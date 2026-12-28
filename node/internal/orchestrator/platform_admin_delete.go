@@ -2,10 +2,8 @@ package orchestrator
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -95,27 +93,12 @@ func parseEntityIDTimestampMs(id string) int64 {
 func (o *Orchestrator) queryAdminEntityDeleteMeta(entityID, threadID string, isAgent bool, memMsgs int) (createdAtMs int64, msgCount, memCount int) {
 	msgCount = memMsgs
 	if o.store != nil {
-		if items, err := o.store.ListMemoryItems(threadID); err == nil {
-			memCount = len(items)
+		var dbMsgs, dbMems int
+		createdAtMs, dbMsgs, dbMems = o.store.GetAdminEntityDeleteMeta(entityID, threadID, isAgent)
+		if dbMsgs > msgCount {
+			msgCount = dbMsgs
 		}
-	}
-	if o.dataDir != "" {
-		dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(2000)", filepath.Join(o.dataDir, "node.db"))
-		if db, err := sql.Open("sqlite", dsn); err == nil {
-			defer func() { _ = db.Close() }()
-			q := `SELECT created_at FROM threads WHERE id = ?`
-			if isAgent {
-				q = `SELECT created_at FROM agents WHERE id = ?`
-			}
-			_ = db.QueryRow(q, entityID).Scan(&createdAtMs)
-			var dbMsgs, dbMems int
-			if db.QueryRow(`SELECT COUNT(*) FROM messages WHERE thread_id = ?`, threadID).Scan(&dbMsgs) == nil && dbMsgs > msgCount {
-				msgCount = dbMsgs
-			}
-			if db.QueryRow(`SELECT COUNT(*) FROM memory_items WHERE thread_id = ?`, threadID).Scan(&dbMems) == nil && dbMems > memCount {
-				memCount = dbMems
-			}
-		}
+		memCount = dbMems
 	}
 	if createdAtMs <= 0 {
 		createdAtMs = parseEntityIDTimestampMs(entityID)
@@ -195,7 +178,13 @@ func (o *Orchestrator) agentHoldsLeaseOrWorkflowLocked(agentID string, ag *Agent
 		}
 	}
 	for _, th := range o.threads {
-		if th == nil || th.Workflow == nil || th.Workflow.Status != protocol.WorkflowStatusRunning {
+		if th == nil {
+			continue
+		}
+		if o.leases != nil && strings.TrimSpace(th.WorkspacePath) != "" && o.leases.Holder(th.WorkspacePath) == agentID {
+			return true
+		}
+		if th.Workflow == nil || (th.Workflow.Status != protocol.WorkflowStatusRunning && th.Workflow.Status != protocol.WorkflowStatusWaitingApproval) {
 			continue
 		}
 		for _, st := range th.Workflow.Steps {

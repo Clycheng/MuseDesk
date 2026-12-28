@@ -68,6 +68,12 @@ func (o *Orchestrator) ApproveDraftPlan(ctx context.Context, req ApproveDraftPla
 		return nil, err
 	}
 
+	// TOCTOU re-verification for extended draft operations (updateGroups / deleteAgentIds / deleteGroupIds).
+	prepUpdates, prepDeletes, err := o.prepareExtendedDraftOps(draft, payload)
+	if err != nil {
+		return nil, err
+	}
+
 	built, err := o.prepareDraftApprovalEntities(draft, payload, ownerNote)
 	if err != nil {
 		return nil, err
@@ -81,6 +87,9 @@ func (o *Orchestrator) ApproveDraftPlan(ctx context.Context, req ApproveDraftPla
 	// Step 2: Hydrate committed records into Orchestrator memory & emit state events.
 	o.hydrateCommittedDraftEntities(built)
 
+	// Step 2b: Apply approved updateGroups & controlled deletions with immutable audit.
+	updatedGroups, deletedAgents, deletedGroups := o.executeApprovedDraftExtendedOps(ctx, draft, payload, built, prepUpdates, prepDeletes)
+
 	// Step 3: Post-commit idempotent CAS dispatch of kickoffPrompt (only when non-empty and spawn succeeds).
 	kickoffDispatched := o.triggerApprovedDraftKickoff(ctx, draft, built.createdGroupID, ownerNote)
 
@@ -91,9 +100,120 @@ func (o *Orchestrator) ApproveDraftPlan(ctx context.Context, req ApproveDraftPla
 		CreatedGroupID:    built.createdGroupID,
 		CreatedAgents:     built.createdAgents,
 		CreatedGroups:     built.createdGroups,
+		UpdatedGroups:     updatedGroups,
+		DeletedAgents:     deletedAgents,
+		DeletedGroups:     deletedGroups,
 		CreatedTaskIDs:    built.createdTaskIDs,
 		KickoffDispatched: kickoffDispatched,
 	}, nil
+}
+
+func (o *Orchestrator) prepareExtendedDraftOps(draft *storage.DraftPlanRow, payload DraftPlanPayload) ([]preparedUpdateGroup, *preparedDeletePlan, error) {
+	hasUpdates := len(payload.UpdateGroups) > 0
+	hasDeletes := len(payload.DeleteAgentIDs) > 0 || len(payload.DeleteGroupIDs) > 0
+	if !hasUpdates && !hasDeletes {
+		return nil, nil, nil
+	}
+	_, wsByID, wsByPath := o.loadAdminWorkspaceMaps()
+	var prepDeletes *preparedDeletePlan
+	if hasDeletes {
+		var code int
+		var status, detail string
+		prepDeletes, code, status, detail = o.validateAdminDeletePlan("", draft.WorkspaceID, payload.DeleteAgentIDs, payload.DeleteGroupIDs, wsByID, wsByPath)
+		if code != 0 {
+			o.appendAdminAudit("", "owner", draft.SourceThreadID, "approve_draft", draft.Title, status, buildAdminDeleteAuditSummary(prepDeletes, false), detail)
+			return nil, nil, fmt.Errorf("%s: %s", status, detail)
+		}
+	}
+	var prepUpdates []preparedUpdateGroup
+	if hasUpdates {
+		newByRef := map[string]AdminCreateAgentInput{}
+		for _, ag := range payload.CreateAgents {
+			if ref := strings.TrimSpace(ag.ClientRef); ref != "" {
+				newByRef[ref] = ag
+			}
+		}
+		resolveMember := func(ref string) (string, bool, string, string, bool) {
+			if na, ok := newByRef[ref]; ok {
+				return na.Name, true, draft.WorkspaceID, payload.WorkspacePath, true
+			}
+			o.mu.Lock()
+			ag := o.agents[ref]
+			dm := o.threads["dm-"+ref]
+			o.mu.Unlock()
+			if ag == nil {
+				return "", false, "", "", false
+			}
+			wsID := ""
+			if dm != nil {
+				wsID = strings.TrimSpace(dm.WorkspaceID)
+			}
+			return ag.Name, false, wsID, ag.WorkspacePath, true
+		}
+		var code int
+		var status, detail string
+		prepUpdates, code, status, detail = o.validateAdminUpdateGroups(payload.UpdateGroups, draft.WorkspaceID, resolveMember, payload.DeleteAgentIDs, payload.DeleteGroupIDs, wsByID, wsByPath)
+		if code != 0 {
+			o.appendAdminAudit("", "owner", draft.SourceThreadID, "approve_draft", draft.Title, status, nil, detail)
+			return nil, nil, fmt.Errorf("%s: %s", status, detail)
+		}
+	}
+	return prepUpdates, prepDeletes, nil
+}
+
+func (o *Orchestrator) executeApprovedDraftExtendedOps(
+	ctx context.Context,
+	draft *storage.DraftPlanRow,
+	payload DraftPlanPayload,
+	built *preparedDraftApproval,
+	prepUpdates []preparedUpdateGroup,
+	prepDeletes *preparedDeletePlan,
+) ([]AdminUpdatedGroupRef, []AdminDeletedEntityRef, []AdminDeletedEntityRef) {
+	if len(prepUpdates) == 0 && (prepDeletes == nil || (len(prepDeletes.Agents) == 0 && len(prepDeletes.Groups) == 0)) {
+		return nil, nil, nil
+	}
+	refToID := map[string]string{}
+	for _, ca := range built.createdAgents {
+		if ca.ClientRef != "" && ca.AgentID != "" {
+			refToID[ca.ClientRef] = ca.AgentID
+		}
+	}
+	resolveFinal := func(ref string) (string, bool) {
+		if id, ok := refToID[ref]; ok {
+			return id, true
+		}
+		o.mu.Lock()
+		_, ok := o.agents[ref]
+		o.mu.Unlock()
+		return ref, ok
+	}
+	var updated []AdminUpdatedGroupRef
+	var errs []string
+	if len(prepUpdates) > 0 {
+		var uErrs []string
+		updated, uErrs = o.executeAdminUpdateGroups(prepUpdates, resolveFinal)
+		errs = append(errs, uErrs...)
+	}
+	var delAgents, delGroups []AdminDeletedEntityRef
+	if prepDeletes != nil && (len(prepDeletes.Agents) > 0 || len(prepDeletes.Groups) > 0) {
+		var dErrs []string
+		delAgents, delGroups, dErrs = o.executeAdminDeletions(ctx, prepDeletes)
+		errs = append(errs, dErrs...)
+	}
+	auditSummary := buildAdminDeleteAuditSummary(prepDeletes, false)
+	if auditSummary == nil {
+		auditSummary = map[string]any{}
+	}
+	auditSummary["draftId"] = draft.ID
+	auditSummary["updatedGroups"] = len(updated)
+	decision, errDetail := "draft_approved", ""
+	if len(errs) > 0 {
+		decision = "partial_failed"
+		errDetail = sanitizeWorkflowErrorMessage(strings.Join(errs, "；"))
+	}
+	_ = payload
+	o.appendAdminAudit("", "owner", draft.SourceThreadID, "approve_draft", draft.Title, decision, auditSummary, errDetail)
+	return updated, delAgents, delGroups
 }
 
 func (o *Orchestrator) triggerApprovedDraftKickoff(ctx context.Context, draft *storage.DraftPlanRow, createdGroupID, ownerNote string) bool {

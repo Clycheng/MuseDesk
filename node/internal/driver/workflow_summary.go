@@ -21,3 +21,33 @@ func workflowUpdateToolSummary(rawAction string, completed bool) string {
 		return "musedesk_workflow_update · 提交阶段成果"
 	}
 }
+
+func appendAdminApplyPlanExtendedProps(props map[string]any) {
+	props["updateGroups"] = map[string]any{
+		"type":        "array",
+		"maxItems":    5,
+		"description": "Up to 5 existing same-workspace groups to adjust members or leadAgentId while preserving messages and workflows.",
+		"items": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"groupId":        map[string]any{"type": "string"},
+				"addAgentIds":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"removeAgentIds": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"leadAgentId":    map[string]any{"type": "string"},
+			},
+			"required": []string{"groupId"},
+		},
+	}
+	props["deleteAgentIds"] = map[string]any{
+		"type":        "array",
+		"maxItems":    20,
+		"items":       map[string]any{"type": "string"},
+		"description": "Same-workspace non-admin idle agentIds to delete (<=30m direct user turn free-deletes; >30m/mixed/relayed requires confirmation).",
+	}
+	props["deleteGroupIds"] = map[string]any{
+		"type":        "array",
+		"maxItems":    5,
+		"items":       map[string]any{"type": "string"},
+		"description": "Same-workspace idle groupIds to delete (<=30m direct user turn free-deletes; >30m/mixed/relayed requires confirmation).",
+	}
+}

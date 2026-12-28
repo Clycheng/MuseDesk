@@ -24,12 +24,32 @@ interface ParsedDraftDeleteItem {
   memoryCount?: number;
 }
 
+interface ParsedDraftUpdateGroup {
+  groupId: string;
+  addCount: number;
+  removeCount: number;
+  leadAgentId?: string;
+}
+
 interface ParsedDraftPreview {
   summary: string;
   agents: ParsedDraftAgent[];
   groups: ParsedDraftGroup[];
+  updateGroups: ParsedDraftUpdateGroup[];
   deleteAgents: ParsedDraftDeleteItem[];
   deleteGroups: ParsedDraftDeleteItem[];
+}
+
+function parseDraftUpdateGroups(raw: unknown): ParsedDraftUpdateGroup[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      groupId: String(item.groupId || item.id || '').trim() || '未知群组',
+      addCount: Array.isArray(item.addAgentIds) ? item.addAgentIds.length : 0,
+      removeCount: Array.isArray(item.removeAgentIds) ? item.removeAgentIds.length : 0,
+      leadAgentId: typeof item.leadAgentId === 'string' && item.leadAgentId.trim() ? item.leadAgentId.trim() : undefined,
+    }));
 }
 
 function parseDraftDeleteList(raw: unknown): ParsedDraftDeleteItem[] {
@@ -50,6 +70,7 @@ function parseDraftPayloadPreview(draft: DraftPlanItem): ParsedDraftPreview {
     summary: draft.title || '待批准方案草案',
     agents: [],
     groups: [],
+    updateGroups: [],
     deleteAgents: [],
     deleteGroups: [],
   };
@@ -79,10 +100,11 @@ function parseDraftPayloadPreview(draft: DraftPlanItem): ParsedDraftPreview {
           workflowStepCount: steps,
         };
       });
+    const updateGroups = parseDraftUpdateGroups(obj.updateGroups);
     const deleteAgents = parseDraftDeleteList(obj.deleteAgents);
     const deleteGroups = parseDraftDeleteList(obj.deleteGroups);
     const summary = String(obj.summary || obj.title || draft.title || '').trim() || fallback.summary;
-    return { summary, agents, groups, deleteAgents, deleteGroups };
+    return { summary, agents, groups, updateGroups, deleteAgents, deleteGroups };
   } catch {
     return fallback;
   }
@@ -159,6 +181,25 @@ export function DraftPlanApprovalCard({
               </span>
               {a.role && <span className="text-[var(--ink-3)]">({a.role})</span>}
               {a.engine && <span className="font-mono text-[11px] text-[var(--ink-3)]">{a.engine}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {preview.updateGroups.length > 0 && (
+        <div
+          data-testid="draft-plan-update-groups"
+          className="mt-3 space-y-1.5 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] p-3 text-[12px] text-amber-800 dark:text-amber-200"
+        >
+          <div className="font-semibold">
+            {pick(`调整已有群组（${preview.updateGroups.length} 个）`, `Update Existing Groups (${preview.updateGroups.length})`)}
+          </div>
+          {preview.updateGroups.map((u) => (
+            <div key={`upd_${u.groupId}`} className="flex flex-wrap items-center gap-2 text-[11.5px]">
+              <span className="font-mono text-[11px] text-[var(--ink)]">{u.groupId}</span>
+              {u.addCount > 0 && <span>+{u.addCount}</span>}
+              {u.removeCount > 0 && <span>-{u.removeCount}</span>}
+              {u.leadAgentId && <span>{pick(`新组长 ${u.leadAgentId}`, `Lead ${u.leadAgentId}`)}</span>}
             </div>
           ))}
         </div>

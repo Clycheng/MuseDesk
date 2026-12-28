@@ -129,6 +129,37 @@ func (o *Orchestrator) validateAdminUpdateGroups(
 	return out, 0, "", ""
 }
 
+func workflowStateGuardLocked(th *ThreadRecord) (active bool, bound map[string]bool) {
+	if th == nil || th.Workflow == nil {
+		return false, nil
+	}
+	active = th.Workflow.Status == protocol.WorkflowStatusRunning || th.Workflow.Status == protocol.WorkflowStatusWaitingApproval
+	bound = make(map[string]bool, len(th.Workflow.Steps))
+	for _, st := range th.Workflow.Steps {
+		if sid := strings.TrimSpace(st.AgentID); sid != "" {
+			bound[sid] = true
+		}
+	}
+	return active, bound
+}
+
+func checkWorkflowMemberRemoval(idx int, remIDs []string, delAgentSet, wfBound map[string]bool) (int, string, string) {
+	if len(wfBound) == 0 {
+		return 0, "", ""
+	}
+	for _, rid := range remIDs {
+		if wfBound[rid] {
+			return http.StatusConflict, "blocked_workflow_member", fmt.Sprintf("updateGroups[%d] cannot remove agent %q bound to an automated workflow step", idx, rid)
+		}
+	}
+	for delID := range delAgentSet {
+		if wfBound[delID] {
+			return http.StatusConflict, "blocked_workflow_member", fmt.Sprintf("updateGroups[%d] references workflow-bound agent %q also scheduled for deletion", idx, delID)
+		}
+	}
+	return 0, "", ""
+}
+
 func (o *Orchestrator) validateSingleUpdateGroup(
 	idx int,
 	raw AdminUpdateGroupInput,
@@ -146,6 +177,7 @@ func (o *Orchestrator) validateSingleUpdateGroup(
 	th := o.threads[gid]
 	var gName, gWSID, gWSPath, gLead, gType string
 	var curMembers []string
+	wfActive, wfBoundAgents := workflowStateGuardLocked(th)
 	if th != nil {
 		gName, gWSID, gWSPath, gLead, gType = th.Name, strings.TrimSpace(th.WorkspaceID), th.WorkspacePath, th.LeadAgentID, th.Type
 		curMembers = append([]string(nil), th.Members...)
@@ -154,6 +186,9 @@ func (o *Orchestrator) validateSingleUpdateGroup(
 	if th == nil || gType != "group" {
 		return preparedUpdateGroup{}, http.StatusBadRequest, "invalid_plan", fmt.Sprintf("updateGroups[%d].groupId %q not found", idx, gid)
 	}
+	if wfActive {
+		return preparedUpdateGroup{}, http.StatusConflict, "blocked_active_turn", fmt.Sprintf("updateGroups[%d].groupId %q has an active workflow and cannot change members right now", idx, gid)
+	}
 	grpScopeID, grpWSName, _ := o.workspaceDisplayInfo(gWSID, gWSPath, wsByID, wsByPath)
 	if grpScopeID == "" || grpScopeID != callerScopeID {
 		return preparedUpdateGroup{}, http.StatusForbidden, "blocked_cross_workspace", fmt.Sprintf("updateGroups[%d].groupId %q belongs to another workspace (%s)", idx, gid, grpScopeID)
@@ -161,6 +196,9 @@ func (o *Orchestrator) validateSingleUpdateGroup(
 	addRefs, remIDs, leadRef := dedupeTrimmedStrings(raw.AddAgentIDs), dedupeTrimmedStrings(raw.RemoveAgentIDs), strings.TrimSpace(raw.LeadAgentID)
 	if len(addRefs) == 0 && len(remIDs) == 0 && leadRef == "" {
 		return preparedUpdateGroup{}, http.StatusBadRequest, "invalid_plan", fmt.Sprintf("updateGroups[%d] must specify addAgentIds, removeAgentIds, or leadAgentId", idx)
+	}
+	if code, status, detail := checkWorkflowMemberRemoval(idx, remIDs, delAgentSet, wfBoundAgents); code != 0 {
+		return preparedUpdateGroup{}, code, status, detail
 	}
 	remSet := toStringSet(remIDs)
 	addNames, code, status, detail := o.validateUpdateGroupAdds(idx, addRefs, callerScopeID, resolveMember, remSet, delAgentSet, wsByID, wsByPath)
@@ -246,6 +284,25 @@ func (o *Orchestrator) executeAdminUpdateGroups(updates []preparedUpdateGroup, r
 	return updated, errs
 }
 
+func validateApplyUpdateGroupLocked(th *ThreadRecord, groupName string, finalMembers []string, finalSet map[string]bool, newLeadID string) string {
+	if th == nil || th.Type != "group" {
+		return fmt.Sprintf("更新群聊「%s」失败：群聊不存在", groupName)
+	}
+	wfActive, wfBound := workflowStateGuardLocked(th)
+	if wfActive {
+		return fmt.Sprintf("更新群聊「%s」失败：群内自动化流水线正在运行", groupName)
+	}
+	if len(finalMembers) == 0 || len(finalMembers) > AdminMaxGroupMembers || (newLeadID != "" && !finalSet[newLeadID]) || (newLeadID == "" && th.LeadAgentID != "" && !finalSet[th.LeadAgentID]) {
+		return fmt.Sprintf("更新群聊「%s」失败：成员或组长配置非法", groupName)
+	}
+	for sid := range wfBound {
+		if !finalSet[sid] {
+			return fmt.Sprintf("更新群聊「%s」失败：不可移除已绑定工作流步骤的成员", groupName)
+		}
+	}
+	return ""
+}
+
 func (o *Orchestrator) applySingleAdminUpdateGroup(u preparedUpdateGroup, resolveFinalAgentID func(ref string) (string, bool)) (AdminUpdatedGroupRef, string) {
 	addIDs := make([]string, 0, len(u.AddAgentRefs))
 	for _, ref := range u.AddAgentRefs {
@@ -266,14 +323,14 @@ func (o *Orchestrator) applySingleAdminUpdateGroup(u preparedUpdateGroup, resolv
 	remSet := toStringSet(u.RemoveAgentIDs)
 	o.mu.Lock()
 	th := o.threads[u.Preview.GroupID]
-	if th == nil || th.Type != "group" {
-		o.mu.Unlock()
-		return AdminUpdatedGroupRef{}, fmt.Sprintf("更新群聊「%s」失败：群聊不存在", u.Preview.Name)
+	var finalMembers []string
+	var finalSet map[string]bool
+	if th != nil {
+		finalMembers, finalSet = mergeGroupMemberIDs(th.Members, addIDs, remSet, nil)
 	}
-	finalMembers, finalSet := mergeGroupMemberIDs(th.Members, addIDs, remSet, nil)
-	if len(finalMembers) == 0 || (newLeadID != "" && !finalSet[newLeadID]) || (newLeadID == "" && th.LeadAgentID != "" && !finalSet[th.LeadAgentID]) {
+	if errMsg := validateApplyUpdateGroupLocked(th, u.Preview.Name, finalMembers, finalSet, newLeadID); errMsg != "" {
 		o.mu.Unlock()
-		return AdminUpdatedGroupRef{}, fmt.Sprintf("更新群聊「%s」失败：成员或组长配置非法", u.Preview.Name)
+		return AdminUpdatedGroupRef{}, errMsg
 	}
 	for rid := range remSet {
 		delete(o.agentHealth, u.Preview.GroupID+":"+rid)

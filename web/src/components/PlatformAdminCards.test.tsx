@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PlatformAdminPlanCard, type PlatformAdminPlanApproval } from '@/components/PlatformAdminCards';
+import { mapAdminPlanPreviewFromWire } from '@/stores/slices/adminMappers';
 import { useI18nStore } from '@/lib/i18n';
 
 describe('PlatformAdminPlanCard (US-03L4 Track A)', () => {
@@ -164,5 +165,28 @@ describe('PlatformAdminPlanCard (US-03L4 Track A)', () => {
     );
     expect(resolvedHtml).toContain('data-testid="approval-card-admin-plan-resolved"');
     expect(resolvedHtml).toContain('data-decision="approved"');
+  });
+
+  it('preserves red delete warnings end-to-end from wire JSON through mapAdminPlanPreviewFromWire into PlatformAdminPlanCard', () => {
+    const wirePreview = mapAdminPlanPreviewFromWire({
+      summary: '清理老员工',
+      deleteAgents: [
+        { id: 'a_old_wire', name: '线协议旧员工', workspaceId: 'ws_md', workspaceLabel: 'MuseDesk', messageCount: 33, memoryCount: 4, ageMinutes: 95 },
+      ],
+    });
+    expect(wirePreview?.deleteAgents).toHaveLength(1);
+    const html = renderToStaticMarkup(
+      <PlatformAdminPlanCard
+        approval={{ reqId: 'req-wire', kind: 'platform_admin_plan', cmd: 'delete', done: false, adminPlanPreview: wirePreview }}
+        uiMode="geek"
+        onAnswer={() => {}}
+      />,
+    );
+    expect(html).toContain('data-testid="admin-plan-delete-warning"');
+    expect(html).toContain('border-rose-500/45');
+    expect(html).toContain('bg-[#d92d20]');
+    expect(html).toContain('线协议旧员工');
+    expect(html).toMatch(/33 条消息|33 msgs/);
+    expect(html).toMatch(/确认删除|Confirm Delete/);
   });
 });

@@ -30,6 +30,7 @@ type detailsCacheEntry struct {
 var (
 	detailsCacheSeq atomic.Uint64
 	fenceOpenRe     = regexp.MustCompile("^\\s*(`{3,}|~{3,})")
+	fenceAnyLineRe  = regexp.MustCompile("(?m)^\\s*(?:`{3,}|~{3,})")
 	hrLineRe        = regexp.MustCompile(`^\s*(?:---+|\*\*\*+|___+)\s*$`)
 	headingLineRe   = regexp.MustCompile(`^\s*#{2,4}\s+\S`)
 	tableRowRe      = regexp.MustCompile(`^\s*\|.*\|\s*$`)
@@ -113,7 +114,7 @@ func shouldAutoCollapse(lines []string, normalized string) bool {
 			hasSectionBreak = true
 		}
 	}
-	hasRich := tableSepRe.MatchString(normalized) || fenceOpenRe.MatchString(normalized)
+	hasRich := tableSepRe.MatchString(normalized) || fenceAnyLineRe.MatchString(normalized)
 	return totalRunes >= 220 ||
 		(nonEmptyTotal >= 6 && totalRunes >= 140) ||
 		(hasRich && totalRunes >= 160) ||

@@ -214,6 +214,7 @@ describe('US-03F7 draft plan approval workflow', () => {
       id: 'draft_ui_del',
       payloadJson: JSON.stringify({
         summary: '清理过期员工与群组',
+        updateGroups: [{ groupId: 'g_dev', addAgentIds: ['a_new'], removeAgentIds: ['a_old'], leadAgentId: 'a_new' }],
         deleteAgents: [{ id: 'a_1', name: '旧研发', workspaceLabel: 'MuseDesk', messageCount: 12, memoryCount: 3 }],
         deleteGroups: [{ id: 'g_1', name: '旧群', workspaceLabel: 'MuseDesk', messageCount: 40, memoryCount: 5 }],
       }),
@@ -226,6 +227,8 @@ describe('US-03F7 draft plan approval workflow', () => {
         onReject={() => {}}
       />,
     );
+    expect(delHtml).toContain('data-testid="draft-plan-update-groups"');
+    expect(delHtml).toContain('g_dev');
     expect(delHtml).toContain('data-testid="draft-plan-delete-warning"');
     expect(delHtml).toContain('旧研发');
     expect(delHtml).toContain('旧群');

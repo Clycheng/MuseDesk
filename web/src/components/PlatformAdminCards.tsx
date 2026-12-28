@@ -3,48 +3,18 @@ import { AlertTriangle, ArrowRight, ArrowUpRight, Check, CheckCircle2, Loader2, 
 import { AgentAvatar } from '@/components/Avatar';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
-import type { AdminPlanPreview, AdminReceipt, ApprovalRequest, Thread } from '@/types/musedesk';
+import type {
+  AdminPlanDeleteTargetPreview,
+  AdminPlanPreview,
+  AdminPlanUpdateGroupPreview,
+  AdminReceipt,
+  ApprovalRequest,
+  Thread,
+} from '@/types/musedesk';
 
-export interface AdminPlanUpdateGroupPreview {
-  groupId?: string;
-  id?: string;
-  name: string;
-  workspaceId?: string;
-  workspaceName?: string;
-  workspaceLabel?: string;
-  isGeneralWorkspace?: boolean;
-  addMembers?: string[];
-  addMemberNames?: string[];
-  removeMembers?: string[];
-  removeMemberNames?: string[];
-  leadAgentName?: string;
-  leadAgentId?: string;
-  summary?: string;
-}
-
-export interface AdminPlanDeleteTargetPreview {
-  id: string;
-  name: string;
-  role?: string;
-  workspaceId?: string;
-  workspaceName?: string;
-  workspaceLabel?: string;
-  isGeneralWorkspace?: boolean;
-  messageCount?: number;
-  memoryCount?: number;
-  ageMinutes?: number;
-  withinFreeWindow?: boolean;
-}
-
-export type AdminPlanPreviewExtended = Omit<AdminPlanPreview, 'updateGroups' | 'deleteAgents' | 'deleteGroups'> & {
-  updateGroups?: AdminPlanUpdateGroupPreview[];
-  deleteAgents?: AdminPlanDeleteTargetPreview[];
-  deleteGroups?: AdminPlanDeleteTargetPreview[];
-};
-
-export type PlatformAdminPlanApproval = Omit<ApprovalRequest, 'adminPlanPreview'> & {
-  adminPlanPreview?: AdminPlanPreview | AdminPlanPreviewExtended;
-};
+export type { AdminPlanDeleteTargetPreview, AdminPlanUpdateGroupPreview };
+export type AdminPlanPreviewExtended = AdminPlanPreview;
+export type PlatformAdminPlanApproval = ApprovalRequest;
 
 const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
 const pl = (n: number, s: string, p: string) => `${n} ${n === 1 ? s : p}`;
@@ -511,14 +481,20 @@ export function PlatformAdminReceiptCard({
         ? `已完成组建 · 新建 ${aCount} 位员工`
         : gCount > 0
           ? `已完成组建 · 新建 ${gCount} 个群`
-          : '已完成组建',
+          : /删除|清理|移除/.test(receipt.summary || '')
+            ? '已完成清理'
+            : /调整|更新|成员|组长/.test(receipt.summary || '')
+              ? '已完成调整'
+              : '已完成编排变更',
     aCount > 0 && gCount > 0
       ? `Created · ${pl(aCount, 'employee', 'employees')}, ${pl(gCount, 'group', 'groups')}`
       : aCount > 0
         ? `Created · ${pl(aCount, 'employee', 'employees')}`
         : gCount > 0
           ? `Created · ${pl(gCount, 'group', 'groups')}`
-          : 'Created',
+          : /delete|clean|remove|删除|清理/i.test(receipt.summary || '')
+            ? 'Deletion Applied'
+            : 'Changes Applied',
   );
   const rawErr = (receipt.errorMessage || '').trim();
   const displayError =

@@ -371,3 +371,108 @@ func TestPlatformAdminCapacityExpansionAndUpdateGroups(t *testing.T) {
 		t.Fatalf("updateGroups must preserve historical group messages")
 	}
 }
+
+func TestPlatformAdminP0_2_RelayedDeleteAndUpdateDraftApproveClosureAndTOCTOU(t *testing.T) {
+	orch, wsDir, _, _ := setupPlatformAdminTestOrch(t)
+	secretary := orch.CreateAgent("平台秘书", "平台秘书", protocol.EngineClaude, wsDir)
+	_ = orch.SetAgentPlatformAdmin(context.Background(), secretary.ID, true)
+	secThread := "dm-" + secretary.ID
+
+	agKeep := orch.CreateAgent("留任成员", "研发", protocol.EngineClaude, wsDir)
+	agDrop := orch.CreateAgent("待删成员", "测试", protocol.EngineClaude, wsDir)
+	agAdd := orch.CreateAgent("新增成员", "架构", protocol.EngineClaude, wsDir)
+	grp := orch.CreateGroup("协作群", []string{agKeep.ID, agDrop.ID}, agKeep.ID, wsDir)
+
+	// 1. P1-3: createGroups referencing an agent also in deleteAgentIds MUST fail-closed.
+	seedUserAdminTurn(orch, secThread, secretary.ID, "turn_p1_3_conflict")
+	rawConflict, _ := json.Marshal(map[string]any{
+		"summary":        "新建群同时删成员冲突",
+		"createGroups":   []map[string]any{{"name": "冲突群", "workspaceId": "ws_market", "memberRefs": []string{agKeep.ID, agDrop.ID}}},
+		"deleteAgentIds": []string{agDrop.ID},
+	})
+	if code, res := orch.ExecuteAdminApplyPlan(context.Background(), rawConflict, secThread, secretary.ID); code != http.StatusBadRequest || res.Status != "invalid_plan" {
+		t.Fatalf("expected 400 invalid_plan for createGroups/deleteAgentIds conflict, got %d %+v", code, res)
+	}
+
+	// 2. P1-3: updateGroups removing workflow-bound member MUST fail-closed.
+	orch.mu.Lock()
+	orch.threads[grp.ID].Workflow = &protocol.WorkflowState{
+		Status: protocol.WorkflowStatusIdle,
+		Steps: []protocol.WorkflowStep{
+			{StepID: "s1", Title: "研发", AgentID: agKeep.ID},
+			{StepID: "s2", Title: "测试", AgentID: agDrop.ID},
+		},
+	}
+	orch.mu.Unlock()
+	rawWfRem, _ := json.Marshal(map[string]any{
+		"summary":      "移除工作流绑定成员",
+		"updateGroups": []map[string]any{{"groupId": grp.ID, "addAgentIds": []string{agAdd.ID}, "removeAgentIds": []string{agDrop.ID}}},
+	})
+	if code, res := orch.ExecuteAdminApplyPlan(context.Background(), rawWfRem, secThread, secretary.ID); code != http.StatusConflict || res.Status != "blocked_workflow_member" {
+		t.Fatalf("expected 409 blocked_workflow_member, got %d %+v", code, res)
+	}
+	// Clear workflow so draft approval test can proceed cleanly.
+	orch.mu.Lock()
+	orch.threads[grp.ID].Workflow = nil
+	orch.mu.Unlock()
+
+	// 3. P0-2: Relayed turn routes updateGroups + deleteAgentIds to draft_plans.
+	orch.mu.Lock()
+	orch.activeTurns[sessionKey(secThread, secretary.ID)] = &activeTurnState{
+		TurnID: "turn_relay_p0_2", ThreadID: secThread, AgentID: secretary.ID, TriggerMode: "handoff", HopCount: 1,
+	}
+	orch.mu.Unlock()
+	rawDraftPlan, _ := json.Marshal(map[string]any{
+		"summary":        "转交调整群成员并清理离职成员",
+		"updateGroups":   []map[string]any{{"groupId": grp.ID, "addAgentIds": []string{agAdd.ID}, "removeAgentIds": []string{agDrop.ID}, "leadAgentId": agAdd.ID}},
+		"deleteAgentIds": []string{agDrop.ID},
+	})
+	code, res := orch.ExecuteAdminApplyPlan(context.Background(), rawDraftPlan, secThread, secretary.ID)
+	if code != http.StatusOK || !res.OK || res.Status != "draft_created" || res.DraftID == "" {
+		t.Fatalf("expected draft_created, got %d %+v", code, res)
+	}
+
+	// 3a. TOCTOU protection: if agDrop becomes busy before Owner approves, ApproveDraftPlan MUST reject with 0 side effects!
+	orch.mu.Lock()
+	orch.agents[agDrop.ID].Status = "working"
+	orch.mu.Unlock()
+	if _, err := orch.ApproveDraftPlan(context.Background(), ApproveDraftPlanRequest{
+		DraftID: res.DraftID, WorkspaceID: "ws_market", PayloadHash: res.PayloadHash,
+	}); err == nil {
+		t.Fatalf("expected ApproveDraftPlan TOCTOU rejection while delete target is working")
+	}
+
+	// 3b. Once idle, Owner approves draft -> updateGroups & deleteAgentIds execute + immutable audit log persisted!
+	orch.mu.Lock()
+	orch.agents[agDrop.ID].Status = "idle"
+	orch.mu.Unlock()
+	appRes, err := orch.ApproveDraftPlan(context.Background(), ApproveDraftPlanRequest{
+		DraftID: res.DraftID, WorkspaceID: "ws_market", PayloadHash: res.PayloadHash,
+	})
+	if err != nil {
+		t.Fatalf("ApproveDraftPlan failed: %v", err)
+	}
+	if len(appRes.UpdatedGroups) != 1 || appRes.UpdatedGroups[0].LeadAgentID != agAdd.ID {
+		t.Fatalf("expected updated group with lead %s, got %+v", agAdd.ID, appRes.UpdatedGroups)
+	}
+	if len(appRes.DeletedAgents) != 1 || appRes.DeletedAgents[0].ID != agDrop.ID {
+		t.Fatalf("expected deleted agent %s, got %+v", agDrop.ID, appRes.DeletedAgents)
+	}
+	orch.mu.Lock()
+	_, stillThere := orch.agents[agDrop.ID]
+	orch.mu.Unlock()
+	if stillThere {
+		t.Fatalf("expected %s deleted after ApproveDraftPlan", agDrop.ID)
+	}
+	logs, _ := orch.store.ListPlatformAdminAuditLogs(30)
+	foundDraftAudit := false
+	for _, l := range logs {
+		if l.ActionType == "approve_draft" && l.Decision == "draft_approved" {
+			foundDraftAudit = true
+			break
+		}
+	}
+	if !foundDraftAudit {
+		t.Fatalf("expected immutable approve_draft audit log entry")
+	}
+}

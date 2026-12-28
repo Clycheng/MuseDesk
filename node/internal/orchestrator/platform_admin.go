@@ -1484,6 +1484,11 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 					}
 				}
 			} else {
+				if toStringSet(delAgentIDs)[ref] {
+					detail := fmt.Sprintf("createGroups[%d] memberRef %q is also scheduled in deleteAgentIds", i, ref)
+					auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
+					return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+				}
 				mScopeID, _, _ := o.workspaceDisplayInfo(memberWSID, memberWSPath, wsByID, wsByPath)
 				if mScopeID != callerScopeID {
 					detail := fmt.Sprintf("createGroups[%d] memberRef %q belongs to another workspace (%s)", i, ref, mScopeID)

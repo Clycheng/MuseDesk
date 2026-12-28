@@ -204,6 +204,9 @@ def try_tikhub_api(url: str, platform_name: str, api_key: str, out_dir: Path, dr
     )
     if not dl_url:
         return {"ok": False, "via": "tikhub_api", "error": "API response did not contain a playable video URL"}
+    parsed_dl = urllib.parse.urlparse(dl_url)
+    if parsed_dl.scheme not in ("http", "https") or not parsed_dl.netloc:
+        return {"ok": False, "via": "tikhub_api", "error": f"Blocked non-HTTP(S) download URL scheme: {parsed_dl.scheme!r}"}
 
     raw_dur = float(data.get("duration") or 0)
     meta = {

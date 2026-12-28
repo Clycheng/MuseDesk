@@ -288,11 +288,16 @@ func (h *Hub) EnsureOfficialSkills() error {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
+	cloudSandbox := config.IsCloudSandboxMode()
 	for _, asset := range assets {
 		if !IsSafeSkillSlug(asset.ID) {
 			return fmt.Errorf("invalid embedded official skill id: %q", asset.ID)
 		}
 		skillDir := filepath.Join(root, asset.ID)
+		if cloudSandbox && IsLocalOnlyOfficialSkill(asset.ID) {
+			_ = os.RemoveAll(skillDir)
+			continue
+		}
 		if err := os.MkdirAll(skillDir, 0o755); err != nil {
 			return err
 		}
@@ -553,10 +558,14 @@ func (h *Hub) List() []Skill {
 	seen := map[string]*Skill{}
 
 	officialDir := h.OfficialSkillsDir()
-	// 1. Scan official built-in skills (strict zero-script verification)
+	cloudSandbox := config.IsCloudSandboxMode()
+	// 1. Scan official built-in skills (strict zero-script verification; omit local-only skills in cloud sandbox)
 	if entries, err := os.ReadDir(officialDir); err == nil {
 		for _, e := range entries {
 			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || !IsSafeSkillSlug(e.Name()) {
+				continue
+			}
+			if cloudSandbox && IsLocalOnlyOfficialSkill(e.Name()) {
 				continue
 			}
 			full := filepath.Join(officialDir, e.Name())
@@ -795,6 +804,9 @@ func (h *Hub) ReadSkillContentForAgent(agentID, name string) (content string, sk
 	}
 	switch matched.Source {
 	case SourceOfficial:
+		if config.IsCloudSandboxMode() && IsLocalOnlyOfficialSkill(matched.Name) {
+			return "", "", nil, fmt.Errorf("official skill %q is unavailable in cloud sandbox mode", matched.Name)
+		}
 		if verr := ValidateOfficialSkillDir(matched.Name, matched.Path); verr != nil {
 			return "", "", nil, fmt.Errorf("official skill %q blocked by verification check: %w", matched.Name, verr)
 		}

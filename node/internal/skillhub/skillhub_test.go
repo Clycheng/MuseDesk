@@ -384,3 +384,24 @@ func TestRecommendOfficialSkillsForRoleCloudVsLocal(t *testing.T) {
 		})
 	}
 }
+
+func TestCloudSandboxHidesLocalOnlyShortVideoSkills(t *testing.T) {
+	t.Setenv("CLOUD_SANDBOX_MODE", "1")
+	hub := &Hub{HomeDir: t.TempDir()}
+	if err := hub.EnsureOfficialSkills(); err != nil {
+		t.Fatalf("EnsureOfficialSkills in cloud sandbox: %v", err)
+	}
+	for _, id := range []string{"short-video-fetch", "short-video-deconstruct"} {
+		if _, err := os.Stat(filepath.Join(hub.OfficialSkillsDir(), id)); !os.IsNotExist(err) {
+			t.Fatalf("cloud sandbox must not extract local-only skill %q to disk", id)
+		}
+		if _, _, _, err := hub.ReadSkillContentForAgent("", id); err == nil {
+			t.Fatalf("cloud sandbox must reject ReadSkillContentForAgent(%q)", id)
+		}
+	}
+	for _, sk := range hub.List() {
+		if IsLocalOnlyOfficialSkill(sk.Name) {
+			t.Fatalf("cloud sandbox Hub.List() exposed local-only skill %q", sk.Name)
+		}
+	}
+}
