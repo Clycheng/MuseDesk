@@ -31,7 +31,7 @@ var (
 	detailsCacheSeq atomic.Uint64
 	fenceOpenRe     = regexp.MustCompile("^\\s*(`{3,}|~{3,})")
 	inlineCodeRe    = regexp.MustCompile("`[^`\\n]+`")
-	benignPhraseRe  = regexp.MustCompile(`(?i)(?:0|零|无|没有|未发现|不存在)\s*(?:个|项|条|处)?\s*(?:errors?|warnings?|failures?|blockers?|告警|阻断|打回|风险|报错|失败|亏损|反对|P0|P1)|\b(?:no|zero|0)\s+(?:errors?|warnings?|failures?|blockers?|risks?)\b|(?:不|未|勿|严禁|禁止|免于)\s*(?:阻断|打回|失败|报错|删除|亏损)`)
+	benignPhraseRe  = regexp.MustCompile(`(?i)(?:\b0|零|无|没有|未发现|不存在)\s*(?:个|项|条|处)?\s*(?:errors?|warnings?|failures?|blockers?|告警|阻断|打回|风险|报错|失败|亏损|反对|P0|P1)|\b(?:no|zero|0)\s+(?:errors?|warnings?|failures?|blockers?|risks?)\b|(?:不|未|勿|严禁|禁止|免于)\s*(?:阻断|打回|失败|报错|删除|亏损)`)
 	riskLabels      = []string{"BLOCKED", "P0", "P1", "FAIL", "阻断", "打回", "反对", "风险", "亏损", "报错", "失败", "删除"}
 	enRiskRes       = map[string]*regexp.Regexp{"BLOCKED": regexp.MustCompile(`(?i)\bBLOCKED\b`), "P0": regexp.MustCompile(`(?i)\bP0\b`), "P1": regexp.MustCompile(`(?i)\bP1\b`), "FAIL": regexp.MustCompile(`(?i)\bFAIL(?:ED)?\b`)}
 	webSchemeMap    = map[string]string{"http": "http", "https": "https", "ws": "http", "wss": "https"}

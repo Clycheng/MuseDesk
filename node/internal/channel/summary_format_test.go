@@ -115,7 +115,7 @@ func TestSplitMessageDetails_HiddenRiskDetectionMatchesFrontend(t *testing.T) {
 	benign := strings.Join([]string{
 		"构建已完成，无需操作。",
 		"<!--MUSEDESK_DETAILS-->",
-		"检查结果：0 errors, no errors, 0 阻断, 0 告警, 无风险, 未失败, 禁止删除。",
+		"检查结果：0 errors, no errors, 0 阻断, 共0阻断, 0 个 P0, 共0个报错, 0 告警, 无风险, 未失败, 禁止删除。",
 		"行内代码 `BLOCKED` `P0` `FAIL` 忽略。",
 		"```go",
 		"// BLOCKED P0 FAIL 报错 亏损",
@@ -125,6 +125,17 @@ func TestSplitMessageDetails_HiddenRiskDetectionMatchesFrontend(t *testing.T) {
 	}, "\n")
 	if sp := SplitMessageDetails(benign); !sp.HasDetails || len(sp.HiddenRiskHits) != 0 {
 		t.Fatalf("expected zero false-positive risk hits, got hasDetails=%v hits=%v", sp.HasDetails, sp.HiddenRiskHits)
+	}
+
+	// Regression: "P0 阻断" / "10 个报错" must not be erased by zero-count benign matcher (\b0 boundary).
+	boundaryRisk := strings.Join([]string{
+		"结论：巡检已结束，请确认后续动作。",
+		"<!--MUSEDESK_DETAILS-->",
+		"核查记录：存在 P0 阻断，发现 10 个报错。",
+		strings.Repeat("详细堆栈与核查上下文。", 10),
+	}, "\n")
+	if sp := SplitMessageDetails(boundaryRisk); !reflect.DeepEqual(sp.HiddenRiskHits, []string{"P0", "阻断", "报错"}) {
+		t.Fatalf("expected [P0 阻断 报错] for P0/10-count phrasing, got %v", sp.HiddenRiskHits)
 	}
 
 	// Real hidden risks not mentioned in summary trigger up to 3 badges; risks already in summary are deduplicated.
