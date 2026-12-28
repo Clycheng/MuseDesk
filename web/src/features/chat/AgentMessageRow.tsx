@@ -6,10 +6,11 @@ import type { UIMode } from '@/lib/uiMode';
 import { AIBadge } from '@/components/AIBadge';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { AgentAvatar, EnginePill } from '@/components/Avatar';
-import { MarkdownBody } from '@/components/MarkdownBody';
 import { PlatformAdminPlanCard, PlatformAdminReceiptCard } from '@/components/PlatformAdminCards';
 import { parseLegacySteps, WorkLogCard } from '@/components/WorkLogCard';
 import { ApprovalMessageCard } from '@/features/chat/ApprovalMessageCard';
+import { CollapsibleMessageBody } from '@/features/chat/CollapsibleMessageBody';
+import { extractRulePinText } from '@/features/chat/messageDetails';
 import { RelayReceiptList } from '@/features/chat/RelayMessageCard';
 import type { Agent, ChatMessage, Host, Thread } from '@/types/musedesk';
 
@@ -154,8 +155,9 @@ export function AgentMessageRow({
         {hasText && (
           <div className="group/bubble relative max-w-full">
             <div className="max-w-full overflow-hidden rounded-[20px] rounded-tl-md bg-[var(--bubble-in)] px-4 py-3 shadow-xs ring-1 ring-black/5 dark:ring-white/8">
-              <MarkdownBody
+              <CollapsibleMessageBody
                 text={m.text}
+                streaming={Boolean(m.streaming)}
                 agentNames={hostAgentNames}
                 onOpenLocalImage={onOpenLocalImage}
                 onOpenLocalFile={onOpenLocalFile}
@@ -166,7 +168,7 @@ export function AgentMessageRow({
                 <button
                   type="button"
                   data-testid="save-message-memory-btn"
-                  onClick={() => onPinConstraint(m.text)}
+                  onClick={() => onPinConstraint(extractRulePinText(m.text))}
                   title="存为当前空间长期规则（永久保留且严格隔离在当前空间）"
                   className="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-2 text-[11px] font-medium text-[var(--ink-2)] shadow-xs backdrop-blur-md transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                 >
