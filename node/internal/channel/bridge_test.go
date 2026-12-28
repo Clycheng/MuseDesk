@@ -51,6 +51,7 @@ func TestWeixinILinkQRLoginAndBridgeRoundTrip(t *testing.T) {
 	pollCalls := 0
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/ilink/bot/get_bot_qrcode"):
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -249,6 +250,7 @@ func TestWeixinAESMediaUploadAndDecryptRoundTrip(t *testing.T) {
 	var sentPayloads []string
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/ilink/bot/getuploadurl":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -484,6 +486,7 @@ func TestFeishuSendTextCardAndBridgeRoundTrip(t *testing.T) {
 	var sentCardPayloads []string
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.Contains(r.URL.Path, "tenant_access_token"):
 			_ = json.NewEncoder(w).Encode(map[string]any{
