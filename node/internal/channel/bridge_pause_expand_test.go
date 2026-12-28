@@ -343,3 +343,106 @@ func TestBridgeExpandRestartFallbackAndSwitchIsolation(t *testing.T) {
 		t.Fatalf("ExtractDetailsForExpand auto-collapsed failed: ok=%v det=%q", ok, det)
 	}
 }
+
+func TestBridgeGroupTerminalStatePushAndDedupe(t *testing.T) {
+	backend := newFakeBackend()
+	backend.threads = []ThreadInfo{
+		{ID: "g_brainstorm", Type: "group", Name: "头脑风暴群", WorkspaceName: "通用空间"},
+		{ID: "dm-a1", Type: "dm", Name: "秘书", AgentID: "a1", WorkspaceName: "通用空间"},
+	}
+	backend.latestAssistant["g_brainstorm"] = "核心结论：选方案 A 并分两波推进。\n<!--MUSEDESK_DETAILS-->\n完整脑暴纪要与风险清单。"
+	backend.latestAssistant["dm-a1"] = "私聊消息"
+
+	wx := &fakeAdapter{kind: KindWeixin, enabled: true}
+	now := time.Date(2026, 12, 28, 16, 30, 0, 0, time.UTC)
+	b := newTestBridge(t, backend, wx)
+	b.nowFn = func() time.Time { return now }
+	b.cfg.LastTargets[string(KindWeixin)] = OutboundTarget{Channel: KindWeixin, ChatID: "wx_owner", ContextToken: "ctx_o"}
+
+	// 1. Group awaiting_approval pushes 3-line summary + workspace/group name + allows immediate 展开.
+	b.ObserveEnvelope(protocol.Envelope{
+		Type:     protocol.EnvelopeTypeRuntimeStateUpdated,
+		ThreadID: "g_brainstorm",
+		Body:     map[string]any{"status": protocol.CodeAwaitingApproval, "pausedReason": "等待用户确认或补充指示"},
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		wx.mu.Lock()
+		n := len(wx.texts)
+		wx.mu.Unlock()
+		if n >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	wx.mu.Lock()
+	if len(wx.texts) != 1 {
+		wx.mu.Unlock()
+		t.Fatalf("expected 1 push for awaiting_approval, got %d", len(wx.texts))
+	}
+	msg := wx.texts[0].text
+	wx.mu.Unlock()
+	if !strings.Contains(msg, "头脑风暴群") || !strings.Contains(msg, "通用空间") || !strings.Contains(msg, "选方案 A") {
+		t.Fatalf("unexpected awaiting_approval push content: %q", msg)
+	}
+
+	// Owner replies 展开 -> expands full brainstorming report immediately.
+	b.handleInbound(InboundMessage{Channel: KindWeixin, ChatID: "wx_owner", Text: "展开", ContextToken: "ctx_o"})
+	wx.mu.Lock()
+	if len(wx.texts) != 2 || !strings.Contains(wx.texts[1].text, "完整脑暴纪要") {
+		wx.mu.Unlock()
+		t.Fatalf("expected 展开 after group push to return full details, got %+v", wx.texts)
+	}
+	wx.mu.Unlock()
+
+	// 2. Same terminal state within 2m cooldown is deduplicated; DM awaiting_approval does NOT spam; checkpoint pausedReason does NOT double-push.
+	b.ObserveEnvelope(protocol.Envelope{
+		Type:     protocol.EnvelopeTypeRuntimeStateUpdated,
+		ThreadID: "g_brainstorm",
+		Body:     map[string]any{"status": protocol.CodeAwaitingApproval, "pausedReason": "等待用户确认或补充指示"},
+	})
+	b.ObserveEnvelope(protocol.Envelope{
+		Type:     protocol.EnvelopeTypeRuntimeStateUpdated,
+		ThreadID: "dm-a1",
+		Body:     map[string]any{"status": protocol.CodeAwaitingApproval},
+	})
+	b.ObserveEnvelope(protocol.Envelope{
+		Type:     protocol.EnvelopeTypeRuntimeStateUpdated,
+		ThreadID: "g_brainstorm",
+		Body:     map[string]any{"status": protocol.CodeAwaitingApproval, "pausedReason": "讨论已执行 8 轮并暂停等待确认"},
+	})
+	time.Sleep(50 * time.Millisecond)
+	wx.mu.Lock()
+	if len(wx.texts) != 2 {
+		wx.mu.Unlock()
+		t.Fatalf("expected cooldown/DM/checkpoint suppression to keep count=2, got %d", len(wx.texts))
+	}
+	wx.mu.Unlock()
+
+	// 3. Natural multi-turn wrap-up (group.concluded) pushes once cleanly.
+	b.ObserveEnvelope(protocol.Envelope{
+		Type:     protocol.EnvelopeTypeAgentEvent,
+		ThreadID: "g_brainstorm",
+		Body: map[string]any{
+			"kind":          protocol.EventKindGroupConcluded,
+			"code":          protocol.CodeGroupConcluded,
+			"summary":       "多轮自然收口结论。",
+			"executedTurns": 3,
+		},
+	})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		wx.mu.Lock()
+		n := len(wx.texts)
+		wx.mu.Unlock()
+		if n >= 3 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	wx.mu.Lock()
+	defer wx.mu.Unlock()
+	if len(wx.texts) != 3 || !strings.Contains(wx.texts[2].title, "已收口") {
+		t.Fatalf("expected group.concluded push as 3rd message, got %+v", wx.texts)
+	}
+}

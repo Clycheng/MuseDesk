@@ -15,9 +15,17 @@ const (
 )
 
 // ObserveEnvelope listens to Orchestrator outbound envelopes to deliver AI replies,
-// permission approval prompts, and proactive auto-pause alerts back to IM channels.
+// permission approval prompts, proactive auto-pause alerts, and group terminal
+// conclusion / awaiting-approval summaries back to IM channels.
 func (b *Bridge) ObserveEnvelope(env protocol.Envelope) {
-	if env.Type != protocol.EnvelopeTypeAgentEvent || env.ThreadID == "" {
+	if env.ThreadID == "" {
+		return
+	}
+	if env.Type == protocol.EnvelopeTypeRuntimeStateUpdated {
+		b.observeRuntimeStateUpdated(env)
+		return
+	}
+	if env.Type != protocol.EnvelopeTypeAgentEvent {
 		return
 	}
 	kind, _ := env.Body["kind"].(string)
@@ -30,6 +38,10 @@ func (b *Bridge) ObserveEnvelope(env protocol.Envelope) {
 				b.handleAutoPausePushLocked(env, code, nil)
 				return
 			}
+		} else if kind == protocol.EventKindGroupConcluded {
+			summary, _ := env.Body["summary"].(string)
+			b.handleGroupTerminalPushLocked(env.ThreadID, protocol.CodeGroupConcluded, summary)
+			return
 		}
 		b.mu.Unlock()
 		return
@@ -291,6 +303,114 @@ func (b *Bridge) formatAutoPauseMessage(threadID, code, rawReason, fallbackName 
 		tip = fmt.Sprintf("回复 /switch %d 切入该群或前往网页端点击「继续」恢复", threadIdx)
 	}
 	return "⏸ 任务已自动暂停", fmt.Sprintf("%s\n原因：%s\n%s", header, reason, tip)
+}
+
+func (b *Bridge) observeRuntimeStateUpdated(env protocol.Envelope) {
+	status, _ := env.Body["status"].(string)
+	if status == "" {
+		status, _ = env.Body["runStatus"].(string)
+	}
+	if status != protocol.CodeAwaitingApproval && status != protocol.CodeGroupCompleted {
+		return
+	}
+	// Avoid double-pushing on relay_limit_reached checkpoints (which emit an explicit error event right after).
+	pausedReason, _ := env.Body["pausedReason"].(string)
+	if status == protocol.CodeAwaitingApproval && strings.Contains(pausedReason, "轮并暂停等待确认") {
+		return
+	}
+	b.mu.Lock()
+	if b.pending[env.ThreadID] != nil {
+		b.mu.Unlock()
+		return
+	}
+	b.handleGroupTerminalPushLocked(env.ThreadID, status, pausedReason)
+}
+
+func (b *Bridge) handleGroupTerminalPushLocked(threadID, code, rawHint string) {
+	now := time.Now()
+	if b.nowFn != nil {
+		now = b.nowFn()
+	}
+	debounceKey := threadID + ":" + code
+	if b.lastPauseNotify != nil {
+		if prev, ok := b.lastPauseNotify[debounceKey]; ok && now.Sub(prev) < autoPauseNotifyCooldown {
+			b.mu.Unlock()
+			return
+		}
+	}
+	targets := b.collectActiveLastTargetsLocked()
+	if len(targets) == 0 {
+		b.mu.Unlock()
+		return
+	}
+	if b.lastPauseNotify == nil {
+		b.lastPauseNotify = map[string]time.Time{}
+	}
+	if len(b.lastPauseNotify) >= maxPauseNotifyEntries {
+		for k, ts := range b.lastPauseNotify {
+			if now.Sub(ts) >= autoPauseNotifyCooldown {
+				delete(b.lastPauseNotify, k)
+			}
+		}
+	}
+	b.lastPauseNotify[debounceKey] = now
+	b.mu.Unlock()
+
+	go func() {
+		if b.backend == nil {
+			return
+		}
+		var matched *ThreadInfo
+		threadIdx := 0
+		for i, th := range b.backend.ListChannelThreads() {
+			if th.ID == threadID {
+				cp := th
+				matched = &cp
+				threadIdx = i + 1
+				break
+			}
+		}
+		// Only proactively notify on group threads so routine 1:1 DM turns never spam IM.
+		if matched == nil || matched.Type != "group" {
+			return
+		}
+		threadName := strings.TrimSpace(matched.Name)
+		if threadName == "" {
+			threadName = threadID
+		}
+		wsName := strings.TrimSpace(matched.WorkspaceName)
+		header := fmt.Sprintf("群聊：**%s**", threadName)
+		if wsName != "" {
+			header = fmt.Sprintf("群聊：**%s**（空间：%s）", threadName, wsName)
+		}
+
+		title := "🔔 群聊等待你拍板"
+		if code == protocol.CodeGroupCompleted {
+			title = "✅ 群聊已收口出结论"
+		} else if code == protocol.CodeGroupConcluded {
+			title = "🔔 群聊讨论已收口"
+		}
+
+		rawSummary := strings.TrimSpace(rawHint)
+		if latest, ok := b.backend.GetLatestAssistantMessage(threadID); ok && strings.TrimSpace(latest) != "" {
+			rawSummary = strings.TrimSpace(latest)
+		}
+
+		tip := "回复 /agents 查看会话或前往网页端查看详情"
+		if threadIdx > 0 {
+			tip = fmt.Sprintf("回复 `展开` 查看全文，或 `/switch %d` 直接切入该群拍板", threadIdx)
+		}
+		for _, tg := range targets {
+			go func(target OutboundTarget) {
+				ck := chatKey(target.Channel, target.ChatID)
+				summaryBlock := ""
+				if rawSummary != "" {
+					summaryBlock = "\n\n" + b.prepareOutboundTextForThread(ck, threadID, rawSummary)
+				}
+				b.sendReply(target, title, fmt.Sprintf("%s%s\n\n%s", header, summaryBlock, tip))
+			}(tg)
+		}
+	}()
 }
 
 // NotifyScheduledResult pushes a completed scheduled task report (and any linked

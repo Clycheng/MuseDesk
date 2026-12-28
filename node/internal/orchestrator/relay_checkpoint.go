@@ -587,6 +587,14 @@ func (o *Orchestrator) finalizeOrThrowbackChain(
 		}
 	}
 	o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusIdle, "")
+	if isFreeGroup && executedTurns >= 2 && strings.TrimSpace(lastReplyText) != "" && ctx.Err() == nil && !o.isUserStopped(threadID) {
+		o.sendEnv(protocol.EnvelopeTypeAgentEvent, threadID, lastSpeakerID, map[string]any{
+			"kind":          protocol.EventKindGroupConcluded,
+			"code":          protocol.CodeGroupConcluded,
+			"summary":       lastReplyText,
+			"executedTurns": executedTurns,
+		})
+	}
 }
 
 // HandleRelayCheckpointAction handles user "continue" or "stop" decisions on a paused free-group checkpoint.

@@ -131,7 +131,7 @@ func (o *Orchestrator) persistThreadRunRow(row storage.ThreadRunRow) storage.Thr
 }
 
 func (o *Orchestrator) broadcastRuntimeState(row storage.ThreadRunRow) {
-	o.sendEnv("runtime.state.updated", row.ThreadID, row.ActiveAgentID, map[string]any{
+	o.sendEnv(protocol.EnvelopeTypeRuntimeStateUpdated, row.ThreadID, row.ActiveAgentID, map[string]any{
 		"threadId":        row.ThreadID,
 		"workspaceId":     row.WorkspaceID,
 		"runMode":         row.RunMode,
