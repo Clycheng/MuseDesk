@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Loader2, ShieldAlert, Users, UserPlus, X } from 'lucide-react';
+import { Check, Loader2, ShieldAlert, Trash2, Users, UserPlus, X } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import type { DraftActionBusyState } from '@/stores/slices/wsDispatchDrafts';
 import type { DraftPlanItem } from '@/types/musedesk';
@@ -16,10 +16,33 @@ interface ParsedDraftGroup {
   workflowStepCount: number;
 }
 
+interface ParsedDraftDeleteItem {
+  id: string;
+  name: string;
+  workspaceLabel?: string;
+  messageCount?: number;
+  memoryCount?: number;
+}
+
 interface ParsedDraftPreview {
   summary: string;
   agents: ParsedDraftAgent[];
   groups: ParsedDraftGroup[];
+  deleteAgents: ParsedDraftDeleteItem[];
+  deleteGroups: ParsedDraftDeleteItem[];
+}
+
+function parseDraftDeleteList(raw: unknown): ParsedDraftDeleteItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      id: String(item.id || '').trim(),
+      name: String(item.name || item.id || '').trim() || '未命名对象',
+      workspaceLabel: typeof item.workspaceLabel === 'string' && item.workspaceLabel.trim() ? item.workspaceLabel.trim() : undefined,
+      messageCount: typeof item.messageCount === 'number' ? item.messageCount : undefined,
+      memoryCount: typeof item.memoryCount === 'number' ? item.memoryCount : undefined,
+    }));
 }
 
 function parseDraftPayloadPreview(draft: DraftPlanItem): ParsedDraftPreview {
@@ -27,6 +50,8 @@ function parseDraftPayloadPreview(draft: DraftPlanItem): ParsedDraftPreview {
     summary: draft.title || '待批准方案草案',
     agents: [],
     groups: [],
+    deleteAgents: [],
+    deleteGroups: [],
   };
   if (!draft.payloadJson) return fallback;
   try {
@@ -54,8 +79,10 @@ function parseDraftPayloadPreview(draft: DraftPlanItem): ParsedDraftPreview {
           workflowStepCount: steps,
         };
       });
+    const deleteAgents = parseDraftDeleteList(obj.deleteAgents);
+    const deleteGroups = parseDraftDeleteList(obj.deleteGroups);
     const summary = String(obj.summary || obj.title || draft.title || '').trim() || fallback.summary;
-    return { summary, agents, groups };
+    return { summary, agents, groups, deleteAgents, deleteGroups };
   } catch {
     return fallback;
   }
@@ -132,6 +159,35 @@ export function DraftPlanApprovalCard({
               </span>
               {a.role && <span className="text-[var(--ink-3)]">({a.role})</span>}
               {a.engine && <span className="font-mono text-[11px] text-[var(--ink-3)]">{a.engine}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {(preview.deleteAgents.length > 0 || preview.deleteGroups.length > 0) && (
+        <div
+          data-testid="draft-plan-delete-warning"
+          className="mt-3 space-y-1.5 rounded-xl border border-rose-500/35 bg-rose-500/[0.08] p-3 text-[12px] text-rose-800 dark:text-rose-200"
+        >
+          <div className="flex items-center gap-1.5 font-semibold">
+            <Trash2 size={13} className="shrink-0 text-rose-600 dark:text-rose-400" />
+            <span>
+              {pick(
+                `待删除对象（${preview.deleteAgents.length} 员工 / ${preview.deleteGroups.length} 群组）`,
+                `Pending Deletion (${preview.deleteAgents.length} agents / ${preview.deleteGroups.length} groups)`,
+              )}
+            </span>
+          </div>
+          {[...preview.deleteAgents, ...preview.deleteGroups].map((item) => (
+            <div key={`del_${item.id || item.name}`} className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+              <span className="font-medium text-[var(--ink)]">{item.name}</span>
+              {item.workspaceLabel && <span className="rounded-full bg-[var(--fill)] px-1.5 py-0.5 text-[10.5px]">{item.workspaceLabel}</span>}
+              {typeof item.messageCount === 'number' && (
+                <span>{pick(`${item.messageCount} 条消息`, `${item.messageCount} msgs`)}</span>
+              )}
+              {typeof item.memoryCount === 'number' && (
+                <span>{pick(`${item.memoryCount} 条记忆`, `${item.memoryCount} memories`)}</span>
+              )}
             </div>
           ))}
         </div>

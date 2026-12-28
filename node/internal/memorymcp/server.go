@@ -358,7 +358,7 @@ func adminToolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "musedesk_admin_apply_plan",
-			"description": "Submit one batched L2 team-orchestration plan (create up to 5 employees with profiles/skills and up to 2 standard or automated project groups using clientRef links). Presents a single human-readable approval card to the Owner before executing.",
+			"description": "Submit one batched L2/L3 team-orchestration plan (create up to 20 employees, create up to 5 project groups, incrementally updateGroups, or perform Option-B controlled deletion of same-workspace agents/groups: <=30m direct user turn free-delete, older/mixed/relayed require confirmation). Presents one human-readable approval card when confirmation is required.",
 			"inputSchema": map[string]any{
 				"type":     "object",
 				"required": []string{"summary"},
@@ -369,8 +369,8 @@ func adminToolDefinitions() []map[string]any {
 					},
 					"createAgents": map[string]any{
 						"type":        "array",
-						"maxItems":    5,
-						"description": "Up to 5 new employees to create in this batch.",
+						"maxItems":    20,
+						"description": "Up to 20 new employees to create in this batch.",
 						"items": map[string]any{
 							"type":     "object",
 							"required": []string{"name", "role"},
@@ -408,8 +408,8 @@ func adminToolDefinitions() []map[string]any {
 					},
 					"createGroups": map[string]any{
 						"type":        "array",
-						"maxItems":    2,
-						"description": "Up to 2 new standard or automated project groups to create in this batch.",
+						"maxItems":    5,
+						"description": "Up to 5 new standard or automated project groups to create in this batch.",
 						"items": map[string]any{
 							"type":     "object",
 							"required": []string{"name", "memberRefs"},
@@ -445,6 +445,75 @@ func adminToolDefinitions() []map[string]any {
 							},
 						},
 					},
+					"updateGroups": map[string]any{
+						"type":        "array",
+						"maxItems":    5,
+						"description": "Up to 5 existing same-workspace groups to adjust members or leadAgentId while preserving messages and workflows.",
+						"items": map[string]any{
+							"type":     "object",
+							"required": []string{"groupId"},
+							"properties": map[string]any{
+								"groupId":        map[string]any{"type": "string"},
+								"addAgentIds":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+								"removeAgentIds": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+								"leadAgentId":    map[string]any{"type": "string"},
+							},
+						},
+					},
+					"deleteAgentIds": map[string]any{
+						"type":        "array",
+						"maxItems":    20,
+						"items":       map[string]any{"type": "string"},
+						"description": "Same-workspace non-admin idle agentIds to delete (Option B: <=30m direct user turn free-deletes; >30m/mixed/relayed requires approval).",
+					},
+					"deleteGroupIds": map[string]any{
+						"type":        "array",
+						"maxItems":    5,
+						"items":       map[string]any{"type": "string"},
+						"description": "Same-workspace idle groupIds to delete (Option B: <=30m direct user turn free-deletes; >30m/mixed/relayed requires approval).",
+					},
+				},
+			},
+		},
+		{
+			"name":        "musedesk_admin_genesis_batch",
+			"description": "Enqueue an asynchronous bounded-concurrency (max 2 concurrent) Genesis batch forge job (1-20 employees) with automatic domain-matched official skill binding. Returns jobId immediately.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"items"},
+				"properties": map[string]any{
+					"workspaceId": map[string]any{"type": "string", "description": "Target workspaceId or '__general__'."},
+					"locale":      map[string]any{"type": "string", "description": "Optional locale (default 'zh-CN')."},
+					"engine":      map[string]any{"type": "string", "description": "Optional default engine ID."},
+					"items": map[string]any{
+						"type":     "array",
+						"minItems": 1,
+						"maxItems": 20,
+						"items": map[string]any{
+							"type":     "object",
+							"required": []string{"role"},
+							"properties": map[string]any{
+								"name":          map[string]any{"type": "string"},
+								"role":          map[string]any{"type": "string"},
+								"goal":          map[string]any{"type": "string"},
+								"prompt":        map[string]any{"type": "string"},
+								"engine":        map[string]any{"type": "string"},
+								"extraSkillIds": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			"name":        "musedesk_admin_genesis_status",
+			"description": "Query the progress and created agent IDs of an asynchronous Genesis batch forge job in the current workspace.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"jobId"},
+				"properties": map[string]any{
+					"jobId":       map[string]any{"type": "string", "description": "Job ID returned by musedesk_admin_genesis_batch."},
+					"workspaceId": map[string]any{"type": "string", "description": "Optional workspaceId matching the job scope."},
 				},
 			},
 		},
@@ -477,6 +546,10 @@ func (s *Server) callTool(name string, args map[string]any, rawArgs json.RawMess
 		return s.toolAdminListResources(args)
 	case "musedesk_admin_apply_plan":
 		return s.toolAdminApplyPlan(rawArgs)
+	case "musedesk_admin_genesis_batch":
+		return s.toolAdminGenesisCall("/internal/admin/genesis-batch", rawArgs)
+	case "musedesk_admin_genesis_status":
+		return s.toolAdminGenesisCall("/internal/admin/genesis-status", rawArgs)
 	default:
 		return "unknown tool: " + name, true
 	}
@@ -1157,6 +1230,24 @@ func (s *Server) toolAdminApplyPlan(rawArgs json.RawMessage) (string, bool) {
 	raw, statusCode, err := client.adminApplyPlan(context.Background(), rawArgs)
 	if err != nil {
 		return fmt.Sprintf("musedesk_admin_apply_plan failed: %v", err), true
+	}
+	if statusCode >= 400 {
+		return raw, true
+	}
+	var parsed struct {
+		OK bool `json:"ok"`
+	}
+	if json.Unmarshal([]byte(raw), &parsed) == nil && !parsed.OK {
+		return raw, true
+	}
+	return raw, false
+}
+
+func (s *Server) toolAdminGenesisCall(path string, rawArgs json.RawMessage) (string, bool) {
+	client := newA2AClient(s.a2aCfg)
+	raw, statusCode, err := client.adminGenesisCall(context.Background(), path, rawArgs)
+	if err != nil {
+		return fmt.Sprintf("admin genesis tool failed: %v", err), true
 	}
 	if statusCode >= 400 {
 		return raw, true

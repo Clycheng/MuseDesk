@@ -381,3 +381,49 @@ func (c *a2aClient) adminApplyPlan(ctx context.Context, rawArgs json.RawMessage)
 	}
 	return strings.TrimSpace(string(body)), resp.StatusCode, nil
 }
+
+func (c *a2aClient) adminGenesisCall(ctx context.Context, path string, rawArgs json.RawMessage) (string, int, error) {
+	callerThreadID, callerAgentID := c.resolveIdentity()
+	if callerThreadID == "" || callerAgentID == "" {
+		return `{"ok":false,"status":"blocked_not_admin","message":"caller identity is not bound to this MCP session"}`, http.StatusForbidden, nil
+	}
+	network, addr, token, err := c.resolveEndpoint()
+	if err != nil {
+		return "", 0, err
+	}
+	payloadRaw := rawArgs
+	if len(bytes.TrimSpace(payloadRaw)) == 0 {
+		payloadRaw = json.RawMessage(`{}`)
+	}
+	wrapper := struct {
+		CallerThreadID string          `json:"callerThreadId"`
+		CallerAgentID  string          `json:"callerAgentId"`
+		Payload        json.RawMessage `json:"payload"`
+	}{
+		CallerThreadID: callerThreadID,
+		CallerAgentID:  callerAgentID,
+		Payload:        payloadRaw,
+	}
+	rawBody, err := json.Marshal(wrapper)
+	if err != nil {
+		return "", 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://musedesk.local"+path, bytes.NewReader(rawBody))
+	if err != nil {
+		return "", 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	client := newIPCHTTPClient(network, addr, 30*time.Second)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", 0, fmt.Errorf("admin genesis IPC request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return "", resp.StatusCode, err
+	}
+	return strings.TrimSpace(string(body)), resp.StatusCode, nil
+}

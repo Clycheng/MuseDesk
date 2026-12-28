@@ -208,5 +208,28 @@ describe('US-03F7 draft plan approval workflow', () => {
     );
     expect(busyHtml).toMatch(/执行中|Applying/);
     expect(busyHtml).toContain('disabled=""');
+
+    const deleteDraft: DraftPlanItem = {
+      ...draft,
+      id: 'draft_ui_del',
+      payloadJson: JSON.stringify({
+        summary: '清理过期员工与群组',
+        deleteAgents: [{ id: 'a_1', name: '旧研发', workspaceLabel: 'MuseDesk', messageCount: 12, memoryCount: 3 }],
+        deleteGroups: [{ id: 'g_1', name: '旧群', workspaceLabel: 'MuseDesk', messageCount: 40, memoryCount: 5 }],
+      }),
+    };
+    const delHtml = renderToStaticMarkup(
+      <DraftPlanApprovalCard
+        draft={deleteDraft}
+        hostOffline={false}
+        onApprove={() => {}}
+        onReject={() => {}}
+      />,
+    );
+    expect(delHtml).toContain('data-testid="draft-plan-delete-warning"');
+    expect(delHtml).toContain('旧研发');
+    expect(delHtml).toContain('旧群');
+    expect(delHtml).toMatch(/12 条消息|12 msgs/);
+    expect(delHtml).toMatch(/5 条记忆|5 memories/);
   });
 });
