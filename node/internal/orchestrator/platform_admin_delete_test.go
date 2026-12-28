@@ -154,14 +154,22 @@ func TestPlatformAdminOptionB_Over30mRequiresApprovalCardAndPreviewCounts(t *tes
 	}
 
 	// Verify approval card preview contains deleteAgents & deleteGroups with message/memory counts.
-	evMu.Lock()
+	// Wait briefly because adminPendingPerms is registered right before sendEnv emits permission.requested.
 	var previewRaw []byte
-	for _, ev := range *events {
-		if ev.Type == "agent.event" && ev.Body["kind"] == "permission.requested" {
-			previewRaw, _ = json.Marshal(ev.Body["adminPlanPreview"])
+	evDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(evDeadline) {
+		evMu.Lock()
+		for _, ev := range *events {
+			if ev.Type == "agent.event" && ev.Body["kind"] == "permission.requested" {
+				previewRaw, _ = json.Marshal(ev.Body["adminPlanPreview"])
+			}
 		}
+		evMu.Unlock()
+		if len(previewRaw) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	evMu.Unlock()
 	previewStr := string(previewRaw)
 	if !strings.Contains(previewStr, `"deleteAgents"`) || !strings.Contains(previewStr, `"deleteGroups"`) || !strings.Contains(previewStr, `"messageCount":1`) || !strings.Contains(previewStr, `"memoryCount":1`) {
 		t.Fatalf("expected delete preview with counts in approval card, got %s", previewStr)
