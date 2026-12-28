@@ -296,10 +296,44 @@ export interface AdminPlanGroupPreview {
   steps?: AdminPlanStepPreview[];
 }
 
+export interface AdminPlanUpdateGroupPreview {
+  groupId?: string;
+  id?: string;
+  name: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  workspaceLabel?: string;
+  isGeneralWorkspace?: boolean;
+  addMembers?: string[];
+  addMemberNames?: string[];
+  removeMembers?: string[];
+  removeMemberNames?: string[];
+  leadAgentName?: string;
+  leadAgentId?: string;
+  summary?: string;
+}
+
+export interface AdminPlanDeleteTargetPreview {
+  id: string;
+  name: string;
+  role?: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  workspaceLabel?: string;
+  isGeneralWorkspace?: boolean;
+  messageCount?: number;
+  memoryCount?: number;
+  ageMinutes?: number;
+  withinFreeWindow?: boolean;
+}
+
 export interface AdminPlanPreview {
   summary: string;
   createAgents?: AdminPlanAgentPreview[];
   createGroups?: AdminPlanGroupPreview[];
+  updateGroups?: AdminPlanUpdateGroupPreview[];
+  deleteAgents?: AdminPlanDeleteTargetPreview[];
+  deleteGroups?: AdminPlanDeleteTargetPreview[];
 }
 
 export interface AdminCreatedAgentRef {
@@ -508,7 +542,26 @@ export interface Thread {
   runStatus?: ThreadRunStatus;
   runPausedReason?: string;
   runHasSideEffect?: boolean;
+  pendingDraftCount?: number;
   messages: ChatMessage[];
+}
+
+export interface DraftPlanItem {
+  id: string;
+  hostId: string;
+  workspaceId: string;
+  sourceThreadId: string;
+  evalRunId?: string;
+  title: string;
+  payloadJson: string;
+  payloadHash: string;
+  kickoffPrompt?: string;
+  status: 'pending' | 'approved' | 'rejected' | 'expired';
+  ownerNote?: string;
+  kickoffDispatched?: boolean;
+  createdGroupId?: string;
+  createdAt: number;
+  decidedAt?: number;
 }
 
 export interface ReferencedLocalFile {

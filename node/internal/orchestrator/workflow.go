@@ -28,7 +28,7 @@ var (
 	workflowSecretSKRe     = regexp.MustCompile(`sk-[A-Za-z0-9_-]{8,}`)
 	workflowSecretBearerRe = regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._-]{8,}`)
 	workflowSecretKVRe     = regexp.MustCompile("(?i)(api[_-]?key|token|secret|password)\\s*([:=])\\s*[^\\s,;'\"]+")
-	workflowDecisionLineRe = regexp.MustCompile("(?i)^(?:\\*{1,2}|__|`)?WORKFLOW_DECISION(?:\\*{1,2}|__|`)?\\s*[:：](?:\\*{1,2}|__|`)?\\s*(?:\\*{1,2}|__|`)?(REJECT|COMPLETE)(?:\\*{1,2}|__|`)?\\s*[.。!！]*$")
+	workflowDecisionLineRe = regexp.MustCompile("(?i)^(?:\\*{1,2}|__|`)?WORKFLOW_DECISION(?:\\*{1,2}|__|`)?\\s*[:：](?:\\*{1,2}|__|`)?\\s*(?:\\*{1,2}|__|`)?(REJECT|COMPLETE|BLOCK)(?:\\*{1,2}|__|`)?\\s*[.。!！]*$")
 	workflowReasonLineRe   = regexp.MustCompile("(?i)^(?:\\*{1,2}|__|`)?WORKFLOW_REASON(?:\\*{1,2}|__|`)?\\s*[:：](?:\\*{1,2}|__|`)?\\s*(.+)$")
 )
 
@@ -316,7 +316,7 @@ func safeWorkflowDeliverableRelPath(wsPath, filePath string) string {
 type WorkflowUpdateIPCRequest struct {
 	CallerThreadID   string `json:"callerThreadId"`
 	CallerAgentID    string `json:"callerAgentId"`
-	Action           string `json:"action"` // "complete" | "reject"
+	Action           string `json:"action"` // "complete" | "reject" | "block"
 	Summary          string `json:"summary"`
 	DeliverableTitle string `json:"deliverableTitle,omitempty"`
 	DeliverablePath  string `json:"deliverablePath,omitempty"`
@@ -1346,53 +1346,21 @@ func (o *Orchestrator) runWorkflowLoop(
 			}
 
 			// Weak-model / no-tool / plugin-CLI fallback:
-			// - On review steps without an explicit tool call, honor structured footer WORKFLOW_DECISION: REJECT|COMPLETE.
+			// - Honor structured footer WORKFLOW_DECISION: BLOCK on any step, and REJECT|COMPLETE on review steps.
 			// - Strip machine footer lines from deliverables so end users never see raw control directives.
 			action := strings.ToLower(strings.TrimSpace(gotCapture.Action))
 			effectiveReply := trimmedReply
 			if !gotCapture.Received {
-				if step.IsReviewStep {
-					dec, footerReason, cleaned := parseWorkflowReviewFooter(trimmedReply)
-					switch dec {
-					case "reject":
-						action = "reject"
-						if cleaned != "" {
-							effectiveReply = cleaned
-						} else if footerReason != "" {
-							effectiveReply = footerReason
-						}
-						if footerReason != "" {
-							gotCapture.Reason = footerReason
-						}
-					case "complete":
-						action = "complete"
-						if cleaned != "" {
-							effectiveReply = cleaned
-						} else {
-							effectiveReply = "审核通过，已确认定稿。"
-						}
-						gotCapture.DeliverableTitle = step.Title
-						gotCapture.Summary = compactWorkflowSummary(effectiveReply, 240)
-					default:
-						action = "complete"
-						gotCapture.DeliverableTitle = step.Title
-						gotCapture.Summary = compactWorkflowSummary(effectiveReply, 240)
-					}
-				} else {
-					action = "complete"
-					gotCapture.DeliverableTitle = step.Title
-					gotCapture.Summary = compactWorkflowSummary(effectiveReply, 240)
-				}
+				action, effectiveReply = resolveWorkflowFallbackDecision(step.IsReviewStep, trimmedReply, step.Title, &gotCapture)
 			}
-			if action != "reject" {
-				action = "complete"
-			}
-
-			if action == "reject" {
+			switch action {
+			case "block":
+				return "", o.applyWorkflowStepBlock(threadID, runGen, stepIdx, gotCapture, effectiveReply)
+			case "reject":
 				return o.applyWorkflowStepReject(threadID, runGen, stepIdx, agentName, msgCountBefore, gotCapture, effectiveReply)
+			default:
+				return "", o.applyWorkflowStepComplete(threadID, runGen, stepIdx, agentName, msgCountBefore, gotCapture, effectiveReply)
 			}
-
-			return "", o.applyWorkflowStepComplete(threadID, runGen, stepIdx, agentName, msgCountBefore, gotCapture, effectiveReply)
 		}()
 		if !shouldContinue {
 			return
@@ -1663,11 +1631,11 @@ func (o *Orchestrator) ExecuteWorkflowUpdate(ctx context.Context, req WorkflowUp
 			Message: "callerThreadId and callerAgentId are required",
 		}
 	}
-	if action != "complete" && action != "reject" {
+	if action != "complete" && action != "reject" && action != "block" {
 		return http.StatusBadRequest, WorkflowUpdateResult{
 			OK:      false,
 			Code:    "invalid_action",
-			Message: "action must be 'complete' or 'reject'",
+			Message: "action must be 'complete', 'reject', or 'block'",
 		}
 	}
 
@@ -1707,12 +1675,12 @@ func (o *Orchestrator) ExecuteWorkflowUpdate(ctx context.Context, req WorkflowUp
 			Message: "action 'reject' is only permitted on a configured review step",
 		}
 	}
-	if action == "reject" && reason == "" && summary == "" {
+	if (action == "reject" || action == "block") && reason == "" && summary == "" {
 		o.mu.Unlock()
 		return http.StatusBadRequest, WorkflowUpdateResult{
 			OK:      false,
-			Code:    "missing_reject_reason",
-			Message: "reason is required when rejecting a review step",
+			Code:    "missing_reason",
+			Message: "reason or summary is required when rejecting or blocking a workflow step",
 		}
 	}
 	wsPath := th.WorkspacePath
@@ -1760,6 +1728,12 @@ func (o *Orchestrator) ExecuteWorkflowUpdate(ctx context.Context, req WorkflowUp
 	cap.Reason = reason
 	o.mu.Unlock()
 
+	if action == "block" {
+		return http.StatusOK, WorkflowUpdateResult{
+			OK:      true,
+			Message: "已记录当前步骤阻塞原因，本轮回复结束后将原地暂停流水线并等待老板补充，不会继续空跑后续步骤。",
+		}
+	}
 	if action == "reject" {
 		return http.StatusOK, WorkflowUpdateResult{
 			OK:      true,
@@ -1878,23 +1852,7 @@ func buildWorkflowStepPrompt(wf *protocol.WorkflowState, stepIdx int, agentNames
 		}
 	}
 
-	if step.IsReviewStep {
-		sb.WriteString(fmt.Sprintf("\nReview Gate Rules (Bounce %d/%d):\n", step.BounceCount, wf.MaxBounces))
-		sb.WriteString("- Be rigorous and objective—no empty praise. Inspect logic gaps, missing evidence, tone issues, or boundary defects.\n")
-		sb.WriteString("- If a previous step lists \"File: <relPath>\", inspect, build on, or review that workspace-relative file directly, and pass a workspace-relative deliverablePath when reporting updated files.\n")
-		sb.WriteString("- If the work meets the bar, deliver your final polished verdict and call `musedesk_workflow_update(action=\"complete\", summary=..., deliverableTitle=...)`.\n")
-		sb.WriteString("- If material defects remain, clearly list concrete revision instructions and call `musedesk_workflow_update(action=\"reject\", summary=..., reason=...)`.\n")
-		sb.WriteString("- If the `musedesk_workflow_update` tool is unavailable in your environment, end your response with standalone final lines:\n")
-		sb.WriteString("  WORKFLOW_DECISION: COMPLETE\n")
-		sb.WriteString("  or\n")
-		sb.WriteString("  WORKFLOW_DECISION: REJECT\n")
-		sb.WriteString("  WORKFLOW_REASON: <concrete revision instructions>\n")
-	} else {
-		sb.WriteString("\nDelivery Instructions:\n")
-		sb.WriteString("- Complete your step directly and output the full structured deliverable in your response.\n")
-		sb.WriteString("- If a previous step lists \"File: <relPath>\", inspect, build on, or review that workspace-relative file directly, and pass a workspace-relative deliverablePath when reporting updated files.\n")
-		sb.WriteString("- When finished, call `musedesk_workflow_update(action=\"complete\", summary=..., deliverableTitle=..., deliverablePath=...)` if available.\n")
-	}
+	appendWorkflowStepPromptRules(&sb, wf, step)
 	sb.WriteString("</workflow_step>\n\n")
 
 	if strings.TrimSpace(extraNote) != "" {

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -181,8 +182,100 @@ func ValidateZeroScriptDir(dir string) error {
 	return nil
 }
 
-// EnsureOfficialSkills idempotently extracts the 15 embedded zero-script official skills
-// into ~/.musedesk/skills/official/<id>/SKILL.md without touching ~/.agents/skills.
+// ValidateOfficialSkillDir enforces zero-script validation for standard official skills
+// and strict allowlisted-script validation for local-edition official skills.
+func ValidateOfficialSkillDir(skillID, dir string) error {
+	if !IsLocalOnlyOfficialSkill(skillID) {
+		return ValidateZeroScriptDir(dir)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("official skill directory must be a real directory: %s", dir)
+	}
+	hasSkillMD := false
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		if p == dir {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlinks are forbidden inside official skill directory: %s", d.Name())
+		}
+		if strings.HasPrefix(d.Name(), ".") {
+			return fmt.Errorf("hidden entry forbidden inside official skill directory: %s", d.Name())
+		}
+		rel, rerr := filepath.Rel(dir, p)
+		if rerr != nil {
+			return rerr
+		}
+		relSlash := filepath.ToSlash(rel)
+		if d.IsDir() {
+			if relSlash != "scripts" {
+				return fmt.Errorf("unexpected subdirectory inside official skill %s: %s", skillID, relSlash)
+			}
+			return nil
+		}
+		if relSlash == "SKILL.md" {
+			hasSkillMD = true
+			return nil
+		}
+		if filepath.Dir(p) == dir && strings.ToLower(filepath.Ext(d.Name())) == ".md" {
+			return nil
+		}
+		if isAllowedOfficialExtraFile(skillID, relSlash) {
+			return nil
+		}
+		return fmt.Errorf("unapproved file inside official skill %s: %s", skillID, relSlash)
+	})
+	if err != nil {
+		return err
+	}
+	if !hasSkillMD {
+		return fmt.Errorf("missing SKILL.md in %s", dir)
+	}
+	return nil
+}
+
+func safeExtractOfficialFile(skillDir, relPath string, content []byte) error {
+	cleaned := path.Clean(strings.TrimSpace(relPath))
+	if cleaned == "" || cleaned == "." || strings.HasPrefix(cleaned, "/") || strings.HasPrefix(cleaned, "..") || strings.Contains(cleaned, `\`) {
+		return fmt.Errorf("unsafe official skill relative path: %q", relPath)
+	}
+	for _, seg := range strings.Split(cleaned, "/") {
+		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") {
+			return fmt.Errorf("unsafe official skill path segment in %q", relPath)
+		}
+	}
+	dst := filepath.Join(skillDir, filepath.FromSlash(cleaned))
+	if !config.IsWithinRootCrossPlatform(dst, skillDir) {
+		return fmt.Errorf("path traversal blocked while extracting %q", relPath)
+	}
+	parent := filepath.Dir(dst)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	if !isPathWithinDir(parent, skillDir) {
+		return fmt.Errorf("symlink escape blocked while extracting %q", relPath)
+	}
+	if fi, err := os.Lstat(dst); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("symlink destination blocked while extracting %q", relPath)
+	}
+	existing, rerr := os.ReadFile(dst)
+	if rerr != nil || !bytes.Equal(existing, content) {
+		if err := os.WriteFile(dst, content, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EnsureOfficialSkills idempotently extracts all embedded official skills (including
+// allowlisted companion scripts) into ~/.musedesk/skills/official/<id>/ without touching ~/.agents/skills.
 func (h *Hub) EnsureOfficialSkills() error {
 	if strings.TrimSpace(h.HomeDir) == "" {
 		return fmt.Errorf("home directory not configured")
@@ -195,23 +288,29 @@ func (h *Hub) EnsureOfficialSkills() error {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
+	cloudSandbox := config.IsCloudSandboxMode()
 	for _, asset := range assets {
 		if !IsSafeSkillSlug(asset.ID) {
 			return fmt.Errorf("invalid embedded official skill id: %q", asset.ID)
 		}
 		skillDir := filepath.Join(root, asset.ID)
+		if cloudSandbox && IsLocalOnlyOfficialSkill(asset.ID) {
+			_ = os.RemoveAll(skillDir)
+			continue
+		}
 		if err := os.MkdirAll(skillDir, 0o755); err != nil {
 			return err
 		}
-		mdPath := filepath.Join(skillDir, "SKILL.md")
-		existing, rerr := os.ReadFile(mdPath)
-		if rerr != nil || !bytes.Equal(existing, asset.Content) {
-			if err := os.WriteFile(mdPath, asset.Content, 0o644); err != nil {
-				return err
+		if err := safeExtractOfficialFile(skillDir, "SKILL.md", asset.Content); err != nil {
+			return err
+		}
+		for _, ef := range asset.ExtraFiles {
+			if err := safeExtractOfficialFile(skillDir, ef.RelPath, ef.Content); err != nil {
+				return fmt.Errorf("official skill %s extra file %q: %w", asset.ID, ef.RelPath, err)
 			}
 		}
-		if err := ValidateZeroScriptDir(skillDir); err != nil {
-			return fmt.Errorf("official skill %s failed zero-script verification: %w", asset.ID, err)
+		if err := ValidateOfficialSkillDir(asset.ID, skillDir); err != nil {
+			return fmt.Errorf("official skill %s failed verification: %w", asset.ID, err)
 		}
 	}
 	return nil
@@ -459,14 +558,18 @@ func (h *Hub) List() []Skill {
 	seen := map[string]*Skill{}
 
 	officialDir := h.OfficialSkillsDir()
-	// 1. Scan official built-in skills (strict zero-script verification)
+	cloudSandbox := config.IsCloudSandboxMode()
+	// 1. Scan official built-in skills (strict zero-script verification; omit local-only skills in cloud sandbox)
 	if entries, err := os.ReadDir(officialDir); err == nil {
 		for _, e := range entries {
 			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || !IsSafeSkillSlug(e.Name()) {
 				continue
 			}
+			if cloudSandbox && IsLocalOnlyOfficialSkill(e.Name()) {
+				continue
+			}
 			full := filepath.Join(officialDir, e.Name())
-			if err := ValidateZeroScriptDir(full); err != nil {
+			if err := ValidateOfficialSkillDir(e.Name(), full); err != nil {
 				continue
 			}
 			md := filepath.Join(full, "SKILL.md")
@@ -699,7 +802,15 @@ func (h *Hub) ReadSkillContentForAgent(agentID, name string) (content string, sk
 	if matched == nil {
 		return "", "", nil, fmt.Errorf("skill %q not found", name)
 	}
-	if matched.Source == SourceOfficial || matched.Source == SourceAgent {
+	switch matched.Source {
+	case SourceOfficial:
+		if config.IsCloudSandboxMode() && IsLocalOnlyOfficialSkill(matched.Name) {
+			return "", "", nil, fmt.Errorf("official skill %q is unavailable in cloud sandbox mode", matched.Name)
+		}
+		if verr := ValidateOfficialSkillDir(matched.Name, matched.Path); verr != nil {
+			return "", "", nil, fmt.Errorf("official skill %q blocked by verification check: %w", matched.Name, verr)
+		}
+	case SourceAgent:
 		if verr := ValidateZeroScriptDir(matched.Path); verr != nil {
 			return "", "", nil, fmt.Errorf("skill %q blocked by zero-script check: %w", matched.Name, verr)
 		}
@@ -803,6 +914,94 @@ func appendUnique(s []string, v string) []string {
 		}
 	}
 	return append(s, v)
+}
+
+type roleSkillRule struct {
+	keywords []string
+	skills   []string
+}
+
+var roleSkillRules = []roleSkillRule{
+	{
+		keywords: []string{
+			"short-video", "short video", "短视频", "抖音", "douyin", "小红书", "xiaohongshu",
+			"rednote", "tiktok", "复刻", "编导", "视频运营", "爆款视频", "口播视频", "reels", "shorts",
+		},
+		skills: []string{"short-video-fetch", "short-video-deconstruct", "social-copywriting", "editorial-critique"},
+	},
+	{
+		keywords: []string{"拆片", "拉片", "分镜", "逐帧", "镜头拆解", "deconstruct", "storyboard"},
+		skills:   []string{"short-video-deconstruct", "social-copywriting"},
+	},
+	{
+		keywords: []string{"视频下载", "下载视频", "拉取视频", "抓视频", "视频链接", "video fetch", "short-video-fetch"},
+		skills:   []string{"short-video-fetch"},
+	},
+	{
+		keywords: []string{"文案", "公众号", "小红书笔记", "新媒体", "内容运营", "主笔", "编辑", "审稿", "copywriting", "editorial"},
+		skills:   []string{"social-copywriting", "plain-tone-polish", "editorial-critique"},
+	},
+	{
+		keywords: []string{"调研", "竞品", "行业分析", "市场分析", "市场研究", "market research", "research", "analyst"},
+		skills:   []string{"market-research", "spreadsheet-insights"},
+	},
+	{
+		keywords: []string{"数据", "报表", "增长", "roi", "excel", "csv", "spreadsheet", "analytics"},
+		skills:   []string{"spreadsheet-insights"},
+	},
+	{
+		keywords: []string{"代码", "开发", "研发", "工程", "架构", "审查", "review", "engineer", "developer"},
+		skills:   []string{"code-review-guard"},
+	},
+	{
+		keywords: []string{"产品", "prd", "需求", "pm", "方案", "评审", "product manager"},
+		skills:   []string{"prd-spec-writer", "decision-memo", "proposal-audit"},
+	},
+	{
+		keywords: []string{"合同", "法务", "合规", "条款", "contract", "legal"},
+		skills:   []string{"contract-review"},
+	},
+	{
+		keywords: []string{"会议", "纪要", "周报", "项目经理", "pmo", "助理", "秘书", "文档整理"},
+		skills:   []string{"meeting-minutes", "weekly-report", "doc-structuring"},
+	},
+	{
+		keywords: []string{"商务", "邮件", "销售", "bd", "客户", "谈判", "面试", "hr", "outreach"},
+		skills:   []string{"business-email", "interview-prep"},
+	},
+}
+
+func matchesAnyKeyword(haystack string, keywords []string) bool {
+	for _, kw := range keywords {
+		if strings.Contains(haystack, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// RecommendOfficialSkillsForRole returns deterministic official skill IDs tailored to
+// a role and goal. When cloudSandbox is true (512MB shell-free cloud containers),
+// local-CLI heavy skills (such as short-video-fetch and short-video-deconstruct) are
+// strictly excluded.
+func RecommendOfficialSkillsForRole(role, goal string, cloudSandbox bool) []string {
+	haystack := strings.ToLower(strings.TrimSpace(role + " " + goal))
+	if haystack == "" {
+		return nil
+	}
+	var out []string
+	for _, rule := range roleSkillRules {
+		if !matchesAnyKeyword(haystack, rule.keywords) {
+			continue
+		}
+		for _, id := range rule.skills {
+			if cloudSandbox && IsLocalOnlyOfficialSkill(id) {
+				continue
+			}
+			out = appendUnique(out, id)
+		}
+	}
+	return out
 }
 
 type skillFrontmatter struct {

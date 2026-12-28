@@ -3,6 +3,7 @@ package skillhub
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -91,6 +92,8 @@ func TestEmbeddedOfficial15ZeroScriptSkillsAndThreeLayerIsolation(t *testing.T) 
 		"plain-tone-polish",
 		"prd-spec-writer",
 		"proposal-audit",
+		"short-video-deconstruct",
+		"short-video-fetch",
 		"social-copywriting",
 		"spreadsheet-insights",
 		"weekly-report",
@@ -100,25 +103,33 @@ func TestEmbeddedOfficial15ZeroScriptSkillsAndThreeLayerIsolation(t *testing.T) 
 	if err != nil {
 		t.Fatalf("EmbeddedOfficialSkills failed: %v", err)
 	}
-	if len(assets) != 15 {
-		t.Fatalf("expected exactly 15 embedded official skills, got %d", len(assets))
+	if len(assets) != len(expectedIDs) {
+		t.Fatalf("expected exactly %d embedded official skills, got %d", len(expectedIDs), len(assets))
+	}
+	forbiddenTokens := []string{"/users/", "/home/", `c:\users\`, "file:///", "sk-", "ghp_"}
+	if extra := strings.TrimSpace(os.Getenv("MUSEDESK_FORBIDDEN_SKILL_TOKENS")); extra != "" {
+		for _, tok := range strings.Split(extra, ",") {
+			if tk := strings.ToLower(strings.TrimSpace(tok)); tk != "" {
+				forbiddenTokens = append(forbiddenTokens, tk)
+			}
+		}
 	}
 	for i, want := range expectedIDs {
 		if assets[i].ID != want {
 			t.Fatalf("embedded skill[%d] = %q, want %q", i, assets[i].ID, want)
 		}
 		lower := strings.ToLower(string(assets[i].Content))
-		forbiddenTokens := []string{"/users/", "/home/", `c:\users\`, "file:///", "sk-", "ghp_"}
-		if extra := strings.TrimSpace(os.Getenv("MUSEDESK_FORBIDDEN_SKILL_TOKENS")); extra != "" {
-			for _, tok := range strings.Split(extra, ",") {
-				if t := strings.ToLower(strings.TrimSpace(tok)); t != "" {
-					forbiddenTokens = append(forbiddenTokens, t)
-				}
-			}
-		}
 		for _, forbidden := range forbiddenTokens {
 			if strings.Contains(lower, forbidden) {
-				t.Fatalf("official skill %q contains forbidden private token %q", want, forbidden)
+				t.Fatalf("official skill %q SKILL.md contains forbidden private token %q", want, forbidden)
+			}
+		}
+		for _, ef := range assets[i].ExtraFiles {
+			efLower := strings.ToLower(string(ef.Content))
+			for _, forbidden := range forbiddenTokens {
+				if strings.Contains(efLower, forbidden) {
+					t.Fatalf("official skill %q file %q contains forbidden private token %q", want, ef.RelPath, forbidden)
+				}
 			}
 		}
 	}
@@ -164,8 +175,8 @@ func TestEmbeddedOfficial15ZeroScriptSkillsAndThreeLayerIsolation(t *testing.T) 
 			privateCount++
 		}
 	}
-	if officialCount != 15 || privateCount != 1 {
-		t.Fatalf("expected 15 official + 1 private skill, got official=%d private=%d", officialCount, privateCount)
+	if officialCount != len(expectedIDs) || privateCount != 1 {
+		t.Fatalf("expected %d official + 1 private skill, got official=%d private=%d", len(expectedIDs), officialCount, privateCount)
 	}
 
 	// 3. Official skills can be toggled, and cannot be deleted via Remove()
@@ -240,5 +251,157 @@ func TestEmbeddedOfficial15ZeroScriptSkillsAndThreeLayerIsolation(t *testing.T) 
 	}
 	if _, _, _, err := h.ReadSkillContentForAgent("agent_b", "custom-alpha"); err == nil {
 		t.Fatalf("agent_b must NOT be able to read agent_a's exclusive skill")
+	}
+}
+
+func TestOfficialShortVideoSkillsEmbedMaterializeAndPyCompile(t *testing.T) {
+	home := t.TempDir()
+	h := &Hub{HomeDir: home}
+	if err := h.EnsureOfficialSkills(); err != nil {
+		t.Fatalf("EnsureOfficialSkills failed: %v", err)
+	}
+
+	fetchScript := filepath.Join(h.OfficialSkillsDir(), "short-video-fetch", "scripts", "fetch_video.py")
+	deconstructScript := filepath.Join(h.OfficialSkillsDir(), "short-video-deconstruct", "scripts", "analyze_video.py")
+	for _, p := range []string{fetchScript, deconstructScript} {
+		if info, err := os.Stat(p); err != nil || info.IsDir() || info.Size() == 0 {
+			t.Fatalf("expected materialized script at %s, err=%v", p, err)
+		}
+	}
+
+	// ReadSkillContent must succeed for both local-edition official skills and report scripts/*.py in extraFiles.
+	fetchMD, _, fetchExtra, err := h.ReadSkillContent("short-video-fetch")
+	if err != nil || !strings.Contains(fetchMD, "fetch_video.py") {
+		t.Fatalf("ReadSkillContent(short-video-fetch) failed: err=%v", err)
+	}
+	if len(fetchExtra) != 1 || filepath.ToSlash(fetchExtra[0]) != "scripts/fetch_video.py" {
+		t.Fatalf("unexpected short-video-fetch extraFiles: %v", fetchExtra)
+	}
+	decMD, _, decExtra, err := h.ReadSkillContent("short-video-deconstruct")
+	if err != nil || !strings.Contains(decMD, "analyze_video.py") {
+		t.Fatalf("ReadSkillContent(short-video-deconstruct) failed: err=%v", err)
+	}
+	if len(decExtra) != 1 || filepath.ToSlash(decExtra[0]) != "scripts/analyze_video.py" {
+		t.Fatalf("unexpected short-video-deconstruct extraFiles: %v", decExtra)
+	}
+
+	// Safe extraction must reject path traversal attempts.
+	if err := safeExtractOfficialFile(filepath.Join(h.OfficialSkillsDir(), "short-video-fetch"), "../escape.py", []byte("x")); err == nil {
+		t.Fatal("safeExtractOfficialFile must reject parent path traversal")
+	}
+
+	// Tampering with an unapproved script inside an official video skill must be rejected.
+	rogueScript := filepath.Join(h.OfficialSkillsDir(), "short-video-fetch", "scripts", "rogue.sh")
+	if err := os.WriteFile(rogueScript, []byte("#!/bin/sh\necho bad\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateOfficialSkillDir("short-video-fetch", filepath.Join(h.OfficialSkillsDir(), "short-video-fetch")); err == nil {
+		t.Fatal("ValidateOfficialSkillDir must reject unapproved script inside official skill")
+	}
+	_ = os.Remove(rogueScript)
+
+	// Verify python3 -m py_compile and --check-deps preflight JSON on both scripts.
+	pyBin, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not installed in PATH")
+	}
+	compileCmd := exec.Command(pyBin, "-m", "py_compile", fetchScript, deconstructScript)
+	if out, err := compileCmd.CombinedOutput(); err != nil {
+		t.Fatalf("python3 -m py_compile failed: %v\n%s", err, string(out))
+	}
+	for _, scriptPath := range []string{fetchScript, deconstructScript} {
+		out, err := exec.Command(pyBin, scriptPath, "--check-deps").CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s --check-deps failed: %v\n%s", scriptPath, err, string(out))
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(out, &payload); err != nil {
+			t.Fatalf("%s --check-deps returned invalid JSON: %v\n%s", scriptPath, err, string(out))
+		}
+		if ok, _ := payload["ok"].(bool); !ok {
+			t.Fatalf("%s --check-deps expected ok=true, got: %s", scriptPath, string(out))
+		}
+	}
+}
+
+func TestRecommendOfficialSkillsForRoleCloudVsLocal(t *testing.T) {
+	contains := func(list []string, target string) bool {
+		for _, item := range list {
+			if item == target {
+				return true
+			}
+		}
+		return false
+	}
+
+	cases := []struct {
+		name       string
+		role       string
+		goal       string
+		wantLocal  []string
+		wantCloud  []string
+	}{
+		{
+			name:      "short-video director",
+			role:      "短视频编导",
+			goal:      "抖音小红书爆款复刻与脚本拆解",
+			wantLocal: []string{"short-video-fetch", "short-video-deconstruct", "social-copywriting"},
+			wantCloud: []string{"social-copywriting"},
+		},
+		{
+			name:      "video deconstruct specialist",
+			role:      "拉片分析师",
+			goal:      "帮我做爆款短视频拆片和分镜节奏分析",
+			wantLocal: []string{"short-video-deconstruct", "social-copywriting"},
+			wantCloud: []string{"social-copywriting"},
+		},
+		{
+			name:      "video operations",
+			role:      "视频运营",
+			goal:      "负责抖音与小红书日常视频选题与复刻",
+			wantLocal: []string{"short-video-fetch", "short-video-deconstruct", "social-copywriting"},
+			wantCloud: []string{"social-copywriting"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			localRecs := RecommendOfficialSkillsForRole(tc.role, tc.goal, false)
+			for _, w := range tc.wantLocal {
+				if !contains(localRecs, w) {
+					t.Fatalf("local RecommendOfficialSkillsForRole(%q, %q) = %v, expected %q", tc.role, tc.goal, localRecs, w)
+				}
+			}
+			cloudRecs := RecommendOfficialSkillsForRole(tc.role, tc.goal, true)
+			if contains(cloudRecs, "short-video-fetch") || contains(cloudRecs, "short-video-deconstruct") {
+				t.Fatalf("cloudSandbox=true must NEVER recommend local-CLI video skills, got %v", cloudRecs)
+			}
+			for _, w := range tc.wantCloud {
+				if !contains(cloudRecs, w) {
+					t.Fatalf("cloud RecommendOfficialSkillsForRole(%q, %q) = %v, expected %q", tc.role, tc.goal, cloudRecs, w)
+				}
+			}
+		})
+	}
+}
+
+func TestCloudSandboxHidesLocalOnlyShortVideoSkills(t *testing.T) {
+	t.Setenv("CLOUD_SANDBOX_MODE", "1")
+	hub := &Hub{HomeDir: t.TempDir()}
+	if err := hub.EnsureOfficialSkills(); err != nil {
+		t.Fatalf("EnsureOfficialSkills in cloud sandbox: %v", err)
+	}
+	for _, id := range []string{"short-video-fetch", "short-video-deconstruct"} {
+		if _, err := os.Stat(filepath.Join(hub.OfficialSkillsDir(), id)); !os.IsNotExist(err) {
+			t.Fatalf("cloud sandbox must not extract local-only skill %q to disk", id)
+		}
+		if _, _, _, err := hub.ReadSkillContentForAgent("", id); err == nil {
+			t.Fatalf("cloud sandbox must reject ReadSkillContentForAgent(%q)", id)
+		}
+	}
+	for _, sk := range hub.List() {
+		if IsLocalOnlyOfficialSkill(sk.Name) {
+			t.Fatalf("cloud sandbox Hub.List() exposed local-only skill %q", sk.Name)
+		}
 	}
 }

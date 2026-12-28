@@ -19,6 +19,7 @@ import type {
   DiffState,
   DocReaderState,
   DownloadsManifest,
+  DraftPlanItem,
   EngineKey,
   GenesisAct,
   GenesisBasePresetInput,
@@ -140,6 +141,8 @@ export interface WorkspaceStore {
   notifyLevel: NotifyLevel;
   pendingJump: { threadId: string; kind?: AttentionKind; nonce: number } | null;
   hostDiagnosticsByHostId: Record<string, HostDiagnosticsState>;
+  pendingDraftsByHost: Record<string, DraftPlanItem[]>;
+  draftActionBusyById: Record<string, 'approving' | 'rejecting'>;
 
   boot: () => Promise<void>;
   syncServer: (preferredHostId?: string) => Promise<void>;
@@ -319,6 +322,8 @@ export interface WorkspaceStore {
   clearGenesisSession: (hostId: string) => void;
   requestGenesisStatus: () => void;
   deleteHost: (hostId: string) => Promise<boolean>;
+  approveDraftPlan: (draftId: string, ownerNote?: string) => boolean;
+  rejectDraftPlan: (draftId: string, ownerNote?: string) => boolean;
   handleEnvelope: (env: WsEnvelope) => void;
 }
 

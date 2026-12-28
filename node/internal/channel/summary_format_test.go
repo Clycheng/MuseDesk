@@ -311,3 +311,31 @@ func TestBridgeDetailsCacheBoundedAndRaceSafe(t *testing.T) {
 		t.Fatalf("expected cachedDetails bounded to <= %d, got %d", maxCachedDetails, cacheLen)
 	}
 }
+
+func TestSplitMessageDetails_AutoCollapseUnmarkedLongMessage(t *testing.T) {
+	unmarked := strings.Join([]string{
+		"结论：已完成线上排查，建议先回滚网关配置再发布补丁。",
+		"",
+		"### 详细排查证据",
+		"- 核查日志发现 1 项 P0 阻断与上游连接超时风险，完整堆栈和指标采样超过一百字，应当默认折叠进详情区避免手机刷屏。",
+		"- 补丁已验证通过并准备好回滚脚本，详见完整输出与压测数据。",
+	}, "\n")
+	got := SplitMessageDetails(unmarked)
+	if !got.HasDetails {
+		t.Fatalf("expected unmarked long reply to auto-collapse, got %+v", got)
+	}
+	if got.Summary != "结论：已完成线上排查，建议先回滚网关配置再发布补丁。" {
+		t.Fatalf("unexpected auto-collapsed summary: %q", got.Summary)
+	}
+	if !strings.Contains(got.Details, "### 详细排查证据") {
+		t.Fatalf("expected heading section in details, got %q", got.Details)
+	}
+	if len(got.HiddenRiskHits) == 0 || got.HiddenRiskHits[0] != "P0" {
+		t.Fatalf("expected hidden risk hits starting with P0, got %+v", got.HiddenRiskHits)
+	}
+
+	shortUnmarked := "收到，马上处理。"
+	if SplitMessageDetails(shortUnmarked).HasDetails {
+		t.Fatalf("short unmarked message must not auto-collapse")
+	}
+}

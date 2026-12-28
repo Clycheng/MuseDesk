@@ -30,6 +30,11 @@ type detailsCacheEntry struct {
 var (
 	detailsCacheSeq atomic.Uint64
 	fenceOpenRe     = regexp.MustCompile("^\\s*(`{3,}|~{3,})")
+	fenceAnyLineRe  = regexp.MustCompile("(?m)^\\s*(?:`{3,}|~{3,})")
+	hrLineRe        = regexp.MustCompile(`^\s*(?:---+|\*\*\*+|___+)\s*$`)
+	headingLineRe   = regexp.MustCompile(`^\s*#{2,4}\s+\S`)
+	tableRowRe      = regexp.MustCompile(`^\s*\|.*\|\s*$`)
+	tableSepRe      = regexp.MustCompile(`(?m)^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$`)
 	inlineCodeRe    = regexp.MustCompile("`[^`\\n]+`")
 	benignPhraseRe  = regexp.MustCompile(`(?i)(?:\b0|零|无|没有|未发现|不存在)\s*(?:个|项|条|处)?\s*(?:errors?|warnings?|failures?|blockers?|告警|阻断|打回|风险|报错|失败|亏损|反对|P0|P1)|\b(?:no|zero|0)\s+(?:errors?|warnings?|failures?|blockers?|risks?)\b|(?:不|未|勿|严禁|禁止|免于)\s*(?:阻断|打回|失败|报错|删除|亏损)`)
 	riskLabels      = []string{"BLOCKED", "P0", "P1", "FAIL", "阻断", "打回", "反对", "风险", "亏损", "报错", "失败", "删除"}
@@ -76,12 +81,137 @@ func scanHiddenDetailRisks(summary, details string) []string {
 	return hits
 }
 
-// SplitMessageDetails splits a message on the first DetailsMarker outside fenced code blocks.
+func linesEndInFence(lines []string) bool {
+	fenceChar, fenceLen := "", 0
+	for _, line := range lines {
+		if fenceChar == "" {
+			if m := fenceOpenRe.FindStringSubmatch(line); len(m) > 1 {
+				fenceChar, fenceLen = m[1][:1], len(m[1])
+			}
+		} else if t := strings.TrimSpace(line); len(t) >= fenceLen && strings.Trim(t, fenceChar) == "" {
+			fenceChar, fenceLen = "", 0
+		}
+	}
+	return fenceChar != ""
+}
+
+type autoSplitMarkers struct {
+	hrSplit       int
+	headingSplit  int
+	paraSplit     int
+	fallbackSplit int
+}
+
+func shouldAutoCollapse(lines []string, normalized string) bool {
+	totalRunes := utf8.RuneCountInString(strings.TrimSpace(normalized))
+	nonEmptyTotal := 0
+	hasSectionBreak := false
+	for _, l := range lines {
+		if strings.TrimSpace(l) != "" {
+			nonEmptyTotal++
+		}
+		if hrLineRe.MatchString(l) || headingLineRe.MatchString(l) {
+			hasSectionBreak = true
+		}
+	}
+	hasRich := tableSepRe.MatchString(normalized) || fenceAnyLineRe.MatchString(normalized)
+	return totalRunes >= 220 ||
+		(nonEmptyTotal >= 6 && totalRunes >= 140) ||
+		(hasRich && totalRunes >= 160) ||
+		(hasSectionBreak && totalRunes >= 120)
+}
+
+func (m *autoSplitMarkers) recordLine(i int, line, trimmed string, nonEmptySeen, summaryRunes int) {
+	if nonEmptySeen < 1 || summaryRunes > 260 {
+		return
+	}
+	if m.hrSplit < 0 && nonEmptySeen <= 6 && hrLineRe.MatchString(line) {
+		m.hrSplit = i
+	} else if m.headingSplit < 0 && nonEmptySeen <= 6 && headingLineRe.MatchString(line) {
+		m.headingSplit = i
+	} else if m.paraSplit < 0 && nonEmptySeen <= 5 && trimmed == "" {
+		m.paraSplit = i
+	}
+}
+
+func scanAutoCollapseMarkers(lines []string) autoSplitMarkers {
+	m := autoSplitMarkers{hrSplit: -1, headingSplit: -1, paraSplit: -1, fallbackSplit: -1}
+	nonEmptySeen, summaryRunes := 0, 0
+	fenceChar, fenceLen := "", 0
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if fenceChar != "" {
+			if len(trimmed) >= fenceLen && strings.Trim(trimmed, fenceChar) == "" {
+				fenceChar, fenceLen = "", 0
+			}
+			continue
+		}
+		if fm := fenceOpenRe.FindStringSubmatch(line); len(fm) > 1 {
+			if nonEmptySeen >= 1 && m.fallbackSplit < 0 {
+				m.fallbackSplit = i
+			}
+			fenceChar, fenceLen = fm[1][:1], len(fm[1])
+			continue
+		}
+		m.recordLine(i, line, trimmed, nonEmptySeen, summaryRunes)
+		if trimmed == "" {
+			continue
+		}
+		if nonEmptySeen >= 1 && m.fallbackSplit < 0 && tableRowRe.MatchString(line) {
+			m.fallbackSplit = i
+		}
+		nonEmptySeen++
+		summaryRunes += utf8.RuneCountInString(trimmed)
+		if m.fallbackSplit < 0 && (nonEmptySeen >= 3 || summaryRunes >= 140) {
+			m.fallbackSplit = i + 1
+		}
+	}
+	return m
+}
+
+func findAutoCollapseSplit(lines []string, normalized string) (string, string, bool) {
+	if !shouldAutoCollapse(lines, normalized) {
+		return "", "", false
+	}
+	mk := scanAutoCollapseMarkers(lines)
+	type splitPair struct{ sumEnd, detStart int }
+	cands := []splitPair{
+		{mk.hrSplit, mk.hrSplit + 1},
+		{mk.headingSplit, mk.headingSplit},
+		{mk.paraSplit, mk.paraSplit + 1},
+		{mk.fallbackSplit, mk.fallbackSplit},
+	}
+	for _, c := range cands {
+		if c.sumEnd <= 0 || c.detStart >= len(lines) || linesEndInFence(lines[:c.sumEnd]) {
+			continue
+		}
+		sum := strings.TrimSpace(strings.Join(lines[:c.sumEnd], "\n"))
+		det := strings.TrimSpace(strings.Join(lines[c.detStart:], "\n"))
+		if utf8.RuneCountInString(sum) >= 8 && utf8.RuneCountInString(det) >= 80 {
+			return sum, det, true
+		}
+	}
+	return "", "", false
+}
+
+// SplitMessageDetails splits a message on the first DetailsMarker outside fenced code blocks,
+// falling back to a fence-safe structural split for long unmarked messages.
 func SplitMessageDetails(raw string) MessageDetailsSplit {
-	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
 	_, idx := scanOutsideFences(lines)
 	if idx < 0 {
-		return MessageDetailsSplit{Summary: strings.TrimSpace(strings.Join(lines, "\n"))}
+		if sum, det, ok := findAutoCollapseSplit(lines, normalized); ok {
+			detRunes := utf8.RuneCountInString(det)
+			return MessageDetailsSplit{
+				Summary:         sum,
+				Details:         det,
+				HasDetails:      true,
+				DetailRuneCount: detRunes,
+				HiddenRiskHits:  scanHiddenDetailRisks(sum, det),
+			}
+		}
+		return MessageDetailsSplit{Summary: strings.TrimSpace(normalized)}
 	}
 	summary, details := strings.TrimSpace(strings.Join(lines[:idx], "\n")), strings.TrimSpace(strings.Join(lines[idx+1:], "\n"))
 	detRunes := utf8.RuneCountInString(details)

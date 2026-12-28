@@ -22,6 +22,7 @@ import {
   mergeSkills,
 } from '@/stores/slices/wireMappers';
 import { mapAdminPlanPreviewFromWire, mapAdminReceiptsFromWire } from '@/stores/slices/adminMappers';
+import { applyPendingDraftCounts, reconcilePendingDraftsForHost } from '@/stores/slices/wsDispatchDrafts';
 import { parseThreadRunStatus } from '@/stores/slices/wsDispatchRuntime';
 import type { QueuedMessageItem, StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
 import type {
@@ -306,9 +307,20 @@ export function handleHostStateEnvelope(
     }
   }
 
+  let finalMergedThreads = mergedThreads;
+  let nextPendingDraftsByHost = get().pendingDraftsByHost ?? {};
+  if (Array.isArray(b.pendingDrafts)) {
+    const rec = reconcilePendingDraftsForHost(hostId, b.pendingDrafts, nextPendingDraftsByHost, mergedThreads);
+    nextPendingDraftsByHost = rec.pendingDraftsByHost;
+    finalMergedThreads = rec.threads;
+  } else {
+    finalMergedThreads = applyPendingDraftCounts(mergedThreads, hostId, nextPendingDraftsByHost[hostId] ?? []);
+  }
+
   const patch: Partial<WorkspaceStore> = {
     agents: mergedAgents,
-    threads: mergedThreads,
+    threads: finalMergedThreads,
+    pendingDraftsByHost: nextPendingDraftsByHost,
     runtimeRecoveryByThread: reconciledRecovery,
     creatingAgent: false,
     activeThreadId: pendingHit

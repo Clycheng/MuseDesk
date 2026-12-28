@@ -624,16 +624,16 @@ func TestPlatformAdminFiveSecurityGuardrailsAndImmutableAudit(t *testing.T) {
 	}
 	evMu.Unlock()
 
-	// Red Line 4: Plan count limit (>5 agents or >2 groups) & per-turn rate limit (max 2 prompts, max 1 applied).
+	// Red Line 4: Plan count limit (>AdminMaxCreateAgents agents or >AdminMaxCreateGroups groups) & per-turn rate limit (max 2 prompts, max 1 applied).
 	setUserTurn()
-	tooManyAgents := make([]map[string]any, 6)
+	tooManyAgents := make([]map[string]any, AdminMaxCreateAgents+1)
 	for i := range tooManyAgents {
 		tooManyAgents[i] = map[string]any{"name": "员工", "role": "岗位"}
 	}
 	rawTooMany, _ := json.Marshal(map[string]any{"summary": "too many", "createAgents": tooManyAgents})
 	code, res := orch.ExecuteAdminApplyPlan(context.Background(), rawTooMany, secThread, secretary.ID)
 	if code != http.StatusBadRequest || res.Status != "blocked_plan_limit" {
-		t.Fatalf("expected blocked_plan_limit for 6 agents, got %d %+v", code, res)
+		t.Fatalf("expected blocked_plan_limit for %d agents, got %d %+v", AdminMaxCreateAgents+1, code, res)
 	}
 
 	// Decline twice in the same turn -> 3rd attempt must hit 429 blocked_rate_limit.

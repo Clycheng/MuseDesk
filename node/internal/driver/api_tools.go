@@ -267,18 +267,18 @@ func builtinAPIToolDefs(perm protocol.PermissionMode, hasRelay bool, hasWorkflow
 	if hasWorkflow {
 		defs = append(defs, apiToolDef{
 			Name:        "musedesk_workflow_update",
-			Description: "Submit the structured result for your active step in an automated project group workflow (action='complete' to deliver your milestone, or action='reject' on a review step to send concrete revision notes back to the previous step).",
+			Description: "Submit the structured result for your active step in an automated project group workflow (action='complete' to deliver, action='block' to pause awaiting missing user input without running downstream steps, or action='reject' on a review step).",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"action": map[string]any{
 						"type":        "string",
-						"enum":        []string{"complete", "reject"},
-						"description": "'complete' submits this step's deliverable; 'reject' (review step only) sends concrete revision notes back to the target step.",
+						"enum":        []string{"complete", "reject", "block"},
+						"description": "'complete' submits this step's deliverable; 'block' pauses at this step awaiting user input; 'reject' (review step only) sends revision notes back.",
 					},
 					"summary": map[string]any{
 						"type":        "string",
-						"description": "Concise summary of the deliverable or review verdict (max 400 characters).",
+						"description": "Concise summary of the deliverable, blocking issue, or review verdict (max 400 characters).",
 					},
 					"deliverableTitle": map[string]any{
 						"type":        "string",
@@ -290,7 +290,7 @@ func builtinAPIToolDefs(perm protocol.PermissionMode, hasRelay bool, hasWorkflow
 					},
 					"reason": map[string]any{
 						"type":        "string",
-						"description": "Required specific revision notes when action='reject'.",
+						"description": "Required specific revision or blocking reason when action='reject' or action='block'.",
 					},
 				},
 				"required": []string{"action", "summary"},
@@ -322,18 +322,19 @@ func builtinAPIToolDefs(perm protocol.PermissionMode, hasRelay bool, hasWorkflow
 			},
 			apiToolDef{
 				Name:        "musedesk_admin_apply_plan",
-				Description: "Submit one batched L2 team-orchestration plan (create up to 5 employees with profiles/skills and up to 2 standard or automated project groups using clientRef links). Presents a single human-readable approval card to the Owner before executing.",
+				Description: "Submit one batched L2/L3 team-orchestration plan (create up to 20 employees, up to 5 project groups, updateGroups, or Option-B controlled deletion of same-workspace idle non-admin agents/groups). Presents one approval card when confirmation is required.",
 				Parameters: map[string]any{
 					"type": "object",
-					"properties": map[string]any{
-						"summary": map[string]any{
-							"type":        "string",
-							"description": "One-sentence Owner-facing summary of this batch setup plan (1-200 chars).",
-						},
-						"createAgents": map[string]any{
-							"type":        "array",
-							"maxItems":    5,
-							"description": "Up to 5 new employees to create in this batch.",
+					"properties": func() map[string]any {
+						props := map[string]any{
+							"summary": map[string]any{
+								"type":        "string",
+								"description": "One-sentence Owner-facing summary of this batch setup plan (1-200 chars).",
+							},
+							"createAgents": map[string]any{
+								"type":        "array",
+								"maxItems":    20,
+								"description": "Up to 20 new employees to create in this batch.",
 							"items": map[string]any{
 								"type": "object",
 								"properties": map[string]any{
@@ -371,8 +372,8 @@ func builtinAPIToolDefs(perm protocol.PermissionMode, hasRelay bool, hasWorkflow
 						},
 						"createGroups": map[string]any{
 							"type":        "array",
-							"maxItems":    2,
-							"description": "Up to 2 new standard or automated project groups to create in this batch.",
+							"maxItems":    5,
+							"description": "Up to 5 new standard or automated project groups to create in this batch.",
 							"items": map[string]any{
 								"type": "object",
 								"properties": map[string]any{
@@ -408,7 +409,10 @@ func builtinAPIToolDefs(perm protocol.PermissionMode, hasRelay bool, hasWorkflow
 								"required": []string{"name", "memberRefs"},
 							},
 						},
-					},
+					}
+					appendAdminApplyPlanExtendedProps(props)
+					return props
+				}(),
 					"required": []string{"summary"},
 				},
 			},
@@ -483,10 +487,10 @@ func buildAPIToolsSystemInstruction(opts SessionOptions) string {
 		sb.WriteString("- Use `musedesk_list_targets` and `musedesk_send_message` when the user asks you to notify or hand off work to another assistant or group on this machine. Default to `mode: \"notify\"`; use `mode: \"handoff\"` only for formal task delegation, and never auto-reply back and forth on sync notices.\n")
 	}
 	if opts.WorkflowUpdate != nil {
-		sb.WriteString("- When working on an automated project group step (`<workflow_step>`), call `musedesk_workflow_update` after finishing your step (use `action: \"complete\"` with a concise summary and optional workspace file path, or `action: \"reject\"` on a review step with concrete revision reasons).\n")
+		sb.WriteString("- When working on an automated project group step (`<workflow_step>`), call `musedesk_workflow_update` after finishing (`action: \"complete\"`), if blocked awaiting missing user input/files (`action: \"block\"` with `reason`), or on a review step (`action: \"reject\"`).\n")
 	}
 	if opts.AdminAuthorized != nil && opts.AdminAuthorized() && opts.AdminListResources != nil && opts.AdminApplyPlan != nil {
-		sb.WriteString("- Platform Secretary Control Plane: Call `musedesk_admin_list_resources` first to inspect existing workspaces, employees, groups, skills, and ready engines, then batch creations into a single `musedesk_admin_apply_plan` call so the Owner approves once. Never attempt privilege escalation, destructive deletions, or cross-account access.\n")
+		sb.WriteString("- Platform Secretary Control Plane: Call `musedesk_admin_list_resources` first to inspect existing workspaces, employees, groups, skills, and ready engines, then batch creations, `updateGroups`, or Option-B same-workspace controlled deletions (`deleteAgentIds`/`deleteGroupIds`, <=30m free-delete, older requires approval) into a single `musedesk_admin_apply_plan` call. Never attempt privilege escalation, cross-workspace deletion, or cross-account access.\n")
 	}
 	return strings.TrimSpace(sb.String())
 }
@@ -1037,11 +1041,7 @@ func formatToolEventSummary(name string, args map[string]any) string {
 		}
 		return "musedesk_send_message · " + verb
 	case "musedesk_workflow_update":
-		act := strings.ToLower(strings.TrimSpace(argString(args, "action")))
-		if act == "reject" {
-			return "musedesk_workflow_update · 退回修改"
-		}
-		return "musedesk_workflow_update · 提交阶段成果"
+		return workflowUpdateToolSummary(argString(args, "action"), false)
 	case "musedesk_admin_list_resources":
 		q := strings.TrimSpace(argString(args, "query"))
 		if q != "" {
@@ -1128,12 +1128,7 @@ func (s *apiSession) executeToolCall(ctx context.Context, turnID string, call ap
 			}
 		}
 	} else if call.Name == "musedesk_workflow_update" {
-		act := strings.ToLower(strings.TrimSpace(argString(args, "action")))
-		if act == "reject" {
-			completedSummary = "musedesk_workflow_update · 已退回修改"
-		} else {
-			completedSummary = "musedesk_workflow_update · 已提交阶段成果"
-		}
+		completedSummary = workflowUpdateToolSummary(argString(args, "action"), true)
 	}
 	safeOut := s.formatToolOutput(call.Name, out, ok)
 
@@ -1739,8 +1734,8 @@ func (s *apiSession) toolWorkflowUpdate(ctx context.Context, args map[string]any
 		DeliverablePath:  strings.TrimSpace(argString(args, "deliverablePath")),
 		Reason:           strings.TrimSpace(argString(args, "reason")),
 	}
-	if req.Action != "complete" && req.Action != "reject" {
-		return "", fmt.Errorf("action must be 'complete' or 'reject'")
+	if req.Action != "complete" && req.Action != "reject" && req.Action != "block" {
+		return "", fmt.Errorf("action must be 'complete', 'reject', or 'block'")
 	}
 	return s.opts.WorkflowUpdate(ctx, req)
 }

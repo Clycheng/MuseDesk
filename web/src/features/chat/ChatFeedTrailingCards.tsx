@@ -7,6 +7,7 @@ import {
   WorkflowDeliverableCard,
 } from '@/components/WorkflowCards';
 import { hasVisibleAgentMessageContent } from '@/features/chat/AgentMessageRow';
+import { DraftPlanApprovalCard } from '@/features/chat/DraftPlanApprovalCard';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Agent, ChatMessage, Host, Thread } from '@/types/musedesk';
 
@@ -55,6 +56,13 @@ export function ChatFeedTrailingCards({
   const sendRuntimeResume = useWorkspaceStore((s) => s.sendRuntimeResume);
   const clearRuntimeStall = useWorkspaceStore((s) => s.clearRuntimeStall);
   const switchGroupToExecutionAndContinue = useWorkspaceStore((s) => s.switchGroupToExecutionAndContinue);
+  const hostPendingDrafts = useWorkspaceStore((s) => s.pendingDraftsByHost[activeHost.id]);
+  const draftActionBusyById = useWorkspaceStore((s) => s.draftActionBusyById);
+  const approveDraftPlan = useWorkspaceStore((s) => s.approveDraftPlan);
+  const rejectDraftPlan = useWorkspaceStore((s) => s.rejectDraftPlan);
+  const threadPendingDrafts = (hostPendingDrafts ?? []).filter(
+    (d) => d.status === 'pending' && d.sourceThreadId === activeThread.rawId,
+  );
   let approvalShown = renderedApproval;
 
   return (
@@ -156,6 +164,17 @@ export function ChatFeedTrailingCards({
         onResume={(action) => sendRuntimeResume(activeThread.id, action)}
         onClearStall={() => clearRuntimeStall(activeThread.id)}
       />
+
+      {threadPendingDrafts.map((draft) => (
+        <DraftPlanApprovalCard
+          key={draft.id}
+          draft={draft}
+          busyState={draftActionBusyById[draft.id]}
+          hostOffline={activeHost.status !== 'online'}
+          onApprove={approveDraftPlan}
+          onReject={rejectDraftPlan}
+        />
+      ))}
 
       {activeThread.typing.map((aid) => {
         if (shouldSuppressTypingIndicator(activeThread.messages, aid)) return null;

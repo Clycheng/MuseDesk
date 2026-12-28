@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	AdminMaxCreateAgents     = 5
-	AdminMaxCreateGroups     = 2
+	AdminMaxCreateAgents     = 20
+	AdminMaxCreateGroups     = 5
 	AdminMaxGroupMembers     = 20
 	AdminMaxPromptsPerTurn   = 2
 	AdminMaxAppliedPerTurn   = 1
@@ -49,7 +49,7 @@ type pendingAdminApproval struct {
 	CallerThreadID string
 	CallerAgentID  string
 	Summary        string
-	Preview        *protocol.AdminPlanPreview
+	Preview        any
 	CreatedAt      int64
 	Answered       bool
 	Ch             chan adminApprovalDecision
@@ -58,12 +58,12 @@ type pendingAdminApproval struct {
 // ActiveAdminPermissionSnapshot is emitted in host.state so page reloads restore
 // only genuinely pending platform_admin_plan approval cards.
 type ActiveAdminPermissionSnapshot struct {
-	RequestID        string                     `json:"requestId"`
-	ThreadID         string                     `json:"threadId"`
-	AgentID          string                     `json:"agentId"`
-	Summary          string                     `json:"summary"`
-	AdminPlanPreview *protocol.AdminPlanPreview `json:"adminPlanPreview"`
-	CreatedAt        int64                      `json:"createdAt"`
+	RequestID        string `json:"requestId"`
+	ThreadID         string `json:"threadId"`
+	AgentID          string `json:"agentId"`
+	Summary          string `json:"summary"`
+	AdminPlanPreview any    `json:"adminPlanPreview"`
+	CreatedAt        int64  `json:"createdAt"`
 }
 
 // --- L1 Read-Only Inventory Types ---
@@ -179,9 +179,12 @@ type AdminCreateGroupInput struct {
 }
 
 type AdminApplyPlanRequest struct {
-	Summary      string                  `json:"summary"`
-	CreateAgents []AdminCreateAgentInput `json:"createAgents,omitempty"`
-	CreateGroups []AdminCreateGroupInput `json:"createGroups,omitempty"`
+	Summary        string                  `json:"summary"`
+	CreateAgents   []AdminCreateAgentInput `json:"createAgents,omitempty"`
+	CreateGroups   []AdminCreateGroupInput `json:"createGroups,omitempty"`
+	UpdateGroups   []AdminUpdateGroupInput `json:"updateGroups,omitempty"`
+	DeleteAgentIDs []string                `json:"deleteAgentIds,omitempty"`
+	DeleteGroupIDs []string                `json:"deleteGroupIds,omitempty"`
 }
 
 type AdminApplyPlanResult struct {
@@ -192,6 +195,10 @@ type AdminApplyPlanResult struct {
 	PayloadHash   string                          `json:"payloadHash,omitempty"`
 	CreatedAgents []protocol.AdminCreatedAgentRef `json:"createdAgents,omitempty"`
 	CreatedGroups []protocol.AdminCreatedGroupRef `json:"createdGroups,omitempty"`
+	UpdatedGroups []AdminUpdatedGroupRef          `json:"updatedGroups,omitempty"`
+	DeletedAgents []AdminDeletedEntityRef         `json:"deletedAgents,omitempty"`
+	DeletedGroups []AdminDeletedEntityRef         `json:"deletedGroups,omitempty"`
+	FreeDelete    bool                            `json:"freeDelete,omitempty"`
 	Message       string                          `json:"message"`
 }
 
@@ -446,6 +453,30 @@ func (o *Orchestrator) appendAdminAudit(callerAgentID, callerAgentName, callerTh
 	return auditID
 }
 
+func (o *Orchestrator) failAdminPlan(httpCode int, aid, callerName, tid, summary, status string, resultSummary any, detail string) (int, AdminApplyPlanResult) {
+	auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", summary, status, resultSummary, detail)
+	return httpCode, AdminApplyPlanResult{OK: false, Status: status, AuditID: auditID, Message: detail}
+}
+
+func (o *Orchestrator) loadAdminWorkspaceMaps() ([]storage.WorkspaceRow, map[string]storage.WorkspaceRow, map[string]storage.WorkspaceRow) {
+	wsRows, _ := o.store.ListWorkspaces()
+	wsByID := map[string]storage.WorkspaceRow{}
+	wsByPath := map[string]storage.WorkspaceRow{}
+	for _, w := range wsRows {
+		if storage.IsPseudoWorkspace(w.ID, w.RootPath) {
+			continue
+		}
+		wsByID[w.ID] = w
+		if clean := filepath.Clean(strings.TrimSpace(w.RootPath)); clean != "" {
+			wsByPath[clean] = w
+		}
+		if norm := normalizeWorkspaceCompare(w.RootPath); norm != "" {
+			wsByPath[norm] = w
+		}
+	}
+	return wsRows, wsByID, wsByPath
+}
+
 func truncateRunesAdmin(s string, max int) string {
 	trimmed := strings.TrimSpace(s)
 	runes := []rune(trimmed)
@@ -619,21 +650,7 @@ func (o *Orchestrator) ListAdminResourcesForThread(callerThreadID, callerAgentID
 		return false
 	}
 
-	wsRows, _ := o.store.ListWorkspaces()
-	wsByID := map[string]storage.WorkspaceRow{}
-	wsByPath := map[string]storage.WorkspaceRow{}
-	for _, w := range wsRows {
-		if storage.IsPseudoWorkspace(w.ID, w.RootPath) {
-			continue
-		}
-		wsByID[w.ID] = w
-		if clean := filepath.Clean(strings.TrimSpace(w.RootPath)); clean != "" {
-			wsByPath[clean] = w
-		}
-		if norm := normalizeWorkspaceCompare(w.RootPath); norm != "" {
-			wsByPath[norm] = w
-		}
-	}
+	wsRows, wsByID, wsByPath := o.loadAdminWorkspaceMaps()
 
 	// Gate 3 (US-03L2): Resolve caller workspace scope for strict cross-workspace isolation.
 	// Index DM threads by agent ID so both caller and listed agents honor explicit thread WorkspaceID.
@@ -1130,61 +1147,30 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	// Step 2: Raw JSON forbidden-key scan BEFORE struct unmarshaling.
 	var rawTree any
 	if err := json.Unmarshal(rawJSON, &rawTree); err != nil {
-		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", "", "invalid_plan", nil, err.Error())
-		return http.StatusBadRequest, AdminApplyPlanResult{
-			OK:      false,
-			Status:  "invalid_plan",
-			AuditID: auditID,
-			Message: "invalid JSON plan payload",
-		}
+		return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, "", "invalid_plan", nil, "invalid JSON plan payload")
 	}
 	rawObj, isObj := rawTree.(map[string]any)
 	if !isObj || rawObj == nil {
-		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", "", "invalid_plan", nil, "plan payload must be a JSON object")
-		return http.StatusBadRequest, AdminApplyPlanResult{
-			OK:      false,
-			Status:  "invalid_plan",
-			AuditID: auditID,
-			Message: "plan payload must be a JSON object",
-		}
+		return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, "", "invalid_plan", nil, "plan payload must be a JSON object")
 	}
 	if blockedStatus, detail := scanRawAdminPlanForbiddenKeys(rawObj); blockedStatus != "" {
 		httpCode := http.StatusBadRequest
 		if blockedStatus == "blocked_privilege_escalation" {
 			httpCode = http.StatusForbidden
 		}
-		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", "", blockedStatus, nil, detail)
-		return httpCode, AdminApplyPlanResult{
-			OK:      false,
-			Status:  blockedStatus,
-			AuditID: auditID,
-			Message: detail,
-		}
+		return o.failAdminPlan(httpCode, aid, callerName, tid, "", blockedStatus, nil, detail)
 	}
 
 	// Step 3: Struct decode & permissionMode escalation check.
 	var req AdminApplyPlanRequest
 	if err := json.Unmarshal(rawJSON, &req); err != nil {
-		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", "", "invalid_plan", nil, err.Error())
-		return http.StatusBadRequest, AdminApplyPlanResult{
-			OK:      false,
-			Status:  "invalid_plan",
-			AuditID: auditID,
-			Message: "failed to parse plan request: " + err.Error(),
-		}
+		return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, "", "invalid_plan", nil, "failed to parse plan request: "+err.Error())
 	}
 	req.Summary = strings.TrimSpace(req.Summary)
 	for i, ag := range req.CreateAgents {
 		pm := strings.ToLower(strings.TrimSpace(ag.PermissionMode))
 		if pm != "" && pm != string(protocol.PermissionAuto) && pm != string(protocol.PermissionAsk) && pm != string(protocol.PermissionReadOnly) {
-			detail := fmt.Sprintf("createAgents[%d].permissionMode %q is not allowed", i, ag.PermissionMode)
-			auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "blocked_privilege_escalation", nil, detail)
-			return http.StatusForbidden, AdminApplyPlanResult{
-				OK:      false,
-				Status:  "blocked_privilege_escalation",
-				AuditID: auditID,
-				Message: detail,
-			}
+			return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, req.Summary, "blocked_privilege_escalation", nil, fmt.Sprintf("createAgents[%d].permissionMode %q is not allowed", i, ag.PermissionMode))
 		}
 	}
 
@@ -1194,45 +1180,27 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	turn := o.activeTurns[turnKey]
 	if turn == nil {
 		o.mu.Unlock()
-		detail := "L2 orchestration plans require an active turn bound to the caller"
-		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "blocked_relayed_turn", nil, detail)
-		return http.StatusForbidden, AdminApplyPlanResult{OK: false, Status: "blocked_relayed_turn", AuditID: auditID, Message: detail}
+		return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, req.Summary, "blocked_relayed_turn", nil, "L2 orchestration plans require an active turn bound to the caller")
 	}
 	nonUserTurn := turn.HopCount > 0 || turn.GroupRelayHop > 0 || turn.TriggerMode == TriggerModeSystem || turn.TriggerMode != "user"
 	o.mu.Unlock()
 
 	// Step 5: Plan count limits, path security guard, and full referential integrity pre-check.
+	delAgentIDs := dedupeTrimmedStrings(req.DeleteAgentIDs)
+	delGroupIDs := dedupeTrimmedStrings(req.DeleteGroupIDs)
 	if req.Summary == "" || utf8.RuneCountInString(req.Summary) > AdminMaxSummaryRunes {
-		detail := fmt.Sprintf("summary is required and must be at most %d characters", AdminMaxSummaryRunes)
-		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-		return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+		return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("summary is required and must be at most %d characters", AdminMaxSummaryRunes))
 	}
-	if len(req.CreateAgents) == 0 && len(req.CreateGroups) == 0 {
-		detail := "plan must include at least one agent or group to create"
-		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
-		return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+	if len(req.CreateAgents) == 0 && len(req.CreateGroups) == 0 && len(req.UpdateGroups) == 0 && len(delAgentIDs) == 0 && len(delGroupIDs) == 0 {
+		return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, "plan must include at least one create, update, or delete action")
 	}
-	if len(req.CreateAgents) > AdminMaxCreateAgents || len(req.CreateGroups) > AdminMaxCreateGroups {
-		detail := fmt.Sprintf("plan exceeds batch limits (max %d agents, max %d groups)", AdminMaxCreateAgents, AdminMaxCreateGroups)
-		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "blocked_plan_limit", nil, detail)
-		return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "blocked_plan_limit", AuditID: auditID, Message: detail}
+	if len(req.CreateAgents) > AdminMaxCreateAgents || len(req.CreateGroups) > AdminMaxCreateGroups ||
+		len(req.UpdateGroups) > AdminMaxUpdateGroups || len(delAgentIDs) > AdminMaxDeleteAgents || len(delGroupIDs) > AdminMaxDeleteGroups {
+		detail := fmt.Sprintf("plan exceeds batch limits (max create %d/%d, update %d, delete %d/%d)", AdminMaxCreateAgents, AdminMaxCreateGroups, AdminMaxUpdateGroups, AdminMaxDeleteAgents, AdminMaxDeleteGroups)
+		return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "blocked_plan_limit", nil, detail)
 	}
 
-	wsRows, _ := o.store.ListWorkspaces()
-	wsByID := map[string]storage.WorkspaceRow{}
-	wsByPath := map[string]storage.WorkspaceRow{}
-	for _, w := range wsRows {
-		if storage.IsPseudoWorkspace(w.ID, w.RootPath) {
-			continue
-		}
-		wsByID[w.ID] = w
-		if clean := filepath.Clean(strings.TrimSpace(w.RootPath)); clean != "" {
-			wsByPath[clean] = w
-		}
-		if norm := normalizeWorkspaceCompare(w.RootPath); norm != "" {
-			wsByPath[norm] = w
-		}
-	}
+	_, wsByID, wsByPath := o.loadAdminWorkspaceMaps()
 
 	// Gate 3 (US-03L2): Authoritatively resolve caller's authorized workspace scope.
 	o.mu.Lock()
@@ -1516,6 +1484,11 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 					}
 				}
 			} else {
+				if toStringSet(delAgentIDs)[ref] {
+					detail := fmt.Sprintf("createGroups[%d] memberRef %q is also scheduled in deleteAgentIds", i, ref)
+					auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "invalid_plan", nil, detail)
+					return http.StatusBadRequest, AdminApplyPlanResult{OK: false, Status: "invalid_plan", AuditID: auditID, Message: detail}
+				}
 				mScopeID, _, _ := o.workspaceDisplayInfo(memberWSID, memberWSPath, wsByID, wsByPath)
 				if mScopeID != callerScopeID {
 					detail := fmt.Sprintf("createGroups[%d] memberRef %q belongs to another workspace (%s)", i, ref, mScopeID)
@@ -1612,24 +1585,37 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		prepGroups = append(prepGroups, pg)
 	}
 
-	// Step 5B: Non-user / relayed / system turns route to immutable draft_plans (no 10m sync block).
+	// Step 5A: Validate incremental updateGroups & controlled deletions (4 non-negotiable guardrails).
+	prepUpdates, updCode, updStatus, updDetail := o.validateAdminUpdateGroups(req.UpdateGroups, callerScopeID, resolveMemberInfo, delAgentIDs, delGroupIDs, wsByID, wsByPath)
+	if updCode != 0 {
+		return o.failAdminPlan(updCode, aid, callerName, tid, req.Summary, updStatus, nil, updDetail)
+	}
+	prepDeletes, delCode, delStatus, delDetail := o.validateAdminDeletePlan(aid, callerScopeID, delAgentIDs, delGroupIDs, wsByID, wsByPath)
+	if delCode != 0 {
+		return o.failAdminPlan(delCode, aid, callerName, tid, req.Summary, delStatus, buildAdminDeleteAuditSummary(prepDeletes, false), delDetail)
+	}
+
+	// Step 5B: Non-user / relayed / system turns route to immutable draft_plans (never free-delete on relayed turns).
 	if nonUserTurn {
+		if len(prepUpdates) > 0 || len(delAgentIDs) > 0 || len(delGroupIDs) > 0 {
+			return o.finalizeExtendedAdminPlanAsDraft(aid, callerName, tid, callerScopeID, callerWSPath, req, prepDeletes)
+		}
 		return o.finalizeAdminPlanAsDraft(aid, callerName, tid, callerScopeID, callerWSPath, req)
+	}
+	// Step 5C: Option B free-delete fast path (same-workspace <= 30m newly created pure-delete on direct user turn).
+	if isEligibleForAdminFreeDelete(req, nonUserTurn, prepDeletes) {
+		return o.executeAdminFreeDelete(ctx, aid, callerName, tid, callerScopeID, turnKey, req.Summary, prepDeletes, wsByID, wsByPath)
 	}
 	// Step 6: Per-turn rate limit check & prompt slot reservation (not refunded on decline).
 	o.mu.Lock()
 	turn = o.activeTurns[turnKey]
 	if turn == nil || turn.TriggerMode != "user" || turn.HopCount > 0 || turn.GroupRelayHop > 0 {
 		o.mu.Unlock()
-		detail := "active user turn ended before plan approval could start"
-		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "blocked_relayed_turn", nil, detail)
-		return http.StatusForbidden, AdminApplyPlanResult{OK: false, Status: "blocked_relayed_turn", AuditID: auditID, Message: detail}
+		return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, req.Summary, "blocked_relayed_turn", buildAdminDeleteAuditSummary(prepDeletes, false), "active user turn ended before plan approval could start")
 	}
 	if turn.AdminPlanApplied >= AdminMaxAppliedPerTurn || turn.AdminPlanPrompts >= AdminMaxPromptsPerTurn {
 		o.mu.Unlock()
-		detail := fmt.Sprintf("per-turn orchestration limit reached (max %d applied, %d approval prompts per user turn)", AdminMaxAppliedPerTurn, AdminMaxPromptsPerTurn)
-		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "blocked_rate_limit", nil, detail)
-		return http.StatusTooManyRequests, AdminApplyPlanResult{OK: false, Status: "blocked_rate_limit", AuditID: auditID, Message: detail}
+		return o.failAdminPlan(http.StatusTooManyRequests, aid, callerName, tid, req.Summary, "blocked_rate_limit", buildAdminDeleteAuditSummary(prepDeletes, false), fmt.Sprintf("per-turn orchestration limit reached (max %d applied, %d approval prompts per user turn)", AdminMaxAppliedPerTurn, AdminMaxPromptsPerTurn))
 	}
 	turn.AdminPlanPrompts++
 	o.mu.Unlock()
@@ -1688,13 +1674,19 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		preview.CreateGroups = append(preview.CreateGroups, gp)
 	}
 
+	previewPayload := buildAdminPlanPreviewPayload(preview, prepUpdates, prepDeletes)
+	riskLevel := "medium"
+	if len(delAgentIDs) > 0 || len(delGroupIDs) > 0 {
+		riskLevel = "high"
+	}
+
 	reqID := fmt.Sprintf("perm_admin_%d_%d", time.Now().UnixNano(), o.seq.Add(1))
 	pending := &pendingAdminApproval{
 		RequestID:      reqID,
 		CallerThreadID: tid,
 		CallerAgentID:  aid,
 		Summary:        req.Summary,
-		Preview:        preview,
+		Preview:        previewPayload,
 		CreatedAt:      time.Now().UnixMilli(),
 		Ch:             make(chan adminApprovalDecision, 1),
 	}
@@ -1707,8 +1699,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	curCaller := o.agents[aid]
 	if curCaller == nil || !curCaller.IsPlatformAdmin {
 		o.mu.Unlock()
-		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "blocked_not_admin", nil, "platform admin revoked before approval prompt")
-		return http.StatusForbidden, AdminApplyPlanResult{OK: false, Status: "blocked_not_admin", AuditID: auditID, Message: "platform secretary privileges were revoked"}
+		return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, req.Summary, "blocked_not_admin", buildAdminDeleteAuditSummary(prepDeletes, false), "platform secretary privileges were revoked")
 	}
 	o.adminPendingPerms[reqID] = pending
 	curCaller.Status = "waiting"
@@ -1720,8 +1711,8 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		"action":           "platform_admin_plan",
 		"permissionKind":   "platform_admin_plan",
 		"command":          preview.Summary,
-		"riskLevel":        "medium",
-		"adminPlanPreview": preview,
+		"riskLevel":        riskLevel,
+		"adminPlanPreview": previewPayload,
 	})
 
 	timer := time.NewTimer(AdminPlanApprovalTimeout)
@@ -1784,7 +1775,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 			"permissionKind": "platform_admin_plan",
 			"decision":       resolvedDec,
 		})
-		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, auditDec, nil, msg)
+		auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, auditDec, buildAdminDeleteAuditSummary(prepDeletes, false), msg)
 		return http.StatusOK, AdminApplyPlanResult{
 			OK:      false,
 			Status:  "rejected_by_user",
@@ -1793,25 +1784,22 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		}
 	}
 
-	// Step 8: Secondary per-turn applied check, sequential execution, receipt & immutable audit.
+	// Step 8: TOCTOU guardrail re-check, secondary per-turn applied check, sequential execution, receipt & immutable audit.
+	if code, status, detail := o.reverifyAdminDeleteGuardrails(aid, callerScopeID, prepDeletes, wsByID, wsByPath); code != 0 {
+		o.sendEnv("agent.event", tid, aid, map[string]any{
+			"kind": "permission.resolved", "requestId": reqID, "permissionKind": "platform_admin_plan", "decision": "declined",
+		})
+		return o.failAdminPlan(code, aid, callerName, tid, req.Summary, status, buildAdminDeleteAuditSummary(prepDeletes, false), detail)
+	}
 	o.mu.Lock()
 	turn = o.activeTurns[turnKey]
 	if turn != nil {
 		if turn.AdminPlanApplied >= AdminMaxAppliedPerTurn {
 			o.mu.Unlock()
 			o.sendEnv("agent.event", tid, aid, map[string]any{
-				"kind":           "permission.resolved",
-				"requestId":      reqID,
-				"permissionKind": "platform_admin_plan",
-				"decision":       "declined",
+				"kind": "permission.resolved", "requestId": reqID, "permissionKind": "platform_admin_plan", "decision": "declined",
 			})
-			auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, "blocked_rate_limit", nil, "per-turn applied limit already reached")
-			return http.StatusTooManyRequests, AdminApplyPlanResult{
-				OK:      false,
-				Status:  "blocked_rate_limit",
-				AuditID: auditID,
-				Message: "only one L2 orchestration plan may be applied per user turn",
-			}
+			return o.failAdminPlan(http.StatusTooManyRequests, aid, callerName, tid, req.Summary, "blocked_rate_limit", buildAdminDeleteAuditSummary(prepDeletes, false), "only one L2 orchestration plan may be applied per user turn")
 		}
 		turn.AdminPlanApplied++
 	}
@@ -1943,6 +1931,11 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		})
 	}
 
+	updatedGroups, updErrs := o.executeAdminUpdateGroups(prepUpdates, resolveFinalAgentID)
+	partialErrors = append(partialErrors, updErrs...)
+	deletedAgents, deletedGroups, delErrs := o.executeAdminDeletions(ctx, prepDeletes)
+	partialErrors = append(partialErrors, delErrs...)
+
 	receiptStatus := "applied"
 	auditDecision := "approved_applied"
 	errMsg := ""
@@ -1960,12 +1953,17 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	for _, g := range createdGroups {
 		groupIDs = append(groupIDs, g.ThreadID)
 	}
-	auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, auditDecision, map[string]any{
+	auditPayload := map[string]any{
 		"createdAgentCount": len(createdAgents),
 		"createdGroupCount": len(createdGroups),
+		"updatedGroupCount": len(updatedGroups),
 		"agentIds":          agentIDs,
 		"groupIds":          groupIDs,
-	}, errMsg)
+	}
+	for k, v := range buildAdminDeleteAuditSummary(prepDeletes, false) {
+		auditPayload[k] = v
+	}
+	auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, auditDecision, auditPayload, errMsg)
 
 	receipt := protocol.AdminReceipt{
 		ID:            fmt.Sprintf("ar_%d_%d", time.Now().UnixNano(), o.seq.Add(1)),
@@ -1988,19 +1986,11 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	}
 	o.mu.Unlock()
 
-	o.sendEnv("agent.event", tid, aid, map[string]any{
-		"kind":    "admin.receipt",
-		"receipt": receipt,
-	})
-	o.sendEnv("agent.event", tid, aid, map[string]any{
-		"kind":           "permission.resolved",
-		"requestId":      reqID,
-		"permissionKind": "platform_admin_plan",
-		"decision":       "approved",
-	})
+	o.sendEnv("agent.event", tid, aid, map[string]any{"kind": "admin.receipt", "receipt": receipt})
+	o.sendEnv("agent.event", tid, aid, map[string]any{"kind": "permission.resolved", "requestId": reqID, "permissionKind": "platform_admin_plan", "decision": "approved"})
 	o.MarkSyncDirty()
 
-	resultMsg := fmt.Sprintf("Applied plan: created %d employee(s) and %d group(s).", len(createdAgents), len(createdGroups))
+	resultMsg := fmt.Sprintf("Applied plan: created %d employee(s), %d group(s); updated %d group(s); deleted %d employee(s), %d group(s).", len(createdAgents), len(createdGroups), len(updatedGroups), len(deletedAgents), len(deletedGroups))
 	if errMsg != "" {
 		resultMsg += " Partial failure: " + errMsg
 	}
@@ -2010,6 +2000,9 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		AuditID:       auditID,
 		CreatedAgents: createdAgents,
 		CreatedGroups: createdGroups,
+		UpdatedGroups: updatedGroups,
+		DeletedAgents: deletedAgents,
+		DeletedGroups: deletedGroups,
 		Message:       resultMsg,
 	}
 }

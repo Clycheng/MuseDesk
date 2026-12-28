@@ -235,5 +235,63 @@ describe('wireMappers & adminMappers', () => {
     expect(rcpt?.createdAgents?.[0].agentId).toBe('h1:a9');
     expect(rcpt?.createdAgents?.[0].threadId).toBe('h1:dm-a9');
     expect(rcpt?.createdGroups?.[0].threadId).toBe('h1:g-9');
+
+    // P0-1 regression: wire mapper MUST preserve updateGroups, deleteAgents, and deleteGroups even with empty creates.
+    const delOnlyPlan = mapAdminPlanPreviewFromWire({
+      summary: '清理过期成员',
+      updateGroups: [
+        {
+          groupId: 'g_dev',
+          name: '研发群',
+          workspaceName: 'MuseDesk',
+          addMemberNames: ['测试'],
+          removeMemberNames: ['旧成员'],
+          leadAgentName: '架构师',
+        },
+      ],
+      deleteAgents: [
+        {
+          id: 'a_old',
+          name: '旧研发',
+          workspaceId: 'ws_md',
+          workspaceLabel: 'MuseDesk',
+          messageCount: 42,
+          memoryCount: 7,
+          ageMinutes: 120,
+        },
+      ],
+      deleteGroups: [
+        {
+          id: 'g_old',
+          name: '废弃群',
+          workspaceId: '__general__',
+          workspaceLabel: '通用空间',
+          messageCount: 15,
+          memoryCount: 2,
+          ageMinutes: 90,
+        },
+      ],
+    });
+    expect(delOnlyPlan?.updateGroups?.[0]).toMatchObject({
+      groupId: 'g_dev',
+      name: '研发群',
+      addMemberNames: ['测试'],
+      removeMemberNames: ['旧成员'],
+      leadAgentName: '架构师',
+    });
+    expect(delOnlyPlan?.deleteAgents?.[0]).toMatchObject({
+      id: 'a_old',
+      name: '旧研发',
+      workspaceLabel: 'MuseDesk',
+      messageCount: 42,
+      memoryCount: 7,
+      ageMinutes: 120,
+    });
+    expect(delOnlyPlan?.deleteGroups?.[0]).toMatchObject({
+      id: 'g_old',
+      name: '废弃群',
+      messageCount: 15,
+      memoryCount: 2,
+    });
   });
 });

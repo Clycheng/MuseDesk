@@ -34,15 +34,17 @@ func (o *Orchestrator) SetGenesisInvoker(fn genesis.EngineInvoker) {
 	o.genesisMu.Unlock()
 }
 
-// activeGenesisRunningCount returns 1 while a local genesis run is actively executing,
-// preventing web self-upgrade from interrupting an in-flight genesis session.
+// activeGenesisRunningCount returns the count of active local genesis runs
+// (interactive UI session + in-flight batch forge items), preventing web self-upgrade
+// from interrupting an in-flight genesis session.
 func (o *Orchestrator) activeGenesisRunningCount() int {
+	count := 0
 	o.genesisMu.Lock()
-	defer o.genesisMu.Unlock()
 	if o.activeGenesis != nil && o.activeGenesis.running {
-		return 1
+		count++
 	}
-	return 0
+	o.genesisMu.Unlock()
+	return count + o.activeGenesisBatchRunningCount()
 }
 
 func (o *Orchestrator) ensureGenesisUploadsLocked() *genesis.UploadManager {

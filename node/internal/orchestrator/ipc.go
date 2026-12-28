@@ -115,6 +115,8 @@ func (o *Orchestrator) StartIPC() error {
 	mux.HandleFunc("/internal/admin/status", o.withIPCAuth(token, o.handleIPCAdminStatus))
 	mux.HandleFunc("/internal/admin/resources", o.withIPCAuth(token, o.handleIPCAdminResources))
 	mux.HandleFunc("/internal/admin/apply-plan", o.withIPCAuth(token, o.handleIPCAdminApplyPlan))
+	mux.HandleFunc("/internal/admin/genesis-batch", o.withIPCAuth(token, o.handleIPCAdminGenesisBatch))
+	mux.HandleFunc("/internal/admin/genesis-status", o.withIPCAuth(token, o.handleIPCAdminGenesisStatus))
 
 	srv := &http.Server{
 		Handler:           mux,

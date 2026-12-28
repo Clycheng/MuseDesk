@@ -499,7 +499,9 @@ export function computeThreadAttention(
   workspaces: WorkspaceInfo[] = [],
 ): ThreadAttentionInfo {
   const unread = computeUnreadForThread(thread, cursor);
-  const hasApproval = thread.messages.some((m) => Boolean(m.approval && !m.approval.done));
+  const hasApproval =
+    thread.messages.some((m) => Boolean(m.approval && !m.approval.done)) ||
+    (thread.pendingDraftCount ?? 0) > 0;
   const wfStatus = thread.workflow?.status;
   const hasWorkflowGate = wfStatus === 'waiting_approval' || wfStatus === 'blocked';
   const hasRelayPause = hasActiveRelayPause(thread);

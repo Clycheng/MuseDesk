@@ -23,12 +23,15 @@ var ErrOwnerNoteTooLong = errors.New("ownerNote exceeds maximum length of 500 ch
 
 // DraftPlanPayload is the immutable, hash-locked execution blueprint stored in draft_plans.payload_json.
 type DraftPlanPayload struct {
-	WorkspaceID   string                  `json:"workspaceId"`
-	WorkspacePath string                  `json:"workspacePath"`
-	Title         string                  `json:"title"`
-	Summary       string                  `json:"summary"`
-	CreateAgents  []AdminCreateAgentInput `json:"createAgents,omitempty"`
-	CreateGroups  []AdminCreateGroupInput `json:"createGroups,omitempty"`
+	WorkspaceID    string                  `json:"workspaceId"`
+	WorkspacePath  string                  `json:"workspacePath"`
+	Title          string                  `json:"title"`
+	Summary        string                  `json:"summary"`
+	CreateAgents   []AdminCreateAgentInput `json:"createAgents,omitempty"`
+	CreateGroups   []AdminCreateGroupInput `json:"createGroups,omitempty"`
+	UpdateGroups   []AdminUpdateGroupInput `json:"updateGroups,omitempty"`
+	DeleteAgentIDs []string                `json:"deleteAgentIds,omitempty"`
+	DeleteGroupIDs []string                `json:"deleteGroupIds,omitempty"`
 }
 
 // CreateDraftPlanRequest creates a pending immutable draft plan in a workspace.
@@ -57,6 +60,9 @@ type ApproveDraftPlanResult struct {
 	CreatedGroupID    string                          `json:"createdGroupId,omitempty"`
 	CreatedAgents     []protocol.AdminCreatedAgentRef `json:"createdAgents,omitempty"`
 	CreatedGroups     []protocol.AdminCreatedGroupRef `json:"createdGroups,omitempty"`
+	UpdatedGroups     []AdminUpdatedGroupRef          `json:"updatedGroups,omitempty"`
+	DeletedAgents     []AdminDeletedEntityRef         `json:"deletedAgents,omitempty"`
+	DeletedGroups     []AdminDeletedEntityRef         `json:"deletedGroups,omitempty"`
 	CreatedTaskIDs    []string                        `json:"createdTaskIds,omitempty"`
 	KickoffDispatched bool                            `json:"kickoffDispatched"`
 }
@@ -256,11 +262,15 @@ func (o *Orchestrator) validateDraftPath(wsScope, authRoot string, allowedRoots 
 }
 
 func (o *Orchestrator) validateDraftPayload(wsScope, authRoot string, allowedRoots []string, p *DraftPlanPayload) error {
-	if len(p.CreateAgents) == 0 && len(p.CreateGroups) == 0 {
-		return fmt.Errorf("draft plan must include at least one agent or group")
+	p.DeleteAgentIDs = dedupeTrimmedStrings(p.DeleteAgentIDs)
+	p.DeleteGroupIDs = dedupeTrimmedStrings(p.DeleteGroupIDs)
+	if len(p.CreateAgents) == 0 && len(p.CreateGroups) == 0 && len(p.UpdateGroups) == 0 && len(p.DeleteAgentIDs) == 0 && len(p.DeleteGroupIDs) == 0 {
+		return fmt.Errorf("draft plan must include at least one agent, group, update, or delete action")
 	}
-	if len(p.CreateAgents) > AdminMaxCreateAgents || len(p.CreateGroups) > AdminMaxCreateGroups {
-		return fmt.Errorf("draft plan exceeds batch limits (max %d agents, max %d groups)", AdminMaxCreateAgents, AdminMaxCreateGroups)
+	if len(p.CreateAgents) > AdminMaxCreateAgents || len(p.CreateGroups) > AdminMaxCreateGroups ||
+		len(p.UpdateGroups) > AdminMaxUpdateGroups || len(p.DeleteAgentIDs) > AdminMaxDeleteAgents || len(p.DeleteGroupIDs) > AdminMaxDeleteGroups {
+		return fmt.Errorf("draft plan exceeds batch limits (max %d agents, %d groups, %d updates, %d delete agents, %d delete groups)",
+			AdminMaxCreateAgents, AdminMaxCreateGroups, AdminMaxUpdateGroups, AdminMaxDeleteAgents, AdminMaxDeleteGroups)
 	}
 	if err := o.validateDraftPath(wsScope, authRoot, allowedRoots, p.WorkspacePath); err != nil {
 		return err
