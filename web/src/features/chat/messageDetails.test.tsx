@@ -192,4 +192,55 @@ describe('US-03S1 Part A: messageDetails parser, streaming guard, risk scanner, 
     expect(AgentMessageRow.toString()).toContain('extractRulePinText');
     expect(extractRulePinText(msg.text)).toBe('方案已完成评审，待你拍板是否上线。');
   });
+
+  it('US-03S2: auto-collapses long unmarked replies cleanly at heading/HR/paragraph breaks while scanning hidden risks', () => {
+    const unmarkedLong = [
+      '结论：根因已定位并完成 L1 修复提交，待过门禁后发版。',
+      '',
+      '### 详细排查与改动清单',
+      '- 检查 `harvester.go` 发现漏扫 `~/.gemini/antigravity-cli`，并存在 1 项 P1 风险需要回归验证。',
+      '- 同步补充 `conversation_summaries.db` 只读项目归属，确保 Linux 节点能准确匹配工作区目录并过滤内部 ACP 会话。',
+      '- 全部单测与竞态检测已跑绿，完整日志与文件清单保留在折叠详情区供按需查看。',
+    ].join('\n');
+
+    // While streaming, unmarked messages stay unfolded to avoid layout jitter
+    const streamingParsed = parseMessageDetails(unmarkedLong, true);
+    expect(streamingParsed.collapsible).toBe(false);
+
+    // Once completed, unmarked long replies automatically fold into summary + details + hidden risk badge
+    const parsed = parseMessageDetails(unmarkedLong, false);
+    expect(parsed.hasMarker).toBe(false);
+    expect(parsed.collapsible).toBe(true);
+    expect(parsed.summary).toBe('结论：根因已定位并完成 L1 修复提交，待过门禁后发版。');
+    expect(parsed.details).toContain('### 详细排查与改动清单');
+    expect(parsed.hiddenRisks).toEqual(['P1', '风险']);
+
+    const html = renderToStaticMarkup(<CollapsibleMessageBody text={unmarkedLong} />);
+    expect(html).toContain('结论：根因已定位并完成 L1 修复提交');
+    expect(html).toContain('data-testid="message-details-toggle"');
+    expect(html).toContain('data-testid="message-details-risk-badge"');
+    expect(html).not.toContain('data-testid="message-details-content"');
+
+    // Short unmarked replies stay unfolded
+    const shortReply = '收到，已经按方案 B 更新看板，随时可以继续下一步。';
+    expect(parseMessageDetails(shortReply, false).collapsible).toBe(false);
+
+    // Unmarked reply starting with a long fenced code block must never split inside the fence
+    const codeHeavy = [
+      '以下是修复后的核心函数：',
+      '```ts',
+      'export function example(a: number, b: number) {',
+      '  const sum = a + b;',
+      '  const doubled = sum * 2;',
+      '  return { sum, doubled, note: "这段代码本身比较长，用来验证不会在代码块内部截断导致渲染损坏" };',
+      '}',
+      '```',
+      '以上实现已经过类型检查与完整单元测试，可直接合入主分支使用。',
+    ].join('\n');
+    const codeParsed = parseMessageDetails(codeHeavy, false);
+    expect(codeParsed.collapsible).toBe(true);
+    expect(codeParsed.summary).toBe('以下是修复后的核心函数：');
+    expect(codeParsed.details).toContain('```ts');
+    expect(codeParsed.meta.hasCode).toBe(true);
+  });
 });
