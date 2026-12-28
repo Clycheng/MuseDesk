@@ -203,6 +203,14 @@ func (o *Orchestrator) handleIncomingGroupAndWorkflow(ctx context.Context, env p
 		name, _ := env.Body["name"].(string)
 		leadID, _ := env.Body["leadAgentId"].(string)
 		wsPath, _ := env.Body["workspacePath"].(string)
+		if isCloudSandboxMode() && strings.TrimSpace(wsPath) != "" && strings.TrimSpace(wsPath) != GeneralWorkspaceKey {
+			safeWS, serr := validateCloudSandboxWorkspaceDir(wsPath)
+			if serr != nil {
+				o.sendEnv("error", "", "", map[string]any{"code": "cloud_sandbox_restricted", "message": serr.Error()})
+				return true
+			}
+			wsPath = safeWS
+		}
 		var members []string
 		if rawMembers, ok := env.Body["members"].([]any); ok {
 			for _, m := range rawMembers {
@@ -310,10 +318,14 @@ func (o *Orchestrator) handleIncomingWorkspaceAndSkills(ctx context.Context, env
 }
 
 func (o *Orchestrator) handleIncomingSkillSync(body map[string]any) {
+	action, _ := body["action"].(string)
+	if action == "install" && isCloudSandboxMode() {
+		o.sendEnv("skill.sync.result", "", "", map[string]any{"ok": false, "error": cloudSandboxShellLockMsg})
+		return
+	}
 	if o.skills == nil {
 		return
 	}
-	action, _ := body["action"].(string)
 	switch action {
 	case "install":
 		if skMap, ok := body["skill"].(map[string]any); ok {

@@ -609,10 +609,7 @@ func resolveWorkspaceReadPath(opts SessionOptions, rawPath string, allowEmptyRoo
 
 	expanded := expandHomePath(rawPath)
 	if expanded == "" {
-		if !allowEmptyRoot {
-			return "", "", fmt.Errorf("path is required")
-		}
-		return realWorkspace, ".", nil
+		return resolveEmptyWorkspaceRoot(realWorkspace, allowEmptyRoot, allowedRoots)
 	}
 	if err := config.ValidateUnsafeWindowsPath(expanded); err != nil {
 		return "", "", fmt.Errorf("access denied: unsafe path format is blocked by security policy")

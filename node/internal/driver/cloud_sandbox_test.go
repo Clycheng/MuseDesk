@@ -101,6 +101,12 @@ func TestCloudSandboxModeBlocksFilesystemAndSymlinkEscape(t *testing.T) {
 			t.Fatalf("expected write to %q to be denied in CLOUD_SANDBOX_MODE=1, got %q", target, p)
 		}
 	}
+
+	// Empty-root fs_list/fs_search against an outside workspace path must also be denied.
+	outsideOpts := SessionOptions{WorkspacePath: outsideDir}
+	if p, _, err := resolveWorkspaceReadPath(outsideOpts, "", true, false); err == nil {
+		t.Fatalf("expected empty-root read of outside workspace %q to be denied, got %q", outsideDir, p)
+	}
 }
 
 func TestCloudSandboxHTTP402NoRetryAndPropagatesExactCode(t *testing.T) {

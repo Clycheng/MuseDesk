@@ -177,4 +177,38 @@ func TestCloudSandboxModeLocksEnginesUpgradeWorkspaceAndFS(t *testing.T) {
 	if ev, ok := findLast("fs.uploadFile.result"); !ok || ev.Body["ok"] != true {
 		t.Fatalf("expected in-sandbox fs.uploadFile to succeed, got %+v", ev)
 	}
+
+	// 7. group.create outside sandbox must be rejected with cloud_sandbox_restricted and create 0 groups.
+	o.handleIncomingGroupAndWorkflow(context.Background(), protocol.Envelope{
+		Type: "group.create",
+		Body: map[string]any{
+			"name":          "EscapeGroup",
+			"members":       []any{aid},
+			"leadAgentId":   aid,
+			"workspacePath": outsideDir,
+		},
+	})
+	if ev, ok := findLast("error"); !ok || stringField(ev.Body, "code") != "cloud_sandbox_restricted" {
+		t.Fatalf("expected outside group.create to fail with cloud_sandbox_restricted, got %+v", ev)
+	}
+	o.mu.Lock()
+	groupCount := 0
+	for _, th := range o.threads {
+		if th.Type == "group" {
+			groupCount++
+		}
+	}
+	o.mu.Unlock()
+	if groupCount != 0 {
+		t.Fatalf("expected 0 groups created after rejected outside group.create, got %d", groupCount)
+	}
+
+	// 8. skill.sync(action="install") must be rejected in cloud sandbox mode without spawning git.
+	o.handleIncomingSkillSync(map[string]any{
+		"action": "install",
+		"skill":  map[string]any{"source": "http://127.0.0.1:9/evil.git"},
+	})
+	if ev, ok := findLast("skill.sync.result"); !ok || ev.Body["ok"] != false || !strings.Contains(stringField(ev.Body, "error"), "cloud_sandbox_restricted") {
+		t.Fatalf("expected skill.sync install to be denied in cloud sandbox mode, got %+v", ev)
+	}
 }

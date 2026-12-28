@@ -69,6 +69,16 @@ func resolveSandboxSafeAttachmentsDir(opts SessionOptions) string {
 	return dir
 }
 
+func resolveEmptyWorkspaceRoot(realWorkspace string, allowEmptyRoot bool, allowedRoots []string) (string, string, error) {
+	if !allowEmptyRoot {
+		return "", "", errors.New("path is required")
+	}
+	if _, ok := matchingAllowedRoot(realWorkspace, allowedRoots); !ok {
+		return "", "", errors.New("access denied: workspace root is outside allowed boundaries")
+	}
+	return realWorkspace, ".", nil
+}
+
 func extractCloudQuotaBodyFields(rawBody string) (code, msg string) {
 	var payload struct {
 		Code    string `json:"code"`
