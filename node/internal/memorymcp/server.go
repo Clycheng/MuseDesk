@@ -317,16 +317,16 @@ func baseToolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "musedesk_workflow_update",
-			"description": "Report completion or review rejection for your current step in an active MuseDesk automated project group workflow. Strictly scoped to the active workflow thread and assigned step owner.",
+			"description": "Report completion, blocking pause (awaiting user input), or review rejection for your current step in an active MuseDesk automated project group workflow. Strictly scoped to the active workflow thread and assigned step owner.",
 			"inputSchema": map[string]any{
 				"type":     "object",
 				"required": []string{"action", "summary"},
 				"properties": map[string]any{
-					"action":           map[string]any{"type": "string", "enum": []string{"complete", "reject"}, "description": "'complete' submits this step's deliverable; 'reject' (review step only) sends concrete revision notes back to the previous step."},
-					"summary":          map[string]any{"type": "string", "description": "Concise summary of the deliverable or review verdict."},
+					"action":           map[string]any{"type": "string", "enum": []string{"complete", "reject", "block"}, "description": "'complete' submits this step's deliverable; 'block' pauses the workflow at this step awaiting user input/files without running downstream steps; 'reject' (review step only) sends concrete revision notes back to the previous step."},
+					"summary":          map[string]any{"type": "string", "description": "Concise summary of the deliverable, blocking issue, or review verdict."},
 					"deliverableTitle": map[string]any{"type": "string", "description": "Optional title for the stage deliverable card."},
 					"deliverablePath":  map[string]any{"type": "string", "description": "Optional workspace-local file path generated for this milestone."},
-					"reason":           map[string]any{"type": "string", "description": "Required specific revision reason when action='reject'."},
+					"reason":           map[string]any{"type": "string", "description": "Required specific revision or blocking reason when action='reject' or action='block'."},
 				},
 			},
 		},
@@ -1124,8 +1124,8 @@ func (s *Server) toolWorkflowUpdate(args map[string]any) (string, bool) {
 	deliverableTitle := strings.TrimSpace(strArg(args, "deliverableTitle"))
 	deliverablePath := strings.TrimSpace(strArg(args, "deliverablePath"))
 	reason := strings.TrimSpace(strArg(args, "reason"))
-	if action != "complete" && action != "reject" {
-		return "action must be 'complete' or 'reject'", true
+	if action != "complete" && action != "reject" && action != "block" {
+		return "action must be 'complete', 'reject', or 'block'", true
 	}
 	client := newA2AClient(s.a2aCfg)
 	raw, statusCode, err := client.workflowUpdate(context.Background(), action, summary, deliverableTitle, deliverablePath, reason)
