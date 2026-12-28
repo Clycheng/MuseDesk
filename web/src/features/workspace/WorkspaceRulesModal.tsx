@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, Loader2, Pencil, Plus, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import { hostWS } from '@/lib/ws';
@@ -122,7 +123,7 @@ export function WorkspaceRulesModal({
 
   if (!open) return null;
 
-  return (
+  const modalNode = (
     <div
       data-testid="workspace-rules-modal"
       onMouseDown={(e) => {
@@ -131,7 +132,7 @@ export function WorkspaceRulesModal({
       className="fixed inset-0 z-[74] flex items-center justify-center bg-black/35 p-3 backdrop-blur-md sm:p-5"
     >
       <div className="flex max-h-[84dvh] w-full max-w-[580px] flex-col overflow-hidden rounded-[26px] bg-[var(--surface-solid)] shadow-2xl ring-1 ring-black/8 dark:ring-white/10">
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--sep)] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--sep)] px-5 py-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <Sparkles size={15} className="shrink-0 text-amber-500" />
@@ -263,4 +264,6 @@ export function WorkspaceRulesModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

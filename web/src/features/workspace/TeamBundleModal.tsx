@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, Check, Copy, Download, Loader2, ShieldCheck, Upload, Users, X } from 'lucide-react';
 import { getHostEngineList, isEngineReady, toBackendEngineId } from '@/lib/constants';
 import { copyTextWithFallback } from '@/lib/contact';
@@ -175,7 +176,7 @@ export function TeamBundleModal(props: TeamBundleModalProps) {
 
   if (!open) return null;
 
-  return (
+  const modalNode = (
     <div
       data-testid="team-bundle-modal"
       onMouseDown={(e) => {
@@ -184,7 +185,7 @@ export function TeamBundleModal(props: TeamBundleModalProps) {
       className="fixed inset-0 z-[74] flex items-center justify-center bg-black/35 p-3 backdrop-blur-md sm:p-5"
     >
       <div className="flex max-h-[86dvh] w-full max-w-[620px] flex-col overflow-hidden rounded-[26px] bg-[var(--surface-solid)] shadow-2xl ring-1 ring-black/8 dark:ring-white/10">
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--sep)] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--sep)] px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2">
             <Users size={15} className="shrink-0 text-[var(--accent)]" />
             <h2 className="truncate text-base font-bold text-[var(--ink)]">{pick('脱敏 AI 团队班底分享 / 导入', 'Share / Import Team Bundle')}</h2>
@@ -198,7 +199,7 @@ export function TeamBundleModal(props: TeamBundleModalProps) {
           </button>
         </div>
 
-        <div className="border-b border-[var(--sep)] px-5 py-2">
+        <div className="shrink-0 border-b border-[var(--sep)] px-5 py-2">
           <div className="inline-flex rounded-full bg-[var(--fill)] p-0.5 text-xs font-semibold">
             <button type="button" data-testid="bundle-tab-export" onClick={() => setTab('export')} className={`rounded-full px-3.5 py-1 ${tab === 'export' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)]'}`}>{pick('导出分享包', 'Export Bundle')}</button>
             <button type="button" data-testid="bundle-tab-import" onClick={() => setTab('import')} className={`rounded-full px-3.5 py-1 ${tab === 'import' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)]'}`}>{pick('导入班底', 'Import Bundle')}</button>
@@ -350,4 +351,6 @@ export function TeamBundleModal(props: TeamBundleModalProps) {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }
