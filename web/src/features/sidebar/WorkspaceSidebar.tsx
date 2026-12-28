@@ -1,13 +1,4 @@
-import {
-  Folder,
-  FolderGit2,
-  History,
-  MessageSquare,
-  Search,
-  Users,
-} from 'lucide-react';
-import { AppleSelect } from '@/components/AppleSelect';
-import { resolveWorkspaceAccentColor } from '@/components/WorkspaceIsolationBar';
+import { MessageSquare, Users } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
 import {
@@ -16,12 +7,13 @@ import {
   type SidebarFilterMode,
 } from '@musedesk/core';
 import type { Agent, ArchiveStats, Host, Thread, User, WorkspaceInfo } from '@/types/musedesk';
-import { GENERAL_WORKSPACE_ID, isRealNamedWorkspace } from '@/features/sidebar/workspaceScope';
 import type { ScopedNeedsMeStats } from '@/features/sidebar/SidebarAttentionControls';
 import { SidebarBottomDock } from '@/features/sidebar/SidebarBottomDock';
 import { SidebarHeaderAndHostMenu } from '@/features/sidebar/SidebarHeaderAndHostMenu';
 import { SidebarGeekLists, type GeekAgentSidebarItem } from '@/features/sidebar/SidebarGeekLists';
+import { SidebarSearchAndScope } from '@/features/sidebar/SidebarSearchAndScope';
 import { SidebarSimpleLists, type SimpleMixedChatEntry } from '@/features/sidebar/SidebarSimpleLists';
+import { useSidebarPins } from '@/features/sidebar/useSidebarPins';
 
 export interface WorkspaceSidebarProps {
   sbOpen: boolean;
@@ -84,10 +76,11 @@ export interface WorkspaceSidebarProps {
   onOpenChannels: () => void;
   onOpenAccountModal: () => void;
   onOpenAgentProfile: (dmThreadId: string) => void;
+  onOpenCommandPalette: () => void;
 }
 
 export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
-  const { t, pick } = useT();
+  const { pick } = useT();
   const {
     sbOpen,
     user,
@@ -96,31 +89,17 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     uiMode,
     simpleTab,
     search,
-    workspaces,
-    namedWorkspaces,
-    selectedWorkspaceId,
-    archiveStats,
     attentionSummary,
-    otherWorkspacesAttention,
     hostBadgeLevel,
     aggregateBadgeToneClass,
     enabledSkillsCount,
     userInitial,
   } = props;
 
-  const realWorkspaces = workspaces.filter(isRealNamedWorkspace);
-  const generalAtt = attentionSummary.byWorkspaceId[GENERAL_WORKSPACE_ID];
-  const generalAttCount = generalAtt
-    ? generalAtt.unreadCount > 0
-      ? generalAtt.unreadCount
-      : generalAtt.tier1Count
-    : 0;
-  const generalOption = {
-    value: GENERAL_WORKSPACE_ID,
-    label: pick('通用空间', 'General Space'),
-    colorDot: '#64748B',
-    attentionCount: generalAttCount,
-    attentionUrgent: Boolean(generalAtt?.hasUrgent),
+  const { pinnedIds, pinnedSet, togglePin } = useSidebarPins(props.activeHostId);
+  const handleTogglePin = (threadId: string) => {
+    const nowPinned = togglePin(threadId);
+    props.onFlash(nowPinned ? pick('已置顶到「常用」', 'Pinned to Favorites') : pick('已取消置顶', 'Unpinned'));
   };
 
   return (
@@ -150,108 +129,24 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
         onFlash={props.onFlash}
       />
 
-      {/* Search + Project Switcher + Archive Summary */}
-      <div className="relative mx-4 mb-2 shrink-0">
-        <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--ink-3)]" />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => props.onSetSearch(e.target.value)}
-          placeholder={isSimple ? pick('搜索消息、成员或群聊', 'Search chats, team, or groups') : t('wb.search')}
-          className="h-8.5 w-full rounded-xl bg-[var(--fill)] pr-3 pl-8.5 text-sm outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
-        />
-      </div>
+      <SidebarSearchAndScope
+        user={user}
+        activeHost={activeHost}
+        isSimple={isSimple}
+        search={search}
+        workspaces={props.workspaces}
+        namedWorkspaces={props.namedWorkspaces}
+        selectedWorkspaceId={props.selectedWorkspaceId}
+        archiveStats={props.archiveStats}
+        attentionSummary={attentionSummary}
+        otherWorkspacesAttention={props.otherWorkspacesAttention}
+        onSetSearch={props.onSetSearch}
+        onSelectWorkspace={props.onSelectWorkspace}
+        onOpenArchiveModal={props.onOpenArchiveModal}
+        onCloseSidebar={props.onCloseSidebar}
+        onOpenCommandPalette={props.onOpenCommandPalette}
+      />
 
-      {isSimple ? (
-        user &&
-        activeHost &&
-        namedWorkspaces.length >= 1 && (
-          <div className="mx-4 mb-2 shrink-0">
-            <AppleSelect
-              value={selectedWorkspaceId}
-              onChange={props.onSelectWorkspace}
-              ariaLabel={pick('按文件夹筛选', 'Filter by folder')}
-              icon={<Folder size={13} />}
-              triggerAttentionCount={otherWorkspacesAttention.count}
-              triggerAttentionUrgent={otherWorkspacesAttention.urgent}
-              triggerAttentionTitle={pick('其他工作区有待你处理的事项', 'Other workspaces have items needing you')}
-              optionAttentionTestIdPrefix="workspace-option-attention"
-              options={[
-                { value: 'all', label: t('wb.allProjects') },
-                generalOption,
-                ...namedWorkspaces.map((w) => {
-                  const wsAtt = attentionSummary.byWorkspaceId[w.id];
-                  const attCount = wsAtt ? (wsAtt.unreadCount > 0 ? wsAtt.unreadCount : wsAtt.tier1Count) : 0;
-                  return {
-                    value: w.id,
-                    label: w.name,
-                    colorDot: resolveWorkspaceAccentColor(w),
-                    attentionCount: attCount,
-                    attentionUrgent: Boolean(wsAtt?.hasUrgent),
-                  };
-                }),
-              ]}
-            />
-          </div>
-        )
-      ) : (
-        user &&
-        activeHost &&
-        (realWorkspaces.length > 0 || archiveStats.sessionCount > 0) && (
-          <div className="mx-4 mb-2 shrink-0 space-y-1.5">
-            {realWorkspaces.length > 0 && (
-              <AppleSelect
-                value={selectedWorkspaceId}
-                onChange={props.onSelectWorkspace}
-                ariaLabel="切换项目工作区"
-                icon={<FolderGit2 size={13} />}
-                triggerAttentionCount={otherWorkspacesAttention.count}
-                triggerAttentionUrgent={otherWorkspacesAttention.urgent}
-                triggerAttentionTitle={pick('其他工作区有待你处理的事项', 'Other workspaces have items needing you')}
-                optionAttentionTestIdPrefix="workspace-option-attention"
-                options={[
-                  { value: 'all', label: t('wb.allProjects'), badge: realWorkspaces.length },
-                  generalOption,
-                  ...realWorkspaces.map((w) => {
-                    const wsAtt = attentionSummary.byWorkspaceId[w.id];
-                    const attCount = wsAtt ? (wsAtt.unreadCount > 0 ? wsAtt.unreadCount : wsAtt.tier1Count) : 0;
-                    return {
-                      value: w.id,
-                      label: w.name,
-                      colorDot: resolveWorkspaceAccentColor(w),
-                      badge: w.sessionCount > 0 ? w.sessionCount : undefined,
-                      attentionCount: attCount,
-                      attentionUrgent: Boolean(wsAtt?.hasUrgent),
-                    };
-                  }),
-                ]}
-              />
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                props.onOpenArchiveModal();
-                props.onCloseSidebar();
-              }}
-              className="flex w-full items-center gap-2 rounded-xl bg-[var(--accent-soft)]/75 px-2.5 py-2 text-left text-xs font-semibold text-[var(--accent)] transition hover:bg-[var(--accent-soft)]"
-            >
-              <History size={14} className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate">
-                {pick(
-                  `历史汇总 · ${archiveStats.sessionCount} 会话 / ${archiveStats.docCount} 文档`,
-                  `History · ${archiveStats.sessionCount} sessions / ${archiveStats.docCount} docs`,
-                )}
-              </span>
-              <span className="shrink-0 rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] text-white">
-                {t('wb.adopt')}
-              </span>
-            </button>
-          </div>
-        )
-      )}
-
-      {/* Simple Mode Apple-WeChat Dual-Tab Switcher (消息 / 团队) */}
       {isSimple && user && activeHost && (
         <div className="mx-4 mb-2 shrink-0">
           <div data-testid="simple-sidebar-tabs" role="tablist" className="grid grid-cols-2 rounded-xl bg-[var(--fill)] p-0.5">
@@ -298,7 +193,6 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
         </div>
       )}
 
-      {/* Sidebar list */}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
         {!user ? (
           <div className="px-3 pt-4 text-[13px] text-[var(--ink-3)]">
@@ -333,6 +227,8 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
             hostGroups={props.hostGroups}
             filteredAgents={props.filteredAgents}
             activeThreadId={props.activeThreadId}
+            pinnedIds={pinnedIds}
+            pinnedSet={pinnedSet}
             search={search}
             enabledSkillsCount={enabledSkillsCount}
             agentById={props.agentById}
@@ -341,6 +237,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
             dmPreviewText={props.dmPreviewText}
             formatShortTime={props.formatShortTime}
             onSelectThread={props.onSelectThread}
+            onTogglePin={handleTogglePin}
             onSetSimpleTab={props.onSetSimpleTab}
             onCloseSidebar={props.onCloseSidebar}
             onChangeFilter={props.onChangeFilter}
@@ -361,11 +258,15 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
             sortedGeekGroups={props.sortedGeekGroups}
             sortedGeekAgents={props.sortedGeekAgents}
             attentionByThreadId={attentionSummary.byThreadId}
+            pinnedIds={pinnedIds}
+            pinnedSet={pinnedSet}
             search={search}
             agentById={props.agentById}
+            dmOf={props.dmOf}
             lastText={props.lastText}
             dmPreviewText={props.dmPreviewText}
             onSelectThread={props.onSelectThread}
+            onTogglePin={handleTogglePin}
             onCloseSidebar={props.onCloseSidebar}
             onChangeFilter={props.onChangeFilter}
             onMarkThreadRead={props.onMarkThreadRead}
@@ -375,7 +276,6 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
         )}
       </div>
 
-      {/* Sidebar Bottom Utility Dock */}
       <SidebarBottomDock
         user={user}
         activeHost={activeHost}
