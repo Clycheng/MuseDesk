@@ -1,4 +1,4 @@
-import type { Dispatch, RefObject, SetStateAction } from 'react';
+import { type Dispatch, type RefObject, type SetStateAction, useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowDown } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
@@ -6,6 +6,13 @@ import { useT } from '@/lib/i18n';
 import { shouldShowComposerStop } from '@musedesk/core';
 import type { QueuedMessageItem } from '@/stores/useWorkspaceStore';
 import { renderRefFileIcon } from '@/features/chat/chatHelpers';
+import {
+  MENTION_ALL_TOKEN,
+  findActiveMentionQuery,
+  hasBroadcastAllInInput,
+  matchesMentionAllQuery,
+} from '@/features/chat/mentionComposer';
+import { MentionMirrorTextarea } from '@/features/chat/MentionMirrorTextarea';
 import { ComposerAttachmentStrip } from '@/features/composer/ComposerAttachmentStrip';
 import { ComposerPopovers } from '@/features/composer/ComposerPopovers';
 import { ComposerQueueBar } from '@/features/composer/ComposerQueueBar';
@@ -125,8 +132,22 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const { t, pick } = useT();
   const isBusy = shouldShowComposerStop(activeThread);
+  const isGroup = activeThread.type === 'group';
   const dmAgent = activeThread.type === 'dm' && activeThread.agentId ? agentById(activeThread.agentId) : undefined;
   const hasPayload = Boolean(input.trim() || pendingAttachments.length > 0 || referencedFiles.length > 0);
+  const groupMemberNames = useMemo(
+    () =>
+      isGroup
+        ? activeThread.members
+            .map((id) => agentById(id)?.name)
+            .filter((name): name is string => Boolean(name))
+        : [],
+    [isGroup, activeThread.members, agentById],
+  );
+  const groupMemberCount = groupMemberNames.length;
+  const showMentionAll = isGroup && groupMemberCount > 0 && matchesMentionAllQuery(mentionQuery);
+  const totalMentionItems = (showMentionAll ? 1 : 0) + mentionCandidates.length;
+  const showBroadcastAllHint = isGroup && groupMemberCount >= 4 && hasBroadcastAllInInput(input);
 
   return (
     <div
@@ -187,6 +208,8 @@ export function ChatComposer({
           mentionIndex={mentionIndex}
           setMentionIndex={setMentionIndex}
           mentionCandidates={mentionCandidates}
+          showMentionAll={showMentionAll}
+          groupMemberCount={groupMemberCount}
           insertMention={insertMention}
           citeOpen={citeOpen}
           setCiteOpen={setCiteOpen}
@@ -240,27 +263,37 @@ export function ChatComposer({
             }}
           />
 
-          <textarea
-            ref={textareaRef}
+          <MentionMirrorTextarea
+            textareaRef={textareaRef}
             rows={1}
             value={input}
+            enabled={isGroup}
+            memberNames={groupMemberNames}
             onFocus={() => {
               if (typeof window !== 'undefined' && window.innerWidth < 768 && typeof requestAnimationFrame !== 'undefined') {
                 requestAnimationFrame(() => scrollToBottom(true));
               }
             }}
-            onChange={(e) => {
-              const v = e.target.value;
+            onValueChange={(v, cursorPos) => {
               setInput(v);
-              if (activeThread.type === 'group') {
-                const m = v.match(/(^|[\s\n])@([^\s@]*)$/);
-                if (m) {
+              if (isGroup) {
+                const active = findActiveMentionQuery(v, cursorPos);
+                if (active) {
                   setMentionOpen(true);
-                  setMentionQuery(m[2]);
+                  setMentionQuery(active.query);
                   setMentionIndex(0);
                 } else {
                   setMentionOpen(false);
                 }
+              }
+            }}
+            onSelectionChange={(cursorPos) => {
+              if (!isGroup || !mentionOpen) return;
+              const active = findActiveMentionQuery(input, cursorPos);
+              if (active) {
+                setMentionQuery(active.query);
+              } else {
+                setMentionOpen(false);
               }
             }}
             onPaste={(e) => {
@@ -277,20 +310,26 @@ export function ChatComposer({
               }
             }}
             onKeyDown={(e) => {
-              if (mentionOpen && mentionCandidates.length > 0) {
+              if (mentionOpen && totalMentionItems > 0) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
-                  setMentionIndex((i) => (i + 1) % mentionCandidates.length);
+                  setMentionIndex((i) => (i + 1) % totalMentionItems);
                   return;
                 }
                 if (e.key === 'ArrowUp') {
                   e.preventDefault();
-                  setMentionIndex((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length);
+                  setMentionIndex((i) => (i - 1 + totalMentionItems) % totalMentionItems);
                   return;
                 }
                 if ((e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
                   e.preventDefault();
-                  insertMention(mentionCandidates[mentionIndex]?.name || mentionCandidates[0].name);
+                  const clamped = Math.min(mentionIndex, totalMentionItems - 1);
+                  if (showMentionAll && clamped === 0) {
+                    insertMention(MENTION_ALL_TOKEN);
+                  } else {
+                    const target = mentionCandidates[showMentionAll ? clamped - 1 : clamped] ?? mentionCandidates[0];
+                    if (target) insertMention(target.name);
+                  }
                   return;
                 }
                 if (e.key === 'Escape') {
@@ -309,14 +348,24 @@ export function ChatComposer({
                 ? pick('输入具体修改意见，回车直接打回重做…', 'Describe the requested revisions and press Enter…')
                 : workflowPromptMode === 'supplement'
                   ? pick('补充缺失信息或调整要求，回车继续执行…', 'Add missing context or adjustments and press Enter…')
-                  : activeThread.type === 'group'
+                  : isGroup
                     ? t('wb.placeholderGroup')
                     : t('wb.placeholderDm', {
                         name: dmAgent?.name || (isSimple ? pick('成员', 'Member') : 'Agent'),
                       })
             }
-            className="max-h-[220px] min-h-[42px] w-full resize-none bg-transparent px-2 py-1 text-[16px] leading-relaxed outline-none placeholder:text-[var(--ink-3)] sm:min-h-[54px] sm:text-[15px]"
           />
+
+          {showBroadcastAllHint && (
+            <div className="px-2 pt-1 pb-0.5">
+              <span
+                data-testid="mention-all-hint"
+                className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/18 dark:text-amber-300"
+              >
+                {pick(`将依次唤醒 ${groupMemberCount} 位成员`, `Will notify ${groupMemberCount} members sequentially`)}
+              </span>
+            </div>
+          )}
 
           <ComposerToolbar
             activeHost={activeHost}
