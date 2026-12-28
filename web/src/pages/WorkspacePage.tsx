@@ -1188,8 +1188,8 @@ export function WorkspacePage() {
     const cleaned = rawText.replace(/\s+/g, ' ').trim();
     if (!cleaned) return;
     const trimmedSnippet = cleaned.length <= 180 ? cleaned : `${cleaned.slice(0, 179).trimEnd()}…`;
-    hostWS.send('workspace.rules.upsert', '', '', { workspaceId: topbarWorkspace?.id || '__general__', content: trimmedSnippet, locked: true });
-    flash(pick('🔒 已存入当前空间规矩档案（本空间全员自动遵守）', '🔒 Saved to workspace rules (applies to all chats in this workspace)'));
+    const sent = hostWS.send('workspace.rules.upsert', '', '', { workspaceId: topbarWorkspace?.id || '__general__', content: trimmedSnippet, locked: true });
+    flash(sent ? pick('🔒 已存入当前空间规矩档案（本空间全员自动遵守）', '🔒 Saved to workspace rules (applies to all chats in this workspace)') : pick('主机离线，无法保存空间规矩', 'Host offline, could not save workspace rule'));
   };
 
   const namedWorkspaces = useMemo(

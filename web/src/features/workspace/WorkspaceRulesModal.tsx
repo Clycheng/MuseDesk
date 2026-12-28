@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Loader2, Pencil, Plus, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import { hostWS } from '@/lib/ws';
@@ -40,6 +40,20 @@ export function WorkspaceRulesModal({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  const lastWsIdRef = useRef(workspaceId);
+  const initialItemsRef = useRef(initialItems);
+  initialItemsRef.current = initialItems;
+
+  useEffect(() => {
+    if (lastWsIdRef.current !== workspaceId) {
+      lastWsIdRef.current = workspaceId;
+      setItems(initialItemsRef.current ?? []);
+      setEditingId(null);
+      setEditingText('');
+      setError(null);
+    }
+  }, [workspaceId]);
 
   useEffect(() => {
     if (!open || !hostOnline || !workspaceId) return;

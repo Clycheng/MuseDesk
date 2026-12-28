@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, Copy, Download, Loader2, ShieldCheck, Upload, Users, X } from 'lucide-react';
 import { getHostEngineList, isEngineReady, toBackendEngineId } from '@/lib/constants';
 import { copyTextWithFallback } from '@/lib/contact';
@@ -11,6 +11,15 @@ import {
   redactBundleSecrets,
   scanBundleSecrets,
 } from './teamBundleSchema';
+
+export function shouldResetTeamBundleState(
+  prevOpen: boolean,
+  nextOpen: boolean,
+  prevWsId: string | null,
+  nextWsId: string,
+): boolean {
+  return nextOpen && (!prevOpen || prevWsId !== nextWsId);
+}
 
 export interface TeamBundleModalProps {
   open: boolean;
@@ -27,20 +36,8 @@ export interface TeamBundleModalProps {
   onFlash?: (text: string) => void;
 }
 
-export function TeamBundleModal({
-  open,
-  onClose,
-  host,
-  hostOnline,
-  workspaceId,
-  workspaceName,
-  workspaceColor,
-  agents,
-  groups,
-  initialTab = 'export',
-  initialImportJson = '',
-  onFlash,
-}: TeamBundleModalProps) {
+export function TeamBundleModal(props: TeamBundleModalProps) {
+  const { open, onClose, host, hostOnline, workspaceId, workspaceName, workspaceColor, agents, groups, initialTab = 'export', initialImportJson = '', onFlash } = props;
   const { pick } = useT();
   const [tab, setTab] = useState<'export' | 'import'>(initialTab);
   const [bundleName, setBundleName] = useState(`${workspaceName} 团队班底`);
@@ -56,22 +53,29 @@ export function TeamBundleModal({
   const [targetEngine, setTargetEngine] = useState('');
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
-  const [importResult, setImportResult] = useState<{
-    createdAgentIds: string[];
-    createdGroupIds: string[];
-    importedRuleCount: number;
-    warnings: string[];
-  } | null>(null);
+  const [importResult, setImportResult] = useState<{ createdAgentIds: string[]; createdGroupIds: string[]; importedRuleCount: number; warnings: string[] } | null>(null);
+
+  const prevOpenRef = useRef(false);
+  const prevWsIdRef = useRef<string | null>(null);
+  const latestScopeDataRef = useRef({ workspaceName, agents, groups });
+  latestScopeDataRef.current = { workspaceName, agents, groups };
 
   useEffect(() => {
-    if (!open) return;
-    setBundleName(`${workspaceName} 团队班底`.slice(0, 48));
-    setSelectedAgentIds(agents.map((a) => a.id));
-    setSelectedGroupIds(groups.map((g) => g.id));
-    setRedactedOnce(false);
-    setImportError(null);
-    setImportResult(null);
-  }, [open, workspaceName, agents, groups]);
+    if (shouldResetTeamBundleState(prevOpenRef.current, open, prevWsIdRef.current, workspaceId)) {
+      const snap = latestScopeDataRef.current;
+      setBundleName(`${snap.workspaceName} 团队班底`.slice(0, 48));
+      setDescription('');
+      setSelectedAgentIds(snap.agents.map((a) => a.id));
+      setSelectedGroupIds(snap.groups.map((g) => g.id));
+      setIncludeRules(false);
+      setWorkspaceRules([]);
+      setRedactedOnce(false);
+      setImportError(null);
+      setImportResult(null);
+    }
+    prevOpenRef.current = open;
+    prevWsIdRef.current = open ? workspaceId : null;
+  }, [open, workspaceId]);
 
   useEffect(() => {
     if (!open || !includeRules || !hostOnline || !workspaceId) return;

@@ -229,7 +229,7 @@ func sanitizeBundleGroups(raw []teamBundleGroup, refSet map[string]bool) ([]sani
 			lead = members[0]
 		}
 		if g.Workflow != nil {
-			if err := validateBundleWorkflow(name, g.Workflow, refSet); err != nil {
+			if err := validateBundleWorkflow(name, g.Workflow, seen); err != nil {
 				return nil, err
 			}
 		}

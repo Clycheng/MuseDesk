@@ -7,7 +7,7 @@ import {
   redactBundleSecrets,
   scanBundleSecrets,
 } from './teamBundleSchema';
-import { TeamBundleModal } from './TeamBundleModal';
+import { shouldResetTeamBundleState, TeamBundleModal } from './TeamBundleModal';
 import { QUICK_WORKSPACE_RULE_TEMPLATES, WorkspaceRulesModal } from './WorkspaceRulesModal';
 
 function makeFixtureAgent(overrides: Partial<Agent> = {}): Agent {
@@ -174,5 +174,16 @@ describe('US-03P1 WorkspaceRulesModal & TeamBundleModal SSR rendering (AC-3)', (
     expect(importHtml).toContain('data-testid="bundle-import-preview"');
     expect(importHtml).toContain('精锐小队');
     expect(importHtml).toContain('data-testid="bundle-import-submit-btn"');
+  });
+
+  it('never resets redaction/form/import state on open modal re-renders with same workspaceId (P1-1 regression)', () => {
+    // Opening modal initializes state
+    expect(shouldResetTeamBundleState(false, true, null, 'ws_1')).toBe(true);
+    // Background stream / host.sync updating agents/groups refs while open in same workspace MUST NOT reset
+    expect(shouldResetTeamBundleState(true, true, 'ws_1', 'ws_1')).toBe(false);
+    // Switching workspace while open MUST reset so stale workspace rules/selection never bleed
+    expect(shouldResetTeamBundleState(true, true, 'ws_1', 'ws_2')).toBe(true);
+    // Closing modal does not reset while closed
+    expect(shouldResetTeamBundleState(true, false, 'ws_1', 'ws_1')).toBe(false);
   });
 });
