@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { hostWS } from '@/lib/ws';
 import { APPLE_SPRING } from '@/lib/constants';
+import { renderQrImageSrc, sanitizeHttpUrl } from '@/lib/qrCode';
 import { AppleSelect } from '@/components/AppleSelect';
 import { useT } from '@/lib/i18n';
 import type { Agent, Thread } from '@/types/musedesk';
@@ -66,9 +67,12 @@ export function ChannelsModal({
   // WeChat ClawBot QR state
   const [qrBusy, setQrBusy] = useState(false);
   const [qrData, setQrData] = useState<{ qrcode: string; imgUrl: string; baseUrl: string } | null>(null);
+  const [qrRenderedSrc, setQrRenderedSrc] = useState<string | null>(null);
+  const [qrRenderError, setQrRenderError] = useState('');
   const [qrState, setQrState] = useState<'idle' | 'wait' | 'scaned' | 'confirmed' | 'expired' | 'error'>('idle');
   const [qrMsg, setQrMsg] = useState('');
   const pollTimerRef = useRef<number | null>(null);
+  const qrRenderSeqRef = useRef(0);
 
   // Feishu form state
   const [fsEnabled, setFsEnabled] = useState(true);
@@ -88,7 +92,10 @@ export function ChannelsModal({
   useEffect(() => {
     if (!open) {
       stopPolling();
+      qrRenderSeqRef.current += 1;
       setQrData(null);
+      setQrRenderedSrc(null);
+      setQrRenderError('');
       setQrState('idle');
       setQrMsg('');
       setFsMsg(null);
@@ -130,9 +137,24 @@ export function ChannelsModal({
         const qrcode = String(b.qrcode || '');
         const imgUrl = String(b.qrcodeImgUrl || '');
         const baseUrl = String(b.baseUrl || '');
+        const qrPayload = imgUrl || qrcode;
         setQrData({ qrcode, imgUrl, baseUrl });
+        setQrRenderedSrc(null);
+        setQrRenderError('');
         setQrState('wait');
         setQrMsg(pick('请打开手机微信「设置 → 插件 → ClawBot」扫描下方二维码', 'Open WeChat → Settings → Plugins → ClawBot to scan'));
+        const renderSeq = ++qrRenderSeqRef.current;
+        void renderQrImageSrc(qrPayload)
+          .then((src) => {
+            if (qrRenderSeqRef.current === renderSeq) {
+              setQrRenderedSrc(src);
+            }
+          })
+          .catch(() => {
+            if (qrRenderSeqRef.current === renderSeq) {
+              setQrRenderError(pick('二维码绘制失败，请刷新重试或点下方链接打开。', 'Failed to render QR code. Please refresh or open link below.'));
+            }
+          });
         stopPolling();
         pollTimerRef.current = window.setInterval(() => {
           hostWS.send('channels.weixin.poll', '', '', { baseUrl, qrcode });
@@ -314,11 +336,16 @@ export function ChannelsModal({
                 <div className="rounded-2xl border border-[var(--sep)] p-4">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <div className="text-sm font-bold">{pick('腾讯官方 iLink · 个人微信扫码直连', 'Official Tencent iLink · WeChat QR Link')}</div>
+                      <div className="flex flex-wrap items-center gap-2 text-sm font-bold">
+                        <span>{pick('腾讯官方 iLink · 个人微信扫码直连', 'Official Tencent iLink · WeChat QR Link')}</span>
+                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-amber-600 dark:text-amber-300">
+                          {pick('实验通道', 'Experimental')}
+                        </span>
+                      </div>
                       <p className="mt-0.5 text-xs text-[var(--ink-2)]">
                         {pick(
-                          '无需企业认证、无需公网服务器，手机微信 8.0.70+ 开启 ClawBot 插件即可扫码绑定。',
-                          'No public server required. Scan from WeChat Settings → Plugins → ClawBot.',
+                          '手机微信 8.0.70+ 开启 ClawBot 插件即可扫码绑定。个人微信通道随微信侧接口策略存在波动风险，重要审批建议同时配合手机网页或飞书使用。',
+                          'Scan from WeChat 8.0.70+ → Settings → Plugins → ClawBot. Experimental channel subject to WeChat API changes; keep mobile web or Feishu as backup.',
                         )}
                       </p>
                     </div>
@@ -363,22 +390,50 @@ export function ChannelsModal({
                     </div>
                   ) : (
                     <div className="mt-4 flex flex-col items-center rounded-2xl bg-[var(--fill-2)]/70 p-4 text-center">
-                      {qrData?.imgUrl && (qrState === 'wait' || qrState === 'scaned') ? (
+                      {(qrData?.imgUrl || qrData?.qrcode) && (qrState === 'wait' || qrState === 'scaned') ? (
                         <>
-                          <img
-                            src={qrData.imgUrl}
-                            alt="WeChat ClawBot QR"
-                            className="h-44 w-44 rounded-2xl bg-white p-2 shadow-sm"
-                          />
+                          {qrRenderedSrc ? (
+                            <img
+                              src={qrRenderedSrc}
+                              alt="WeChat ClawBot QR"
+                              className="h-48 w-48 rounded-2xl bg-white p-2 shadow-sm"
+                            />
+                          ) : qrRenderError ? (
+                            <div className="flex h-48 w-48 items-center justify-center rounded-2xl bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
+                              {qrRenderError}
+                            </div>
+                          ) : (
+                            <div className="flex h-48 w-48 items-center justify-center rounded-2xl bg-white shadow-sm">
+                              <Loader2 size={22} className="animate-spin text-emerald-500" />
+                            </div>
+                          )}
                           <p className="mt-3 text-xs font-medium text-[var(--ink)]">{qrMsg}</p>
-                          <a
-                            href={qrData.imgUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="mt-1 text-[11px] font-semibold text-[var(--accent)] underline"
-                          >
-                            {pick('如二维码未显示，点此新窗口打开', 'Open QR link in new tab')}
-                          </a>
+                          <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+                            <button
+                              type="button"
+                              disabled={qrBusy}
+                              onClick={() => {
+                                stopPolling();
+                                setQrBusy(true);
+                                setQrRenderError('');
+                                hostWS.send('channels.weixin.qr', '', '', {});
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-2)] hover:text-[var(--ink)] disabled:opacity-50"
+                            >
+                              <RefreshCw size={11} className={qrBusy ? 'animate-spin' : ''} />
+                              {pick('刷新二维码', 'Refresh QR')}
+                            </button>
+                            {sanitizeHttpUrl(qrData.imgUrl) && (
+                              <a
+                                href={sanitizeHttpUrl(qrData.imgUrl) || undefined}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[11px] font-semibold text-[var(--accent)] underline"
+                              >
+                                {pick('新窗口打开授权页', 'Open auth link')}
+                              </a>
+                            )}
+                          </div>
                         </>
                       ) : (
                         <>
