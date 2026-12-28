@@ -104,7 +104,8 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
 
   return (
     <aside
-      className={`fixed inset-y-0 left-0 z-40 flex h-full min-h-0 w-[300px] flex-col overflow-x-hidden border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:z-auto md:translate-none md:transform-none ${
+      data-testid="workspace-sidebar-drawer"
+      className={`safe-pt safe-pb fixed inset-y-0 left-0 z-40 flex h-full min-h-0 w-[min(86vw,320px)] flex-col overflow-x-hidden border-r border-[var(--sep)] bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:z-auto md:w-[300px] md:translate-none md:transform-none ${
         sbOpen ? 'translate-x-0 shadow-2xl' : 'max-md:-translate-x-full'
       }`}
     >

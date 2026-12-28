@@ -1,9 +1,11 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   FolderGit2,
   FolderOpen,
   Forward,
   Info,
+  Loader2,
   Paperclip,
   Pencil,
   ShieldAlert,
@@ -11,6 +13,35 @@ import {
 } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import type { ChatMessage } from '@/types/musedesk';
+
+const SUBMIT_LOCK_TIMEOUT_MS = 6000;
+
+export function createApprovalSubmitGuard(timeoutMs = SUBMIT_LOCK_TIMEOUT_MS) {
+  let locked = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return {
+    tryInvoke(fn: () => void, onRelease?: () => void): boolean {
+      if (locked) return false;
+      locked = true;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        locked = false;
+        onRelease?.();
+      }, timeoutMs);
+      fn();
+      return true;
+    },
+    reset() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      locked = false;
+    },
+    isLocked: () => locked,
+  };
+}
 
 export function ApprovalMessageCard({
   message,
@@ -26,8 +57,37 @@ export function ApprovalMessageCard({
   onAnswer: (allow: boolean, trustTarget?: boolean) => void;
 }) {
   const { pick } = useT();
+  const [submitting, setSubmitting] = useState<'approve' | 'trust' | 'decline' | null>(null);
+  const guardRef = useRef<ReturnType<typeof createApprovalSubmitGuard> | null>(null);
+  if (!guardRef.current) guardRef.current = createApprovalSubmitGuard(SUBMIT_LOCK_TIMEOUT_MS);
   const approval = message.approval;
+
+  useEffect(() => {
+    guardRef.current?.reset();
+    setSubmitting(null);
+  }, [message.id, approval?.done]);
+
+  useEffect(() => () => guardRef.current?.reset(), []);
+
   if (!approval || approval.done || approval.kind === 'platform_admin_plan') return null;
+
+  const handleAnswer = (key: 'approve' | 'trust' | 'decline', allow: boolean, trustTarget?: boolean) => {
+    guardRef.current?.tryInvoke(
+      () => {
+        setSubmitting(key);
+        onAnswer(allow, trustTarget);
+      },
+      () => setSubmitting(null),
+    );
+  };
+
+  const disabled = Boolean(submitting);
+  const btnGroupCls =
+    'flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row-reverse sm:flex-wrap sm:items-center sm:justify-start';
+  const primaryBtnCls =
+    'inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-55 sm:min-h-[36px] sm:w-auto';
+  const secondaryBtnCls =
+    'inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-55 sm:min-h-[36px] sm:w-auto';
 
   if (approval.kind === 'relay_handoff') {
     const preview = approval.relayPreview;
@@ -50,7 +110,7 @@ export function ApprovalMessageCard({
       <div
         data-testid="approval-card-relay"
         data-pending-approval-card="true"
-        className="w-full max-w-[min(620px,92%)] space-y-2.5 rounded-2xl border border-amber-500/40 bg-[var(--surface-solid)] px-4 py-3.5 shadow-md"
+        className="w-full max-w-[min(620px,96%)] space-y-2.5 rounded-2xl border border-amber-500/40 bg-[var(--surface-solid)] px-4 py-3.5 shadow-md"
       >
         <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
           {isReadonlySender ? <ShieldAlert size={13.5} className="shrink-0" /> : <Forward size={13.5} className="shrink-0" />}
@@ -136,32 +196,38 @@ export function ApprovalMessageCard({
             </div>
           )}
         </div>
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className={btnGroupCls}>
           <button
             type="button"
-            data-testid="relay-approve-decline"
-            onClick={() => onAnswer(false, false)}
-            className="h-9 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)]"
+            data-testid="relay-approve-once"
+            disabled={disabled}
+            onClick={() => handleAnswer('approve', true, false)}
+            className={primaryBtnCls}
           >
-            {pick('暂不转交', 'Decline')}
+            {submitting === 'approve' && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
+            <span>{submitting === 'approve' ? pick('提交中…', 'Submitting…') : pick('确认转交', 'Approve once')}</span>
           </button>
           {!isReadonlySender && (
             <button
               type="button"
               data-testid="relay-approve-trust"
-              onClick={() => onAnswer(true, true)}
-              className="h-9 rounded-full border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-3.5 text-xs font-semibold text-[#005ec2] transition hover:brightness-95 dark:border-[#60a5fa]/35 dark:text-[#93c5fd]"
+              disabled={disabled}
+              onClick={() => handleAnswer('trust', true, true)}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-3.5 text-xs font-semibold text-[#005ec2] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-55 sm:min-h-[36px] sm:w-auto dark:border-[#60a5fa]/35 dark:text-[#93c5fd]"
             >
-              {pick('允许并加入常用搭档', 'Approve & trust partner')}
+              {submitting === 'trust' && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
+              <span>{submitting === 'trust' ? pick('提交中…', 'Submitting…') : pick('允许并加入常用搭档', 'Approve & trust partner')}</span>
             </button>
           )}
           <button
             type="button"
-            data-testid="relay-approve-once"
-            onClick={() => onAnswer(true, false)}
-            className="h-9 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:brightness-110"
+            data-testid="relay-approve-decline"
+            disabled={disabled}
+            onClick={() => handleAnswer('decline', false, false)}
+            className={secondaryBtnCls}
           >
-            {pick('确认转交', 'Approve once')}
+            {submitting === 'decline' && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
+            <span>{submitting === 'decline' ? pick('提交中…', 'Submitting…') : pick('暂不转交', 'Decline')}</span>
           </button>
         </div>
       </div>
@@ -197,7 +263,7 @@ export function ApprovalMessageCard({
       data-pending-approval-card="true"
       className="w-full space-y-2.5 rounded-2xl border border-amber-500/35 bg-[var(--surface-solid)] px-4 py-3.5 shadow-md"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
           <div className="text-xs font-semibold text-amber-700 dark:text-amber-300">
             {pick('需要你的确认才能继续', 'Confirmation needed to continue')}
@@ -212,20 +278,26 @@ export function ApprovalMessageCard({
             <ChevronDown size={12} className={`transition-transform ${isOpen ? 'rotate-180' : ''}`} />
           </button>
         </div>
-        <div className="flex shrink-0 gap-2">
+        <div className={btnGroupCls}>
           <button
             type="button"
-            onClick={() => onAnswer(false)}
-            className="h-9 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill-strong)]"
+            data-testid="approval-approve-btn"
+            disabled={disabled}
+            onClick={() => handleAnswer('approve', true)}
+            className={primaryBtnCls}
           >
-            {pick('暂不执行', 'Decline')}
+            {submitting === 'approve' && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
+            <span>{submitting === 'approve' ? pick('提交中…', 'Submitting…') : pick('确认继续', 'Approve')}</span>
           </button>
           <button
             type="button"
-            onClick={() => onAnswer(true)}
-            className="h-9 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white"
+            data-testid="approval-decline-btn"
+            disabled={disabled}
+            onClick={() => handleAnswer('decline', false)}
+            className={secondaryBtnCls}
           >
-            {pick('确认继续', 'Approve')}
+            {submitting === 'decline' && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
+            <span>{submitting === 'decline' ? pick('提交中…', 'Submitting…') : pick('暂不执行', 'Decline')}</span>
           </button>
         </div>
       </div>
@@ -248,20 +320,26 @@ export function ApprovalMessageCard({
       <div className="rounded-xl bg-[var(--fill-2)] px-2.5 py-1.5 font-mono text-xs break-all text-[var(--ink)]">
         {rawCmd}
       </div>
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className={btnGroupCls}>
         <button
           type="button"
-          onClick={() => onAnswer(false)}
-          className="h-8.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill-strong)]"
+          data-testid="approval-approve-btn"
+          disabled={disabled}
+          onClick={() => handleAnswer('approve', true)}
+          className={primaryBtnCls}
         >
-          {pick('拒绝', 'Decline')}
+          {submitting === 'approve' && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
+          <span>{submitting === 'approve' ? pick('提交中…', 'Submitting…') : pick('允许', 'Approve')}</span>
         </button>
         <button
           type="button"
-          onClick={() => onAnswer(true)}
-          className="h-8.5 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white hover:brightness-110"
+          data-testid="approval-decline-btn"
+          disabled={disabled}
+          onClick={() => handleAnswer('decline', false)}
+          className={secondaryBtnCls}
         >
-          {pick('允许', 'Approve')}
+          {submitting === 'decline' && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
+          <span>{submitting === 'decline' ? pick('提交中…', 'Submitting…') : pick('拒绝', 'Decline')}</span>
         </button>
       </div>
     </div>

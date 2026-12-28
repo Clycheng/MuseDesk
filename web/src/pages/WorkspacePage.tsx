@@ -36,6 +36,7 @@ import {
   syncDocumentTitle,
 } from '@/lib/browserNotifications';
 import { useT } from '@/lib/i18n';
+import { useMobileViewport } from '@/lib/useMobileViewport';
 import {
   loadInitialUIMode,
   loadStoredUIMode,
@@ -78,6 +79,7 @@ export { isEmptyDmConversation };
 
 export function WorkspacePage() {
   const { pick, locale } = useT();
+  const { keyboardOpen } = useMobileViewport();
   const {
     initialized,
     booted,
@@ -1229,7 +1231,7 @@ export function WorkspacePage() {
 
   return (
     <div
-      className="relative grid h-[100dvh] grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--bg)] text-[var(--ink)] md:grid-cols-[300px_minmax(0,1fr)]"
+      className="relative grid h-[var(--app-vh,100dvh)] grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--bg)] text-[var(--ink)] md:grid-cols-[300px_minmax(0,1fr)]"
       onClick={() => {
         setPlusOpen(false);
         setHostMenuOpen(false);
@@ -1500,6 +1502,8 @@ export function WorkspacePage() {
                 <OnlineEmptyHostState
                   activeHost={activeHost}
                   hostAgents={hostAgents}
+                  totalHostGroups={hostThreads.filter((th) => th.type === 'group').length}
+                  creatingGroup={creatingGroup} createGroupError={createGroupError} onCreateGroup={createGroup} onClearCreateGroupError={clearCreateGroupError}
                   skills={skills}
                   wsStatus={wsStatus}
                   probingEngines={probingEngines}
@@ -1621,6 +1625,7 @@ export function WorkspacePage() {
             activeHost={activeHost}
             activeThread={activeThread}
             isSimple={isSimple}
+            keyboardOpen={keyboardOpen}
             input={input}
             setInput={setInput}
             dragActive={dragActive}

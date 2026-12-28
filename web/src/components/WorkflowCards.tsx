@@ -536,7 +536,7 @@ export function WorkflowApprovalCard({
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      <div className="mt-3 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <button
           type="button"
           data-testid="workflow-approve-btn"
@@ -544,7 +544,7 @@ export function WorkflowApprovalCard({
           aria-busy={isSubmitting || undefined}
           data-submitting={isSubmitting ? 'true' : undefined}
           onClick={handleApprove}
-          className="inline-flex h-9.5 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#0068d6]"
+          className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-[36px] sm:w-auto dark:bg-[#0068d6]"
         >
           {isSubmitting ? (
             <>
@@ -563,7 +563,7 @@ export function WorkflowApprovalCard({
           data-testid="workflow-revise-btn"
           disabled={Boolean(pendingAction)}
           onClick={onRequestRevise}
-          className="inline-flex h-9.5 cursor-pointer items-center rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-4 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill)] disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-4 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill)] disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-[36px] sm:w-auto"
         >
           {pick('提修改意见', 'Request changes')}
         </button>

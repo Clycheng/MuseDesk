@@ -62,9 +62,10 @@ export function ComposerToolbar({
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
+          data-testid="composer-attach-btn"
           onClick={() => fileInputRef.current?.click()}
           title="上传截图或文件（也支持直接 Cmd+V 粘贴或拖入）"
-          className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 text-xs font-medium text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"
+          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1 rounded-full bg-[var(--fill)] px-2.5 text-xs font-medium text-[var(--ink-2)] hover:bg-[var(--fill-strong)] sm:min-h-[34px] sm:min-w-0"
         >
           <ImagePlus size={14} />
           <span className="hidden sm:inline">{t('wb.attach')}</span>
@@ -92,6 +93,7 @@ export function ComposerToolbar({
         {activeThread.type === 'group' ? (
           <button
             type="button"
+            data-testid="composer-mention-btn"
             onClick={() => {
               setMentionOpen((v) => {
                 if (!v) {
@@ -102,7 +104,7 @@ export function ComposerToolbar({
               });
               setCiteOpen(false);
             }}
-            className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-semibold transition ${
+            className={`inline-flex min-h-[40px] items-center gap-1 rounded-full px-3 text-xs font-semibold transition sm:min-h-[34px] sm:px-2.5 ${
               mentionOpen ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]'
             }`}
           >
@@ -167,7 +169,7 @@ export function ComposerToolbar({
             type="button"
             onClick={onInterrupt}
             title={pick('中断当前执行', 'Stop current turn')}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-red-500/12 px-3 text-xs font-semibold text-red-500 transition hover:bg-red-500/20"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-red-500/12 px-3.5 text-xs font-semibold text-red-500 transition hover:bg-red-500/20 sm:min-h-[34px] sm:px-3"
           >
             <Square size={11} className="fill-current" />
             <span>{t('wb.stop')}</span>
@@ -183,7 +185,7 @@ export function ComposerToolbar({
           onClick={onSend}
           disabled={!hasPayload}
           aria-label={t('wb.send')}
-          className={`inline-flex h-8.5 items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition ${
+          className={`inline-flex min-h-[40px] items-center gap-1 rounded-full px-4 text-xs font-semibold transition sm:min-h-[34px] sm:px-3.5 ${
             hasPayload ? 'bg-[var(--accent)] text-white shadow-sm hover:brightness-110' : 'bg-[var(--fill)] text-[var(--ink-3)]'
           }`}
         >
