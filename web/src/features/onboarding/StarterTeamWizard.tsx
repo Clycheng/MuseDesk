@@ -169,8 +169,8 @@ export function StarterTeamWizard({
             <AlertCircle size={15} className="mt-0.5 shrink-0" />
             <span>
               {pick(
-                '当前主机尚未检测到已登录或就绪的 AI 引擎，请先配置一个引擎后再一键建团。',
-                'No ready AI engine detected on this host yet. Configure or sign in to an engine first.',
+                '当前主机尚未检测到已登录或就绪的 AI 引擎，请先配置后再一键建团（无需 Claude Code / Codex，直连 DeepSeek / Kimi / 通义千问 Key 也能开团）。',
+                'No ready AI engine detected on this host yet. Configure an engine first — no Claude Code or Codex required; DeepSeek / Kimi / Qwen API keys work out of the box.',
               )}
             </span>
           </div>
