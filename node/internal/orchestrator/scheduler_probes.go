@@ -4,31 +4,53 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/musedesk/musedesk/node/internal/config"
+	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/storage"
 )
 
 const (
-	ProbeTypeNone        = ""
-	ProbeTypeStalledTask = "stalled_task"
-	ProbeTypeGitChanged  = "git_changed"
-	ProbeTypeDiagError   = "diag_error"
+	ProbeTypeNone                 = ""
+	ProbeTypeStalledTask          = "stalled_task"
+	ProbeTypeGitChanged           = "git_changed"
+	ProbeTypeDiagError            = "diag_error"
+	ProbeTypeWorkspaceFileChanged = "workspace_file_changed"
+
+	MaxWorkspaceFileScanDepth    = 3
+	MaxWorkspaceFileScanCount    = 500
+	maxWorkspaceWalkEntryBudget  = 5000
+	maxDiffSummaryItemsPerBucket = 20
 )
 
+var defaultWorkspaceMaterialExts = map[string]bool{
+	".md": true, ".txt": true, ".csv": true, ".json": true,
+	".pdf": true, ".docx": true, ".xlsx": true,
+}
+
+var ignoredWorkspaceScanDirs = map[string]bool{
+	".git": true, "node_modules": true, ".musedesk": true,
+	"__pycache__": true, "vendor": true, "dist": true, "build": true,
+}
+
 type scheduleProbeConfig struct {
-	StallThresholdSec int    `json:"stallThresholdSec,omitempty"`
-	SubPath           string `json:"subPath,omitempty"`
+	StallThresholdSec int      `json:"stallThresholdSec,omitempty"`
+	SubPath           string   `json:"subPath,omitempty"`
+	Extensions        []string `json:"extensions,omitempty"`
 }
 
 func normalizeScheduleProbeType(raw string) (string, error) {
 	p := strings.ToLower(strings.TrimSpace(raw))
 	switch p {
-	case ProbeTypeNone, ProbeTypeStalledTask, ProbeTypeGitChanged, ProbeTypeDiagError:
+	case ProbeTypeNone, ProbeTypeStalledTask, ProbeTypeGitChanged, ProbeTypeDiagError, ProbeTypeWorkspaceFileChanged:
 		return p, nil
 	default:
 		return "", fmt.Errorf("unsupported probeType %q", raw)
@@ -47,36 +69,47 @@ func parseScheduleProbeConfig(raw string) scheduleProbeConfig {
 	return cfg
 }
 
-// evaluateScheduleProbe executes a pure 0-Token local Go/SQL/Git check.
+// evaluateScheduleProbe executes a pure 0-Token local Go/SQL/Git/FS check.
 // Returns (hit, newFingerprint, humanSummary). When hit is false, callers MUST NOT wake any LLM.
 func (o *Orchestrator) evaluateScheduleProbe(ctx context.Context, job storage.ScheduleRow) (bool, string, string) {
+	hit, fp, summary, _, _ := o.evaluateScheduleProbeDetailed(ctx, job)
+	return hit, fp, summary
+}
+
+func (o *Orchestrator) evaluateScheduleProbeDetailed(ctx context.Context, job storage.ScheduleRow) (hit bool, fp, summary, snapshotJSON, wsScope string) {
 	probeType := strings.ToLower(strings.TrimSpace(job.ProbeType))
 	if probeType == ProbeTypeNone {
-		return true, "", ""
+		return true, "", "", "", ""
 	}
 	cfg := parseScheduleProbeConfig(job.ProbeConfigJSON)
 
 	o.mu.Lock()
 	th := o.threads[job.ThreadID]
-	var wsScope, wsPath string
+	var wsPath string
 	if th != nil {
 		wsScope = o.resolveThreadWorkspaceScopeLocked(th)
 		wsPath = th.WorkspacePath
 	}
 	o.mu.Unlock()
 	if wsScope == "" {
-		return false, job.LastProbeFingerprint, ""
+		return false, job.LastProbeFingerprint, "", "", ""
 	}
 
 	switch probeType {
 	case ProbeTypeStalledTask:
-		return o.probeStalledTasks(wsScope, cfg, job.LastProbeFingerprint)
+		hit, fp, summary = o.probeStalledTasks(wsScope, cfg, job.LastProbeFingerprint)
+		return hit, fp, summary, "", wsScope
 	case ProbeTypeGitChanged:
-		return o.probeGitChanged(ctx, wsPath, cfg, job.LastProbeFingerprint)
+		hit, fp, summary = o.probeGitChanged(ctx, wsPath, cfg, job.LastProbeFingerprint)
+		return hit, fp, summary, "", wsScope
 	case ProbeTypeDiagError:
-		return o.probeDiagErrors(job.LastProbeFingerprint)
+		hit, fp, summary = o.probeDiagErrors(job.LastProbeFingerprint)
+		return hit, fp, summary, "", wsScope
+	case ProbeTypeWorkspaceFileChanged:
+		hit, fp, summary, snapshotJSON = o.probeWorkspaceFileChanged(job.ID, wsPath, cfg, job.LastProbeFingerprint)
+		return hit, fp, summary, snapshotJSON, wsScope
 	default:
-		return false, job.LastProbeFingerprint, ""
+		return false, job.LastProbeFingerprint, "", "", wsScope
 	}
 }
 
@@ -177,27 +210,231 @@ func (o *Orchestrator) probeDiagErrors(prevFingerprint string) (bool, string, st
 	return true, fp, summary
 }
 
-// runConditionalScheduleProbe performs the 0-Token check before any LLM session is opened.
-// Synchronously updates in-memory job.LastCheckedAt and job.LastProbeFingerprint so subsequent
-// UpsertSchedule(*job) calls never overwrite the newly recorded fingerprint with stale values.
+func resolveAllowedMaterialExts(configured []string) map[string]bool {
+	if len(configured) == 0 {
+		return defaultWorkspaceMaterialExts
+	}
+	exts := make(map[string]bool, len(configured))
+	for _, raw := range configured {
+		e := strings.ToLower(strings.TrimSpace(raw))
+		if e == "" {
+			continue
+		}
+		if !strings.HasPrefix(e, ".") {
+			e = "." + e
+		}
+		exts[e] = true
+	}
+	if len(exts) == 0 {
+		return defaultWorkspaceMaterialExts
+	}
+	return exts
+}
+
+func scanWorkspaceMaterialFiles(targetDir string, allowedExts map[string]bool) (map[string]string, map[string]string, error) {
+	canonRoot := canonicalProbePath(targetDir)
+	entries, absByRel := make(map[string]string), make(map[string]string)
+	walked := 0
+	err := filepath.WalkDir(canonRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || path == canonRoot {
+			return nil
+		}
+		walked++
+		if walked > maxWorkspaceWalkEntryBudget || len(entries) >= MaxWorkspaceFileScanCount {
+			return fs.SkipAll
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, ".") || d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, err := filepath.Rel(canonRoot, path)
+		if err != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		if d.IsDir() {
+			if ignoredWorkspaceScanDirs[strings.ToLower(name)] || strings.Count(relSlash, "/")+1 > MaxWorkspaceFileScanDepth {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !allowedExts[strings.ToLower(filepath.Ext(name))] {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil || info.IsDir() {
+			return nil
+		}
+		entries[relSlash] = fileStatSignature(info)
+		absByRel[relSlash] = path
+		return nil
+	})
+	return entries, absByRel, err
+}
+
+func computeWorkspaceFileFingerprint(entries map[string]string) string {
+	keys := make([]string, 0, len(entries))
+	for k := range entries {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s:%s\n", k, entries[k])
+	}
+	return sha256HexString(b.String())
+}
+
+func (o *Orchestrator) probeWorkspaceFileChanged(jobID, wsPath string, cfg scheduleProbeConfig, prevFingerprint string) (bool, string, string, string) {
+	dir := strings.TrimSpace(wsPath)
+	if dir == "" || storage.IsPseudoWorkspace("", dir) {
+		return false, prevFingerprint, "", ""
+	}
+	targetDir := dir
+	if sub := strings.TrimSpace(cfg.SubPath); sub != "" {
+		if cand := filepath.Clean(filepath.Join(dir, sub)); config.IsWithinRootCrossPlatform(cand, dir) {
+			targetDir = cand
+		}
+	}
+	if !isExistingDir(targetDir) {
+		return false, prevFingerprint, "", ""
+	}
+	entries, absByRel, err := scanWorkspaceMaterialFiles(targetDir, resolveAllowedMaterialExts(cfg.Extensions))
+	if err != nil {
+		return false, prevFingerprint, "", ""
+	}
+	fp := computeWorkspaceFileFingerprint(entries)
+	snapBytes, _ := json.Marshal(entries)
+	snapJSON := string(snapBytes)
+	if prevFingerprint == "" {
+		return false, fp, "", snapJSON
+	}
+	if fp == prevFingerprint {
+		return false, fp, "", ""
+	}
+	var prevEntries map[string]string
+	if o.store != nil {
+		if rawSnap, serr := o.store.GetProbeSnapshot(jobID); serr == nil && strings.TrimSpace(rawSnap) != "" {
+			_ = json.Unmarshal([]byte(rawSnap), &prevEntries)
+		}
+	}
+	added, modified, removed := o.diffWorkspaceFileEntries(prevEntries, entries, absByRel)
+	if len(added) == 0 && len(modified) == 0 && len(removed) == 0 {
+		return false, fp, "", snapJSON
+	}
+	return true, fp, formatWorkspaceFileDiffSummary(added, modified, removed), snapJSON
+}
+
+func (o *Orchestrator) diffWorkspaceFileEntries(prevEntries, curEntries, absByRel map[string]string) (added, modified, removed []string) {
+	for rel, sig := range curEntries {
+		prevSig, existed := prevEntries[rel]
+		if (existed && prevSig == sig) || o.IsSelfWrite(absByRel[rel], sig) {
+			continue
+		}
+		if existed {
+			modified = append(modified, rel)
+		} else {
+			added = append(added, rel)
+		}
+	}
+	for rel := range prevEntries {
+		if _, ok := curEntries[rel]; !ok {
+			removed = append(removed, rel)
+		}
+	}
+	sort.Strings(added)
+	sort.Strings(modified)
+	sort.Strings(removed)
+	return added, modified, removed
+}
+
+func formatWorkspaceFileDiffSummary(added, modified, removed []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "检测到工作区资料文件发生变更（新增 %d 个，修改 %d 个，删除 %d 个）：\n",
+		len(added), len(modified), len(removed))
+	appendDiffBucket(&b, "新增", added)
+	appendDiffBucket(&b, "修改", modified)
+	appendDiffBucket(&b, "删除", removed)
+	b.WriteString("请仅基于上述真实变更文件展开只读核查；如需执行写入或立项，请提交 draft_plan 等待 Owner 审批，严禁直接写盘或编造未观测状态。")
+	return strings.TrimSpace(b.String())
+}
+
+func appendDiffBucket(b *strings.Builder, label string, items []string) {
+	if len(items) == 0 {
+		return
+	}
+	shown := items
+	if len(items) > maxDiffSummaryItemsPerBucket {
+		shown = items[:maxDiffSummaryItemsPerBucket]
+	}
+	fmt.Fprintf(b, "- %s：%s", label, strings.Join(shown, ", "))
+	if len(items) > maxDiffSummaryItemsPerBucket {
+		fmt.Fprintf(b, "（等共 %d 个）", len(items))
+	}
+	b.WriteByte('\n')
+}
+
+// runConditionalScheduleProbe performs the 0-Token check and autonomous safety guardrails
+// before any LLM session is opened. Synchronously updates in-memory job.LastCheckedAt and
+// job.LastProbeFingerprint so subsequent UpsertSchedule(*job) calls never overwrite newly
+// recorded fingerprints with stale values.
 func (o *Orchestrator) runConditionalScheduleProbe(ctx context.Context, job *storage.ScheduleRow, manual bool) (bool, string) {
 	if job == nil || strings.TrimSpace(job.ProbeType) == ProbeTypeNone {
 		return true, ""
 	}
-	nowMs := time.Now().UnixMilli()
-	hit, fp, summary := o.evaluateScheduleProbe(ctx, *job)
+	now := o.probeNow()
+	nowMs := now.UnixMilli()
+
+	// Fast emergency-stop check before even scanning workspace disk (0-Token).
+	if !manual && o.isTargetThreadUserStopped(job.ThreadID) {
+		slog.Info("schedule probe auto-wake skipped by guardrail",
+			"scheduleId", job.ID, "threadId", job.ThreadID, "probeType", job.ProbeType, "reason", "user_stopped")
+		_ = o.store.UpdateScheduleProbeCheck(job.ID, nowMs, job.LastProbeFingerprint)
+		job.LastCheckedAt = nowMs
+		return false, ""
+	}
+
+	hit, fp, summary, snapshotJSON, wsScope := o.evaluateScheduleProbeDetailed(ctx, *job)
+	if !hit && !manual {
+		if snapshotJSON != "" {
+			_ = o.store.SaveProbeSnapshot(job.ID, snapshotJSON, nowMs)
+		}
+		_ = o.store.UpdateScheduleProbeCheck(job.ID, nowMs, fp)
+		job.LastCheckedAt = nowMs
+		job.LastProbeFingerprint = fp
+		return false, ""
+	}
+
+	if !manual {
+		if allowed, reason := o.checkAndConsumeProbeWakeGuardrails(*job, wsScope, now); !allowed {
+			slog.Info("schedule probe auto-wake skipped by guardrail",
+				"scheduleId", job.ID, "threadId", job.ThreadID, "workspaceId", wsScope,
+				"probeType", job.ProbeType, "reason", reason)
+			// Preserve prior fingerprint & snapshot so unacknowledged changes can still wake once caps clear.
+			_ = o.store.UpdateScheduleProbeCheck(job.ID, nowMs, job.LastProbeFingerprint)
+			job.LastCheckedAt = nowMs
+			return false, ""
+		}
+	}
+
+	if snapshotJSON != "" {
+		_ = o.store.SaveProbeSnapshot(job.ID, snapshotJSON, nowMs)
+	}
 	_ = o.store.UpdateScheduleProbeCheck(job.ID, nowMs, fp)
 	job.LastCheckedAt = nowMs
 	job.LastProbeFingerprint = fp
-	if !hit && !manual {
-		return false, ""
-	}
 	return true, summary
 }
 
 // dispatchSystemScheduleTurn wakes a thread from a conditional probe strictly under
-// TriggerMode="system" (HopCount=1), never spoofing a direct human "user" turn.
+// TriggerMode="system" (HopCount=1), ReadOnlyOverride=true, and <= MaxProbeRelayHops.
 func (o *Orchestrator) dispatchSystemScheduleTurn(ctx context.Context, threadID, prompt string) {
+	if o.isTargetThreadUserStopped(threadID) {
+		return
+	}
 	th := o.getThread(threadID)
 	if th == nil {
 		return
@@ -218,14 +455,20 @@ func (o *Orchestrator) dispatchSystemScheduleTurn(ctx context.Context, threadID,
 	thMu := o.getThreadTurnMutex(threadID)
 	thMu.Lock()
 	defer thMu.Unlock()
+	if o.isTargetThreadUserStopped(threadID) {
+		return
+	}
 	turnCtx, cancel := context.WithCancel(ctx)
 	gen := o.setTurnCancel(threadID, cancel)
 	defer func() {
 		cancel()
 		o.clearTurnCancelIfMatch(threadID, gen)
 	}()
-	o.dispatchChainWithMeta(turnCtx, threadID, prompt, recipients, 0, nil, nil, a2aTurnMeta{
-		TriggerMode: TriggerModeSystem,
-		HopCount:    1,
+	o.dispatchProbeChain(turnCtx, threadID, prompt, recipients, a2aTurnMeta{
+		TriggerMode:      TriggerModeSystem,
+		HopCount:         1,
+		ReadOnlyOverride: true,
+		ChainMinPerm:     protocol.PermissionReadOnly,
+		SkipRunRecord:    true,
 	})
 }
