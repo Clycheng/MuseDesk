@@ -1785,6 +1785,7 @@ export function WorkspacePage() {
         onClearReader={clearDocReader}
         onPin={pinDoc}
         onSave={saveDoc}
+        onOpenLocalFile={(p) => openLocalFile(p)}
       />
 
       <MemoryDrawer
@@ -1978,6 +1979,8 @@ export function WorkspacePage() {
         uiMode={uiMode}
         canCite={Boolean(activeThread)}
         onCiteFile={handleCiteFile}
+        workspaceRoot={topbarWorkspace?.rootPath || activeWorkspace?.rootPath || activeThread?.workspace || ''}
+        onOpenLocalFile={(p) => openLocalFile(p)}
       />
 
       <LocalImageLightbox

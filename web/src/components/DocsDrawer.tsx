@@ -34,6 +34,7 @@ export function DocsDrawer({
   onClearReader,
   onPin,
   onSave,
+  onOpenLocalFile,
 }: {
   open: boolean;
   onClose: () => void;
@@ -45,6 +46,7 @@ export function DocsDrawer({
   onClearReader: () => void;
   onPin: (docId: string, pinned: boolean) => void;
   onSave: (workspaceId: string, title: string, content: string, pinned: boolean) => boolean;
+  onOpenLocalFile?: (localPath: string) => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
@@ -315,6 +317,7 @@ export function DocsDrawer({
                         content={reader.content}
                         currentFilePath={reader.doc?.sourcePath || reader.doc?.mirrorPath}
                         workspaceRoot={readerWorkspaceRoot}
+                        onOpenLocalFile={onOpenLocalFile}
                         wide={wideMode}
                         onWideChange={setWideMode}
                       />
