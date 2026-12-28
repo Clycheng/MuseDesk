@@ -175,6 +175,7 @@ type AdminCreateGroupInput struct {
 	WorkspacePath string              `json:"workspacePath,omitempty"`
 	MemberRefs    []string            `json:"memberRefs"`
 	LeadRef       string              `json:"leadRef,omitempty"`
+	RunMode       string              `json:"runMode,omitempty"`
 	Workflow      *AdminWorkflowInput `json:"workflow,omitempty"`
 }
 
@@ -1297,6 +1298,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		Workspace   resolvedAdminWorkspace
 		MemberRefs  []string
 		LeadRef     string
+		RunMode     string
 		HasWorkflow bool
 		GateMode    protocol.WorkflowGateMode
 		Goal        string
@@ -1529,12 +1531,11 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 			return http.StatusForbidden, AdminApplyPlanResult{OK: false, Status: scopeStatus, AuditID: auditID, Message: scopeErr.Error()}
 		}
 
-		pg := preparedGroup{
-			Name:       gName,
-			Workspace:  gWS,
-			MemberRefs: dedupRefs,
-			LeadRef:    leadRef,
+		runMode, rmErr := resolveCreateGroupRunMode(rawGrp)
+		if rmErr != nil {
+			return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("createGroups[%d].%s", i, rmErr.Error()))
 		}
+		pg := preparedGroup{Name: gName, Workspace: gWS, MemberRefs: dedupRefs, LeadRef: leadRef, RunMode: runMode}
 		if rawGrp.Workflow != nil {
 			if len(rawGrp.Workflow.Steps) < minWorkflowSteps || len(rawGrp.Workflow.Steps) > maxWorkflowSteps {
 				detail := fmt.Sprintf("createGroups[%d].workflow.steps must have %d-%d steps", i, minWorkflowSteps, maxWorkflowSteps)
@@ -1923,6 +1924,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		if callerIsRegistered {
 			o.bindThreadWorkspaceID(createdThread.ID, callerScopeID)
 		}
+		o.applyAdminGroupRunMode(createdThread.ID, pg.RunMode)
 		createdGroups = append(createdGroups, protocol.AdminCreatedGroupRef{
 			ThreadID:    createdThread.ID,
 			Name:        createdThread.Name,

@@ -419,6 +419,7 @@ func adminToolDefinitions() []map[string]any {
 								"workspacePath": map[string]any{"type": "string", "description": "Optional existing safe directory path."},
 								"memberRefs":    map[string]any{"type": "array", "minItems": 2, "maxItems": 20, "items": map[string]any{"type": "string"}, "description": "Existing agentIds or createAgents[].clientRef values (at least 2 unique members)."},
 								"leadRef":       map[string]any{"type": "string", "description": "Optional lead memberRef (defaults to first member)."},
+								"runMode":       map[string]any{"type": "string", "enum": []string{"discussion", "execution"}, "description": "Optional group run mode ('discussion' default for free groups; 'execution' default when workflow is attached)."},
 								"workflow": map[string]any{
 									"type":     "object",
 									"required": []string{"steps"},

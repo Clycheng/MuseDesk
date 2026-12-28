@@ -9,36 +9,53 @@ import (
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
 
-// ObserveEnvelope listens to Orchestrator outbound envelopes to deliver AI replies
-// and permission approval prompts back to the originating IM channel.
+const (
+	autoPauseNotifyCooldown = 2 * time.Minute
+	maxPauseNotifyEntries   = 200
+)
+
+// ObserveEnvelope listens to Orchestrator outbound envelopes to deliver AI replies,
+// permission approval prompts, and proactive auto-pause alerts back to IM channels.
 func (b *Bridge) ObserveEnvelope(env protocol.Envelope) {
-	if env.Type != "agent.event" || env.ThreadID == "" {
+	if env.Type != protocol.EnvelopeTypeAgentEvent || env.ThreadID == "" {
 		return
 	}
 	kind, _ := env.Body["kind"].(string)
 	b.mu.Lock()
 	p := b.pending[env.ThreadID]
 	if p == nil {
+		if kind == protocol.EventKindError {
+			code, _ := env.Body["code"].(string)
+			if protocol.IsAutoPauseEventCode(code) {
+				b.handleAutoPausePushLocked(env, code, nil)
+				return
+			}
+		}
 		b.mu.Unlock()
 		return
 	}
 
 	switch kind {
-	case "message.delta", "text.delta":
+	case protocol.EventKindMessageDelta, protocol.EventKindTextDelta:
 		if delta, _ := env.Body["delta"].(string); delta != "" {
 			p.buf.WriteString(delta)
 			p.lastActiveAt = time.Now()
 		}
 		b.mu.Unlock()
 
-	case "attachment.added", "attachments.added":
+	case protocol.EventKindAttachmentAdd, protocol.EventKindAttachmentsAdd:
 		p.media = appendOutboundAttachments(p.media, env.Body["attachments"])
 		b.mu.Unlock()
 
-	case "permission.requested":
+	case protocol.EventKindPermissionReq:
 		b.handlePermissionRequestedLocked(env, p)
 
-	case "error":
+	case protocol.EventKindError:
+		code, _ := env.Body["code"].(string)
+		if protocol.IsAutoPauseEventCode(code) {
+			b.handleAutoPausePushLocked(env, code, p)
+			return
+		}
 		msg, _ := env.Body["message"].(string)
 		target, title := p.target, p.agentName
 		delete(b.pending, env.ThreadID)
@@ -47,7 +64,7 @@ func (b *Bridge) ObserveEnvelope(env protocol.Envelope) {
 			go b.sendReply(target, title, "⚠️ "+msg)
 		}
 
-	case "turn.completed":
+	case protocol.EventKindTurnCompleted:
 		b.handleTurnCompletedLocked(env, p)
 
 	default:
@@ -125,7 +142,7 @@ func (b *Bridge) handleTurnCompletedLocked(env protocol.Envelope, p *pendingRepl
 	}
 	go func() {
 		if replyText != "" {
-			b.sendReply(target, title, b.prepareOutboundText(chatKey(target.Channel, target.ChatID), replyText))
+			b.sendReply(target, title, b.prepareOutboundTextForThread(chatKey(target.Channel, target.ChatID), env.ThreadID, replyText))
 		}
 		if len(mediaItems) > 0 {
 			b.sendMediaItems(target, mediaItems)
@@ -142,13 +159,7 @@ func (b *Bridge) resolveAgentName(agentID, fallback string) string {
 	return fallback
 }
 
-// NotifyScheduledResult pushes a completed scheduled task report (and any linked
-// images or auto-rendered HTML previews) to active mobile IM chats (WeChat / Feishu).
-func (b *Bridge) NotifyScheduledResult(title, text string) {
-	if strings.TrimSpace(text) == "" {
-		return
-	}
-	b.mu.Lock()
+func (b *Bridge) collectActiveLastTargetsLocked() []OutboundTarget {
 	var targets []OutboundTarget
 	for _, k := range []ChannelKind{KindWeixin, KindFeishu} {
 		a := b.adapters[k]
@@ -163,6 +174,133 @@ func (b *Bridge) NotifyScheduledResult(title, text string) {
 			targets = append(targets, t)
 		}
 	}
+	return targets
+}
+
+func (b *Bridge) handleAutoPausePushLocked(env protocol.Envelope, code string, p *pendingReply) {
+	now := time.Now()
+	if b.nowFn != nil {
+		now = b.nowFn()
+	}
+	debounceKey := env.ThreadID + ":" + code
+	inCooldown := false
+	if b.lastPauseNotify != nil {
+		if prev, ok := b.lastPauseNotify[debounceKey]; ok && now.Sub(prev) < autoPauseNotifyCooldown {
+			inCooldown = true
+		}
+	}
+
+	seen := map[string]bool{}
+	var targets []OutboundTarget
+	fallbackName := ""
+	if p != nil {
+		fallbackName = p.agentName
+		delete(b.pending, env.ThreadID)
+		pk := chatKey(p.target.Channel, p.target.ChatID)
+		seen[pk] = true
+		targets = append(targets, p.target)
+		if !inCooldown {
+			for _, t := range b.collectActiveLastTargetsLocked() {
+				tk := chatKey(t.Channel, t.ChatID)
+				if !seen[tk] {
+					seen[tk] = true
+					targets = append(targets, t)
+				}
+			}
+		}
+	} else {
+		if inCooldown {
+			b.mu.Unlock()
+			return
+		}
+		for _, t := range b.collectActiveLastTargetsLocked() {
+			tk := chatKey(t.Channel, t.ChatID)
+			if !seen[tk] {
+				seen[tk] = true
+				targets = append(targets, t)
+			}
+		}
+	}
+
+	if len(targets) == 0 {
+		b.mu.Unlock()
+		return
+	}
+	if b.lastPauseNotify == nil {
+		b.lastPauseNotify = map[string]time.Time{}
+	}
+	if len(b.lastPauseNotify) >= maxPauseNotifyEntries {
+		for k, ts := range b.lastPauseNotify {
+			if now.Sub(ts) >= autoPauseNotifyCooldown {
+				delete(b.lastPauseNotify, k)
+			}
+		}
+	}
+	b.lastPauseNotify[debounceKey] = now
+	b.mu.Unlock()
+
+	msg, _ := env.Body["message"].(string)
+	go func() {
+		title, body := b.formatAutoPauseMessage(env.ThreadID, code, msg, fallbackName)
+		for _, tg := range targets {
+			go b.sendReply(tg, title, body)
+		}
+	}()
+}
+
+func (b *Bridge) formatAutoPauseMessage(threadID, code, rawReason, fallbackName string) (string, string) {
+	threadName := strings.TrimSpace(fallbackName)
+	workspaceName := ""
+	threadIdx := 0
+	if b.backend != nil {
+		for i, th := range b.backend.ListChannelThreads() {
+			if th.ID == threadID {
+				threadIdx = i + 1
+				if strings.TrimSpace(th.Name) != "" {
+					threadName = strings.TrimSpace(th.Name)
+				}
+				workspaceName = strings.TrimSpace(th.WorkspaceName)
+				break
+			}
+		}
+	}
+	if threadName == "" {
+		threadName = threadID
+	}
+
+	reason := strings.TrimSpace(rawReason)
+	if reason == "" {
+		switch code {
+		case protocol.CodeRelayLimitReached:
+			reason = "群聊自动接力已达到轮次上限并暂停，等待确认是否继续。"
+		case protocol.CodeRuntimeStalled:
+			reason = "任务连续无实质推进，已自动暂停等待介入。"
+		case protocol.CodeRuntimeSafetyValve, protocol.CodeSafetyValve:
+			reason = "单任务连续执行已达安全阀上限，已自动暂停。"
+		default:
+			reason = "任务已自动暂停，等待人工介入。"
+		}
+	}
+
+	header := fmt.Sprintf("会话：**%s**", threadName)
+	if workspaceName != "" {
+		header = fmt.Sprintf("会话：**%s**（空间：%s）", threadName, workspaceName)
+	}
+	tip := "回复 /agents 查看会话或前往网页端点击「继续」恢复"
+	if threadIdx > 0 {
+		tip = fmt.Sprintf("回复 /switch %d 切入该群或前往网页端点击「继续」恢复", threadIdx)
+	}
+	return "⏸ 任务已自动暂停", fmt.Sprintf("%s\n原因：%s\n%s", header, reason, tip)
+}
+
+// NotifyScheduledResult pushes a completed scheduled task report (and any linked
+// images or auto-rendered HTML previews) to active mobile IM chats (WeChat / Feishu).
+func (b *Bridge) NotifyScheduledResult(title, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	b.mu.Lock()
+	targets := b.collectActiveLastTargetsLocked()
 	b.mu.Unlock()
 
 	if len(targets) == 0 {

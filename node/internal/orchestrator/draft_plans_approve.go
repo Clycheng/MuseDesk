@@ -372,6 +372,10 @@ func (o *Orchestrator) prepareDraftGroups(
 			leadID = memberIDs[0]
 		}
 		gWS := o.resolveWorkspacePath(firstNonEmpty(rawGrp.WorkspacePath, payload.WorkspacePath))
+		runMode, rmErr := resolveCreateGroupRunMode(rawGrp)
+		if rmErr != nil {
+			return rmErr
+		}
 		gid := fmt.Sprintf("g_%d_%d", now, o.seq.Add(1))
 		leadName := firstNonEmpty(existingNames[leadID], leadID)
 		sysText := fmt.Sprintf("群聊已按拍板草案自动组建，%s 担任组长。", leadName)
@@ -381,7 +385,7 @@ func (o *Orchestrator) prepareDraftGroups(
 			ID: gid, Type: "group", Name: rawGrp.Name, Members: memberIDs, LeadAgentID: leadID,
 			WorkspaceID: draft.WorkspaceID, WorkspacePath: gWS,
 			NativeRefs: map[string]string{}, SyncedCounts: map[string]int{},
-			RunMode: storage.RunModeExecution, RunStatus: storage.RunStatusIdle,
+			RunMode: runMode, RunStatus: storage.RunStatusIdle,
 			Messages: []MessageRecord{sysMsg},
 		}
 		out.memThreads = append(out.memThreads, grpThread)
@@ -390,11 +394,11 @@ func (o *Orchestrator) prepareDraftGroups(
 			WorkspaceID: draft.WorkspaceID, WorkspacePath: gWS,
 			NativeRefs: map[string]string{}, SyncedCounts: map[string]int{},
 		})
-		// Persist execution run_mode in thread_runs inside the SAME atomic approval transaction.
+		// Persist resolved run_mode in thread_runs inside the SAME atomic approval transaction.
 		out.txInput.ThreadRuns = append(out.txInput.ThreadRuns, storage.ThreadRunRow{
 			ThreadID:        gid,
 			WorkspaceID:     draft.WorkspaceID,
-			RunMode:         storage.RunModeExecution,
+			RunMode:         runMode,
 			Status:          storage.RunStatusIdle,
 			StallTimeoutSec: storage.DefaultStallTimeoutSec,
 			UpdatedAt:       now,

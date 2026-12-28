@@ -430,11 +430,11 @@ func (o *Orchestrator) restoreFromDB() {
 }
 
 func (o *Orchestrator) sendEnv(typ, threadID, agentID string, body map[string]any) {
-	if typ == "agent.event" && body != nil && o.recentErrors != nil {
-		if kind, _ := body["kind"].(string); kind == "error" {
+	if typ == protocol.EnvelopeTypeAgentEvent && body != nil && o.recentErrors != nil {
+		if kind, _ := body["kind"].(string); kind == protocol.EventKindError {
 			code, _ := body["code"].(string)
 			msg, _ := body["message"].(string)
-			if code != "relay_limit_reached" && strings.TrimSpace(msg) != "" {
+			if code != protocol.CodeRelayLimitReached && strings.TrimSpace(msg) != "" {
 				o.recentErrors.Record("agent", code, msg, o.knownDiagnosticSecrets()...)
 			}
 		}

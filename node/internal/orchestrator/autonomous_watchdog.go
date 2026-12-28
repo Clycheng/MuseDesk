@@ -372,9 +372,9 @@ func (o *Orchestrator) RunWatchdogTick(ctx context.Context, now time.Time) int {
 		acted++
 		o.broadcastRuntimeState(saved)
 		if transitionToStalled {
-			o.sendEnv("agent.event", saved.ThreadID, "", map[string]any{
-				"kind":    "error",
-				"code":    "runtime_stalled",
+			o.sendEnv(protocol.EnvelopeTypeAgentEvent, saved.ThreadID, "", map[string]any{
+				"kind":    protocol.EventKindError,
+				"code":    protocol.CodeRuntimeStalled,
 				"message": saved.PausedReason,
 			})
 			continue
