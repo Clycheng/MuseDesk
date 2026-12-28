@@ -273,6 +273,7 @@ type agySession struct {
 	eventsClosed bool
 	nextID              atomic.Int64
 	lastContextWindow   atomic.Int64
+	modelID             atomic.Value // string
 	suppressReplayRPCID atomic.Int64
 	activeTurnSeq       atomic.Uint64
 	sessionID           string
@@ -280,6 +281,8 @@ type agySession struct {
 	bootstrap           string
 	usedBoot            bool
 	stderrBuf           *boundedTailBuffer
+	watchdogCfg         TurnWatchdogConfig
+	watchdog            sessionWatchdogSlot
 	pendingResp         sync.Map // int64 -> chan json.RawMessage
 	pendingPerm       sync.Map // requestID string -> agyPendingPerm
 	done              chan struct{}
@@ -317,11 +320,6 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 		return nil, err
 	}
 	stderrBuf := newBoundedTailBuffer(4096)
-	cmd.Stderr = stderrBuf
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-
 	s := &agySession{
 		driver:       d,
 		cmd:          cmd,
@@ -331,6 +329,11 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 		systemAppend: opts.SystemAppend,
 		bootstrap:    opts.BootstrapCtx,
 		stderrBuf:    stderrBuf,
+		watchdogCfg:  resolveWatchdogConfig(opts.TurnWatchdog),
+	}
+	cmd.Stderr = &heartbeatWriter{dst: stderrBuf, onBeat: s.watchdog.Beat}
+	if err := cmd.Start(); err != nil {
+		return nil, err
 	}
 	go s.readLoop(stdout)
 
@@ -408,6 +411,35 @@ func (s *agySession) loadSession(ctx context.Context, resumeID, cwd string, mcpL
 	return nil
 }
 
+func defaultAgyContextWindowForModel(modelID string, fallbackWindow int) int {
+	low := strings.ToLower(strings.TrimSpace(modelID))
+	switch {
+	case strings.Contains(low, "gemini"):
+		return 1000000
+	case strings.Contains(low, "claude"),
+		strings.Contains(low, "gpt"),
+		strings.Contains(low, "deepseek"),
+		strings.Contains(low, "o1"),
+		strings.Contains(low, "o3"),
+		strings.Contains(low, "o4"):
+		return 200000
+	}
+	if fallbackWindow > 0 {
+		return fallbackWindow
+	}
+	return 200000
+}
+
+func (s *agySession) currentModelID() string {
+	if s == nil {
+		return ""
+	}
+	if v, ok := s.modelID.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
 func (s *agySession) initContextWindowFromSessionResp(raw json.RawMessage) {
 	var res struct {
 		Model  string `json:"model"`
@@ -418,12 +450,13 @@ func (s *agySession) initContextWindowFromSessionResp(raw json.RawMessage) {
 	if json.Unmarshal(raw, &res) != nil {
 		return
 	}
-	modelID := res.Model
+	modelID := strings.TrimSpace(res.Model)
 	if modelID == "" && res.Models != nil {
-		modelID = res.Models.CurrentModelID
+		modelID = strings.TrimSpace(res.Models.CurrentModelID)
 	}
-	if strings.Contains(strings.ToLower(modelID), "gemini") {
-		s.lastContextWindow.Store(1000000)
+	if modelID != "" {
+		s.modelID.Store(modelID)
+		s.lastContextWindow.Store(int64(defaultAgyContextWindowForModel(modelID, int(s.lastContextWindow.Load()))))
 	}
 }
 
@@ -508,6 +541,7 @@ func (s *agySession) readLoop(r io.Reader) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for sc.Scan() {
+		s.watchdog.Beat()
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
@@ -686,9 +720,11 @@ func (s *agySession) readLoop(r io.Reader) {
 					s.emit(protocol.AgentEvent{Kind: "thought.delta", Delta: p.Update.Content.Text})
 				}
 			case "tool_call":
+				s.watchdog.ToolStarted()
 				s.emit(protocol.AgentEvent{Kind: "tool.started", CallID: p.Update.ToolCallID, Name: p.Update.Title, Summary: p.Update.Title})
 			case "tool_call_update":
 				if p.Update.Status == "completed" || p.Update.Status == "failed" {
+					s.watchdog.ToolCompleted()
 					ok := p.Update.Status == "completed"
 					s.emit(protocol.AgentEvent{Kind: "tool.completed", CallID: p.Update.ToolCallID, OK: &ok, Summary: p.Update.Title})
 				}
@@ -726,10 +762,8 @@ func (s *agySession) readLoop(r io.Reader) {
 				}
 				if ctxWindow > 0 {
 					s.lastContextWindow.Store(int64(ctxWindow))
-				} else if w := int(s.lastContextWindow.Load()); w > 0 {
-					ctxWindow = w
 				} else {
-					ctxWindow = 200000
+					ctxWindow = defaultAgyContextWindowForModel(s.currentModelID(), int(s.lastContextWindow.Load()))
 				}
 				if ctxTokens > 0 {
 					s.emit(protocol.AgentEvent{
@@ -843,12 +877,22 @@ func (s *agySession) SendPrompt(ctx context.Context, text string, attachments ..
 	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: turnID, Engine: protocol.EngineAntigravity})
 	s.driver.todayMessages.Add(1)
 
+	wd, turnCtx := s.watchdog.Start(ctx, s.watchdogCfg, nil)
 	go func() {
-		raw, err := s.call(ctx, "session/prompt", map[string]any{
+		defer s.watchdog.Stop(wd)
+		raw, err := s.call(turnCtx, "session/prompt", map[string]any{
 			"sessionId": s.sessionID,
 			"prompt":    blocks,
 		})
 		if err != nil {
+			if wdReason := wd.Reason(); wdReason != "" {
+				_ = s.Interrupt(context.Background())
+				if s.activeTurnSeq.Load() == mySeq {
+					s.emit(protocol.AgentEvent{Kind: "error", TurnID: turnID, Engine: protocol.EngineAntigravity, Code: "turn_watchdog_timeout", Message: watchdogTimeoutMessage(wdReason)})
+					s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: turnID, Engine: protocol.EngineAntigravity, Status: "failed"})
+				}
+				return
+			}
 			if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
 				_ = s.Interrupt(context.Background())
 				if s.activeTurnSeq.Load() == mySeq {
@@ -865,7 +909,7 @@ func (s *agySession) SendPrompt(ctx context.Context, text string, attachments ..
 		if s.activeTurnSeq.Load() != mySeq {
 			return
 		}
-		inTok, outTok, ctxTokens, ctxWindow := parseAgyPromptUsage(raw, int(s.lastContextWindow.Load()))
+		inTok, outTok, ctxTokens, ctxWindow := parseAgyPromptUsageWithModel(raw, s.currentModelID(), int(s.lastContextWindow.Load()))
 		if ctxWindow > 0 {
 			s.lastContextWindow.Store(int64(ctxWindow))
 		}
@@ -895,7 +939,15 @@ func (s *agySession) SendPrompt(ctx context.Context, text string, attachments ..
 }
 
 func parseAgyPromptUsage(raw json.RawMessage, fallbackWindow int) (inTok, outTok, ctxTokens, ctxWindow int) {
+	return parseAgyPromptUsageWithModel(raw, "", fallbackWindow)
+}
+
+func parseAgyPromptUsageWithModel(raw json.RawMessage, modelID string, fallbackWindow int) (inTok, outTok, ctxTokens, ctxWindow int) {
 	var res struct {
+		Model  string `json:"model"`
+		Models *struct {
+			CurrentModelID string `json:"currentModelId"`
+		} `json:"models"`
 		Usage struct {
 			InputTokens      int `json:"inputTokens"`
 			OutputTokens     int `json:"outputTokens"`
@@ -906,22 +958,24 @@ func parseAgyPromptUsage(raw json.RawMessage, fallbackWindow int) (inTok, outTok
 		} `json:"usage"`
 	}
 	_ = json.Unmarshal(raw, &res)
+	if strings.TrimSpace(res.Model) != "" {
+		modelID = strings.TrimSpace(res.Model)
+	} else if res.Models != nil && strings.TrimSpace(res.Models.CurrentModelID) != "" {
+		modelID = strings.TrimSpace(res.Models.CurrentModelID)
+	}
 	inTok = res.Usage.InputTokens
 	outTok = res.Usage.OutputTokens
-	ctxTokens = res.Usage.Used
-	if ctxTokens == 0 {
-		ctxTokens = res.Usage.InputTokens + res.Usage.CachedReadTokens
+	// P0-1: Only trust explicit real context occupancy (Used > 0). Never fabricate
+	// context occupancy from cumulative multi-step billing (InputTokens + CachedReadTokens).
+	if res.Usage.Used > 0 {
+		ctxTokens = res.Usage.Used
 	}
 	ctxWindow = res.Usage.Size
 	if ctxWindow == 0 {
 		ctxWindow = res.Usage.ContextWindow
 	}
-	if ctxWindow == 0 && ctxTokens > 0 {
-		if fallbackWindow > 0 {
-			ctxWindow = fallbackWindow
-		} else {
-			ctxWindow = 200000
-		}
+	if ctxWindow == 0 {
+		ctxWindow = defaultAgyContextWindowForModel(modelID, fallbackWindow)
 	}
 	return inTok, outTok, ctxTokens, ctxWindow
 }
@@ -963,6 +1017,7 @@ func (s *agySession) Events() <-chan protocol.AgentEvent { return s.events }
 
 func (s *agySession) Close() error {
 	s.closed.Do(func() {
+		s.watchdog.Stop(nil)
 		if s.done != nil {
 			close(s.done)
 		}

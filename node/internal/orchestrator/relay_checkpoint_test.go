@@ -77,8 +77,8 @@ func TestFreeGroupDefault8TurnCheckpointRestartContinueAndStop(t *testing.T) {
 					turnsA++
 					n := turnsA
 					mu.Unlock()
-					if n >= 5 {
-						return "第五次回复收尾 <PROJECT_COMPLETED>"
+					if n >= 9 {
+						return "第九次回复收尾 <PROJECT_COMPLETED>"
 					}
 					return fmt.Sprintf("A 第 %d 轮完成，请 @开发B 接力。", n)
 				},
@@ -104,28 +104,29 @@ func TestFreeGroupDefault8TurnCheckpointRestartContinueAndStop(t *testing.T) {
 	a1 := orch1.CreateAgent("负责人A", "Lead", protocol.EngineAntigravity)
 	a2 := orch1.CreateAgent("开发B", "Dev", protocol.EngineCodex)
 	grp := orch1.CreateGroup("自由协作群", []string{a1.ID, a2.ID}, a1.ID)
+	// Legacy 8-turn setting upgrades seamlessly to 15 turns per US-03N1b.
 	if err := orch1.SetGroupRelayLimit(grp.ID, 8); err != nil {
 		t.Fatalf("SetGroupRelayLimit(8): %v", err)
 	}
 
-	// 1. Explicit 8-turn limit pauses cleanly after 8 actual executed turns (4A + 4B).
+	// 1. Default 15-turn limit pauses cleanly after 15 actual executed turns (8A + 7B).
 	orch1.HandleUserMessage(context.Background(), grp.ID, "启动长讨论")
 
 	mu.Lock()
 	gotA, gotB := turnsA, turnsB
 	mu.Unlock()
-	if gotA != 4 || gotB != 4 {
-		t.Fatalf("expected default checkpoint pause at 8 turns (4A+4B), got A=%d B=%d", gotA, gotB)
+	if gotA != 8 || gotB != 7 {
+		t.Fatalf("expected default checkpoint pause at 15 turns (8A+7B), got A=%d B=%d", gotA, gotB)
 	}
 
 	orch1.mu.Lock()
 	cp1 := protocol.CloneRelayCheckpoint(orch1.threads[grp.ID].RelayCheckpoint)
 	orch1.mu.Unlock()
-	if cp1 == nil || cp1.Status != protocol.RelayCheckpointPaused || cp1.ExecutedTurns != 8 || cp1.RoundLimit != 8 {
+	if cp1 == nil || cp1.Status != protocol.RelayCheckpointPaused || cp1.ExecutedTurns != 15 || cp1.RoundLimit != 15 {
 		t.Fatalf("unexpected persisted checkpoint: %+v", cp1)
 	}
-	if len(cp1.PendingQueue) != 1 || cp1.PendingQueue[0].AgentID != a1.ID {
-		t.Fatalf("expected next pending step to be a1, got %+v", cp1.PendingQueue)
+	if len(cp1.PendingQueue) != 1 || cp1.PendingQueue[0].AgentID != a2.ID {
+		t.Fatalf("expected next pending step to be a2, got %+v", cp1.PendingQueue)
 	}
 	if len(cp1.SummaryItems) == 0 || len(cp1.SummaryItems) > 5 {
 		t.Fatalf("expected 1..5 summary items, got %d", len(cp1.SummaryItems))
@@ -163,7 +164,7 @@ func TestFreeGroupDefault8TurnCheckpointRestartContinueAndStop(t *testing.T) {
 	orch2.mu.Lock()
 	restoredCP := protocol.CloneRelayCheckpoint(orch2.threads[grp.ID].RelayCheckpoint)
 	orch2.mu.Unlock()
-	if restoredCP == nil || restoredCP.ExecutedTurns != 8 || len(restoredCP.PendingQueue) != 1 {
+	if restoredCP == nil || restoredCP.ExecutedTurns != 15 || len(restoredCP.PendingQueue) != 1 {
 		t.Fatalf("checkpoint did not survive SQLite restart: %+v", restoredCP)
 	}
 
@@ -174,11 +175,11 @@ func TestFreeGroupDefault8TurnCheckpointRestartContinueAndStop(t *testing.T) {
 	go func() { defer wg.Done(); orch2.HandleRelayCheckpointAction(context.Background(), grp.ID, "continue") }()
 	wg.Wait()
 
-	// Wait for resumed worker to finish turn 9 (<PROJECT_COMPLETED>).
+	// Wait for resumed worker to finish turn 17 (9A+8B, <PROJECT_COMPLETED>).
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		mu.Lock()
-		done := turnsA >= 5
+		done := turnsA >= 9
 		mu.Unlock()
 		if done {
 			break
@@ -188,8 +189,8 @@ func TestFreeGroupDefault8TurnCheckpointRestartContinueAndStop(t *testing.T) {
 	mu.Lock()
 	finalA, finalB := turnsA, turnsB
 	mu.Unlock()
-	if finalA != 5 || finalB != 4 {
-		t.Fatalf("expected resumed relay to complete turn 9 cleanly (5A+4B), got A=%d B=%d", finalA, finalB)
+	if finalA != 9 || finalB != 8 {
+		t.Fatalf("expected resumed relay to complete turn 17 cleanly (9A+8B), got A=%d B=%d", finalA, finalB)
 	}
 
 	// Verify explicit `"checkpoint":null` was emitted on clear.

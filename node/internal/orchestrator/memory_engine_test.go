@@ -143,8 +143,8 @@ func TestDeterministicMemoryExtractionConstraintsDecisionsToolEvents(t *testing.
 	}, "\n")
 
 	n := orch.extractMemoryFromUserMessage(dmID, "", userMsg, 2)
-	if n != 4 {
-		t.Fatalf("expected 4 extracted user memory items (2 constraints + 2 decisions), got %d", n)
+	if n != 2 {
+		t.Fatalf("expected 2 extracted decision items (broad constraint regex disabled by P0-2), got %d", n)
 	}
 
 	// Tool dead end + working set + verified fact
@@ -181,7 +181,7 @@ func TestDeterministicMemoryExtractionConstraintsDecisionsToolEvents(t *testing.
 	}
 
 	counts := map[string]int{}
-	var hasCNConstraint, hasENConstraint, hasCNDecision, hasENDecision, hasDeadEnd, hasFact, hasHashedFile bool
+	var hasCNDecision, hasENDecision, hasDeadEnd, hasFact, hasHashedFile bool
 	for _, it := range items {
 		counts[it.Slot]++
 		if strings.Contains(it.Content, "代码块里误提取") || strings.Contains(it.Content, "日志内容很长") {
@@ -189,12 +189,7 @@ func TestDeterministicMemoryExtractionConstraintsDecisionsToolEvents(t *testing.
 		}
 		switch it.Slot {
 		case "constraint":
-			if strings.Contains(it.Content, "不要修改线上数据库") && it.Source == "user_explicit" && it.RefSeq == 2 {
-				hasCNConstraint = true
-			}
-			if strings.Contains(it.Content, "Never touch production migrations") {
-				hasENConstraint = true
-			}
+			t.Fatalf("P0-2: broad keyword regex must not auto-extract constraints, got %+v", it)
 		case "decision":
 			if strings.Contains(it.Content, "统一用 SQLite WAL") {
 				hasCNDecision = true
@@ -217,8 +212,8 @@ func TestDeterministicMemoryExtractionConstraintsDecisionsToolEvents(t *testing.
 		}
 	}
 
-	if !hasCNConstraint || !hasENConstraint || !hasCNDecision || !hasENDecision {
-		t.Fatalf("missing user extracted items: cnC=%v enC=%v cnD=%v enD=%v", hasCNConstraint, hasENConstraint, hasCNDecision, hasENDecision)
+	if !hasCNDecision || !hasENDecision {
+		t.Fatalf("missing user extracted decision items: cnD=%v enD=%v", hasCNDecision, hasENDecision)
 	}
 	if !hasDeadEnd || !hasFact || !hasHashedFile {
 		t.Fatalf("missing tool extracted items: deadEnd=%v fact=%v hashedFile=%v", hasDeadEnd, hasFact, hasHashedFile)
@@ -401,9 +396,9 @@ func TestManualAndAutoSafePointHandoffLifecycle(t *testing.T) {
 		id: protocol.EngineClaude,
 		turnScript: func(openIdx, turn int, _ string) []protocol.AgentEvent {
 			ctxTokens := 40000
-			// On session #2 turn #2, report 84% context occupancy to trigger auto safe-point handoff!
-			if openIdx == 2 && turn == 2 {
-				ctxTokens = 168000
+			// On session #2 turn #8, report 88% real context occupancy to satisfy >=85% & >=8 turns!
+			if openIdx == 2 && turn >= 8 {
+				ctxTokens = 176000
 			}
 			return []protocol.AgentEvent{
 				{Kind: "turn.started", TurnID: fmt.Sprintf("t_%d_%d", openIdx, turn)},
@@ -426,8 +421,16 @@ func TestManualAndAutoSafePointHandoffLifecycle(t *testing.T) {
 	a := orch.CreateAgent("全栈助手", "全栈", protocol.EngineClaude, wsDir)
 	dmID := "dm-" + a.ID
 
-	// Turn 1: establishes native session #1 and extracts a constraint
-	orch.HandleUserMessage(context.Background(), dmID, "必须保持零外部依赖，不要引入 Redis。")
+	// Explicitly lock a user constraint so handoff carries it forward.
+	_, _ = orch.Store().UpsertMemoryItem(storage.MemoryItem{
+		ThreadID: dmID,
+		Slot:     "constraint",
+		Content:  "必须保持零外部依赖，不要引入 Redis。",
+		Source:   "user_locked",
+		Locked:   true,
+	})
+	// Turn 1: establishes native session #1
+	orch.HandleUserMessage(context.Background(), dmID, "开始推进第一步")
 	if dClaude.openCount != 1 {
 		t.Fatalf("expected 1 session opened, got %d", dClaude.openCount)
 	}
@@ -470,8 +473,16 @@ func TestManualAndAutoSafePointHandoffLifecycle(t *testing.T) {
 		t.Fatalf("expected post-handoff afterPercent in [5..15], got %v", afterPct)
 	}
 
-	// Next turn opens brand-new session #2 with ResumeID=="" and Golden Handoff Bootstrap carrying our constraint!
-	orch.HandleUserMessage(context.Background(), dmID, "继续推进第二步")
+	// Backdate manual handoff timestamp by 25 minutes to satisfy >=20m cooldown once >=8 turns complete.
+	if cfg, err := orch.Store().GetThreadMemoryConfig(dmID); err == nil {
+		cfg.LastHandoffAt = time.Now().Add(-25 * time.Minute).UnixMilli()
+		_ = orch.Store().SaveThreadMemoryConfig(cfg)
+	}
+
+	// Next 7 turns on session #2 must NOT trigger auto handoff (<8 completed turns).
+	for i := 1; i <= 7; i++ {
+		orch.HandleUserMessage(context.Background(), dmID, fmt.Sprintf("继续推进第 %d 步", i+1))
+	}
 	if dClaude.openCount != 2 {
 		t.Fatalf("expected brand-new session #2 opened after handoff, got openCount=%d", dClaude.openCount)
 	}
@@ -481,8 +492,12 @@ func TestManualAndAutoSafePointHandoffLifecycle(t *testing.T) {
 	if !strings.Contains(dClaude.boots[1], "必须保持零外部依赖") {
 		t.Fatalf("expected post-handoff bootstrap to preserve hard constraint, got:\n%s", dClaude.boots[1])
 	}
+	epochs, _ = orch.Store().ListSessionEpochs(dmID, 10)
+	if len(epochs) != 1 {
+		t.Fatalf("expected no premature auto handoff before 8 completed turns, got %+v", epochs)
+	}
 
-	// Next turn (session #2 turn #2) reports 84% usage -> auto safe-point handoff triggers automatically!
+	// Turn #8 on session #2 reports 88% real usage (>=85%, >=8 turns, >=20m cooldown) -> auto safe-point handoff triggers!
 	orch.HandleUserMessage(context.Background(), dmID, "再做一次完整压测")
 	epochs, _ = orch.Store().ListSessionEpochs(dmID, 10)
 	if len(epochs) != 2 || epochs[0].EpochNum != 3 || epochs[0].Reason != "auto_safepoint" {
@@ -876,7 +891,7 @@ func TestQuestionFilterAndRefSeqLazyHydrationRoundTrip(t *testing.T) {
 	// #6 system notice
 	// #7 user decision after handoff
 	orch.appendMessage(dmID, MessageRecord{From: "system", Text: "会话初始化", TS: 1000})
-	orch.appendMessage(dmID, MessageRecord{From: "user", Text: "必须严格保留老接口字段兼容", TS: 2000})
+	orch.appendMessage(dmID, MessageRecord{From: "user", Text: "决定用 SQLite 保持老接口字段兼容", TS: 2000})
 	orch.appendMessage(dmID, MessageRecord{From: a.ID, Engine: protocol.EngineClaude, Text: "收到，严格兼容", TS: 3000})
 	if err := orch.PerformContextHandoff(context.Background(), dmID, a.ID, "manual"); err != nil {
 		t.Fatalf("PerformContextHandoff failed: %v", err)
@@ -893,7 +908,7 @@ func TestQuestionFilterAndRefSeqLazyHydrationRoundTrip(t *testing.T) {
 		t.Fatalf("expected at least 2 [ref: seq N] anchors in bootstrap context, got:\n%s", boot)
 	}
 	expectedBySeq := map[int]string{
-		3: "必须严格保留老接口字段兼容",
+		3: "决定用 SQLite 保持老接口字段兼容",
 		7: "统一用 Protobuf 作为内部协议",
 	}
 	seenSeqs := map[int]bool{}
@@ -945,30 +960,29 @@ func TestAutoSlotCapPreservesLockedAndL2HotWindowTruncatesLongMessages(t *testin
 		}
 	}
 
-	// Auto-extract 16 distinct unlocked constraints -> cap unlocked to 12 while keeping both locked items intact
+	// Auto-extract 16 distinct unlocked decisions -> cap unlocked decisions to 12 while keeping both locked constraints intact.
 	for i := 1; i <= 16; i++ {
-		orch.extractMemoryFromUserMessage(dmID, "", fmt.Sprintf("必须遵守第 %02d 条自动提取规范。", i), i+1)
+		orch.extractMemoryFromUserMessage(dmID, "", fmt.Sprintf("统一用第 %02d 套技术决策方案。", i), i+1)
 	}
 	items, err := orch.Store().ListMemoryItems(dmID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lockedConstraints := 0
-	unlockedConstraints := 0
+	unlockedDecisions := 0
 	for _, it := range items {
-		if it.Slot == "constraint" {
-			if it.Locked {
-				lockedConstraints++
-			} else {
-				unlockedConstraints++
-			}
+		if it.Slot == "constraint" && it.Locked {
+			lockedConstraints++
+		}
+		if it.Slot == "decision" && !it.Locked {
+			unlockedDecisions++
 		}
 	}
 	if lockedConstraints != 2 {
 		t.Fatalf("expected 2 locked constraints preserved, got %d", lockedConstraints)
 	}
-	if unlockedConstraints != maxAutoSlotItems {
-		t.Fatalf("expected unlocked constraints capped at %d, got %d", maxAutoSlotItems, unlockedConstraints)
+	if unlockedDecisions != maxAutoSlotItems {
+		t.Fatalf("expected unlocked decisions capped at %d, got %d", maxAutoSlotItems, unlockedDecisions)
 	}
 
 	// L2 Hot Window truncation: append a 5000-rune message (seq 2 after welcome msg)

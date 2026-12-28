@@ -71,5 +71,5 @@ export function mapDiagnosticsReportFromWire(raw: unknown): DiagnosticsReport | 
 export function extractRelayMaxTurnsFromWire(body: Record<string, unknown> | undefined | null): number | undefined {
   if (!body || typeof body !== 'object') return undefined;
   const raw = typeof body.relayMaxTurns === 'number' ? body.relayMaxTurns : body.maxTurns;
-  return typeof raw === 'number' && raw > 0 ? raw : undefined;
+  return typeof raw === 'number' && (raw > 0 || raw === -1) ? raw : undefined;
 }

@@ -72,7 +72,7 @@ export function SettingsDrawer({
   onDeleteGroup?: (threadId: string) => void;
   onGotoThread: (threadId: string) => void;
   onUpdateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead' | 'rename', agentRawId: string) => void;
-  onSetGroupRelayLimit?: (threadId: string, maxTurns: 8 | 15) => void;
+  onSetGroupRelayLimit?: (threadId: string, maxTurns: 8 | 15 | 30 | -1) => void;
   onShareEmployee?: (agent: Agent) => void;
 }) {
   const isDm = thread?.type === 'dm';

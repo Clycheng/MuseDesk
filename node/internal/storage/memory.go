@@ -63,6 +63,7 @@ type ThreadMemoryConfig struct {
 	CompactionRescues     int    `json:"compactionRescues"`
 	LastHandoffMsgCount   int    `json:"lastHandoffMsgCount"`
 	LastHeartbeatMsgCount int    `json:"lastHeartbeatMsgCount"`
+	LastHandoffAt         int64  `json:"lastHandoffAt"`
 }
 
 var lastMemoryNano atomic.Int64
@@ -127,7 +128,8 @@ CREATE TABLE IF NOT EXISTS thread_memory_config (
   hard_threshold INTEGER NOT NULL DEFAULT 78,
   compaction_rescues INTEGER NOT NULL DEFAULT 0,
   last_handoff_msg_count INTEGER NOT NULL DEFAULT 0,
-  last_heartbeat_msg_count INTEGER NOT NULL DEFAULT 0
+  last_heartbeat_msg_count INTEGER NOT NULL DEFAULT 0,
+  last_handoff_at INTEGER NOT NULL DEFAULT 0
 );
 `
 	_, err := s.db.Exec(schema)
@@ -136,6 +138,7 @@ CREATE TABLE IF NOT EXISTS thread_memory_config (
 	}
 	// Idempotent column migration for existing databases.
 	_, _ = s.db.Exec(`ALTER TABLE memory_items ADD COLUMN status TEXT NOT NULL DEFAULT 'active'`)
+	_, _ = s.db.Exec(`ALTER TABLE thread_memory_config ADD COLUMN last_handoff_at INTEGER NOT NULL DEFAULT 0`)
 	_, _ = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_memory_items_ws_status ON memory_items(workspace_id, status, updated_at DESC)`)
 	return nil
 }
@@ -380,8 +383,9 @@ WHERE id = ?`, item.ID)
 		}
 	}
 
-	// Deduplicate by (thread_id, canonical slot, normalized content) for auto/tool items.
-	if existing == nil && autoSrc {
+	// Deduplicate by (thread_id, canonical slot, normalized content) for auto/tool items
+	// and unconditionally for constraints so duplicate hard rules can never accumulate.
+	if existing == nil && (autoSrc || item.Slot == "constraint") {
 		norm := normalizeMemoryContent(item.Content)
 		rows, qerr := tx.Query(`
 SELECT id, thread_id, workspace_id, agent_id, slot, content, source,
@@ -763,11 +767,13 @@ func (s *Store) GetThreadMemoryConfig(threadID string) (ThreadMemoryConfig, erro
 	var autoHandoff int
 	err := s.db.QueryRow(`
 SELECT thread_id, auto_handoff, soft_threshold, hard_threshold,
-       compaction_rescues, last_handoff_msg_count, last_heartbeat_msg_count
+       compaction_rescues, last_handoff_msg_count, last_heartbeat_msg_count,
+       COALESCE(last_handoff_at, 0)
 FROM thread_memory_config
 WHERE thread_id = ?`, threadID).Scan(
 		&cfg.ThreadID, &autoHandoff, &cfg.SoftThreshold, &cfg.HardThreshold,
 		&cfg.CompactionRescues, &cfg.LastHandoffMsgCount, &cfg.LastHeartbeatMsgCount,
+		&cfg.LastHandoffAt,
 	)
 	if err == sql.ErrNoRows {
 		return cfg, nil
@@ -802,17 +808,18 @@ func (s *Store) SaveThreadMemoryConfig(cfg ThreadMemoryConfig) error {
 	_, err := s.db.Exec(`
 INSERT INTO thread_memory_config(
   thread_id, auto_handoff, soft_threshold, hard_threshold,
-  compaction_rescues, last_handoff_msg_count, last_heartbeat_msg_count
-) VALUES(?, ?, ?, ?, ?, ?, ?)
+  compaction_rescues, last_handoff_msg_count, last_heartbeat_msg_count, last_handoff_at
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(thread_id) DO UPDATE SET
   auto_handoff = excluded.auto_handoff,
   soft_threshold = excluded.soft_threshold,
   hard_threshold = excluded.hard_threshold,
   compaction_rescues = excluded.compaction_rescues,
   last_handoff_msg_count = excluded.last_handoff_msg_count,
-  last_heartbeat_msg_count = excluded.last_heartbeat_msg_count`,
+  last_heartbeat_msg_count = excluded.last_heartbeat_msg_count,
+  last_handoff_at = excluded.last_handoff_at`,
 		cfg.ThreadID, boolToInt(cfg.AutoHandoff), cfg.SoftThreshold, cfg.HardThreshold,
-		cfg.CompactionRescues, cfg.LastHandoffMsgCount, cfg.LastHeartbeatMsgCount,
+		cfg.CompactionRescues, cfg.LastHandoffMsgCount, cfg.LastHeartbeatMsgCount, cfg.LastHandoffAt,
 	)
 	return err
 }

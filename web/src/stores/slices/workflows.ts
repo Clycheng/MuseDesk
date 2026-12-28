@@ -134,13 +134,21 @@ export function createWorkflowsSlice(set: StoreSet, get: StoreGet): WorkflowsSli
         threads: get().threads.map((x) => (x.id === threadId ? { ...x, relayMaxTurns: maxTurns } : x)),
       });
       get().flash(
-        maxTurns === 15
+        maxTurns === -1
           ? isZh
-            ? '已设为深度讨论（15 轮暂停确认）'
-            : 'Set to Deep Discussion (pause at 15 turns)'
-          : isZh
-            ? '已设为普通协作（8 轮暂停确认）'
-            : 'Set to Standard (pause at 8 turns)',
+            ? '已设为不按轮暂停（无轮次暂停限制）'
+            : 'Set to No Turn Pause (unlimited)'
+          : maxTurns === 30
+            ? isZh
+              ? '已设为长程讨论（30 轮暂停确认）'
+              : 'Set to Extended Discussion (pause at 30 turns)'
+            : maxTurns === 15
+              ? isZh
+                ? '已设为深度讨论（15 轮暂停确认）'
+                : 'Set to Deep Discussion (pause at 15 turns)'
+              : isZh
+                ? '已设为紧凑确认（8 轮暂停确认）'
+                : 'Set to Compact (pause at 8 turns)',
       );
     },
 

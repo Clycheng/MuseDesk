@@ -19,12 +19,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/musedesk/musedesk/node/internal/config"
+	"github.com/musedesk/musedesk/node/internal/diagnostics"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
 
 const (
 	apiMaxToolSteps       = 12
-	apiMaxToolOutputBytes = 32 * 1024
+	apiMaxToolOutputBytes = diagnostics.MaxInlineToolOutputBytes
 	apiMaxWriteBytes      = 512 * 1024
 	apiMaxCmdTimeout      = 60 * time.Second
 	apiMaxCmdCaptureBytes = 64 * 1024
@@ -868,15 +869,7 @@ func isBinarySample(data []byte) bool {
 
 func sanitizeAndTruncateToolOutput(raw string, secrets ...string) string {
 	clean := config.SanitizeSecret(raw, secrets...)
-	if len(clean) <= apiMaxToolOutputBytes {
-		return clean
-	}
-	total := len(clean)
-	cutoff := apiMaxToolOutputBytes
-	for cutoff > 0 && !utf8.ValidString(clean[:cutoff]) {
-		cutoff--
-	}
-	return clean[:cutoff] + fmt.Sprintf("\n\n[output truncated: showing %d of %d bytes]", cutoff, total)
+	return diagnostics.SpillLargeToolOutput("api_tool", clean, !strings.HasPrefix(clean, "Error: "), "")
 }
 
 func compactToolSummary(s string, maxRunes int) string {
@@ -1143,7 +1136,7 @@ func (s *apiSession) executeToolCall(ctx context.Context, turnID string, call ap
 			completedSummary = "musedesk_workflow_update · 已提交阶段成果"
 		}
 	}
-	safeOut := sanitizeAndTruncateToolOutput(out, s.secret, s.cfg.APIKey)
+	safeOut := s.formatToolOutput(call.Name, out, ok)
 
 	okFlag := ok
 	s.emit(protocol.AgentEvent{
@@ -1319,7 +1312,10 @@ func (s *apiSession) toolFSList(args map[string]any) (string, error) {
 
 func (s *apiSession) toolFSRead(args map[string]any) (string, error) {
 	rawPath := strings.TrimSpace(argString(args, "path"))
-	targetPath, displayRel, err := resolveWorkspaceReadPath(s.opts, rawPath, false, true)
+	targetPath, displayRel, matchedSpill, err := s.resolveSessionSpillReadPath(rawPath)
+	if !matchedSpill {
+		targetPath, displayRel, err = resolveWorkspaceReadPath(s.opts, rawPath, false, true)
+	}
 	if err != nil {
 		return "", err
 	}

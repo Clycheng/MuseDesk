@@ -217,7 +217,7 @@ export function GroupRelayCheckpointCard({
               className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--fill-strong)] disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-[38px] sm:w-auto"
             >
               {submittingAction === 'execution' && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
-              <span>{pick('切为持续执行', 'Run Continuously')}</span>
+              <span>{pick('持续执行（不按轮暂停）', 'Run Continuously (No Limit)')}</span>
             </button>
           )}
           <button

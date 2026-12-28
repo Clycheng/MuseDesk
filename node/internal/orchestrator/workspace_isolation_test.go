@@ -62,12 +62,12 @@ func TestCrossWorkspaceIsolationA2APlatformAdminPromptAndAPISearch(t *testing.T)
 	_ = orch.Store().UpsertSharedDoc(storage.SharedDocRow{
 		ID: "doc_legacy_shared", WorkspaceID: "ws_shared", SourceEngine: "antigravity",
 		Title: "遗留全局文档", SourcePath: filepath.Join(tmp, "shared.md"),
-		Summary: "LEGACY_SHARED_BLEED_SENTINEL", UpdatedAt: now,
+		Summary: "LEGACY_SHARED_BLEED_SENTINEL", Pinned: true, UpdatedAt: now,
 	})
 	_ = orch.Store().UpsertSharedDoc(storage.SharedDocRow{
 		ID: "doc_pers", WorkspaceID: "ws_personal", SourceEngine: "antigravity",
 		Title: "个人产品手册", SourcePath: filepath.Join(wsPers, "pers.md"),
-		Summary: "个人项目专属摘要", UpdatedAt: now,
+		Summary: "个人项目专属摘要", Pinned: true, UpdatedAt: now,
 	})
 
 	// Create agents (verify Gate 4 default_engine picks workspace default when engine omitted).
@@ -490,7 +490,7 @@ func TestUnregisteredProjectDirBidirectionalIsolationAndMemoryMCP(t *testing.T) 
 	orch.handleMemoryUpsert(dmA, "", "constraint", "必须使用项目A独立加密密钥 UNREG_A_UPSERT_RULE", agA.ID, "", true, true)
 	orch.appendMessage(dmA, MessageRecord{
 		From: "user",
-		Text: "必须严格遵守项目A部署规范 UNREG_A_AUTO_RULE。",
+		Text: "统一用项目A部署规范 UNREG_A_AUTO_RULE。",
 		TS:   now + 10,
 	})
 	failOK := false

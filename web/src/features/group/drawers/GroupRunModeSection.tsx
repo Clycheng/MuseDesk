@@ -9,7 +9,7 @@ export function GroupRunModeSection({
 }: {
   host: Host;
   thread: Thread;
-  onSetGroupRelayLimit?: (threadId: string, maxTurns: 8 | 15) => void;
+  onSetGroupRelayLimit?: (threadId: string, maxTurns: 8 | 15 | 30 | -1) => void;
 }) {
   const { pick } = useT();
   const setThreadRunMode = useWorkspaceStore((s) => s.setThreadRunMode);
@@ -56,7 +56,7 @@ export function GroupRunModeSection({
                 </div>
                 <div className={`mt-0.5 text-[11px] ${selected ? 'text-white/85' : 'text-[var(--ink-2)]'}`}>
                   {mode === 'execution'
-                    ? pick('不按 10 轮暂停', 'No mid-run pauses')
+                    ? pick('不按轮暂停', 'No mid-run pauses')
                     : pick('阶段暂停确认', 'Checkpoint pauses')}
                 </div>
               </button>
@@ -68,12 +68,12 @@ export function GroupRunModeSection({
             ? pick('主机当前离线，恢复在线后可调整协作模式。', 'Host is offline. Reconnect to change the run mode.')
             : currentMode === 'execution'
               ? pick(
-                  '研发/干活群推荐。取消 8/10/15 轮中途拉闸，由 30 轮安全阀与连续无实质进展自动熔断兜底。',
-                  'Recommended for delivery groups. Disables 8/10/15-turn mid-run pauses and relies on the 30-turn safety valve and stall detection.',
+                  '研发/干活群推荐。取消 8/15 轮中途拉闸，由 60 轮安全阀、连续无进展自动刹车与额度熔断兜底。',
+                  'Recommended for delivery groups. Disables 8/15-turn mid-run pauses and relies on the 60-turn safety valve, stall detection, and quota circuit breaker.',
                 )
               : pick(
-                  '头脑风暴/方案评审推荐。达到阶段轮次后会展示小结并暂停，等你确认方向后再继续。',
-                  'Recommended for brainstorming. Pauses with a progress summary at each checkpoint for your review.',
+                  '头脑风暴/方案评审推荐。可按 15/30 轮暂停确认，或直接设为不按轮暂停。',
+                  'Recommended for brainstorming. Pause at 15 or 30 turns for review, or disable per-turn pauses.',
                 )}
         </p>
       </div>
@@ -85,33 +85,46 @@ export function GroupRunModeSection({
             role="radiogroup"
             aria-label={pick('协作轮次上限', 'Relay Turn Limit')}
             data-testid="group-relay-limit-control"
-            className="grid grid-cols-2 gap-2 rounded-2xl bg-[var(--fill-2)] p-1.5"
+            className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[var(--fill-2)] p-1.5"
           >
-            {([8, 15] as const).map((limit) => {
-              const selected = limit === 8 ? thread.relayMaxTurns === 8 : thread.relayMaxTurns !== 8;
+            {([15, 30, -1] as const).map((limit) => {
+              const selected =
+                limit === -1
+                  ? thread.relayMaxTurns === -1
+                  : limit === 30
+                    ? thread.relayMaxTurns === 30
+                    : thread.relayMaxTurns !== 30 && thread.relayMaxTurns !== -1;
               return (
                 <button
                   key={limit}
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  data-testid={`group-relay-limit-${limit}`}
+                  data-testid={`group-relay-limit-${limit === -1 ? 'unlimited' : limit}`}
                   disabled={hostOffline}
                   onClick={() => {
                     if (hostOffline || selected) return;
                     onSetGroupRelayLimit(thread.id, limit);
                   }}
-                  className={`rounded-xl px-3 py-2 text-left transition ${
+                  className={`rounded-xl px-2.5 py-2 text-left transition ${
                     selected
                       ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs ring-1 ring-black/8 dark:ring-white/12'
                       : 'bg-transparent text-[var(--ink-2)] hover:bg-[var(--fill)]'
                   } ${hostOffline ? 'cursor-not-allowed opacity-55' : ''}`}
                 >
                   <div className="text-xs font-semibold">
-                    {limit === 8 ? pick('紧凑确认', 'Compact') : pick('深度讨论', 'Deep Discussion')}
+                    {limit === -1
+                      ? pick('不按轮暂停', 'No Limit')
+                      : limit === 30
+                        ? pick('30 轮', '30 turns')
+                        : pick('15 轮', '15 turns')}
                   </div>
                   <div className="mt-0.5 text-[11px] text-[var(--ink-2)]">
-                    {limit === 8 ? pick('8 轮暂停确认', 'Pause at 8 turns') : pick('15 轮暂停确认', 'Pause at 15 turns')}
+                    {limit === -1
+                      ? pick('持续至完成', 'Run to finish')
+                      : limit === 30
+                        ? pick('长程讨论', 'Extended')
+                        : pick('默认讨论', 'Default')}
                   </div>
                 </button>
               );

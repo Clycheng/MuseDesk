@@ -124,7 +124,7 @@ export function handleEntityAndWorkspaceEnvelope(
     const rawTid = String(b.threadId || env.threadId || '');
     const fullTid = rawTid ? scopedThreadKey(hostId, rawTid) : '';
     const maxTurns = extractRelayMaxTurnsFromWire(b);
-    if (fullTid && maxTurns) {
+    if (fullTid && maxTurns !== undefined) {
       set({ threads: get().threads.map((t) => (t.id === fullTid ? { ...t, relayMaxTurns: maxTurns } : t)) });
     }
     return true;

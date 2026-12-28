@@ -29,6 +29,7 @@ type autonomousState struct {
 	recoveryDelay          time.Duration
 	brokenChainDelay       time.Duration
 	watchdogInterval       time.Duration
+	quotaBreaker           *QuotaCircuitBreaker
 }
 
 func newAutonomousState() autonomousState {
@@ -41,6 +42,7 @@ func newAutonomousState() autonomousState {
 		recoveryDelay:          DefaultRecoveryDelay,
 		brokenChainDelay:       DefaultBrokenChainDelay,
 		watchdogInterval:       DefaultWatchdogInterval,
+		quotaBreaker:           NewQuotaCircuitBreaker(),
 	}
 }
 

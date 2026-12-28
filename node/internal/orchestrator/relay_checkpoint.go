@@ -305,7 +305,8 @@ func (o *Orchestrator) effectiveGroupRelayLimit(threadID string) int {
 	}
 	runRow, hasRun := o.getOrInitThreadRunRow(threadID)
 	if hasRun && runRow.RunMode == storage.RunModeExecution {
-		// Execution groups disable the 8/15-turn mid-run brake (governed by StallNoProgressTurns & 30-turn safety valve).
+		// Execution groups disable mid-run checkpoint pauses (governed by StallNoProgressTurns,
+		// QuotaCircuitBreaker, and the 60-turn safety valve).
 		return 0
 	}
 	o.mu.Lock()
@@ -315,10 +316,16 @@ func (o *Orchestrator) effectiveGroupRelayLimit(threadID string) int {
 		maxTurns = th.RelayMaxTurns
 	}
 	o.mu.Unlock()
-	if maxTurns == protocol.DefaultGroupRelayTurns {
-		return protocol.DefaultGroupRelayTurns
+	switch maxTurns {
+	case protocol.UnlimitedGroupRelayTurns:
+		return 0
+	case protocol.ExtendedDiscussGroupRelayTurns:
+		return protocol.ExtendedDiscussGroupRelayTurns
+	default:
+		// Legacy 8-turn groups seamlessly upgrade to 15 turns per US-03N1b so existing
+		// discussion groups are never interrupted at 8 turns and stay aligned with UI selection.
+		return DiscussionDefaultRelayTurns
 	}
-	return DiscussionDefaultRelayTurns
 }
 
 func (o *Orchestrator) clearRelayCheckpointLocked(th *ThreadRecord) bool {
@@ -410,7 +417,7 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 		if ctx.Err() != nil {
 			return
 		}
-		if isFreeGroup && isExecutionMode && executedTurns >= ExecutionSafetyValveTurns {
+		if isFreeGroup && (isExecutionMode || roundLimit == 0) && executedTurns >= ExecutionSafetyValveTurns {
 			reason := fmt.Sprintf("单任务连续执行已达 %d 轮安全阀上限，已自动暂停防暗循环。", ExecutionSafetyValveTurns)
 			o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusStalled, reason)
 			o.sendEnv("agent.event", threadID, "", map[string]any{
@@ -425,6 +432,14 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(
 
 		step := queue[0]
 		queue = queue[1:]
+
+		if st, cooling := o.checkAgentQuotaCooldown(step.agentID); cooling {
+			o.emitQuotaBlockedNotice(threadID, step.agentID, st.Engine, st)
+			if isFreeGroup {
+				o.finalizeThreadRunIfNotShutdown(ctx, threadID, storage.RunStatusStalled, formatQuotaCooldownNotice(st, o.getQuotaBreaker().now()))
+			}
+			return
+		}
 
 		replyText, madeProgress := o.runAgentTurnWithProgress(ctx, threadID, step.agentID, step.prompt, step.attachments, step.citedSessionIDs, meta)
 		if replyText == "" || ctx.Err() != nil {
@@ -659,14 +674,21 @@ func (o *Orchestrator) startResumedRelayWorker(ctx context.Context, threadID str
 	}
 }
 
-// SetGroupRelayLimit switches a free group's relay checkpoint threshold between 8 (standard) and 15 (deep discussion).
+// SetGroupRelayLimit switches a free group's relay checkpoint threshold between
+// 15 (default discussion), 30 (extended), or -1 (unlimited / no per-turn pause).
+// Legacy client requests passing 8 are normalized to 15 so no group gets trapped at 8 turns.
 func (o *Orchestrator) SetGroupRelayLimit(threadID string, maxTurns int) error {
 	threadID = strings.TrimSpace(threadID)
 	if threadID == "" {
 		return fmt.Errorf("threadId required")
 	}
-	if maxTurns != protocol.DefaultGroupRelayTurns && maxTurns != protocol.DeepDiscussGroupRelayTurns {
-		return fmt.Errorf("invalid relay max turns: %d (must be 8 or 15)", maxTurns)
+	if maxTurns == protocol.DefaultGroupRelayTurns {
+		maxTurns = protocol.DeepDiscussGroupRelayTurns
+	}
+	if maxTurns != protocol.DeepDiscussGroupRelayTurns &&
+		maxTurns != protocol.ExtendedDiscussGroupRelayTurns &&
+		maxTurns != protocol.UnlimitedGroupRelayTurns {
+		return fmt.Errorf("invalid relay max turns: %d (must be 15, 30, or -1)", maxTurns)
 	}
 	o.mu.Lock()
 	th, ok := o.threads[threadID]

@@ -15,15 +15,33 @@ import (
 	"github.com/musedesk/musedesk/node/internal/workspace"
 )
 
+func (o *Orchestrator) agentBoundSkillIDs(agentID string) []string {
+	if strings.TrimSpace(agentID) == "" {
+		return nil
+	}
+	o.mu.Lock()
+	ag := o.agents[agentID]
+	var prof *protocol.AgentProfile
+	if ag != nil && ag.Profile != nil {
+		prof = ag.Profile
+	}
+	o.mu.Unlock()
+	if prof == nil {
+		return nil
+	}
+	norm := protocol.NormalizeAgentProfile(prof)
+	if norm == nil {
+		return nil
+	}
+	return mergePreferredSkillIDs(norm.SkillRefs, norm.BoundSkills)
+}
+
 func (o *Orchestrator) buildCapabilityPrimer(agentID string) string {
 	var sb strings.Builder
 	sb.WriteString("## MuseDesk Global Session Engine (On-Demand Memory MCP)\n")
 	if o.store != nil {
-		if stats, err := o.store.ArchiveSummary(); err == nil && stats.SessionCount > 0 {
-			fmt.Fprintf(&sb, "You have local MCP tools (`musedesk_search_sessions`, `musedesk_read_session`, `musedesk_search_docs`) indexing %d historical sessions across Claude Code, Codex, Antigravity, and MuseDesk threads.\n", stats.SessionCount)
-		} else {
-			sb.WriteString("You have local MCP tools (`musedesk_search_sessions`, `musedesk_read_session`, `musedesk_search_docs`) covering all local sessions and shared docs.\n")
-		}
+		// P0-1: Keep header strictly static (no fluctuating session count) so Prefix Cache stays byte-stable.
+		sb.WriteString("You have local MCP tools (`musedesk_search_sessions`, `musedesk_read_session`, `musedesk_search_docs`) covering local sessions and shared docs across Claude Code, Codex, Antigravity, and MuseDesk threads.\n")
 	}
 	sb.WriteString("Rules: Do NOT load unrelated history. Only when the user refers to earlier work, another engine's conversation, or cross-session context, call `musedesk_search_sessions` first and read only the 1-3 most relevant sessions via `musedesk_read_session`.\n")
 	sb.WriteString("Cross-Thread Collaboration: You also have `musedesk_list_targets` and `musedesk_send_message` to notify or hand off work to other local assistants/groups when requested. Default to `mode: \"notify\"`; use `mode: \"handoff\"` only for formal task delegation, and never send courtesy ping-pong replies back to a `notify` message.\n")
@@ -31,7 +49,7 @@ func (o *Orchestrator) buildCapabilityPrimer(agentID string) string {
 		sb.WriteString("Platform Secretary Control Plane: You are explicitly authorized as the Platform Secretary for this local account. Call `musedesk_admin_list_resources` first to check existing workspaces, employees, groups, official/private skills, and ready engines, then batch team setup requests into one `musedesk_admin_apply_plan` call so the Owner confirms once. Never attempt privilege escalation, destructive deletions, or cross-account access.\n")
 	}
 	if o.skills != nil {
-		if cat := o.skills.BuildSmartSkillCatalogForAgent(agentID); cat != "" {
+		if cat := o.skills.BuildSmartSkillCatalogForAgentBound(agentID, o.agentBoundSkillIDs(agentID)); cat != "" {
 			sb.WriteString("\n")
 			sb.WriteString(cat)
 			sb.WriteString("\n")

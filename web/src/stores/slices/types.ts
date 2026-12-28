@@ -203,7 +203,7 @@ export interface WorkspaceStore {
   setWorkflowGateMode: (threadId: string, gateMode: WorkflowGateMode) => void;
   sendWorkflowAction: (threadId: string, action: 'approve' | 'accept_blocked' | 'retry' | 'cancel') => void;
   sendRelayCheckpointAction: (threadId: string, action: 'continue' | 'stop') => void;
-  setGroupRelayLimit: (threadId: string, maxTurns: 8 | 15) => void;
+  setGroupRelayLimit: (threadId: string, maxTurns: 8 | 15 | 30 | -1) => void;
   runtimeRecoveryByThread: Record<string, RuntimeRecoveryCard | null>;
   setThreadRunMode: (threadId: string, runMode: ThreadRunMode) => boolean;
   sendRuntimeResume: (threadId: string, action: 'continue' | 'skip' | 'stop') => boolean;

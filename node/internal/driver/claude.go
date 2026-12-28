@@ -198,6 +198,8 @@ type claudeSession struct {
 	usedBoot                   bool
 	stderrBuf                  *boundedTailBuffer
 	mcpConfigPath              string
+	watchdogCfg                TurnWatchdogConfig
+	watchdog                   sessionWatchdogSlot
 	lastContextWindow          atomic.Int64
 	lastAssistantContextTokens atomic.Int64
 	lastAssistantInputTokens   atomic.Int64
@@ -269,12 +271,6 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 		return nil, err
 	}
 	stderrBuf := newBoundedTailBuffer(4096)
-	cmd.Stderr = stderrBuf
-	if err := cmd.Start(); err != nil {
-		cleanupMCP()
-		return nil, err
-	}
-
 	s := &claudeSession{
 		driver:        d,
 		cmd:           cmd,
@@ -286,6 +282,12 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 		usedBoot:      opts.ResumeID != "",
 		stderrBuf:     stderrBuf,
 		mcpConfigPath: mcpCfgPath,
+		watchdogCfg:   resolveWatchdogConfig(opts.TurnWatchdog),
+	}
+	cmd.Stderr = &heartbeatWriter{dst: stderrBuf, onBeat: s.watchdog.Beat}
+	if err := cmd.Start(); err != nil {
+		cleanupMCP()
+		return nil, err
 	}
 	go s.readLoop(stdout)
 	return s, nil
@@ -298,13 +300,14 @@ func NewClaudePipeSession(d *ClaudeDriver, stdin io.WriteCloser, stdout io.Reade
 		d = NewClaudeDriver()
 	}
 	s := &claudeSession{
-		driver:    d,
-		stdin:     stdin,
-		events:    make(chan protocol.AgentEvent, 128),
-		done:      make(chan struct{}),
-		sessionID: opts.ResumeID,
-		bootstrap: opts.BootstrapCtx,
-		usedBoot:  opts.ResumeID != "",
+		driver:      d,
+		stdin:       stdin,
+		events:      make(chan protocol.AgentEvent, 128),
+		done:        make(chan struct{}),
+		sessionID:   opts.ResumeID,
+		bootstrap:   opts.BootstrapCtx,
+		usedBoot:    opts.ResumeID != "",
+		watchdogCfg: resolveWatchdogConfig(opts.TurnWatchdog),
 	}
 	go s.readLoop(stdout)
 	return s
@@ -449,6 +452,7 @@ func (s *claudeSession) readLoop(r io.Reader) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for sc.Scan() {
+		s.watchdog.Beat()
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
@@ -512,6 +516,7 @@ func (s *claudeSession) readLoop(r io.Reader) {
 							s.emit(protocol.AgentEvent{Kind: "message.delta", Delta: blk.Text})
 						}
 					case "tool_use":
+						s.watchdog.ToolStarted()
 						s.emit(protocol.AgentEvent{
 							Kind:    "tool.started",
 							CallID:  blk.ID,
@@ -562,6 +567,7 @@ func (s *claudeSession) readLoop(r io.Reader) {
 			if ev.Message != nil {
 				for _, blk := range ev.Message.Content {
 					if blk.Type == "tool_result" && blk.ToolUseID != "" {
+						s.watchdog.ToolCompleted()
 						ok := !blk.IsError
 						s.emit(protocol.AgentEvent{
 							Kind:   "tool.completed",
@@ -627,6 +633,7 @@ func (s *claudeSession) readLoop(r io.Reader) {
 				st = "failed"
 				s.emit(protocol.AgentEvent{Kind: "error", Code: "claude_error", Message: ev.Result})
 			}
+			s.watchdog.Stop(nil)
 			s.turnMu.Lock()
 			turnID := s.activeTurnID
 			s.activeTurnID = ""
@@ -752,7 +759,7 @@ func writeClaudeMCPConfig(cfgs []MCPServerConfig) string {
 	return p
 }
 
-func (s *claudeSession) SendPrompt(_ context.Context, text string, attachments ...PromptAttachment) error {
+func (s *claudeSession) SendPrompt(ctx context.Context, text string, attachments ...PromptAttachment) error {
 	s.resetTurnAssistantUsage()
 	if s.bootstrap != "" && !s.usedBoot {
 		text = "<shared_context>\n" + s.bootstrap + "\n</shared_context>\n\n" + text
@@ -762,6 +769,20 @@ func (s *claudeSession) SendPrompt(_ context.Context, text string, attachments .
 	s.turnMu.Lock()
 	s.activeTurnID = turnID
 	s.turnMu.Unlock()
+	s.watchdog.Start(ctx, s.watchdogCfg, func(reason string) {
+		s.turnMu.Lock()
+		stillActive := s.activeTurnID == turnID
+		if stillActive {
+			s.activeTurnID = ""
+		}
+		s.turnMu.Unlock()
+		if !stillActive {
+			return
+		}
+		_ = s.Interrupt(context.Background())
+		s.emit(protocol.AgentEvent{Kind: "error", TurnID: turnID, Engine: protocol.EngineClaude, Code: "turn_watchdog_timeout", Message: watchdogTimeoutMessage(reason)})
+		s.emit(protocol.AgentEvent{Kind: "turn.completed", TurnID: turnID, Engine: protocol.EngineClaude, Status: "failed"})
+	})
 	s.emit(protocol.AgentEvent{Kind: "turn.started", TurnID: turnID, Engine: protocol.EngineClaude})
 	if s.driver != nil {
 		s.driver.todayMessages.Add(1)
@@ -801,6 +822,7 @@ func (s *claudeSession) SendPrompt(_ context.Context, text string, attachments .
 			"content": content,
 		},
 	}); err != nil {
+		s.watchdog.Stop(nil)
 		s.turnMu.Lock()
 		if s.activeTurnID == turnID {
 			s.activeTurnID = ""
@@ -839,6 +861,7 @@ func (s *claudeSession) Events() <-chan protocol.AgentEvent { return s.events }
 
 func (s *claudeSession) Close() error {
 	s.closed.Do(func() {
+		s.watchdog.Stop(nil)
 		if s.done != nil {
 			close(s.done)
 		}

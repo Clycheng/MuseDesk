@@ -424,6 +424,10 @@ func (o *Orchestrator) runAgentTurnWithProgress(ctx context.Context, threadID, a
 	wsPath, wsID := o.ensureTurnWorkspace(threadID, agentID, prep.wsPath, prep.wsID)
 	runScope := o.resolveEffectiveScope(wsID, wsPath)
 	activeAcct := o.selectTurnAccount(threadID, prep.engineID, prep.curDefaultQuota)
+	if st, cooling := o.checkEngineQuotaCooldown(prep.engineID, activeAcct.ID); cooling {
+		o.emitQuotaBlockedNotice(threadID, agentID, prep.engineID, st)
+		return "", false
+	}
 	syncKey := threadSyncKey(prep.threadType, agentID, prep.engineID, activeAcct.ID)
 
 	prevSynced, priorCount, drv, supportsTools, agentPerm, hasDrv := o.beginTurnSyncWindow(threadID, agentID, syncKey)
@@ -454,6 +458,10 @@ func (o *Orchestrator) runAgentTurnWithProgress(ctx context.Context, threadID, a
 
 	sess, freshWithBootstrap, releaseSess, err := o.getOrOpenSession(ctx, threadID, agentID, drv, wsPath, syncKey, activeAcct, permOverride)
 	if err != nil {
+		if st, tripped := o.tripEngineQuotaBreaker(threadID, agentID, prep.engineID, activeAcct.ID, err.Error()); tripped {
+			o.emitQuotaBlockedNotice(threadID, agentID, prep.engineID, st)
+			return "", false
+		}
 		o.recordWorkflowTurnError(threadID, err.Error())
 		o.sendEnv("agent.event", threadID, agentID, map[string]any{"kind": "error", "code": "session_open_failed", "message": err.Error()})
 		return "", false
@@ -492,6 +500,19 @@ func (o *Orchestrator) runAgentTurnWithProgress(ctx context.Context, threadID, a
 	res := o.collectTurnEvents(ctx, threadID, wsID, wsPath, agentID, prep.engineID, sess, liveSnap, turnStartedAt, turnCitations, onSideEffect)
 	if res.canceledByCtx && permOverride == "" {
 		o.evictSession(threadID, agentID)
+	}
+	if res.lastErrorMsg != "" {
+		if st, tripped := o.tripEngineQuotaBreaker(threadID, agentID, prep.engineID, activeAcct.ID, res.lastErrorMsg); tripped {
+			if strings.TrimSpace(res.reply) == "" {
+				res.reply = formatQuotaCooldownNotice(st, o.getQuotaBreaker().now())
+			}
+		}
+	} else if matched, _ := DetectQuotaErrorFromReply(res.reply, res.failedTurn, res.sawToolProgress); matched {
+		if st, tripped := o.tripEngineQuotaBreaker(threadID, agentID, prep.engineID, activeAcct.ID, res.reply); tripped {
+			if strings.TrimSpace(res.reply) == "" {
+				res.reply = formatQuotaCooldownNotice(st, o.getQuotaBreaker().now())
+			}
+		}
 	}
 	madeProgress := o.finalizeTurnResult(ctx, threadID, wsPath, agentID, prep.engineID, syncKey, sess, turnState, res)
 	return res.reply, madeProgress

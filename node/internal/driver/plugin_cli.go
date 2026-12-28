@@ -742,7 +742,12 @@ func (s *pluginCLISession) runTurn(callCtx context.Context, text string, attachm
 			mergeCancel()
 		}()
 	}
-	turnCtx, turnCancel := context.WithTimeout(parentCtx, time.Duration(timeoutSec)*time.Second)
+	baseTurnCtx, baseTurnCancel := context.WithTimeout(parentCtx, time.Duration(timeoutSec)*time.Second)
+	wd, turnCtx := NewTurnWatchdog(baseTurnCtx, resolveWatchdogConfig(s.opts.TurnWatchdog), nil)
+	turnCancel := func() {
+		wd.Stop()
+		baseTurnCancel()
+	}
 	s.mu.Lock()
 	s.turnCancel = turnCancel
 	s.mu.Unlock()
@@ -809,20 +814,21 @@ func (s *pluginCLISession) runTurn(callCtx context.Context, text string, attachm
 	var ioWG sync.WaitGroup
 	ioWG.Add(2)
 
-	// Read stdout (plain_stream or jsonl).
+	// Read stdout (plain_stream or jsonl), beating the watchdog on every chunk.
 	go func() {
 		defer ioWG.Done()
+		hbStdout := &heartbeatReader{src: stdoutPipe, onBeat: wd.Beat}
 		if s.cfg.OutputMode == config.PluginOutputModeJSONL {
-			s.streamJSONLStdout(stdoutPipe, turnID, engineID, &emittedText, &jsonlErrMu, &jsonlErrMsg)
+			s.streamJSONLStdout(hbStdout, turnID, engineID, &emittedText, &jsonlErrMu, &jsonlErrMsg)
 		} else {
-			s.streamPlainStdout(stdoutPipe, turnID, engineID, &emittedText)
+			s.streamPlainStdout(hbStdout, turnID, engineID, &emittedText)
 		}
 	}()
 
-	// Capture stderr without polluting assistant message stream.
+	// Capture stderr without polluting assistant message stream, while beating the watchdog.
 	go func() {
 		defer ioWG.Done()
-		_, _ = io.Copy(stderrBuf, stderrPipe)
+		_, _ = io.Copy(&heartbeatWriter{dst: stderrBuf, onBeat: wd.Beat}, stderrPipe)
 	}()
 
 	waitDone := make(chan struct{})
@@ -866,6 +872,23 @@ func (s *pluginCLISession) runTurn(callCtx context.Context, text string, attachm
 			TurnID: turnID,
 			Engine: engineID,
 			Status: "canceled",
+		})
+		return
+	}
+
+	if wdReason := wd.Reason(); wdReason != "" {
+		s.emit(protocol.AgentEvent{
+			Kind:    "error",
+			TurnID:  turnID,
+			Engine:  engineID,
+			Code:    "turn_watchdog_timeout",
+			Message: watchdogTimeoutMessage(wdReason),
+		})
+		s.emit(protocol.AgentEvent{
+			Kind:   "turn.completed",
+			TurnID: turnID,
+			Engine: engineID,
+			Status: "failed",
 		})
 		return
 	}

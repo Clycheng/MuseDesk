@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/musedesk/musedesk/node/internal/diagnostics"
 	"github.com/musedesk/musedesk/node/internal/harvester"
 	"github.com/musedesk/musedesk/node/internal/skillhub"
 	"github.com/musedesk/musedesk/node/internal/storage"
@@ -144,6 +145,9 @@ func (s *Server) handleRequest(req rpcRequest) *rpcResponse {
 			_ = json.Unmarshal(p.Arguments, &args)
 		}
 		text, isErr := s.callTool(p.Name, args, p.Arguments)
+		if shouldSpillMCPToolOutput(p.Name) {
+			text = diagnostics.SpillLargeToolOutput(p.Name, text, !isErr, s.toolSpillDir())
+		}
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
@@ -476,6 +480,43 @@ func (s *Server) callTool(name string, args map[string]any, rawArgs json.RawMess
 	default:
 		return "unknown tool: " + name, true
 	}
+}
+
+// shouldSpillMCPToolOutput limits 4 KB spill truncation to bulk catalog/search tools so
+// structured JSON responses (admin_list_resources / admin_apply_plan) and explicit on-demand
+// reads (read_skill / read_turn / read_session / get_working_memory) are never corrupted.
+func shouldSpillMCPToolOutput(name string) bool {
+	switch name {
+	case "musedesk_search_sessions", "musedesk_search_docs", "musedesk_list_skills":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) toolSpillDir() string {
+	scope := "default"
+	if callerWS, scoped, err := s.resolveCallerWorkspaceScope(); err == nil && scoped && strings.TrimSpace(callerWS) != "" {
+		var b strings.Builder
+		for _, r := range callerWS {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+				b.WriteRune(r)
+			} else {
+				b.WriteByte('_')
+			}
+			if b.Len() >= 48 {
+				break
+			}
+		}
+		if b.Len() > 0 {
+			scope = b.String()
+		}
+	}
+	base := strings.TrimSpace(s.dataDir)
+	if base == "" {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "tmp", "mcp-tool-outputs", scope)
 }
 
 // resolveCallerWorkspaceScope authoritatively resolves the caller's workspace boundary
