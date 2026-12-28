@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/musedesk/musedesk/node/internal/config"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/storage"
 )
@@ -245,6 +246,60 @@ func (o *Orchestrator) IsSelfWrite(path, sig string) bool {
 	return o.probeGuardrails().selfWrites.IsSelfWrite(path, sig)
 }
 
+// resolveSafeProbeSubDir enforces both lexical and symlink-resolved containment inside rootDir (fail-closed).
+func resolveSafeProbeSubDir(rootDir, subPath string) (string, bool) {
+	canonRoot := canonicalProbePath(rootDir)
+	if canonRoot == "" {
+		return "", false
+	}
+	sub := strings.TrimSpace(subPath)
+	if sub == "" {
+		return canonRoot, true
+	}
+	if filepath.IsAbs(sub) {
+		return "", false
+	}
+	cand := filepath.Clean(filepath.Join(canonRoot, sub))
+	if !config.IsWithinRootCrossPlatform(cand, canonRoot) {
+		return "", false
+	}
+	canonTarget := canonicalProbePath(cand)
+	if canonTarget == "" || !config.IsWithinRootCrossPlatform(canonTarget, canonRoot) {
+		return "", false
+	}
+	return canonTarget, true
+}
+
+// recordSelfWriteFromToolEvent extracts workspace-bounded material file paths from side-effect tool summaries.
+func (o *Orchestrator) recordSelfWriteFromToolEvent(wsPath, toolName, summary string) {
+	canonRoot := canonicalProbePath(wsPath)
+	if canonRoot == "" {
+		return
+	}
+	combined := strings.TrimSpace(summary) + " " + strings.TrimSpace(toolName)
+	for _, rawTok := range strings.Fields(combined) {
+		tok := strings.Trim(rawTok, "\"'`()[]{}<>,;:!?，。：；！？")
+		if idx := strings.Index(tok, "="); idx > 0 && idx < len(tok)-1 {
+			tok = strings.Trim(tok[idx+1:], "\"'`")
+		}
+		ext := strings.ToLower(filepath.Ext(tok))
+		if !defaultWorkspaceMaterialExts[ext] {
+			continue
+		}
+		cand := tok
+		if !filepath.IsAbs(cand) {
+			cand = filepath.Join(canonRoot, cand)
+		}
+		canonPath := canonicalProbePath(cand)
+		if canonPath == "" || !config.IsWithinRootCrossPlatform(canonPath, canonRoot) {
+			continue
+		}
+		if info, err := os.Stat(canonPath); err == nil && !info.IsDir() {
+			o.RecordSelfWrite(canonPath)
+		}
+	}
+}
+
 func canonicalProbePath(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -293,15 +348,16 @@ func (o *Orchestrator) checkAndConsumeProbeWakeGuardrails(job storage.ScheduleRo
 	}
 	pending, err := o.store.CountPendingDraftPlans(wsScope)
 	if err != nil {
-		slog.Warn("probe guardrail: count pending drafts failed", "scheduleId", job.ID, "workspaceId", wsScope, "err", err)
+		slog.Warn("probe guardrail: count pending drafts failed (fail-closed)", "scheduleId", job.ID, "workspaceId", wsScope, "err", err)
+		return false, "guardrail_store_error"
 	} else if pending >= MaxPendingDraftsForAutoWake {
 		return false, "pending_drafts_cap"
 	}
 	utcDay := now.UTC().Format("2006-01-02")
 	allowed, _, err := o.store.TryConsumeProbeDailyWake(wsScope, utcDay, MaxDailyAutoWakesPerWorkspace, now.UnixMilli())
 	if err != nil {
-		slog.Warn("probe guardrail: daily wake cap check failed", "scheduleId", job.ID, "workspaceId", wsScope, "err", err)
-		return true, ""
+		slog.Warn("probe guardrail: daily wake cap check failed (fail-closed)", "scheduleId", job.ID, "workspaceId", wsScope, "err", err)
+		return false, "guardrail_store_error"
 	}
 	if !allowed {
 		return false, "daily_wake_cap"

@@ -385,4 +385,54 @@ describe('US-03M1-Web: 0-Token Live Pulse & 30s CEO Command Center', () => {
     expect(barHtml).toContain('data-handoff-state="running"');
     expect(barHtml).toContain('animate-beam-dash');
   });
+
+  it('blocks 1-click green approval on drafts containing destructive deletions (CR P1-3)', () => {
+    const deleteDraft: DraftPlanItem = {
+      id: 'draft_del_1',
+      hostId: 'h1',
+      workspaceId: 'ws_a',
+      sourceThreadId: 'dm-sec',
+      title: '清理旧成员草案',
+      status: 'pending',
+      payloadHash: 'hash_del',
+      payloadJson: JSON.stringify({
+        summary: '整理团队配置',
+        deleteAgentIds: ['a_old_1', 'a_old_2'],
+        deleteGroupIds: ['g_old_1'],
+      }),
+      createdAt: 1700000500000,
+    };
+    const secThread = makeThread({ id: 'h1:dm-sec', rawId: 'dm-sec', type: 'dm', workspaceId: 'ws_a', name: '全局秘书' });
+    const summary = deriveLivePulseSummary({
+      threads: [secThread],
+      agents: [agentDev],
+      pendingDrafts: [deleteDraft],
+      activeWorkspaceId: 'ws_a',
+      workspaces,
+      hostId: 'h1',
+      locale: 'zh-CN',
+    });
+
+    expect(summary.proposalItems).toHaveLength(1);
+    expect(summary.proposalItems[0]?.hasDestructiveDelete).toBe(true);
+    expect(summary.proposalItems[0]?.deleteCount).toBe(3);
+    expect(summary.proposalItems[0]?.tone).toBe('rose');
+    expect(summary.hasUrgentDecision).toBe(true);
+
+    const html = renderToStaticMarkup(
+      <CommandCenterPopover
+        summary={summary}
+        draftActionBusyById={{}}
+        hostOffline={false}
+        onSelectThread={() => {}}
+        onApproveDraft={() => {}}
+        onRejectDraft={() => {}}
+      />,
+    );
+    expect(html).toContain('data-destructive-delete="true"');
+    expect(html).toContain('data-testid="command-center-delete-warning"');
+    expect(html).toContain('data-testid="command-center-review-delete-btn"');
+    expect(html).not.toContain('bg-emerald-500');
+    expect(html).not.toMatch(/批准执行|>Approve</);
+  });
 });

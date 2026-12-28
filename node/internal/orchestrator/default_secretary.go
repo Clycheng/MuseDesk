@@ -87,13 +87,10 @@ func (o *Orchestrator) EnsureDefaultSecretary() (*AgentRecord, bool) {
 	o.mu.Lock()
 	if len(o.agents) > 0 || len(o.threads) > 0 {
 		o.mu.Unlock()
-		return nil, false
-	}
-	for _, existing := range o.agents {
-		if existing != nil && existing.IsPlatformAdmin {
-			o.mu.Unlock()
-			return nil, false
+		if markerPath != "" {
+			_ = os.WriteFile(markerPath, []byte("seeded\n"), 0o600)
 		}
+		return nil, false
 	}
 	engine := o.pickDefaultSecretaryEngineLocked()
 	wsPath := o.defaultWorkspace

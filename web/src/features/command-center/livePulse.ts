@@ -41,6 +41,8 @@ export interface CeoProposalItem {
   statusLabelZh: string;
   statusLabelEn: string;
   tone: 'amber' | 'rose';
+  hasDestructiveDelete?: boolean;
+  deleteCount?: number;
   draft?: DraftPlanItem;
 }
 
@@ -84,15 +86,21 @@ function resolveWsLabel(wsId: string | undefined, workspaces: WorkspaceInfo[] | 
   return !clean ? '' : workspaces?.find((w) => w.id === clean)?.name || (isGeneralWs(clean) ? '通用空间' : clean);
 }
 
-function extractDraftSummary(draft: DraftPlanItem): string {
+function extractDraftMeta(draft: DraftPlanItem): { summary: string; deleteCount: number } {
+  let summary = clip(draft.title || '待批准方案草案', 84);
+  let deleteCount = 0;
   if (draft.payloadJson) {
     try {
       const obj = JSON.parse(draft.payloadJson) as Record<string, unknown>;
       const txt = String(obj.summary || obj.title || '').trim();
-      if (txt) return clip(txt, 84);
+      if (txt) summary = clip(txt, 84);
+      const countArr = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+      const agDel = Math.max(countArr(obj.deleteAgents), countArr(obj.deleteAgentIds));
+      const grpDel = Math.max(countArr(obj.deleteGroups), countArr(obj.deleteGroupIds));
+      deleteCount = agDel + grpDel;
     } catch { /* fallback to draft.title */ }
   }
-  return clip(draft.title || '待批准方案草案', 84);
+  return { summary, deleteCount };
 }
 
 function extractStepLabel(thread: Thread, ids: Set<string>): string | null {
@@ -210,11 +218,14 @@ export function deriveLivePulseSummary({
     const fullTid = d.sourceThreadId ? scopedThreadKey(d.hostId || hostId || '', d.sourceThreadId) : '';
     const src = hostThreads.find((t) => t.id === fullTid || (d.sourceThreadId && t.rawId === d.sourceThreadId));
     if (!matchesScope(activeWorkspaceId, workspaces, src?.workspace, d.workspaceId || src?.workspaceId)) continue;
+    const meta = extractDraftMeta(d);
+    const hasDelete = meta.deleteCount > 0;
     proposalItems.push({
-      id: `draft:${d.id}`, kind: 'draft_plan', priority: 1, title: d.title || '待批准方案草案', summary: extractDraftSummary(d),
+      id: `draft:${d.id}`, kind: 'draft_plan', priority: 1, title: d.title || '待批准方案草案', summary: meta.summary,
       threadId: src?.id || fullTid, threadName: src ? titleOf(src) : '全局秘书', workspaceId: d.workspaceId || src?.workspaceId,
       workspaceName: resolveWsLabel(d.workspaceId || src?.workspaceId, workspaces), createdAt: d.createdAt || 0,
-      statusLabelZh: '方案草案', statusLabelEn: 'Plan Draft', tone: 'amber', draft: d,
+      statusLabelZh: hasDelete ? '含删除审批' : '方案草案', statusLabelEn: hasDelete ? 'Delete Approval' : 'Plan Draft',
+      tone: hasDelete ? 'rose' : 'amber', hasDestructiveDelete: hasDelete, deleteCount: meta.deleteCount, draft: d,
     });
   }
   const addThreadProposal = (

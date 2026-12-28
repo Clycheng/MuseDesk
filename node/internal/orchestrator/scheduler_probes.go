@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/musedesk/musedesk/node/internal/config"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/storage"
 )
@@ -154,12 +153,9 @@ func (o *Orchestrator) probeGitChanged(ctx context.Context, wsPath string, cfg s
 	if dir == "" || storage.IsPseudoWorkspace("", dir) {
 		return false, prevFingerprint, ""
 	}
-	targetDir := dir
-	if sub := strings.TrimSpace(cfg.SubPath); sub != "" {
-		cand := filepath.Clean(filepath.Join(dir, sub))
-		if config.IsWithinRootCrossPlatform(cand, dir) {
-			targetDir = cand
-		}
+	targetDir, ok := resolveSafeProbeSubDir(dir, cfg.SubPath)
+	if !ok {
+		return false, prevFingerprint, ""
 	}
 
 	gctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -293,13 +289,8 @@ func (o *Orchestrator) probeWorkspaceFileChanged(jobID, wsPath string, cfg sched
 	if dir == "" || storage.IsPseudoWorkspace("", dir) {
 		return false, prevFingerprint, "", ""
 	}
-	targetDir := dir
-	if sub := strings.TrimSpace(cfg.SubPath); sub != "" {
-		if cand := filepath.Clean(filepath.Join(dir, sub)); config.IsWithinRootCrossPlatform(cand, dir) {
-			targetDir = cand
-		}
-	}
-	if !isExistingDir(targetDir) {
+	targetDir, ok := resolveSafeProbeSubDir(dir, cfg.SubPath)
+	if !ok || !isExistingDir(targetDir) {
 		return false, prevFingerprint, "", ""
 	}
 	entries, absByRel, err := scanWorkspaceMaterialFiles(targetDir, resolveAllowedMaterialExts(cfg.Extensions))

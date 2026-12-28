@@ -537,3 +537,73 @@ func TestSelfWriteTrackerTTLExpiryAndConcurrency(t *testing.T) {
 		t.Fatalf("expected IsSelfWrite=false after TTL expiry")
 	}
 }
+
+func TestProbeSubPathSymlinkAndTraversalFailClosed(t *testing.T) {
+	wsA := t.TempDir()
+	wsB := t.TempDir()
+	if err := os.WriteFile(filepath.Join(wsB, "secret.md"), []byte("other workspace secret"), 0o600); err != nil {
+		t.Fatalf("write wsB secret: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wsA, "local.md"), []byte("wsA doc"), 0o600); err != nil {
+		t.Fatalf("write wsA doc: %v", err)
+	}
+	linkOut := filepath.Join(wsA, "link_out")
+	if err := os.Symlink(wsB, linkOut); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	o, _ := newProbeTestOrchestrator(t, wsA)
+	defer func() { _ = o.Close() }()
+
+	// 1. Symlink escaping to wsB must fail closed (never leak secret.md and never fall back to wsA root).
+	if trig, fp, sum, snap := o.probeWorkspaceFileChanged("job_sym", wsA, scheduleProbeConfig{SubPath: "link_out"}, "prev"); trig || fp != "prev" || sum != "" || snap != "" {
+		t.Fatalf("expected symlink subPath to fail closed, got trig=%v fp=%q sum=%q snap=%q", trig, fp, sum, snap)
+	}
+	// 2. Lexical ../ escape must fail closed (never fall back to wsA root).
+	if trig, fp, sum, snap := o.probeWorkspaceFileChanged("job_dotdot", wsA, scheduleProbeConfig{SubPath: "../" + filepath.Base(wsB)}, "prev"); trig || fp != "prev" || sum != "" || snap != "" {
+		t.Fatalf("expected ../ subPath to fail closed, got trig=%v fp=%q sum=%q snap=%q", trig, fp, sum, snap)
+	}
+	// 3. probeGitChanged must also fail closed on external symlink subPath.
+	if trig, fp, sum := o.probeGitChanged(context.Background(), wsA, scheduleProbeConfig{SubPath: "link_out"}, "prev_git"); trig || fp != "prev_git" || sum != "" {
+		t.Fatalf("expected git probe symlink subPath to fail closed, got trig=%v fp=%q sum=%q", trig, fp, sum)
+	}
+}
+
+func TestHandleTurnToolEventRecordsSelfWriteAndSuppressesProbeWake(t *testing.T) {
+	wsDir := t.TempDir()
+	o, _ := newProbeTestOrchestrator(t, wsDir)
+	defer func() { _ = o.Close() }()
+
+	// Baseline scan (empty workspace -> silent).
+	trig, fp1, _, snap1 := o.probeWorkspaceFileChanged("job_tool_sw", wsDir, scheduleProbeConfig{}, "")
+	if trig || fp1 == "" {
+		t.Fatalf("expected silent baseline, got trig=%v fp=%q", trig, fp1)
+	}
+	_ = o.store.SaveProbeSnapshot("job_tool_sw", snap1, time.Now().UnixMilli())
+
+	// Simulate an AI tool writing a deliverable markdown file and emitting tool.completed through handleTurnToolEvent.
+	aiFile := filepath.Join(wsDir, "ai-deliverable.md")
+	if err := os.WriteFile(aiFile, []byte("# AI Deliverable\n"), 0o600); err != nil {
+		t.Fatalf("write ai file: %v", err)
+	}
+	okTrue := true
+	liveSnap := &liveTurnSnapshot{}
+	res := &turnStreamResult{}
+	o.handleTurnToolEvent(
+		"dm-a1", "ws_test", wsDir, "a1",
+		protocol.AgentEvent{
+			Kind:    "tool.completed",
+			CallID:  "call_1",
+			Name:    "write_file",
+			Summary: "wrote ai-deliverable.md",
+			OK:      &okTrue,
+		},
+		liveSnap, res, map[string]bool{}, func(_, _, _, _ string) {}, nil,
+	)
+
+	// Next workspace_file_changed probe must suppress wake via self-write fingerprint immunity.
+	trig2, fp2, sum2, _ := o.probeWorkspaceFileChanged("job_tool_sw", wsDir, scheduleProbeConfig{}, fp1)
+	if trig2 || sum2 != "" || fp2 == fp1 {
+		t.Fatalf("expected tool.completed self-write to suppress wake and advance fp, got trig=%v fp=%q sum=%q", trig2, fp2, sum2)
+	}
+}

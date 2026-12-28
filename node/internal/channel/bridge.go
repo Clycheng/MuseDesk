@@ -449,7 +449,7 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 			b.sendReply(target, "MuseDesk 安全红线", VoiceApprovalRefusedNotice)
 			return
 		}
-		isAllow := lower == "y" || lower == "yes" || lower == "1" || text == "允许" || text == "同意" || text == "批准"
+		isAllow := !msg.IsVoice && (lower == "y" || lower == "yes" || lower == "1" || text == "允许" || text == "同意" || text == "批准")
 		isDeny := lower == "n" || lower == "no" || lower == "2" || text == "拒绝" || text == "取消"
 		if isAllow || isDeny {
 			b.mu.Lock()

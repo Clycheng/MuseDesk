@@ -201,12 +201,16 @@ export function CommandCenterPopover({
                 const draft = item.draft;
                 const busyState = draftActionBusyById[draft.id];
                 const disabled = hostOffline || Boolean(busyState);
+                const isDestructive = Boolean(item.hasDestructiveDelete);
                 return (
                   <div
                     key={item.id}
                     data-testid="command-center-proposal-draft"
                     data-draft-id={draft.id}
-                    className="rounded-xl border border-amber-400/20 bg-white/[0.05] p-2.5"
+                    data-destructive-delete={isDestructive ? 'true' : 'false'}
+                    className={`rounded-xl border p-2.5 ${
+                      isDestructive ? 'border-rose-400/35 bg-rose-500/[0.09]' : 'border-amber-400/20 bg-white/[0.05]'
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="min-w-0 text-[12.5px] leading-snug font-semibold text-white">{item.title}</span>
@@ -216,9 +220,22 @@ export function CommandCenterPopover({
                         </span>
                       )}
                     </div>
+                    {isDestructive && (
+                      <div
+                        data-testid="command-center-delete-warning"
+                        className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-rose-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-rose-200 ring-1 ring-rose-400/35"
+                      >
+                        <span>
+                          {pick(
+                            `含 ${item.deleteCount ?? 1} 项高危删除 · 须核对明细后批准`,
+                            `Contains ${item.deleteCount ?? 1} deletion(s) · Review details before approving`,
+                          )}
+                        </span>
+                      </div>
+                    )}
                     <p className="mt-1 line-clamp-2 text-[11.5px] leading-relaxed text-white/65">{item.summary}</p>
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-                      {item.threadId ? (
+                      {item.threadId && !isDestructive ? (
                         <button
                           type="button"
                           onClick={() => jumpToThread(item.threadId)}
@@ -240,15 +257,28 @@ export function CommandCenterPopover({
                           {busyState === 'rejecting' ? <Loader2 size={11} className="animate-spin" /> : <X size={11} />}
                           <span>{busyState === 'rejecting' ? pick('驳回中…', 'Rejecting…') : pick('驳回', 'Reject')}</span>
                         </button>
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => onApproveDraft(draft.id)}
-                          className="inline-flex h-7 items-center gap-1 rounded-full bg-emerald-500 px-2.5 text-[11px] font-semibold text-black transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45"
-                        >
-                          {busyState === 'approving' ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} strokeWidth={2.75} />}
-                          <span>{busyState === 'approving' ? pick('执行中…', 'Applying…') : pick('批准执行', 'Approve')}</span>
-                        </button>
+                        {isDestructive ? (
+                          <button
+                            type="button"
+                            data-testid="command-center-review-delete-btn"
+                            disabled={!item.threadId}
+                            onClick={() => item.threadId && jumpToThread(item.threadId)}
+                            className="inline-flex h-7 items-center gap-1 rounded-full bg-rose-500 px-2.5 text-[11px] font-semibold text-white transition hover:bg-rose-400 disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <span>{pick('核对删除明细', 'Review Deletions')}</span>
+                            <ExternalLink size={10} />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => onApproveDraft(draft.id)}
+                            className="inline-flex h-7 items-center gap-1 rounded-full bg-emerald-500 px-2.5 text-[11px] font-semibold text-black transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            {busyState === 'approving' ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} strokeWidth={2.75} />}
+                            <span>{busyState === 'approving' ? pick('执行中…', 'Applying…') : pick('批准执行', 'Approve')}</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>

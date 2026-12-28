@@ -455,7 +455,9 @@ func (o *Orchestrator) ImportVaultPayload(ctx context.Context, payload *syncvaul
 		safeID := sanitizeDocFilename(sd.ID)
 		mirrorPath := filepath.Join(docsDir, safeID+".md")
 		if strings.TrimSpace(sd.Content) != "" {
-			_ = os.WriteFile(mirrorPath, []byte(sd.Content), 0o600)
+			if werr := os.WriteFile(mirrorPath, []byte(sd.Content), 0o600); werr == nil {
+				o.RecordSelfWrite(mirrorPath)
+			}
 		}
 		wsID := sd.WorkspaceID
 		if wsID == "" {

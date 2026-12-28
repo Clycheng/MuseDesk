@@ -143,11 +143,12 @@ func (t *OpenAICompatVoiceTranscriber) Transcribe(ctx context.Context, audioByte
 		return "", errors.New(redactASRSecret(fmt.Sprintf("read asr response: %v", err), t.apiKey))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet := strings.TrimSpace(string(raw))
-		if len(snippet) > 240 {
-			snippet = snippet[:240]
+		redacted := redactASRSecret(strings.TrimSpace(string(raw)), t.apiKey)
+		runes := []rune(redacted)
+		if len(runes) > 240 {
+			redacted = string(runes[:240])
 		}
-		return "", errors.New(redactASRSecret(fmt.Sprintf("asr http %d: %s", resp.StatusCode, snippet), t.apiKey))
+		return "", errors.New(redactASRSecret(fmt.Sprintf("asr http %d: %s", resp.StatusCode, redacted), t.apiKey))
 	}
 
 	var parsed struct {

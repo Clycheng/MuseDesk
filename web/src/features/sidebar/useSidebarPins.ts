@@ -76,7 +76,9 @@ export function useSidebarPins(hostId?: string | null): SidebarPinsController {
           hostId,
           latest.filter((id) => id !== target),
         );
-        nextDismissed = writeDismissedDefaultPinIds(hostId, [target, ...latestDismissed]);
+        nextDismissed = !explicitlyPinned
+          ? writeDismissedDefaultPinIds(hostId, [target, ...latestDismissed])
+          : latestDismissed;
         nowPinned = false;
       } else {
         nextPinned = writePinnedThreadIds(hostId, togglePinnedThreadId(latest, target));
