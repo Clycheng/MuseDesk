@@ -105,6 +105,7 @@ export function SidebarGeekLists({
                         )}
                         <span className="relative z-10">
                           <GroupAvatar
+                            threadId={g.rawId || g.id}
                             members={g.members.map((id) => agentById(id)).filter(Boolean) as Agent[]}
                             fallbackName={g.name}
                             size={42}

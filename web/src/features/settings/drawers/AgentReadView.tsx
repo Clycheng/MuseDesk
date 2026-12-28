@@ -296,6 +296,7 @@ export function AgentReadSections({
                 className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[var(--fill)]"
               >
                 <GroupAvatar
+                  threadId={g.rawId || g.id}
                   members={g.members.map((id) => agents.find((x) => x.id === id)).filter(Boolean) as Agent[]}
                   fallbackName={g.name}
                   size={30}

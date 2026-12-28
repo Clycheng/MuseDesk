@@ -77,6 +77,7 @@ export function TrustedPartnersReadSection({
                 >
                   {pt.type === 'group' ? (
                     <GroupAvatar
+                      threadId={pt.rawId || pt.id}
                       members={pt.members.map((id) => agents.find((x) => x.id === id)).filter(Boolean) as Agent[]}
                       fallbackName={ptName}
                       size={18}

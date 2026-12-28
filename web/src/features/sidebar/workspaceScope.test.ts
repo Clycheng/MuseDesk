@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   filterWorkspaceAgents,
+  filterWorkspaceGroups,
   findBestMatchingWorkspace,
   GENERAL_WORKSPACE_ID,
   isPathWithinWorkspaceRoot,
@@ -105,6 +106,63 @@ describe('workspaceScope isolation helpers', () => {
     expect(filterWorkspaceAgents(hostAgents, threads, 'ws_app_v2', workspaces, '').map((a) => a.id)).toEqual(['a_v2']);
     expect(filterWorkspaceAgents(hostAgents, threads, 'all', workspaces, 'secretary').map((a) => a.id)).toEqual([
       'a_general',
+    ]);
+  });
+
+  it('filters workspace groups case-insensitively by group name and member names', () => {
+    const makeAgent = (id: string, name: string): Agent => ({
+      id: `h1:${id}`,
+      rawId: id,
+      hostId: 'h1',
+      name,
+      role: 'Engineer',
+      engine: 'codex',
+      grad: 0,
+      workspace: '/code/app',
+      status: 'idle',
+    });
+    const makeGroup = (id: string, name: string, workspaceId: string, workspace: string, members: string[]): Thread => ({
+      id: `h1:${id}`,
+      rawId: id,
+      hostId: 'h1',
+      type: 'group',
+      name,
+      agentId: '',
+      members,
+      lead: members[0] || '',
+      workspace,
+      workspaceId,
+      changes: 0,
+      writer: null,
+      typing: [],
+      messages: [],
+    });
+
+    const hostAgents = [
+      makeAgent('a_fe', 'MuseDesk前端工程师'),
+      makeAgent('a_guyan', '顾言'),
+      makeAgent('a_alice', 'Alice Chen'),
+    ];
+    const threads: Thread[] = [
+      makeGroup('g_muse', 'MuseDesk项目', 'ws_app', '/code/app', ['h1:a_fe', 'h1:a_guyan']),
+      makeGroup('g_ops', 'Ops Sync', 'ws_app', '/code/app', ['h1:a_alice']),
+      makeGroup('g_v2', 'MuseDesk V2', 'ws_app_v2', '/code/app-v2', ['h1:a_guyan']),
+    ];
+
+    // Case-insensitive group name match
+    expect(filterWorkspaceGroups(threads, 'h1', hostAgents, 'ws_app', workspaces, 'musedesk').map((g) => g.rawId)).toEqual([
+      'g_muse',
+    ]);
+    // Member name match (Chinese and case-insensitive English)
+    expect(filterWorkspaceGroups(threads, 'h1', hostAgents, 'ws_app', workspaces, '顾言').map((g) => g.rawId)).toEqual([
+      'g_muse',
+    ]);
+    expect(filterWorkspaceGroups(threads, 'h1', hostAgents, 'ws_app', workspaces, 'alice').map((g) => g.rawId)).toEqual([
+      'g_ops',
+    ]);
+    // Workspace isolation still holds when searching across spaces
+    expect(filterWorkspaceGroups(threads, 'h1', hostAgents, 'ws_app_v2', workspaces, '顾言').map((g) => g.rawId)).toEqual([
+      'g_v2',
     ]);
   });
 });

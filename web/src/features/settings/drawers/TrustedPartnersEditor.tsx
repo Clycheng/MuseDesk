@@ -125,6 +125,7 @@ export function TrustedPartnersEditor({
                   >
                     {cand.type === 'group' ? (
                       <GroupAvatar
+                        threadId={cand.rawId || cand.id}
                         members={cand.members.map((id) => agents.find((x) => x.id === id)).filter(Boolean) as Agent[]}
                         fallbackName={displayName}
                         size={26}

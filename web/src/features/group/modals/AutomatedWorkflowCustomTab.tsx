@@ -138,7 +138,7 @@ export function AutomatedWorkflowCustomTab({
                   <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent)] dark:text-[#60a5fa]">
                     {idx + 1}
                   </span>
-                  <AgentAvatar name={owner?.name || '?'} grad={owner?.grad ?? idx} size={26} />
+                  <AgentAvatar name={owner?.name || '?'} rawId={owner?.rawId || st.agentRawId} grad={owner?.grad} size={26} />
                   <span className="max-w-[76px] shrink-0 truncate text-xs font-semibold text-[var(--ink)]">{owner?.name}</span>
                   <input
                     type="text"

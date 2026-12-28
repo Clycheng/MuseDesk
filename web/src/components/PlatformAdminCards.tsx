@@ -158,7 +158,12 @@ export function PlatformAdminPlanCard({
                   className="flex items-start gap-2.5 rounded-xl bg-[var(--surface-solid)] px-3 py-2 ring-1 ring-black/5 dark:ring-white/8"
                 >
                   <span className="mt-0.5 shrink-0">
-                    <AgentAvatar name={ag.name} grad={typeof ag.grad === 'number' ? ag.grad : idx % 6} size={26} />
+                    <AgentAvatar
+                      name={ag.name}
+                      rawId={ag.name}
+                      grad={typeof ag.grad === 'number' ? ag.grad : undefined}
+                      size={26}
+                    />
                   </span>
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
@@ -457,7 +462,7 @@ export function PlatformAdminReceiptCard({
             );
           })}
 
-          {createdAgents.map((ag, idx) => {
+          {createdAgents.map((ag) => {
             const exists = threads.some((th) => th.id === ag.threadId);
             return (
               <div
@@ -466,7 +471,12 @@ export function PlatformAdminReceiptCard({
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   <span className="shrink-0">
-                    <AgentAvatar name={ag.name} grad={typeof ag.grad === 'number' ? ag.grad : idx % 6} size={24} />
+                    <AgentAvatar
+                      name={ag.name}
+                      rawId={ag.agentId || ag.name}
+                      grad={typeof ag.grad === 'number' ? ag.grad : undefined}
+                      size={24}
+                    />
                   </span>
                   <div className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--ink)]">
                     <span className="font-semibold">{ag.name}</span>

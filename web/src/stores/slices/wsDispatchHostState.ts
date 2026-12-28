@@ -1,4 +1,5 @@
-import { GRADS, normalizeAgentProfile, toUIEngineKey } from '@/lib/constants';
+import { resolveAvatarGradIndex } from '@/lib/avatarIdentity';
+import { normalizeAgentProfile, toUIEngineKey } from '@/lib/constants';
 import { hostWS } from '@/lib/ws';
 import { buildReadCursor, reconcileReadStateOnHostSync } from '@musedesk/core';
 import {
@@ -47,8 +48,13 @@ export function handleHostStateEnvelope(
   get: StoreGet,
 ): void {
   const wsDefault = String(b.workspace || '主机工作区');
-  const rawAgents = (b.agents as Array<Record<string, unknown>>) || [];
-  const rawThreads = (b.threads as Array<Record<string, unknown>>) || [];
+  const cmpRawId = (a: Record<string, unknown>, b: Record<string, unknown>) => {
+    const ka = String(a.id || '');
+    const kb = String(b.id || '');
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  };
+  const rawAgents = [...((b.agents as Array<Record<string, unknown>>) || [])].sort(cmpRawId);
+  const rawThreads = [...((b.threads as Array<Record<string, unknown>>) || [])].sort(cmpRawId);
   const rawActiveTurns = (b.activeTurns as Array<Record<string, unknown>>) || [];
   const activeByThread = new Map<string, Record<string, unknown>>();
   for (const turn of rawActiveTurns) {
@@ -56,7 +62,7 @@ export function handleHostStateEnvelope(
     if (tRawId) activeByThread.set(tRawId, turn);
   }
 
-  const newAgents: Agent[] = rawAgents.map((a, idx) => {
+  const newAgents: Agent[] = rawAgents.map((a) => {
     const parsedProfile = normalizeAgentProfile(a.profile as AgentProfile | undefined);
     const rawTrusted = Array.isArray(a.trustedRelayTargets)
       ? (a.trustedRelayTargets as unknown[])
@@ -71,7 +77,7 @@ export function handleHostStateEnvelope(
       name: String(a.name || 'Agent'),
       role: String(a.role || '开发助手'),
       engine: a.engine ? toUIEngineKey(String(a.engine)) : 'Antigravity',
-      grad: typeof parsedProfile?.grad === 'number' ? parsedProfile.grad % GRADS.length : idx % GRADS.length,
+      grad: resolveAvatarGradIndex(String(a.id || ''), parsedProfile?.grad),
       workspace: String(a.workspacePath || wsDefault),
       permissionMode:
         a.permissionMode === 'ask' ? 'ask' : a.permissionMode === 'readonly' ? 'readonly' : 'auto',

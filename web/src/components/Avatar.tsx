@@ -14,33 +14,43 @@ import {
   SquareTerminal,
   Terminal,
 } from 'lucide-react';
-import { GRADS, toBackendEngineId, toUIEngineKey } from '@/lib/constants';
+import { AVATAR_PALETTE, extractAvatarGlyph, resolveAvatarGradIndex } from '@/lib/avatarIdentity';
+import { toBackendEngineId, toUIEngineKey } from '@/lib/constants';
 import type { Agent, EngineInfo, EngineKey, EngineKind, Host } from '@/types/musedesk';
 
 export function AgentAvatar({
   name,
-  grad = 0,
+  grad,
+  rawId,
+  workspaceName,
   size = 40,
   status,
 }: {
   name: string;
   grad?: number;
+  rawId?: string;
+  workspaceName?: string;
   size?: number;
   status?: Agent['status'];
 }) {
-  const [c1, c2] = GRADS[grad % GRADS.length];
+  const gradIdx = resolveAvatarGradIndex(rawId || name || 'agent', grad);
+  const [c1, c2] = AVATAR_PALETTE[gradIdx];
+  const glyph = extractAvatarGlyph(name, workspaceName);
+  const fontSize = glyph.length > 1 ? Math.max(9, Math.round(size * 0.33)) : Math.round(size * 0.42);
   return (
     <span className="relative inline-flex shrink-0">
       <span
-        className="inline-flex items-center justify-center rounded-full font-semibold text-white shadow-sm select-none"
+        data-avatar-shape="circle"
+        data-avatar-grad={gradIdx}
+        className="inline-flex items-center justify-center rounded-full leading-none font-semibold tracking-tight text-white shadow-sm select-none"
         style={{
           width: size,
           height: size,
-          fontSize: Math.round(size * 0.42),
+          fontSize,
           background: `linear-gradient(145deg, ${c1}, ${c2})`,
         }}
       >
-        {(name || '?').slice(0, 1)}
+        {glyph}
       </span>
       {status && status !== 'idle' && (
         <span
@@ -53,22 +63,36 @@ export function AgentAvatar({
   );
 }
 
-export function GroupAvatar({ members, fallbackName, size = 40 }: { members: Agent[]; fallbackName: string; size?: number }) {
-  const pair = members.slice(0, 2);
-  if (pair.length === 0) {
-    return <AgentAvatar name={fallbackName || '群'} grad={2} size={size} />;
-  }
-  const inner = Math.round(size * 0.66);
+export function GroupAvatar({
+  fallbackName,
+  threadId,
+  workspaceName,
+  size = 40,
+}: {
+  members?: Agent[];
+  fallbackName: string;
+  threadId?: string;
+  workspaceName?: string;
+  size?: number;
+}) {
+  const seed = threadId || fallbackName || 'group';
+  const gradIdx = resolveAvatarGradIndex(`group:${seed}`);
+  const [c1, c2] = AVATAR_PALETTE[gradIdx];
+  const glyph = extractAvatarGlyph(fallbackName || '群', workspaceName);
+  const fontSize = glyph.length > 1 ? Math.max(9, Math.round(size * 0.33)) : Math.round(size * 0.42);
   return (
-    <span className="relative inline-block shrink-0 align-middle" style={{ width: size, height: size }}>
-      <span className="absolute top-0 left-0">
-        <AgentAvatar name={pair[0].name} grad={pair[0].grad} size={inner} />
-      </span>
-      {pair[1] && (
-        <span className="absolute right-0 bottom-0 rounded-full ring-2 ring-[var(--surface-solid)]">
-          <AgentAvatar name={pair[1].name} grad={pair[1].grad} size={inner} />
-        </span>
-      )}
+    <span
+      data-avatar-shape="squircle"
+      data-avatar-grad={gradIdx}
+      className="inline-flex shrink-0 items-center justify-center rounded-[28%] leading-none font-semibold tracking-tight text-white shadow-sm select-none align-middle"
+      style={{
+        width: size,
+        height: size,
+        fontSize,
+        background: `linear-gradient(145deg, ${c1}, ${c2})`,
+      }}
+    >
+      {glyph}
     </span>
   );
 }
