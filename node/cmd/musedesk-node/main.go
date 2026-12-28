@@ -1334,6 +1334,7 @@ func startDaemon(cfg *config.NodeConfig, heldLock *config.InstanceLock) error {
 			})
 		}
 	})
+	bridge.SetWebURL(cfg.ServerURL)
 	orch.AttachChannelBridge(bridge)
 	bridge.Start(ctx)
 	defer bridge.Stop()

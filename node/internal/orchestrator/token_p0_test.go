@@ -95,6 +95,20 @@ func TestP0_1_CapabilityPrimerPrefixStableAcrossSessionGrowth(t *testing.T) {
 	if strings.Contains(after, "indexing 5 historical") {
 		t.Fatalf("dynamic session count leaked into capability primer: %s", after)
 	}
+	for _, want := range []string{
+		"## Response Structure (Summary-First)",
+		"<!--MUSEDESK_DETAILS-->",
+		"[REVIEW:PASS]",
+		"@member",
+	} {
+		if !strings.Contains(after, want) {
+			t.Fatalf("expected static summary-first instruction %q in capability primer:\n%s", want, after)
+		}
+	}
+	// Verify second direct call without state changes is also byte-for-byte identical.
+	if third := orch.buildCapabilityPrimer(a.ID); third != after {
+		t.Fatalf("expected repeated buildCapabilityPrimer calls to remain byte-identical")
+	}
 }
 
 func TestP0_2_L0DocsOnlyInjectPinnedUpTo3AndTruncate800Runes(t *testing.T) {

@@ -55,6 +55,10 @@ func (o *Orchestrator) buildCapabilityPrimer(agentID string) string {
 			sb.WriteString("\n")
 		}
 	}
+	sb.WriteString("\n## Response Structure (Summary-First)\n")
+	sb.WriteString("- For replies over 180 chars or containing long tables, code, or multi-step reasoning, lead with 2-4 plain-language lines stating: verdict/result, key numbers or red-flag risks, and the clear next action (e.g., no action needed, or pick option A vs B). Never open with filler like \"analysis complete, expand below\", and never hide errors, objections, or financial losses only inside the details block.\n")
+	sb.WriteString("- Follow the summary with a standalone line `<!--MUSEDESK_DETAILS-->`, then place full tables, source evidence, diffs, and derivations below it.\n")
+	sb.WriteString("- For short replies (<= 180 chars), reply directly without the marker. Keep workflow review tags (`[REVIEW:PASS]`/`[REVIEW:REJECT]`) and group `@member` handoffs intact.\n")
 	return strings.TrimSpace(sb.String())
 }
 

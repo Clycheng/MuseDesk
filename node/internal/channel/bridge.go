@@ -64,17 +64,19 @@ type pendingApproval struct {
 // Bridge routes inbound IM messages (WeChat ClawBot, Feishu, etc.) into the local
 // MuseDesk Orchestrator and streams completed replies & approval prompts back to mobile IM.
 type Bridge struct {
-	mu           sync.Mutex
-	baseDir      string
-	store        *ConfigStore
-	cfg          *ChannelsConfig
-	backend      HostBackend
-	adapters     map[ChannelKind]Adapter
-	ctx          context.Context
-	cancel       context.CancelFunc
-	pending      map[string]*pendingReply    // threadID -> active IM reply collector
-	approvals    map[string]*pendingApproval // chatKey -> pending approval prompt
-	onStatusPush func(snapshot map[string]any)
+	mu            sync.Mutex
+	baseDir       string
+	store         *ConfigStore
+	cfg           *ChannelsConfig
+	backend       HostBackend
+	adapters      map[ChannelKind]Adapter
+	ctx           context.Context
+	cancel        context.CancelFunc
+	pending       map[string]*pendingReply     // threadID -> active IM reply collector
+	approvals     map[string]*pendingApproval  // chatKey -> pending approval prompt
+	webURL        string                       // normalized web console URL for summary footers
+	cachedDetails map[string]detailsCacheEntry // chatKey -> latest collapsed details (in-memory, bounded)
+	onStatusPush  func(snapshot map[string]any)
 }
 
 func NewBridge(baseDir string, backend HostBackend, onStatusPush func(map[string]any)) *Bridge {
@@ -84,14 +86,15 @@ func NewBridge(baseDir string, backend HostBackend, onStatusPush func(map[string
 		cfg = &ChannelsConfig{ChatBindings: map[string]string{}}
 	}
 	return &Bridge{
-		baseDir:      baseDir,
-		store:        store,
-		cfg:          cfg,
-		backend:      backend,
-		adapters:     map[ChannelKind]Adapter{},
-		pending:      map[string]*pendingReply{},
-		approvals:    map[string]*pendingApproval{},
-		onStatusPush: onStatusPush,
+		baseDir:       baseDir,
+		store:         store,
+		cfg:           cfg,
+		backend:       backend,
+		adapters:      map[ChannelKind]Adapter{},
+		pending:       map[string]*pendingReply{},
+		approvals:     map[string]*pendingApproval{},
+		cachedDetails: map[string]detailsCacheEntry{},
+		onStatusPush:  onStatusPush,
 	}
 }
 
@@ -154,10 +157,10 @@ func (b *Bridge) Snapshot() map[string]any {
 		"defaultThreadId": b.cfg.DefaultThreadID,
 		"channels":        statuses,
 		"feishu": map[string]any{
-			"enabled":       b.cfg.Feishu.Enabled,
-			"appId":         b.cfg.Feishu.AppID,
-			"hasAppSecret":  b.cfg.Feishu.AppSecret != "",
-			"domain":        b.cfg.Feishu.Domain,
+			"enabled":      b.cfg.Feishu.Enabled,
+			"appId":        b.cfg.Feishu.AppID,
+			"hasAppSecret": b.cfg.Feishu.AppSecret != "",
+			"domain":       b.cfg.Feishu.Domain,
 		},
 		"weixin": map[string]any{
 			"enabled":  b.cfg.Weixin.Enabled,
@@ -497,6 +500,7 @@ func (b *Bridge) handleSlashCommand(target OutboundTarget, key, text string) {
 			"- `/switch <序号或名称>` 切换当前对话",
 			"- `/use claude | codex | antigravity` 热切换 AI 引擎",
 			"- `/quota` 查看各引擎实时剩余额度",
+			"- `/more` 展开最近一条回复的完整详情",
 			"- `/stop` 立即中断当前生成",
 			"- 遇到审批卡片时，回复 `允许`（或 `y`）/ `拒绝`（或 `n`）",
 		}, "\n"))
@@ -546,6 +550,7 @@ func (b *Bridge) handleSlashCommand(target OutboundTarget, key, text string) {
 		}
 		b.mu.Lock()
 		b.cfg.ChatBindings[key] = matched.ID
+		delete(b.cachedDetails, key)
 		_ = b.store.Save(b.cfg)
 		b.mu.Unlock()
 		b.sendReply(target, "已切换会话", fmt.Sprintf("当前已绑定 **%s**（%s），直接发消息即可继续。", matched.Name, matched.Engine))
@@ -569,6 +574,9 @@ func (b *Bridge) handleSlashCommand(target OutboundTarget, key, text string) {
 	case "/quota":
 		summary := b.backend.FormatQuotasSummary()
 		b.sendReply(target, "实时引擎额度", summary)
+
+	case "/more":
+		b.handleMoreCommand(target, key)
 
 	case "/stop":
 		cur, _ := b.resolveThreadForChat(target.Channel, target.ChatID)
@@ -669,7 +677,7 @@ func (b *Bridge) ObserveEnvelope(env protocol.Envelope) {
 		b.mu.Unlock()
 		go func() {
 			if replyText != "" {
-				b.sendReply(target, title, replyText)
+				b.sendReply(target, title, b.prepareOutboundText(chatKey(target.Channel, target.ChatID), replyText))
 			}
 			if len(mediaItems) > 0 {
 				b.sendMediaItems(target, mediaItems)
@@ -710,7 +718,7 @@ func (b *Bridge) NotifyScheduledResult(title, text string) {
 	mediaItems := extractFileLinksFromText(text)
 	for _, target := range targets {
 		go func(tg OutboundTarget) {
-			b.sendReply(tg, title, text)
+			b.sendReply(tg, title, b.prepareOutboundText(chatKey(tg.Channel, tg.ChatID), text))
 			if len(mediaItems) > 0 {
 				b.sendMediaItems(tg, mediaItems)
 			}
