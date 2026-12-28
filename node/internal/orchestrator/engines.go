@@ -42,6 +42,9 @@ func (o *Orchestrator) loadCustomEnginesLocked() {
 		if err := config.ValidateCustomEngineConfig(&cp); err != nil {
 			continue
 		}
+		if isCloudSandboxMode() && !config.IsCloudSandboxAllowedEngineKind(cp.Kind) {
+			continue
+		}
 		eid := protocol.EngineID(cp.ID)
 		o.drivers[eid] = o.newCustomDriver(cp)
 		o.customOrder = append(o.customOrder, eid)
@@ -316,6 +319,13 @@ func stringField(body map[string]any, key string) string {
 }
 
 func (o *Orchestrator) handleEnginesUpsert(ctx context.Context, body map[string]any) {
+	if isCloudSandboxMode() {
+		o.sendEnv("engines.upsert.result", "", "", map[string]any{
+			"ok":    false,
+			"error": cloudSandboxEngineLockMsg,
+		})
+		return
+	}
 	if o.engineStore == nil {
 		o.sendEnv("engines.upsert.result", "", "", map[string]any{
 			"ok":    false,
@@ -376,6 +386,13 @@ func (o *Orchestrator) handleEnginesUpsert(ctx context.Context, body map[string]
 }
 
 func (o *Orchestrator) handleEnginesDelete(ctx context.Context, id string) {
+	if isCloudSandboxMode() {
+		o.sendEnv("engines.delete.result", "", "", map[string]any{
+			"ok":    false,
+			"error": cloudSandboxEngineLockMsg,
+		})
+		return
+	}
 	if o.engineStore == nil {
 		o.sendEnv("engines.delete.result", "", "", map[string]any{
 			"ok":    false,

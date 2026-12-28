@@ -58,6 +58,15 @@ func (o *Orchestrator) emitUpgradeProgress(ev upgrade.ProgressEvent) {
 // Security invariant: it accepts NO URL, filename, or SHA-256 from the WebSocket payload;
 // it exclusively downloads from the paired syncServerURL's /downloads/manifest.json.
 func (o *Orchestrator) HandleNodeUpgrade(ctx context.Context) {
+	if isCloudSandboxMode() {
+		o.emitUpgradeProgress(upgrade.ProgressEvent{
+			Stage:          "failed",
+			CurrentVersion: o.getNodeVersion(),
+			Code:           "cloud_sandbox_disabled",
+			Message:        cloudSandboxUpgradeLockMsg,
+		})
+		return
+	}
 	o.upgradeMu.Lock()
 	if o.upgrading {
 		o.upgradeMu.Unlock()

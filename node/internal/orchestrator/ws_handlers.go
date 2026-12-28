@@ -177,6 +177,14 @@ func (o *Orchestrator) handleIncomingAgentCreate(body map[string]any) {
 			parsedProfile = p
 		}
 	}
+	if isCloudSandboxMode() && strings.TrimSpace(wsPath) != "" && strings.TrimSpace(wsPath) != GeneralWorkspaceKey {
+		safeWS, serr := validateCloudSandboxWorkspaceDir(wsPath)
+		if serr != nil {
+			o.sendEnv("error", "", "", map[string]any{"code": "cloud_sandbox_restricted", "message": serr.Error()})
+			return
+		}
+		wsPath = safeWS
+	}
 	o.CreateAgentWithOptions(CreateAgentOptions{
 		Name:          name,
 		Role:          role,
@@ -250,6 +258,10 @@ func (o *Orchestrator) handleIncomingGroupAndWorkflow(ctx context.Context, env p
 func (o *Orchestrator) handleIncomingWorkspaceAndSkills(ctx context.Context, env protocol.Envelope) bool {
 	switch env.Type {
 	case "workspace.diff":
+		if isCloudSandboxMode() {
+			o.sendEnv("workspace.diff.result", env.ThreadID, "", map[string]any{"diff": "", "error": cloudSandboxShellLockMsg})
+			return true
+		}
 		ws := o.defaultWorkspace
 		if t := o.getThread(env.ThreadID); t != nil && t.WorkspacePath != "" {
 			ws = t.WorkspacePath
@@ -257,6 +269,10 @@ func (o *Orchestrator) handleIncomingWorkspaceAndSkills(ctx context.Context, env
 		diff, _ := workspace.InspectDiff(ctx, ws)
 		o.sendEnv("workspace.diff.result", env.ThreadID, "", map[string]any{"diff": diff})
 	case "workspace.commit":
+		if isCloudSandboxMode() {
+			o.sendEnv("workspace.commit.result", env.ThreadID, "", map[string]any{"ok": false, "error": cloudSandboxShellLockMsg})
+			return true
+		}
 		msg, _ := env.Body["message"].(string)
 		ws := o.defaultWorkspace
 		if t := o.getThread(env.ThreadID); t != nil && t.WorkspacePath != "" {

@@ -1364,6 +1364,12 @@ func (o *Orchestrator) SetAgentWorkspace(agentID, wsPath string) error {
 	if wsPath == GeneralWorkspaceKey {
 		wsPath = o.generalWorkspaceDir()
 	}
+	if sandboxWS, serr := validateCloudSandboxWorkspaceDir(wsPath); serr != nil {
+		o.sendEnv("error", "dm-"+agentID, agentID, map[string]any{"code": "cloud_sandbox_restricted", "message": serr.Error()})
+		return serr
+	} else if isCloudSandboxMode() {
+		wsPath = sandboxWS
+	}
 	wsID := o.lookupWorkspaceID(wsPath)
 	o.mu.Lock()
 	a, ok := o.agents[agentID]

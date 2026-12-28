@@ -175,6 +175,13 @@ func (o *Orchestrator) handleClaudeCompatEngineTest(ctx context.Context, targetI
 }
 
 func (o *Orchestrator) handleEnginesTest(ctx context.Context, body map[string]any) {
+	if isCloudSandboxMode() {
+		o.sendEnv("engines.test.result", "", "", map[string]any{
+			"ok":    false,
+			"error": cloudSandboxEngineLockMsg,
+		})
+		return
+	}
 	in := parseUpsertEngineInput(body)
 	targetID := strings.ToLower(strings.TrimSpace(in.ID))
 	var existing *config.CustomEngineConfig

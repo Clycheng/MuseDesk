@@ -349,7 +349,7 @@ func (o *Orchestrator) snapshotActiveAdminPermissionsLocked() []ActiveAdminPermi
 }
 
 func (o *Orchestrator) generalWorkspacePath() string {
-	return filepath.Join(filepath.Dir(o.dataDir), "general")
+	return cloudSandboxGeneralWorkspacePath(o.dataDir)
 }
 
 func (o *Orchestrator) workspaceDisplayInfo(wsID, wsPath string, wsByID map[string]storage.WorkspaceRow, wsByPath map[string]storage.WorkspaceRow) (resolvedID, name string, isGeneral bool) {
@@ -1046,7 +1046,7 @@ func (o *Orchestrator) validateAdminWorkspacePath(raw string) (string, error) {
 	if err := checkPathSafety(realPath); err != nil {
 		return "", err
 	}
-	return realPath, nil
+	return validateCloudSandboxWorkspaceDir(realPath)
 }
 
 type resolvedAdminWorkspace struct {

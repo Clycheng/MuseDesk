@@ -180,6 +180,12 @@ func (o *Orchestrator) sanitizeWorkspaceRoots(currentWSID, currentRootPath strin
 			(norm != "" && (config.IsSensitiveDir(norm) || config.IsSensitiveLocalPath(norm))) {
 			return nil, fmt.Errorf("directory %q is blocked by security policy", filepath.Base(p))
 		}
+		if sandboxed, serr := validateCloudSandboxWorkspaceDir(p); serr != nil {
+			return nil, serr
+		} else if isCloudSandboxMode() {
+			p = sandboxed
+			norm = normalizeWorkspaceCompare(p)
+		}
 		checkPath := norm
 		if checkPath == "" {
 			checkPath = p
@@ -301,6 +307,12 @@ func (o *Orchestrator) handleWorkspaceCreate(body map[string]any) {
 	if config.IsSensitiveDir(rootPath) || config.IsSensitiveLocalPath(rootPath) {
 		o.sendEnv("workspace.create.result", "", "", map[string]any{"ok": false, "error": "rootPath is blocked by security policy"})
 		return
+	}
+	if sandboxRoot, serr := validateCloudSandboxWorkspaceDir(rootPath); serr != nil {
+		o.sendEnv("workspace.create.result", "", "", map[string]any{"ok": false, "error": serr.Error()})
+		return
+	} else if isCloudSandboxMode() {
+		rootPath = sandboxRoot
 	}
 	if st, err := os.Stat(rootPath); err != nil || !st.IsDir() {
 		o.sendEnv("workspace.create.result", "", "", map[string]any{"ok": false, "error": "rootPath does not exist or is not a directory"})

@@ -414,7 +414,7 @@ func builtinAPIToolDefs(perm protocol.PermissionMode, hasRelay bool, hasWorkflow
 			},
 		)
 	}
-	return defs
+	return filterCloudSandboxTools(defs)
 }
 
 func openAIToolsPayload(defs []apiToolDef) []map[string]any {
@@ -580,7 +580,7 @@ func resolveAllowedWorkspaceRoots(opts SessionOptions, realWorkspace string) []s
 		seen[r] = true
 		roots = append(roots, r)
 	}
-	return roots
+	return filterCloudSandboxAllowedRoots(roots)
 }
 
 func matchingAllowedRoot(target string, roots []string) (string, bool) {
@@ -628,7 +628,7 @@ func resolveWorkspaceReadPath(opts SessionOptions, rawPath string, allowEmptyRoo
 	// Check attachment directory allowlist first only for explicit absolute paths on fs_read.
 	attDirRaw := ""
 	if allowAttachments && filepath.IsAbs(expanded) {
-		attDirRaw = resolveAttachmentsDir(opts)
+		attDirRaw = resolveSandboxSafeAttachmentsDir(opts)
 	}
 
 	inAttachmentsCandidate := false
@@ -1095,7 +1095,9 @@ func (s *apiSession) executeToolCall(ctx context.Context, turnID string, call ap
 	case "fs_write":
 		out, err = s.toolFSWrite(ctx, turnID, args)
 	case "run_command":
-		out, err = s.toolRunCommand(ctx, turnID, args)
+		if err = checkCloudSandboxRunCommand(); err == nil {
+			out, err = s.toolRunCommand(ctx, turnID, args)
+		}
 	case "musedesk_list_targets":
 		out, err = s.toolRelayListTargets(ctx, args)
 	case "musedesk_send_message":
