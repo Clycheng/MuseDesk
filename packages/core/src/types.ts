@@ -704,7 +704,8 @@ export type MemorySource =
   | 'user_explicit'
   | 'tool_verified'
   | 'auto_extracted'
-  | 'style_template_copy';
+  | 'style_template_copy'
+  | 'user_workspace_rule';
 
 export interface MemoryItem {
   id: string;

@@ -262,11 +262,15 @@ ORDER BY slot ASC, locked DESC, updated_at DESC`, threadID)
 }
 
 // WorkspaceStyleThreadID returns the synthetic thread ID storing workspace-level
-// copied style constraints for an independent workspace, or "" for general/invalid scopes.
+// rules and style constraints for an explicit workspace (including __general__),
+// or "" for empty/"all"/"ws_shared" scopes.
 func WorkspaceStyleThreadID(workspaceID string) string {
 	ws := strings.TrimSpace(workspaceID)
-	if ws == "" || IsGeneralWorkspaceID(ws) || strings.EqualFold(ws, "all") {
+	if ws == "" || strings.EqualFold(ws, "all") || strings.EqualFold(ws, LegacySharedWSID) {
 		return ""
+	}
+	if ws == GeneralWorkspaceID {
+		return "ws-style-" + GeneralWorkspaceID
 	}
 	return "ws-style-" + ws
 }

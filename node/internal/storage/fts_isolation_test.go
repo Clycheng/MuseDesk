@@ -224,8 +224,14 @@ func TestWorkspaceConfigAndOneWayStyleSnapshotCopy(t *testing.T) {
 	if _, err := st.CopyWorkspaceStyleSnapshot("ws_a", "all", ""); err == nil {
 		t.Fatalf("expected CopyWorkspaceStyleSnapshot(..., \"all\") to return an error")
 	}
-	if _, err := st.CopyWorkspaceStyleSnapshot("ws_a", GeneralWorkspaceID, ""); err == nil {
-		t.Fatalf("expected CopyWorkspaceStyleSnapshot(..., __general__, \"\") to fail rather than writing unreachable style rows")
+	if _, err := st.CopyWorkspaceStyleSnapshot("ws_a", LegacySharedWSID, ""); err == nil {
+		t.Fatalf("expected CopyWorkspaceStyleSnapshot(..., ws_shared, \"\") to fail")
+	}
+	// Copying into __general__ writes to ws-style-__general__ and stays isolated to __general__.
+	genCopied, err := st.CopyWorkspaceStyleSnapshot("ws_a", GeneralWorkspaceID, "")
+	if err != nil || genCopied != 0 {
+		// srcMem in ws_a was archived above, so 0 active rules copied without error.
+		t.Fatalf("expected CopyWorkspaceStyleSnapshot(..., __general__, \"\") to succeed cleanly, got copied=%d err=%v", genCopied, err)
 	}
 }
 

@@ -10,12 +10,17 @@ import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { NotificationBell } from '@/components/NotificationBell';
 import { WorkspaceIsolationBar } from '@/components/WorkspaceIsolationBar';
 import { ChatHeaderOverflowMenu } from '@/features/chat/ChatHeaderOverflowMenu';
-import type { Host, Thread, ThreadMemoryState, User, WorkspaceInfo } from '@/types/musedesk';
+import { WorkspaceToolsMenu } from '@/features/workspace/WorkspaceToolsMenu';
+import type { WsConnectionStatus } from '@/lib/ws';
+import type { Agent, Host, Thread, ThreadMemoryState, User, WorkspaceInfo } from '@/types/musedesk';
 
 export interface ChatHeaderActionsProps {
   user: User | null;
   activeHost: Host | null;
   activeThread: Thread | null;
+  agents: Agent[];
+  threads: Thread[];
+  wsStatus?: WsConnectionStatus;
   workspaces: WorkspaceInfo[];
   topbarWorkspace: WorkspaceInfo | null;
   activeMemory: ThreadMemoryState | undefined;
@@ -136,6 +141,17 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
           onUpdateWorkspace={props.onUpdateWorkspace}
           onCreateWorkspace={props.onCreateWorkspace}
           onCopyWorkspaceStyle={props.onCopyWorkspaceStyle}
+        />
+      )}
+
+      {activeHost && (
+        <WorkspaceToolsMenu
+          host={activeHost}
+          wsStatus={props.wsStatus}
+          topbarWorkspace={topbarWorkspace}
+          workspaces={workspaces}
+          agents={props.agents}
+          threads={props.threads}
         />
       )}
 

@@ -341,6 +341,9 @@ export function ChatHeaderBar({
         user={user}
         activeHost={activeHost}
         activeThread={activeThread}
+        agents={agents}
+        threads={threads}
+        wsStatus={wsStatus}
         workspaces={workspaces}
         topbarWorkspace={topbarWorkspace}
         activeMemory={activeMemory}
