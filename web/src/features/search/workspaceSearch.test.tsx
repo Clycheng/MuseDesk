@@ -14,7 +14,7 @@ import {
   type WorkspaceMessageHit,
   type WorkspaceSearchResult,
 } from '@/features/search/workspaceSearchClient';
-import { CommandPalette } from '@/features/sidebar/CommandPalette';
+import { CommandPalette, shouldRenderPaletteContent } from '@/features/sidebar/CommandPalette';
 import { hostWS } from '@/lib/ws';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Agent, ChatMessage, Host, SharedDoc, Thread, WorkspaceInfo, WsEnvelope } from '@/types/musedesk';
@@ -322,5 +322,32 @@ describe('US-03K1 workspace search client, member isolation & jump highlight (AC
     );
     expect(agentHtml).toContain('data-message-id="m_a1"');
     expect(agentHtml).toContain('data-message-db-id="43"');
+  });
+
+  it('keeps remote error banner visible when local and remote hit counts are zero (Wave 6C CR P2-1 / AC-4)', () => {
+    expect(shouldRenderPaletteContent(0, false, null)).toBe(false);
+    expect(shouldRenderPaletteContent(0, false, '')).toBe(false);
+    expect(shouldRenderPaletteContent(0, true, null)).toBe(true);
+    expect(shouldRenderPaletteContent(2, false, null)).toBe(true);
+    expect(shouldRenderPaletteContent(0, false, '宿主机离线')).toBe(true);
+    expect(shouldRenderPaletteContent(0, false, '搜索失败')).toBe(true);
+
+    const noop = () => {};
+    const errHtml = renderToStaticMarkup(
+      <CommandPaletteRemoteSection
+        query="预算" loading={false} error="宿主机离线" messages={[]} docs={[]}
+        activeDoc={null} isMemberScope={false} onSelectMessage={noop} onSelectDoc={noop} onCloseDoc={noop}
+      />,
+    );
+    expect(errHtml).toContain('data-testid="palette-remote-error"');
+    expect(errHtml).toContain('宿主机离线');
+
+    const offlineHtml = renderToStaticMarkup(
+      <CommandPaletteRemoteSection
+        query="预算" loading={false} error="offline" messages={[]} docs={[]}
+        activeDoc={null} isMemberScope={false} onSelectMessage={noop} onSelectDoc={noop} onCloseDoc={noop}
+      />,
+    );
+    expect(offlineHtml).toContain('data-testid="palette-remote-error"');
   });
 });
