@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
+import { registerAndroidBackConsumer } from '@/lib/androidBridge';
 
 export interface DrawerShellProps {
   open: boolean;
@@ -19,7 +20,14 @@ export function DrawerShell({ open, onClose, title, footer, children }: DrawerSh
       if (e.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    const unregisterBack = registerAndroidBackConsumer(() => {
+      onClose();
+      return true;
+    });
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      unregisterBack();
+    };
   }, [open, onClose]);
 
   if (typeof document === 'undefined') return null;
@@ -37,6 +45,8 @@ export function DrawerShell({ open, onClose, title, footer, children }: DrawerSh
           className="fixed inset-0 z-[70] bg-black/25 backdrop-blur-md"
         >
           <motion.div
+            role="dialog"
+            aria-modal="true"
             initial={{ x: '105%' }}
             animate={{ x: 0 }}
             exit={{ x: '105%' }}
