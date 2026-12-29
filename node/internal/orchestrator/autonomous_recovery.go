@@ -20,6 +20,7 @@ type persistedQueuePayload struct {
 	Attachments     []IncomingAttachment `json:"attachments,omitempty"`
 	CitedSessionIDs []string             `json:"citedSessionIds,omitempty"`
 	ClientMsgID     string               `json:"clientMsgId,omitempty"`
+	VoiceOrigin     bool                 `json:"voiceOrigin,omitempty"`
 	Committed       bool                 `json:"committed,omitempty"`
 }
 
@@ -32,6 +33,7 @@ func (o *Orchestrator) persistPendingQueueItemWithWS(threadID, wsID string, item
 		Attachments:     item.Attachments,
 		CitedSessionIDs: item.CitedSessionIDs,
 		ClientMsgID:     item.ClientMsgID,
+		VoiceOrigin:     item.VoiceOrigin,
 		Committed:       item.Committed,
 	})
 	if err != nil {
@@ -57,6 +59,7 @@ func (o *Orchestrator) markPendingQueueItemCommitted(threadID, wsID string, item
 		Attachments:     item.Attachments,
 		CitedSessionIDs: item.CitedSessionIDs,
 		ClientMsgID:     item.ClientMsgID,
+		VoiceOrigin:     item.VoiceOrigin,
 		Committed:       true,
 	})
 	if err != nil {
@@ -111,6 +114,7 @@ func decodePendingQueueRow(r storage.PendingQueueRow) QueuedMessage {
 		Attachments:     p.Attachments,
 		AttachmentCount: len(p.Attachments),
 		CitedSessionIDs: p.CitedSessionIDs,
+		VoiceOrigin:     p.VoiceOrigin,
 		EnqueuedAt:      r.CreatedAt,
 		Committed:       p.Committed,
 	}

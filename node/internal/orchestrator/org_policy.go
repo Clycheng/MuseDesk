@@ -106,6 +106,8 @@ func (o *Orchestrator) resolveTurnChainMinPermLocked(meta a2aTurnMeta, agentID s
 	}
 	if meta.ReadOnlyOverride {
 		callerPerm = protocol.PermissionReadOnly
+	} else if meta.VoiceOrigin {
+		callerPerm = EffectiveVoicePermission(callerPerm, true)
 	}
 	trigger := strings.TrimSpace(meta.TriggerMode)
 	if trigger == "" {

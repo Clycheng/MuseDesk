@@ -20,6 +20,7 @@ type QueuedMessage struct {
 	Attachments     []IncomingAttachment `json:"-"`
 	AttachmentCount int                  `json:"attachmentCount,omitempty"`
 	CitedSessionIDs []string             `json:"citedSessionIds,omitempty"`
+	VoiceOrigin     bool                 `json:"voiceOrigin,omitempty"`
 	EnqueuedAt      int64                `json:"enqueuedAt"`
 	Committed       bool                 `json:"-"`
 }
@@ -84,6 +85,7 @@ func (o *Orchestrator) EnqueueUserMessage(ctx context.Context, threadID, text st
 		Attachments:     opts.Attachments,
 		AttachmentCount: len(opts.Attachments),
 		CitedSessionIDs: opts.CitedSessionIDs,
+		VoiceOrigin:     opts.VoiceOrigin,
 		EnqueuedAt:      time.Now().UnixMilli(),
 	}
 
@@ -233,6 +235,7 @@ type preparedTurnBatch struct {
 	promptAtts     []driver.PromptAttachment
 	cited          []string
 	consumedIDs    []string
+	voiceOrigin    bool
 }
 
 func (o *Orchestrator) commitQueuedBatch(threadID string, batch []QueuedMessage, emitCommitted bool, meta a2aTurnMeta) preparedTurnBatch {
@@ -306,6 +309,7 @@ func (o *Orchestrator) commitQueuedBatch(threadID string, batch []QueuedMessage,
 		promptAtts:     allPromptAtts,
 		cited:          allCited,
 		consumedIDs:    consumedIDs,
+		voiceOrigin:    batchHasVoiceOrigin(batch),
 	}
 }
 
@@ -361,6 +365,7 @@ func (o *Orchestrator) executeTurnBatchWithMeta(ctx context.Context, threadID st
 		o.clearTurnCancelIfMatch(threadID, cancelGen)
 	}()
 
+	meta = withVoiceOrigin(meta, prep.voiceOrigin)
 	o.dispatchChainWithMeta(turnCtx, threadID, prep.combinedPrompt, recipients, 0, prep.promptAtts, prep.cited, meta)
 	wasSteered := o.consumeSteeredState(threadID, true)
 	if (ctx.Err() == nil && turnCtx.Err() == nil) || wasSteered {

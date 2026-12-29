@@ -130,6 +130,7 @@ type SendOptions struct {
 	Attachments     []IncomingAttachment
 	CitedSessionIDs []string
 	ClientMsgID     string
+	VoiceOrigin     bool
 }
 
 type liveTurnSnapshot struct {

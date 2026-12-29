@@ -35,6 +35,7 @@ type a2aTurnMeta struct {
 	TriggerMode       string // "user" | "notify" | "handoff" | "system"
 	VisitedThreads    []string
 	ReadOnlyOverride  bool
+	VoiceOrigin       bool
 	SkipRunRecord     bool
 	IsWatchdogNudge   bool
 	BrokenChainNudges int
@@ -49,6 +50,7 @@ type activeTurnState struct {
 	ChainMinPerm     protocol.PermissionMode
 	CorrelationID    string
 	TriggerMode      string // "user" | "notify" | "handoff" | "system"
+	VoiceOrigin      bool
 	VisitedThreads   []string
 	SendCount        int
 	Receipts         []protocol.RelayReceipt
