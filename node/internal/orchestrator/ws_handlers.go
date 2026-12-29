@@ -9,6 +9,11 @@ import (
 	"github.com/musedesk/musedesk/node/internal/workspace"
 )
 
+func isMemberOrigin(env protocol.Envelope) bool {
+	mOrigin, _ := env.Body["memberOrigin"].(bool)
+	return mOrigin || protocol.ParseTeamActor(env.Body).IsMember()
+}
+
 func resolveEnvelopeThreadID(env protocol.Envelope) string {
 	if env.ThreadID != "" {
 		return env.ThreadID
@@ -322,6 +327,10 @@ func (o *Orchestrator) handleIncomingWorkspaceAndSkills(ctx context.Context, env
 	case "workspace.rules.delete":
 		o.handleWorkspaceRulesDelete(env.Body)
 	case "team.bundle.import":
+		if isMemberOrigin(env) {
+			o.sendTeamBundleImportFail("受邀协作成员无权导入团队或雇佣员工")
+			return true
+		}
 		o.handleTeamBundleImport(ctx, env.Body)
 	case "skill.sync":
 		o.handleIncomingSkillSync(env.Body)

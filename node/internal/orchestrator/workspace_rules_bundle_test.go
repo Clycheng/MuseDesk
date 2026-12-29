@@ -11,6 +11,7 @@ import (
 
 	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/protocol"
+	"github.com/musedesk/musedesk/node/internal/skillhub"
 	"github.com/musedesk/musedesk/node/internal/storage"
 )
 
@@ -281,5 +282,106 @@ func TestTeamBundleImportAtomicSecurityAndDuplicateHandling(t *testing.T) {
 	}
 	if len(orchNoEng.agents) != 0 {
 		t.Fatalf("no-ready-engine import must create 0 agents, got %d", len(orchNoEng.agents))
+	}
+}
+
+func TestTeamBundleImportHubSecurityDowngradeMemberGuardAndMissingSkills(t *testing.T) {
+	dirA := t.TempDir()
+	orch, sent := newBundleTestOrchestrator(t)
+	hub := &skillhub.Hub{HomeDir: t.TempDir()}
+	if err := hub.EnsureOfficialSkills(); err != nil {
+		t.Fatalf("EnsureOfficialSkills: %v", err)
+	}
+	orch.skills = hub
+	_ = orch.store.UpsertWorkspace(storage.WorkspaceRow{ID: "ws_hub", Name: "Hub Space", RootPath: dirA, DefaultEngine: "claude"})
+	orch.mu.Lock()
+	orch.lastEngines = []protocol.EngineStatus{{Engine: protocol.EngineClaude, Installed: true, LoggedIn: true}}
+	orch.mu.Unlock()
+
+	existing := orch.CreateAgentWithOptions(CreateAgentOptions{Name: "拉片拆解员", Role: "既有角色", Engine: protocol.EngineClaude, WorkspacePath: dirA})
+	baseCount := len(orch.agents)
+
+	// 1. memberOrigin=true via HandleIncoming MUST be rejected with zero writes.
+	rawMemberReq, _ := json.Marshal(protocol.Envelope{
+		Type: "team.bundle.import",
+		Body: map[string]any{
+			"workspaceId":  "ws_hub",
+			"memberOrigin": true,
+			"bundle": map[string]any{
+				"schemaVersion": 1, "kind": "musedesk.team_bundle", "bundleName": "成员非法导入",
+				"agents": []map[string]any{{"localRef": "a1", "name": "越权成员", "role": "Dev"}},
+			},
+		},
+	})
+	orch.HandleIncoming(context.Background(), rawMemberReq)
+	if ev, ok := sent.last("team.bundle.import.result"); !ok || ev.Body["ok"] != false || !strings.Contains(stringField(ev.Body, "error"), "受邀协作成员") {
+		t.Fatalf("expected memberOrigin import rejected, got ok=%v body=%+v", ok, ev.Body)
+	}
+	if len(orch.agents) != baseCount {
+		t.Fatalf("memberOrigin import must create 0 agents, got %d vs %d", len(orch.agents), baseCount)
+	}
+
+	// 2. permissionMode="auto" and "full_access" MUST downgrade to ask with Chinese warnings,
+	// missing official skills MUST append warnings without blocking import, and duplicate name gets (2).
+	orch.handleTeamBundleImport(context.Background(), map[string]any{
+		"workspaceId": "ws_hub",
+		"bundle": map[string]any{
+			"schemaVersion": 1,
+			"kind":          "musedesk.team_bundle",
+			"bundleName":    "短视频复刻组",
+			"agents": []map[string]any{
+				{
+					"localRef": "m1", "name": "拉片拆解员", "role": "拆解", "permissionMode": "auto",
+					"isPlatformAdmin": true,
+					"profile": map[string]any{
+						"summary":     "拆解镜头",
+						"boundSkills": []string{"short-video-fetch", "missing-official-demo"},
+					},
+				},
+				{
+					"localRef": "m2", "name": "审稿官", "role": "审稿", "permissionMode": "full_access",
+					"profile": map[string]any{
+						"summary":     "把关",
+						"boundSkills": []string{"editorial-critique"},
+					},
+				},
+			},
+		},
+	})
+	ev, ok := sent.last("team.bundle.import.result")
+	if !ok || ev.Body["ok"] != true {
+		t.Fatalf("expected hub import ok, got %+v", ev.Body)
+	}
+	createdIDs := ev.Body["createdAgentIds"].([]any)
+	if len(createdIDs) != 2 {
+		t.Fatalf("expected 2 created agents, got %+v", createdIDs)
+	}
+	ag1 := orch.agents[createdIDs[0].(string)]
+	ag2 := orch.agents[createdIDs[1].(string)]
+	if ag1.Name != "拉片拆解员 (2)" || ag1.PermissionMode != protocol.PermissionAsk || ag1.IsPlatformAdmin || ag1.WorkspacePath != dirA {
+		t.Fatalf("ag1 violated hub downgrade/dedupe/binding invariants: %+v", ag1)
+	}
+	if ag2.PermissionMode != protocol.PermissionAsk || ag2.IsPlatformAdmin || ag2.WorkspacePath != dirA {
+		t.Fatalf("ag2 violated hub downgrade invariants: %+v", ag2)
+	}
+	if orch.agents[existing.ID].Role != "既有角色" {
+		t.Fatalf("existing agent was overwritten")
+	}
+
+	rawWarns := ev.Body["warnings"].([]any)
+	joined := make([]string, 0, len(rawWarns))
+	for _, w := range rawWarns {
+		joined = append(joined, w.(string))
+	}
+	warnText := strings.Join(joined, "\n")
+	if !strings.Contains(warnText, "成员「拉片拆解员」已按安全策略降级为手动审批") ||
+		!strings.Contains(warnText, "成员「审稿官」已按安全策略降级为手动审批") {
+		t.Fatalf("expected permission downgrade warnings, got:\n%s", warnText)
+	}
+	if !strings.Contains(warnText, "未检测到官方 Skill「missing-official-demo」") {
+		t.Fatalf("expected missing official skill warning, got:\n%s", warnText)
+	}
+	if strings.Contains(warnText, "short-video-fetch") || strings.Contains(warnText, "editorial-critique") {
+		t.Fatalf("installed official skills must not produce missing warnings, got:\n%s", warnText)
 	}
 }

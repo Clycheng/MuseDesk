@@ -1,0 +1,230 @@
+import {
+  CURATED_EMPLOYEE_CATEGORIES,
+  CURATED_EMPLOYEES,
+  type CuratedEmployee,
+  type CuratedEmployeeCategory,
+  getCuratedEmployeeById,
+  getCuratedEmployeeCopy,
+  WORKFLOW_TEMPLATES,
+  type WorkflowTemplate,
+} from '@musedesk/core';
+import {
+  TEAM_BUNDLE_KIND,
+  TEAM_BUNDLE_SCHEMA_VERSION,
+  type TeamBundle,
+  type TeamBundleAgent,
+  type TeamBundleWorkflowStep,
+} from '@/features/workspace/teamBundleSchema';
+
+export { CURATED_EMPLOYEE_CATEGORIES, CURATED_EMPLOYEES, type CuratedEmployee, type CuratedEmployeeCategory };
+
+export interface HubSquadMemberSpec {
+  localRef: string;
+  nameZh: string; nameEn: string; roleZh: string; roleEn: string; grad: number;
+  summaryZh: string; summaryEn: string; instructionsZh: string; instructionsEn: string;
+  boundSkills: string[]; presetId?: string;
+}
+export interface HubSquadStepSpec {
+  titleZh: string; titleEn: string; memberRef: string; isReviewStep?: boolean; rejectTargetStepIndex?: number;
+}
+export interface HubSquadRecipe {
+  recipeId: string; nameZh: string; nameEn: string; badgeZh: string; badgeEn: string; descZh: string; descEn: string;
+  category: 'content' | 'research' | 'office' | 'engineering'; maxBounces: number;
+  members: HubSquadMemberSpec[]; steps: HubSquadStepSpec[]; skillIds: string[];
+}
+
+function dedupeSlugs(list: string[]): string[] {
+  return [...new Set(list.map((s) => s.trim().toLowerCase()).filter(Boolean))];
+}
+
+function mapWorkflowTemplateToRecipe(tpl: WorkflowTemplate): HubSquadRecipe {
+  const byPreset = new Map<string, HubSquadMemberSpec>();
+  const steps: HubSquadStepSpec[] = [];
+  for (const st of tpl.steps) {
+    let mem = byPreset.get(st.presetId);
+    if (!mem) {
+      const emp = getCuratedEmployeeById(st.presetId);
+      mem = {
+        localRef: `member_${byPreset.size + 1}`,
+        nameZh: emp?.zh.name || st.presetId,
+        nameEn: emp?.en.name || st.presetId,
+        roleZh: emp?.zh.role || st.shortTitleZh,
+        roleEn: emp?.en.role || st.shortTitleEn,
+        grad: emp?.grad ?? st.grad,
+        summaryZh: emp?.zh.summary || st.titleZh,
+        summaryEn: emp?.en.summary || st.titleEn,
+        instructionsZh: emp?.zh.instructions || '',
+        instructionsEn: emp?.en.instructions || '',
+        boundSkills: emp ? emp.skillRefs.map((r) => r.id) : [],
+        presetId: st.presetId,
+      };
+      byPreset.set(st.presetId, mem);
+    }
+    steps.push({
+      titleZh: st.titleZh,
+      titleEn: st.titleEn,
+      memberRef: mem.localRef,
+      ...(st.isReviewStep ? { isReviewStep: true } : {}),
+      ...(typeof st.rejectTargetStepIndex === 'number' ? { rejectTargetStepIndex: st.rejectTargetStepIndex } : {}),
+    });
+  }
+  const members = [...byPreset.values()];
+  const category = tpl.templateId === 'tpl-content-studio' ? 'content' : tpl.templateId === 'tpl-dev-delivery' ? 'engineering' : 'office';
+  return {
+    recipeId: tpl.templateId,
+    nameZh: tpl.nameZh,
+    nameEn: tpl.nameEn,
+    badgeZh: tpl.badgeZh,
+    badgeEn: tpl.badgeEn,
+    descZh: tpl.descZh,
+    descEn: tpl.descEn,
+    category,
+    maxBounces: tpl.maxBounces,
+    members,
+    steps,
+    skillIds: dedupeSlugs(members.flatMap((m) => m.boundSkills)),
+  };
+}
+
+const EXTRA_HUB_RECIPES: HubSquadRecipe[] = [
+  {
+    recipeId: 'hub-short-video-remake',
+    nameZh: '短视频拆解与爆款复刻组',
+    nameEn: 'Short-Video Deconstruct & Remake Squad',
+    badgeZh: '3 步 · 含审稿打回',
+    badgeEn: '3 steps · Review loop',
+    descZh: '拉片拆解对标爆款镜头与结构，复刻高留存口播脚本，并由毒舌审稿逐句把关',
+    descEn: 'Deconstruct viral short videos into shot formulas, draft high-retention scripts, and critique ruthlessly',
+    category: 'content',
+    maxBounces: 2,
+    members: [
+      {
+        localRef: 'member_1', nameZh: '拉片拆解员', nameEn: 'Shot Deconstructor', roleZh: '爆款拉片与分镜拆解', roleEn: 'Viral Video Deconstructor', grad: 1,
+        summaryZh: '抓取对标短视频并逐镜拆解前3秒钩子、情绪起伏、镜头节奏与反转结构。',
+        summaryEn: 'Downloads reference short videos and breaks down hooks, pacing, and shot structure.',
+        instructionsZh: '先提取视频基础信息与逐镜结构表（时间轴/画面/台词/留存钩子），严禁只写空泛观后感。',
+        instructionsEn: 'Output a structured shot-by-shot breakdown (timeline, visual, spoken line, retention hook).',
+        boundSkills: ['short-video-fetch', 'short-video-deconstruct'],
+      },
+      {
+        localRef: 'member_2', nameZh: '爆款脚本手', nameEn: 'Viral Scriptwriter', roleZh: '口播与分镜脚本创作', roleEn: 'Short-Form Scriptwriter', grad: 4,
+        summaryZh: '按拆解骨架复刻新选题的黄金前3秒开场、口播台词与镜头提示。',
+        summaryEn: 'Adapts proven shot formulas into crisp spoken scripts with 3-second hooks.',
+        instructionsZh: '严格按拉片骨架写出可直接开拍的分镜口播稿，附 3 组可测标题与封面大字。',
+        instructionsEn: 'Deliver shoot-ready spoken scripts mapped to the proven pacing formula plus 3 testable hooks.',
+        boundSkills: ['social-copywriting'],
+      },
+      {
+        localRef: 'member_3', nameZh: '毒舌审稿', nameEn: 'Tough Script Critic', roleZh: '留存节奏与转化把关', roleEn: 'Retention & Copy Critic', grad: 3,
+        summaryZh: '逐句挑刺脚本划走点与废话，不合格直接打回重写。',
+        summaryEn: 'Flags weak hooks and filler lines, rejecting subpar drafts for rewrite.',
+        instructionsZh: '从前3秒完播、信息密度、口语自然度打分；低于 8 分明确指出致命伤并打回修改。',
+        instructionsEn: 'Score the 3-second hook, density, and spoken flow; reject with concrete rewrites if below 8/10.',
+        boundSkills: ['editorial-critique'],
+      },
+    ],
+    steps: [
+      { titleZh: '对标视频抓取与拉片拆解', titleEn: 'Fetch & Shot Breakdown', memberRef: 'member_1' },
+      { titleZh: '爆款分镜与口播脚本复刻', titleEn: 'Remake Script Draft', memberRef: 'member_2' },
+      { titleZh: '毒舌审稿把关', titleEn: 'Editorial Review Gate', memberRef: 'member_3', isReviewStep: true, rejectTargetStepIndex: 1 },
+    ],
+    skillIds: ['short-video-fetch', 'short-video-deconstruct', 'social-copywriting', 'editorial-critique'],
+  },
+  {
+    recipeId: 'hub-market-pain-radar',
+    nameZh: '市场痛点与竞品雷达组',
+    nameEn: 'Market Pain & Competitor Radar Squad',
+    badgeZh: '3 步 · 含证伪打回',
+    badgeEn: '3 steps · Evidence gate',
+    descZh: '先挖真实用户高频痛点，再做四级信源竞品与毛利拆解，最后汇总一页纸拍板结论',
+    descEn: 'Mine real user pains, build evidence-graded competitor matrices, and distill a one-page decision memo',
+    category: 'research',
+    maxBounces: 2,
+    members: [
+      {
+        localRef: 'member_1', nameZh: '痛点挖掘官', nameEn: 'Pain-Point Miner', roleZh: '用户痛点与需求洞察', roleEn: 'User Pain Researcher', grad: 5,
+        summaryZh: '围绕真实场景聚类高频吐槽、付费意愿信号与未被满足的刚需缺口。',
+        summaryEn: 'Clusters recurring user complaints, willingness-to-pay signals, and unmet gaps.',
+        instructionsZh: '每条痛点必须附具体场景、触发频率与现网替代方案成本，严禁拍脑袋编造需求。',
+        instructionsEn: 'Back every pain point with concrete scenarios, frequency, and workaround cost.',
+        boundSkills: ['market-pain-miner'],
+      },
+      {
+        localRef: 'member_2', nameZh: '竞品研究员', nameEn: 'Competitor Analyst', roleZh: '竞品矩阵与定价毛利拆解', roleEn: 'Competitive Intelligence', grad: 1,
+        summaryZh: '按四级信源输出竞品功能/定价/短板对比矩阵与差异化切入点。',
+        summaryEn: 'Builds sourced competitor comparisons covering pricing, margins, and differentiation wedges.',
+        instructionsZh: '严格标注信源级别，无检索证据时诚实降级声明，绝不编造市场规模数字。',
+        instructionsEn: 'Grade all evidence sources honestly; never fabricate market sizes or citations.',
+        boundSkills: ['market-research'],
+      },
+      {
+        localRef: 'member_3', nameZh: '决策参谋', nameEn: 'Decision Strategist', roleZh: '一页纸拍板备忘录', roleEn: 'Decision Memo Lead', grad: 0,
+        summaryZh: '核验事实与假设边界，提炼 2–3 套备选方案与最低成本验证实验，论据薄弱则打回补证。',
+        summaryEn: 'Verifies fact vs. assumption boundaries and distills a one-page executive call.',
+        instructionsZh: '核查事实与假设是否混写；若缺少反例或定价测算直接打回竞品研究员补齐，再出 3 行拍板结论。',
+        instructionsEn: 'Reject back to research if assumptions lack counter-evidence; output a crisp executive recommendation.',
+        boundSkills: ['decision-memo'],
+      },
+    ],
+    steps: [
+      { titleZh: '真实用户痛点聚类挖掘', titleEn: 'User Pain Mining', memberRef: 'member_1' },
+      { titleZh: '竞品矩阵与定价短板调研', titleEn: 'Competitor Matrix Research', memberRef: 'member_2' },
+      { titleZh: '论据核验与一页纸决策备忘录', titleEn: 'Evidence Gate & Decision Memo', memberRef: 'member_3', isReviewStep: true, rejectTargetStepIndex: 1 },
+    ],
+    skillIds: ['market-pain-miner', 'market-research', 'decision-memo'],
+  },
+];
+
+export const HUB_SQUAD_RECIPES: HubSquadRecipe[] = [...WORKFLOW_TEMPLATES.map(mapWorkflowTemplateToRecipe), ...EXTRA_HUB_RECIPES];
+
+export function buildHubEmployeeBundle(employee: CuratedEmployee, locale: string): TeamBundle {
+  const copy = getCuratedEmployeeCopy(employee, locale);
+  return {
+    schemaVersion: TEAM_BUNDLE_SCHEMA_VERSION,
+    kind: TEAM_BUNDLE_KIND,
+    bundleName: copy.name.slice(0, 48),
+    description: copy.summary.slice(0, 240),
+    exportedAt: new Date().toISOString(),
+    agents: [{
+      localRef: 'member_1', name: copy.name, role: copy.role, grad: employee.grad, permissionMode: 'ask',
+      profile: {
+        summary: copy.summary, instructions: copy.instructions, strengths: [...copy.strengths],
+        examplePrompts: [...copy.examplePrompts], boundSkills: dedupeSlugs(employee.skillRefs.map((r) => r.id)), presetId: employee.presetId,
+      },
+    }],
+    groups: [],
+  };
+}
+
+export function buildHubRecipeBundle(recipe: HubSquadRecipe, locale: string): TeamBundle {
+  const isZh = locale === 'zh-CN';
+  const agents: TeamBundleAgent[] = recipe.members.map((m) => ({
+    localRef: m.localRef, name: isZh ? m.nameZh : m.nameEn, role: isZh ? m.roleZh : m.roleEn, grad: m.grad, permissionMode: 'ask',
+    profile: {
+      summary: isZh ? m.summaryZh : m.summaryEn, instructions: isZh ? m.instructionsZh : m.instructionsEn,
+      boundSkills: dedupeSlugs(m.boundSkills), ...(m.presetId ? { presetId: m.presetId } : {}),
+    },
+  }));
+  const steps: TeamBundleWorkflowStep[] = recipe.steps.map((s) => ({
+    title: isZh ? s.titleZh : s.titleEn, memberRef: s.memberRef,
+    ...(s.isReviewStep ? { isReviewStep: true } : {}),
+    ...(typeof s.rejectTargetStepIndex === 'number' ? { rejectTargetStepIndex: s.rejectTargetStepIndex } : {}),
+  }));
+  return {
+    schemaVersion: TEAM_BUNDLE_SCHEMA_VERSION,
+    kind: TEAM_BUNDLE_KIND,
+    bundleName: (isZh ? recipe.nameZh : recipe.nameEn).slice(0, 48),
+    description: (isZh ? recipe.descZh : recipe.descEn).slice(0, 240),
+    exportedAt: new Date().toISOString(),
+    agents,
+    groups: [{
+      name: isZh ? recipe.nameZh : recipe.nameEn, memberRefs: agents.map((a) => a.localRef), leadRef: agents[0]?.localRef,
+      workflow: { gateMode: 'checkpoint', maxBounces: recipe.maxBounces, steps },
+    }],
+  };
+}
+
+export function getMissingOfficialSkills(skillIds: string[], installedOfficialNames: ReadonlySet<string> | null): string[] {
+  if (!installedOfficialNames || installedOfficialNames.size === 0) return [];
+  return dedupeSlugs(skillIds).filter((id) => !installedOfficialNames.has(id));
+}
