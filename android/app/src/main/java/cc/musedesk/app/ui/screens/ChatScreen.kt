@@ -1,0 +1,360 @@
+package cc.musedesk.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cc.musedesk.app.core.ChatMessageItem
+import cc.musedesk.app.core.MessageDetailsParser
+import cc.musedesk.app.core.OutgoingImageAttachment
+import cc.musedesk.app.core.ThreadSummary
+import cc.musedesk.app.media.VoiceUiState
+import cc.musedesk.app.state.MuseDeskUiState
+import cc.musedesk.app.ui.components.HairlineDivider
+import cc.musedesk.app.ui.components.SheetHandleBar
+import cc.musedesk.app.ui.components.WsStatusSlimBar
+import cc.musedesk.app.ui.components.formatRelativeTime
+import cc.musedesk.app.ui.theme.LocalMuseDeskColors
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(
+    state: MuseDeskUiState,
+    thread: ThreadSummary,
+    pendingImages: List<OutgoingImageAttachment>,
+    onRemoveImage: (Int) -> Unit,
+    onPickImages: () -> Unit,
+    voiceState: VoiceUiState,
+    onBack: () -> Unit,
+    onSendText: (String) -> Unit,
+    onLoadOlder: () -> Unit,
+    onRequestFullBody: (Long) -> Unit,
+    onTogglePin: () -> Unit,
+    onToggleAutoTts: (Boolean) -> Unit,
+    onSpeakMessage: (String, String) -> Unit,
+    onStopSpeak: () -> Unit,
+    onVoicePressDown: () -> Unit,
+    onVoiceReleaseCommit: () -> Unit,
+    onVoiceCancel: () -> Unit,
+    onReconnect: () -> Unit
+) {
+    val colors = LocalMuseDeskColors.current
+    val listState = rememberLazyListState()
+    var draftText by remember(thread.id) { mutableStateOf("") }
+    var showMenuSheet by remember { mutableStateOf(false) }
+    var detailSheetTitle by remember { mutableStateOf("") }
+    var detailSheetContent by remember { mutableStateOf("") }
+    var holdingVoice by remember { mutableStateOf(false) }
+    var cancelVoiceZone by remember { mutableStateOf(false) }
+
+    val agentNames = remember(state.agents) { state.agents.associate { it.id to it.name } }
+    val groupAgents = remember(state.agents, thread.members) {
+        if (thread.type != "group") emptyList()
+        else state.agents.filter { thread.members.contains(it.id) }
+    }
+    val unreadOthers = remember(state.threads, state.readWatermarks, state.openThreadId) {
+        state.totalUnreadCount()
+    }
+
+    val tailMessageId = thread.messages.lastOrNull()?.id
+    LaunchedEffect(thread.id, tailMessageId) {
+        if (thread.messages.isNotEmpty()) {
+            listState.animateScrollToItem(thread.messages.lastIndex)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bgCanvas)
+            .statusBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 48dp Apple Chat Top Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .background(colors.bgSurface)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onBack)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBackIos,
+                        contentDescription = "返回消息列表",
+                        tint = colors.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (unreadOthers > 0) "消息 ($unreadOthers)" else "消息",
+                        color = colors.accent,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = thread.name,
+                        color = colors.inkPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val subtitle = when {
+                        thread.typingAgentIds.isNotEmpty() -> {
+                            val who = thread.typingAgentIds.mapNotNull { agentNames[it] }.joinToString("、").ifBlank { "AI" }
+                            "$who 正在思考…"
+                        }
+                        else -> state.workspaceName(thread.workspaceId)
+                    }
+                    Text(
+                        text = subtitle,
+                        color = if (thread.typingAgentIds.isNotEmpty()) colors.accent else colors.inkSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(onClick = { showMenuSheet = true }) {
+                    Icon(Icons.Rounded.MoreHoriz, contentDescription = "会话设置", tint = colors.inkPrimary)
+                }
+            }
+            HairlineDivider()
+            WsStatusSlimBar(state.wsState, state.wsNotice, onReconnect)
+
+            // 34dp TTS Playing Banner
+            if (voiceState.speaking) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .background(colors.accent.copy(alpha = 0.12f))
+                        .clickable(onClick = onStopSpeak)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.StopCircle,
+                        contentDescription = "停止播报",
+                        tint = colors.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "${voiceState.speakingLabel.ifBlank { "AI 语音播报中" }} · 点击停止",
+                        color = colors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            // Messages Stream
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (thread.hasMoreBefore) {
+                    item(key = "load_older") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val loading = state.loadingThreadIds.contains(thread.id)
+                            Text(
+                                text = if (loading) "正在加载更早消息…" else "加载更早消息",
+                                color = colors.accent,
+                                fontSize = 13.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = !loading, onClick = onLoadOlder)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                items(thread.messages, key = { it.id }) { msg ->
+                    MessageBubbleItem(
+                        msg = msg,
+                        currentUserId = state.user?.id.orEmpty(),
+                        agentName = agentNames[msg.from] ?: msg.from,
+                        onOpenDetailsSheet = { title, content ->
+                            detailSheetTitle = title
+                            detailSheetContent = content
+                        },
+                        onRequestFullBody = { onRequestFullBody(msg.dbId) },
+                        onSpeak = {
+                            val spoken = MessageDetailsParser.extractSpokenSummary(msg.text)
+                            val who = agentNames[msg.from] ?: "AI 员工"
+                            onSpeakMessage(spoken, "$who 语音播报中")
+                        }
+                    )
+                }
+            }
+
+            ChatInputBar(
+                text = draftText,
+                onTextChange = { draftText = it },
+                pendingImages = pendingImages,
+                onRemoveImage = onRemoveImage,
+                onPickImages = onPickImages,
+                onSendText = {
+                    val toSend = draftText
+                    draftText = ""
+                    onSendText(toSend)
+                },
+                groupAgents = groupAgents,
+                voiceState = voiceState,
+                onVoicePressDown = onVoicePressDown,
+                onVoiceReleaseCommit = onVoiceReleaseCommit,
+                onVoiceCancel = onVoiceCancel,
+                onHoldingCancelChanged = { cancelVoiceZone = it },
+                onHoldingChanged = { holdingVoice = it }
+            )
+        }
+
+        VoiceRecordingOverlay(
+            visible = holdingVoice || voiceState.listening,
+            cancelMode = cancelVoiceZone,
+            voiceState = voiceState,
+            modifier = Modifier.align(Alignment.Center)
+        )
+    }
+
+    if (detailSheetContent.isNotBlank()) {
+        ModalBottomSheet(
+            onDismissRequest = { detailSheetContent = "" },
+            containerColor = colors.bgElevated,
+            dragHandle = { SheetHandleBar() }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp)
+            ) {
+                Text(
+                    text = detailSheetTitle.ifBlank { "完整详情" },
+                    color = colors.inkPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = detailSheetContent,
+                    color = colors.inkPrimary,
+                    fontSize = 14.sp,
+                    lineHeight = 22.sp
+                )
+            }
+        }
+    }
+
+    if (showMenuSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showMenuSheet = false },
+            containerColor = colors.bgElevated,
+            dragHandle = { SheetHandleBar() }
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
+                Text(
+                    text = thread.name,
+                    color = colors.inkPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+                if (!thread.isPlatformSecretary) {
+                    val pinned = state.pinnedThreadIds.contains(thread.id)
+                    SheetActionRow(if (pinned) "取消置顶会话" else "置顶该会话") {
+                        onTogglePin()
+                        showMenuSheet = false
+                    }
+                    HairlineDivider(startIndent = 20.dp)
+                }
+                SheetActionRow(if (state.autoTtsEnabled) "关闭自动语音播报" else "开启自动语音播报") {
+                    onToggleAutoTts(!state.autoTtsEnabled)
+                    showMenuSheet = false
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetActionRow(title: String, onClick: () -> Unit) {
+    val colors = LocalMuseDeskColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+    ) {
+        Text(title, color = colors.inkPrimary, fontSize = 15.sp)
+    }
+}

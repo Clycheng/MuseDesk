@@ -1,0 +1,218 @@
+package cc.musedesk.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cc.musedesk.app.core.HostSummary
+import cc.musedesk.app.core.ProtocolParser
+import cc.musedesk.app.core.ThemeMode
+import cc.musedesk.app.core.WorkspaceSummary
+import cc.musedesk.app.ui.components.HairlineDivider
+import cc.musedesk.app.ui.components.SheetHandleBar
+import cc.musedesk.app.ui.components.parseHexColor
+import cc.musedesk.app.ui.theme.LocalMuseDeskColors
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WorkspacePickerSheet(
+    workspaces: List<WorkspaceSummary>,
+    selectedWorkspaceId: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalMuseDeskColors.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.bgElevated,
+        dragHandle = { SheetHandleBar() }
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
+            Text(
+                text = "切换工作区",
+                color = colors.inkPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+            )
+            WorkspaceOptionRow(
+                title = "全部空间",
+                subtitle = "汇总展示所有项目群聊与全局秘书",
+                dotColor = colors.accent,
+                selected = selectedWorkspaceId == "all",
+                onClick = { onSelect("all"); onDismiss() }
+            )
+            HairlineDivider(startIndent = 48.dp)
+            WorkspaceOptionRow(
+                title = "通用空间",
+                subtitle = "全局对话与日常助手",
+                dotColor = Color(0xFF5856D6),
+                selected = selectedWorkspaceId == ProtocolParser.GENERAL_WORKSPACE_ID,
+                onClick = { onSelect(ProtocolParser.GENERAL_WORKSPACE_ID); onDismiss() }
+            )
+            for (ws in workspaces) {
+                if (ws.id == ProtocolParser.GENERAL_WORKSPACE_ID) continue
+                HairlineDivider(startIndent = 48.dp)
+                WorkspaceOptionRow(
+                    title = ws.name,
+                    subtitle = ws.rootPath.ifBlank { "独立硬隔离空间" },
+                    dotColor = parseHexColor(ws.accentColor, colors.accent),
+                    selected = selectedWorkspaceId == ws.id,
+                    onClick = { onSelect(ws.id); onDismiss() }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceOptionRow(
+    title: String,
+    subtitle: String,
+    dotColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LocalMuseDeskColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(dotColor))
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = colors.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = colors.inkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (selected) Icon(Icons.Rounded.Check, contentDescription = "已选中", tint = colors.accent)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HostPickerSheet(
+    hosts: List<HostSummary>,
+    activeHostId: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalMuseDeskColors.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.bgElevated,
+        dragHandle = { SheetHandleBar() }
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
+            Text(
+                text = "选择主机",
+                color = colors.inkPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+            )
+            if (hosts.isEmpty()) {
+                Text("当前账号下暂无可用主机", color = colors.inkSecondary, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
+            } else {
+                hosts.forEachIndexed { idx, h ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onDismiss(); onSelect(h.id) }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(if (h.isOnline) colors.success else colors.inkTertiary)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(h.name, color = colors.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            val sub = if (h.isSharedMember) {
+                                "受邀协作 · ${h.sharedScope?.scopeName.orEmpty().ifBlank { h.ownerName }}"
+                            } else {
+                                if (h.isOnline) "我的主机 · 在线" else "我的主机 · 离线"
+                            }
+                            Text(sub, color = colors.inkSecondary, fontSize = 12.sp)
+                        }
+                        if (h.id == activeHostId) {
+                            Icon(Icons.Rounded.Check, contentDescription = "当前主机", tint = colors.accent)
+                        }
+                    }
+                    if (idx < hosts.lastIndex) HairlineDivider(startIndent = 42.dp)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ThemePickerSheet(
+    currentMode: ThemeMode,
+    onSelect: (ThemeMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalMuseDeskColors.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.bgElevated,
+        dragHandle = { SheetHandleBar() }
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
+            Text(
+                text = "选择外观主题",
+                color = colors.inkPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+            )
+            listOf(
+                ThemeMode.SYSTEM to "跟随系统",
+                ThemeMode.LIGHT to "浅色模式",
+                ThemeMode.DARK to "深色模式"
+            ).forEachIndexed { idx, (mode, label) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(mode); onDismiss() }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(label, color = colors.inkPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    if (currentMode == mode) {
+                        Icon(Icons.Rounded.Check, contentDescription = "已选中", tint = colors.accent)
+                    }
+                }
+                if (idx < 2) HairlineDivider(startIndent = 20.dp)
+            }
+        }
+    }
+}

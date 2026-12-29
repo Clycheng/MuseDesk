@@ -1,0 +1,194 @@
+package cc.musedesk.app.core
+
+enum class MainTab {
+    MESSAGES,
+    TEAM,
+    APPROVALS,
+    PROFILE
+}
+
+enum class ThemeMode(val wireValue: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark");
+
+    companion object {
+        fun fromWire(raw: String?): ThemeMode =
+            entries.firstOrNull { it.wireValue == raw } ?: SYSTEM
+    }
+}
+
+enum class WsConnState {
+    IDLE,
+    CONNECTING,
+    CONNECTED,
+    RECONNECTING,
+    DISCONNECTED,
+    REVOKED
+}
+
+data class UserIdentity(
+    val id: String,
+    val email: String,
+    val displayName: String
+) {
+    val label: String
+        get() = displayName.ifBlank { email.substringBefore('@').ifBlank { "我" } }
+}
+
+data class SharedHostScope(
+    val scopeType: String, // "workspace" | "group"
+    val scopeId: String,
+    val scopeName: String = ""
+)
+
+data class HostSummary(
+    val id: String,
+    val name: String,
+    val os: String = "",
+    val status: String = "offline",
+    val nodeVersion: String = "",
+    val accessRole: String = "owner", // "owner" | "member"
+    val membershipId: String = "",
+    val sharedScope: SharedHostScope? = null,
+    val ownerName: String = ""
+) {
+    val isOnline: Boolean get() = status == "online"
+    val isSharedMember: Boolean get() = accessRole == "member"
+}
+
+data class WorkspaceSummary(
+    val id: String,
+    val name: String,
+    val rootPath: String = "",
+    val accentColor: String = "#007AFF"
+)
+
+data class AgentSummary(
+    val id: String,
+    val name: String,
+    val role: String = "",
+    val engine: String = "",
+    val status: String = "idle",
+    val workspacePath: String = "",
+    val summary: String = "",
+    val isPlatformAdmin: Boolean = false
+)
+
+data class MessageAttachmentItem(
+    val id: String,
+    val name: String,
+    val mimeType: String,
+    val previewUrl: String = ""
+)
+
+data class ChatMessageItem(
+    val id: String,
+    val dbId: Long = 0L,
+    val from: String, // "user" | "system" | "relay" | agentId
+    val text: String,
+    val engine: String = "",
+    val ts: Long = 0L,
+    val streaming: Boolean = false,
+    val clientMsgId: String = "",
+    val senderUserId: String = "",
+    val senderName: String = "",
+    val senderRole: String = "", // "owner" | "member" | ""
+    val textTruncated: Boolean = false,
+    val attachments: List<MessageAttachmentItem> = emptyList()
+)
+
+data class ThreadSummary(
+    val id: String,
+    val type: String, // "dm" | "group"
+    val name: String,
+    val agentId: String = "",
+    val members: List<String> = emptyList(),
+    val workspaceId: String = "",
+    val workspacePath: String = "",
+    val totalMessages: Int = 0,
+    val hasMoreBefore: Boolean = false,
+    val lastMessageId: Long = 0L,
+    val lastMessageFrom: String = "",
+    val lastMessagePreview: String = "",
+    val lastMessageAt: Long = 0L,
+    val runStatus: String = "",
+    val workflowStatus: String = "",
+    val relayCheckpointPaused: Boolean = false,
+    val isPlatformSecretary: Boolean = false,
+    val messages: List<ChatMessageItem> = emptyList(),
+    val typingAgentIds: List<String> = emptyList()
+)
+
+enum class ApprovalKind {
+    PERMISSION,
+    DRAFT,
+    WORKFLOW_GATE,
+    RELAY_CHECKPOINT
+}
+
+data class ApprovalCardItem(
+    val id: String,
+    val kind: ApprovalKind,
+    val threadId: String,
+    val threadName: String,
+    val agentId: String = "",
+    val agentName: String = "",
+    val workspaceId: String = "",
+    val workspaceName: String = "",
+    val workspaceColor: String = "#007AFF",
+    val title: String,
+    val summary: String,
+    val riskLevel: String = "medium",
+    val payloadHash: String = "",
+    val workflowStatus: String = "",
+    val createdAt: Long = 0L
+)
+
+data class TeamInviteItem(
+    val id: String,
+    val scopeType: String,
+    val scopeId: String,
+    val scopeName: String,
+    val maxUses: Int,
+    val usedCount: Int,
+    val expiresAt: String,
+    val status: String = "active"
+)
+
+data class TeamMemberItem(
+    val id: String,
+    val memberUserId: String,
+    val memberName: String,
+    val scopeType: String,
+    val scopeId: String,
+    val scopeName: String,
+    val status: String = "active"
+)
+
+data class HostStateSnapshot(
+    val agents: List<AgentSummary>,
+    val threads: List<ThreadSummary>,
+    val workspaces: List<WorkspaceSummary>,
+    val pendingApprovals: List<ApprovalCardItem>,
+    val accessRole: String = "owner",
+    val sharedScope: SharedHostScope? = null,
+    val historyPaged: Boolean = true
+)
+
+data class PagedMessagesResult(
+    val requestId: String,
+    val threadId: String,
+    val mode: String, // "initial" | "before" | "after"
+    val messages: List<ChatMessageItem>,
+    val totalMessages: Int,
+    val hasMoreBefore: Boolean,
+    val oldestId: Long,
+    val newestId: Long
+)
+
+data class OutgoingImageAttachment(
+    val name: String,
+    val mimeType: String,
+    val dataBase64: String
+)

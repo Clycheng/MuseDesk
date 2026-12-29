@@ -2,9 +2,9 @@
 <network-security-config>
     <!-- Cleartext transport is permitted here solely so validated local/LAN
          self-hosted servers (localhost, 127.0.0.1, 10.x, 192.168.x, 172.16-31.x,
-         *.local) can load in WebView. ServerUrlValidator and MuseDeskWebViewClient
-         strictly reject all public plaintext http:// hosts, and HTTPS pages enforce
-         MIXED_CONTENT_NEVER_ALLOW. -->
+         *.local) can connect via OkHttp REST/WebSocket. ServerUrlValidator,
+         MuseDeskApiClient, and MuseDeskWsClient strictly reject all public
+         plaintext http:// hosts. -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

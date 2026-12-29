@@ -219,4 +219,21 @@ class ServerUrlValidatorTest {
         assertTrue(sanitized.length <= 120)
         assertTrue(sanitized.endsWith(".markdown"))
     }
+
+    @Test
+    fun `builds validated API base URL and authenticated WebSocket URL`() {
+        assertEquals("https://musedesk.cc", ServerUrlValidator.toApiBaseUrl("https://musedesk.cc/app"))
+        assertEquals("http://192.168.1.50:8787", ServerUrlValidator.toApiBaseUrl("http://192.168.1.50:8787/app"))
+        assertEquals(null, ServerUrlValidator.toApiBaseUrl("http://musedesk.cc"))
+
+        assertEquals(
+            "wss://musedesk.cc/ws/client?hostId=host-1&token=jwt-abc&membershipId=mem-9",
+            ServerUrlValidator.toClientWsUrl("https://musedesk.cc/app", "host-1", "jwt-abc", "mem-9")
+        )
+        assertEquals(
+            "ws://192.168.1.50:8787/ws/client?hostId=host-2",
+            ServerUrlValidator.toClientWsUrl("http://192.168.1.50:8787", "host-2", "", "")
+        )
+        assertEquals(null, ServerUrlValidator.toClientWsUrl("https://musedesk.cc", "  ", "tok"))
+    }
 }

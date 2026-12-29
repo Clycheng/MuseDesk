@@ -10,7 +10,8 @@ import java.util.Locale
  */
 object ServerUrlValidator {
 
-    const val DEFAULT_SERVER_URL = "https://musedesk.cc/app"
+    const val DEFAULT_SERVER_URL = "https://musedesk.cc"
+    const val EXTRA_THREAD_ID = "extra_thread_id"
 
     private const val MAX_FILENAME_LENGTH = 120
     private val FORBIDDEN_SCHEMES = setOf(
@@ -170,8 +171,8 @@ object ServerUrlValidator {
     }
 
     /**
-     * Extracts canonical HTTP(S) origin rule (e.g. `https://musedesk.cc` or `http://192.168.1.10:8787`)
-     * suitable for AndroidX WebView origin allowlists. Returns null for unsafe or malformed URLs.
+     * Extracts canonical HTTP(S) origin rule (e.g. `https://musedesk.cc` or `http://192.168.1.10:8787`).
+     * Returns null for unsafe or malformed URLs.
      */
     fun extractOrigin(url: String?): String? {
         val origin = parseHttpOrigin(url) ?: return null
@@ -182,6 +183,45 @@ object ServerUrlValidator {
         } else {
             "${origin.scheme}://${origin.host}:${origin.effectivePort}"
         }
+    }
+
+    /**
+     * Normalizes a validated server URL down to its canonical API base origin (no trailing `/app`).
+     */
+    fun toApiBaseUrl(raw: String?): String? {
+        val res = validateAndNormalize(raw)
+        if (res !is ValidationResult.Valid) return null
+        return extractOrigin(res.normalizedUrl)
+    }
+
+    /**
+     * Builds the authenticated `/ws/client` WebSocket URL for a validated MuseDesk server.
+     */
+    fun toClientWsUrl(
+        serverUrl: String?,
+        hostId: String,
+        token: String,
+        membershipId: String? = null
+    ): String? {
+        val origin = toApiBaseUrl(serverUrl) ?: return null
+        val cleanHost = hostId.trim()
+        if (cleanHost.isEmpty()) return null
+        val wsBase = when {
+            origin.startsWith("https://") -> "wss://" + origin.removePrefix("https://")
+            origin.startsWith("http://") -> "ws://" + origin.removePrefix("http://")
+            else -> return null
+        }
+        val enc = { v: String -> java.net.URLEncoder.encode(v, Charsets.UTF_8.name()) }
+        val params = mutableListOf("hostId=${enc(cleanHost)}")
+        val cleanTok = token.trim()
+        if (cleanTok.isNotEmpty()) {
+            params.add("token=${enc(cleanTok)}")
+        }
+        val cleanMem = membershipId?.trim().orEmpty()
+        if (cleanMem.isNotEmpty()) {
+            params.add("membershipId=${enc(cleanMem)}")
+        }
+        return "$wsBase/ws/client?${params.joinToString("&")}"
     }
 
     /**

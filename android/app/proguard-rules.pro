@@ -1,9 +1,7 @@
-# Keep JavaScript bridge class and methods exposed to Chromium WebView
--keep class cc.musedesk.app.MuseDeskJsBridge {
-    @android.webkit.JavascriptInterface <methods>;
-}
--keepclassmembers class cc.musedesk.app.MuseDeskJsBridge {
-    @android.webkit.JavascriptInterface <methods>;
-}
--keepattributes JavascriptInterface
--keepattributes *Annotation*
+# Keep OkHttp / Kotlin Coroutines runtime reflection minimal and safe under R8
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

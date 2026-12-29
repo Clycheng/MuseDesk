@@ -43,7 +43,7 @@ class MuseDeskNotificationHelper(private val context: Context) {
         val tapIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (safeThreadId.isNotEmpty()) {
-                putExtra(AppConfig.EXTRA_THREAD_ID, safeThreadId)
+                putExtra(ServerUrlValidator.EXTRA_THREAD_ID, safeThreadId)
             }
         }
 
