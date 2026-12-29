@@ -15,8 +15,7 @@ import {
 } from '@/lib/workspaceFiles';
 import { findUpgradeTarget, isUpgradeBusyPhase } from '@/lib/nodeUpgrade';
 import { fileToChunkBase64, GENESIS_CHUNK_BYTES } from '@/lib/genesisDraft';
-import { hostWS, requestHostSyncDebounced, type WsConnectionStatus } from '@/lib/ws';
-import { useI18nStore } from '@/lib/i18n';
+import { hostWS, requestHostSyncDebounced } from '@/lib/ws';
 import { parseNotifyLevel } from '@musedesk/core';
 import {
   arrayBufferToBase64,
@@ -26,6 +25,7 @@ import {
   clearHandoffTimer,
   clearPendingGenesisUploadAcks,
   clearUpgradeFallbackTimer,
+  connectHostSocket,
   GENESIS_START_ACK_TIMEOUT_MS,
   genesisWatchdogTimers,
   handoffTimers,
@@ -91,46 +91,6 @@ const EMPTY_HOST_SCOPED_RESET: Partial<WorkspaceStore> = {
   runtimeRecoveryByThread: {},
   draftActionBusyById: {},
   ...EMPTY_MESSAGES_PAGE_STATE,
-};
-
-const handleHostWsStatus = (
-  set: (partial: Partial<WorkspaceStore>) => void,
-  get: () => WorkspaceStore,
-  status: WsConnectionStatus,
-) => {
-  if (status !== 'connected') {
-    rejectAllPendingUploads('主机连接已断开，上传中断，请重连后重试');
-    if (get().creatingGroup) {
-      clearCreateGroupTimer();
-      const isZh = useI18nStore.getState().locale === 'zh-CN';
-      set({
-        wsStatus: status,
-        creatingGroup: false,
-        createGroupError: isZh ? '电脑连接已断开，建群未完成，请重连后重试' : 'Connection lost while creating group. Reconnect and try again.',
-      });
-      return;
-    }
-  }
-  set({ wsStatus: status });
-};
-
-const connectHostSocket = (
-  hostId: string,
-  set: (partial: Partial<WorkspaceStore>) => void,
-  get: () => WorkspaceStore,
-) => {
-  hostWS.connect(
-    hostId,
-    (env) => get().handleEnvelope(env),
-    (status) => handleHostWsStatus(set, get, status),
-    {
-      onRevoked: () => {
-        const isZh = useI18nStore.getState().locale === 'zh-CN';
-        get().flash(isZh ? '你已被移出该共享主机，连接已断开' : 'You have been removed from this shared host');
-        void get().syncServer();
-      },
-    },
-  );
 };
 
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
