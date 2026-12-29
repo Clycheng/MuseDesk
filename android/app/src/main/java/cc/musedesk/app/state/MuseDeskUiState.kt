@@ -1,0 +1,124 @@
+package cc.musedesk.app.state
+
+import cc.musedesk.app.ServerUrlValidator
+import cc.musedesk.app.core.AgentSummary
+import cc.musedesk.app.core.ApprovalCardItem
+import cc.musedesk.app.core.HostSummary
+import cc.musedesk.app.core.MainTab
+import cc.musedesk.app.core.ProtocolParser
+import cc.musedesk.app.core.SharedHostScope
+import cc.musedesk.app.core.TeamInviteItem
+import cc.musedesk.app.core.TeamMemberItem
+import cc.musedesk.app.core.ThemeMode
+import cc.musedesk.app.core.ThreadSummary
+import cc.musedesk.app.core.UserIdentity
+import cc.musedesk.app.core.WorkspaceSummary
+import cc.musedesk.app.core.WsConnState
+
+data class MuseDeskUiState(
+    val serverUrl: String = ServerUrlValidator.DEFAULT_SERVER_URL,
+    val authToken: String = "",
+    val user: UserIdentity? = null,
+    val authLoading: Boolean = false,
+    val authError: String = "",
+    val hosts: List<HostSummary> = emptyList(),
+    val activeHostId: String = "",
+    val wsState: WsConnState = WsConnState.IDLE,
+    val wsNotice: String = "",
+    val accessRole: String = "owner",
+    val sharedScope: SharedHostScope? = null,
+    val workspaces: List<WorkspaceSummary> = emptyList(),
+    val selectedWorkspaceId: String = "all",
+    val agents: List<AgentSummary> = emptyList(),
+    val threads: List<ThreadSummary> = emptyList(),
+    val approvals: List<ApprovalCardItem> = emptyList(),
+    val pinnedThreadIds: Set<String> = emptySet(),
+    val readWatermarks: Map<String, Long> = emptyMap(),
+    val activeTab: MainTab = MainTab.MESSAGES,
+    val openThreadId: String? = null,
+    val loadingThreadIds: Set<String> = emptySet(),
+    val searchQuery: String = "",
+    val autoTtsEnabled: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val toastMessage: String = "",
+    val latestVersion: String = "",
+    val teamInvites: List<TeamInviteItem> = emptyList(),
+    val teamMembers: List<TeamMemberItem> = emptyList(),
+    val teamMaxMembers: Int = 10,
+    val teamLoading: Boolean = false,
+    val lastCreatedInviteUrl: String = ""
+) {
+    val isLoggedIn: Boolean get() = authToken.isNotBlank() || user != null
+
+    val activeHost: HostSummary?
+        get() = hosts.firstOrNull { it.id == activeHostId } ?: hosts.firstOrNull()
+
+    val isSharedMember: Boolean
+        get() = accessRole == "member" || activeHost?.isSharedMember == true
+
+    val openThread: ThreadSummary?
+        get() = openThreadId?.let { id -> threads.firstOrNull { it.id == id } }
+
+    fun workspaceName(wsId: String): String {
+        if (wsId.isBlank() || wsId == "all") return "全部空间"
+        if (wsId == ProtocolParser.GENERAL_WORKSPACE_ID) return "通用空间"
+        return workspaces.firstOrNull { it.id == wsId }?.name ?: "通用空间"
+    }
+
+    fun workspaceColor(wsId: String): String {
+        return workspaces.firstOrNull { it.id == wsId }?.accentColor ?: "#007AFF"
+    }
+
+    fun isThreadPinned(thread: ThreadSummary): Boolean =
+        thread.isPlatformSecretary || pinnedThreadIds.contains(thread.id)
+
+    fun isThreadUnread(thread: ThreadSummary): Boolean {
+        if (thread.id == openThreadId) return false
+        val watermark = readWatermarks[thread.id] ?: 0L
+        if (thread.lastMessageId > 0L) return thread.lastMessageId > watermark
+        return thread.lastMessageAt > watermark && thread.lastMessageFrom != "user"
+    }
+
+    fun hasPendingApproval(threadId: String): Boolean =
+        approvals.any { it.threadId == threadId }
+
+    fun scopedThreads(): List<ThreadSummary> {
+        val ws = selectedWorkspaceId
+        val q = searchQuery.trim().lowercase()
+        val filtered = threads.filter { t ->
+            val wsOk = ws == "all" || t.isPlatformSecretary || t.workspaceId == ws
+            val qOk = q.isEmpty() ||
+                t.name.lowercase().contains(q) ||
+                t.lastMessagePreview.lowercase().contains(q)
+            wsOk && qOk
+        }
+        return filtered.sortedWith(
+            compareByDescending<ThreadSummary> { it.isPlatformSecretary }
+                .thenByDescending { pinnedThreadIds.contains(it.id) }
+                .thenByDescending { it.lastMessageAt }
+        )
+    }
+
+    fun scopedGroupThreads(): List<ThreadSummary> {
+        val ws = selectedWorkspaceId
+        return threads.filter { t ->
+            t.type == "group" && (ws == "all" || t.workspaceId == ws)
+        }.sortedByDescending { it.lastMessageAt }
+    }
+
+    fun scopedAgents(): List<AgentSummary> {
+        val ws = selectedWorkspaceId
+        if (ws == "all") return agents
+        val wsObj = workspaces.firstOrNull { it.id == ws }
+        val wsRoot = wsObj?.rootPath.orEmpty()
+        return agents.filter { a ->
+            a.isPlatformAdmin ||
+                (ws == ProtocolParser.GENERAL_WORKSPACE_ID && a.workspacePath.isBlank()) ||
+                (wsRoot.isNotBlank() && a.workspacePath == wsRoot)
+        }
+    }
+
+    fun totalUnreadCount(): Int = threads.count { isThreadUnread(it) }
+
+    fun approvalBadgeCount(): Int = approvals.size
+}

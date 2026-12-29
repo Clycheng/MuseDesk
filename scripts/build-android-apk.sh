@@ -95,7 +95,8 @@ echo "Verifying APK signature with ${APKSIGNER}..."
 
 VERSION_NAME="$(grep -E 'versionName\s*=' "${ANDROID_DIR}/app/build.gradle.kts" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
 OUT_DIR="${MUSEDESK_APK_OUT_DIR:-${REPO_ROOT}/android/dist}"
-OUT_APK="${OUT_DIR}/MuseDesk-v${VERSION_NAME}-android.apk"
+APK_FILENAME="${MUSEDESK_APK_FILENAME:-MuseDesk-v${VERSION_NAME}-native-android.apk}"
+OUT_APK="${OUT_DIR}/${APK_FILENAME}"
 mkdir -p "${OUT_DIR}"
 cp -f "${BUILT_APK}" "${OUT_APK}"
 
