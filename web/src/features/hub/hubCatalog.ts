@@ -216,6 +216,58 @@ const EXTRA_HUB_RECIPES: HubSquadRecipe[] = [
     ],
     skillIds: ['doc-structuring', 'decision-memo', 'prd-spec-writer', 'weekly-report', 'proposal-audit'],
   },
+  {
+    recipeId: 'hub-startup-validation',
+    nameZh: '创业选题与痛点验证群',
+    nameEn: 'Startup Idea & Pain Validation Squad',
+    badgeZh: '4 步 · 含证伪打回',
+    badgeEn: '4 steps · Kill-criteria gate',
+    descZh: '从社区真实原话取证到 14 天 MVP 立项闸门：采痛点 → 拆竞品定价 → 写 ICP 与 MVP 规格 → 证伪挑刺定 Kill Criteria',
+    descEn: 'From real user quotes to a 14-day MVP greenlight: mine pains, dissect competitor pricing, write an ICP/MVP spec, and enforce Kill Criteria',
+    category: 'research',
+    maxBounces: 2,
+    members: [
+      {
+        localRef: 'member_1', nameZh: '实证痛点采证官', nameEn: 'Pain Evidence Miner', roleZh: '公开社区原话取证与付费信号分级', roleEn: 'Community Pain & WTP Miner', grad: 5,
+        summaryZh: '从公开社区原话采集高频吐槽与替代成本，按 L1/L2/L3 标注付费意愿并保留可追溯链接。',
+        summaryEn: 'Collects verifiable user quotes from public sources and grades L1/L2/L3 willingness-to-pay signals.',
+        instructionsZh: '每条痛点必须附原文摘录、来源链接与 WTP 信号级别；无外网或限流时诚实声明降级，严禁编造访谈原话。',
+        instructionsEn: 'Back every pain point with verbatim quotes, source URLs, and WTP grades; declare degradation honestly if rate-limited.',
+        boundSkills: ['market-pain-miner'],
+      },
+      {
+        localRef: 'member_2', nameZh: '竞品与定价拆解官', nameEn: 'Competitor & Pricing Analyst', roleZh: '竞品定价短板与差异化切入点', roleEn: 'Competitive Pricing & Wedge Analyst', grad: 1,
+        summaryZh: '围绕已采证痛点拆解竞品功能短板、定价档位与可切入的差异化楔子。',
+        summaryEn: 'Maps competitor feature gaps, pricing tiers, and sharp differentiation wedges against mined pains.',
+        instructionsZh: '按信源分级输出竞品定价与短板矩阵，明确列出已有替代方案与转换成本，严禁拍脑袋编造市场规模。',
+        instructionsEn: 'Deliver source-graded competitor pricing and gap tables with switching costs; never fabricate market sizes.',
+        boundSkills: ['market-research'],
+      },
+      {
+        localRef: 'member_3', nameZh: 'MVP 规格架构师', nameEn: '14-Day MVP Spec Lead', roleZh: 'ICP 锁定与 14 天最小可行规格', roleEn: 'ICP & 14-Day MVP Spec Writer', grad: 2,
+        summaryZh: '基于痛点证据锁定首批 ICP，写出 14 天可上线的最小功能清单、明确不做项与验收标准。',
+        summaryEn: 'Locks the initial ICP and writes a 14-day shippable MVP spec with explicit non-goals and acceptance metrics.',
+        instructionsZh: '只保留验证核心假设必需的最小闭环，写清 14 天排期、明确不做清单与可量化留存/付费门槛。',
+        instructionsEn: 'Keep only what validates the core hypothesis in 14 days, including explicit non-goals and quantitative pass thresholds.',
+        boundSkills: ['prd-spec-writer'],
+      },
+      {
+        localRef: 'member_4', nameZh: '证伪与拍板审校官', nameEn: 'Kill-Criteria Reviewer', roleZh: '伪需求挑刺与立项止损拍板', roleEn: 'Falsification & Go/No-Go Gate', grad: 3,
+        summaryZh: '先找至少 2 个反例或伪需求漏洞，证据不足直接打回重写 MVP 规格，通过则输出 Kill Criteria 拍板单。',
+        summaryEn: 'Finds at least 2 counter-examples or shaky assumptions first; rejects weak specs or issues a Kill Criteria decision memo.',
+        instructionsZh: '先挑刺再给结论：检查痛点原话、定价测算与 14 天 MVP 是否脱节；不扎实打回第 3 步重写，通过则定清止损红线。',
+        instructionsEn: 'Challenge assumptions first; reject back to step 3 if evidence is thin, or issue a crisp Go/No-Go memo with Kill Criteria.',
+        boundSkills: ['proposal-audit', 'decision-memo'],
+      },
+    ],
+    steps: [
+      { titleZh: '真实社区原话痛点采集', titleEn: 'Real Community Pain Evidence Mining', memberRef: 'member_1' },
+      { titleZh: '竞品定价短板与切入点拆解', titleEn: 'Competitor Pricing & Wedge Analysis', memberRef: 'member_2' },
+      { titleZh: 'ICP 与 14 天 MVP 规格书', titleEn: 'ICP & 14-Day MVP Specification', memberRef: 'member_3' },
+      { titleZh: '证伪挑刺与 Kill Criteria 拍板', titleEn: 'Falsification Audit & Kill Criteria Gate', memberRef: 'member_4', isReviewStep: true, rejectTargetStepIndex: 2 },
+    ],
+    skillIds: ['market-pain-miner', 'market-research', 'prd-spec-writer', 'proposal-audit', 'decision-memo'],
+  },
 ];
 
 export const HUB_SQUAD_RECIPES: HubSquadRecipe[] = [...WORKFLOW_TEMPLATES.map(mapWorkflowTemplateToRecipe), ...EXTRA_HUB_RECIPES];

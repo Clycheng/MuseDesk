@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { HUB_SQUAD_RECIPES } from '@/features/hub/hubCatalog';
 import { useT } from '@/lib/i18n';
 import '@/styles/landing-choreo.css';
 
@@ -104,8 +105,8 @@ const COMPARE_DIMENSIONS: CompareDimension[] = [
     title: { zh: '轻量协作与资产复用', en: 'Lightweight Collab & Reuse' },
     summary: { zh: '拉人协同的安全边界与团队配方沉淀', en: 'Safe workspace sharing and reusable team recipes' },
     musedesk: {
-      zh: '工作区级邀请链接轻量协作（Owner 锁死写与改配权限）+ 内置 Hub 一键雇佣 6 套配方与自动脱敏口令分享。',
-      en: 'Workspace-scoped invite links (Owner keeps write/config lock) plus built-in Hub with 6 one-click squad recipes and auto-redacted share codes.',
+      zh: `工作区级邀请链接轻量协作（Owner 锁死写与改配权限）+ 内置 Hub 一键雇佣 ${HUB_SQUAD_RECIPES.length} 套配方与自动脱敏口令分享。`,
+      en: `Workspace-scoped invite links (Owner keeps write/config lock) plus built-in Hub with ${HUB_SQUAD_RECIPES.length} one-click squad recipes and auto-redacted share codes.`,
     },
     cloudSaas: {
       zh: '协作通常绑在按席位付费的企业账号墙后，角色设定与提示词流程难以导出复用或迁移到本地。',
@@ -153,6 +154,13 @@ export function ComparePage() {
 
           <div className="flex flex-wrap items-center gap-2">
             <LanguageSwitcher />
+            <Link
+              to="/use-cases"
+              data-testid="compare-nav-use-cases"
+              className="inline-flex h-10 items-center rounded-full border border-[var(--sep)] bg-[var(--mood-surface)] px-3.5 text-[13.5px] font-semibold text-[var(--ink)] transition hover:border-[var(--mood-accent)]"
+            >
+              {pick('实战场景', 'Use Cases')}
+            </Link>
             <Link
               to="/demo"
               data-testid="compare-nav-demo"
