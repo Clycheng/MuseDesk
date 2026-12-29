@@ -6,7 +6,19 @@ import cc.musedesk.app.core.HostStateSnapshot
 import cc.musedesk.app.core.HostSummary
 import cc.musedesk.app.core.MessageDetailsParser
 import cc.musedesk.app.core.ProtocolParser
+import cc.musedesk.app.core.WorkspaceSearchState
+import cc.musedesk.app.core.WsConnState
+import cc.musedesk.app.core.searchMemberLocalMessages
 import cc.musedesk.app.data.AppPreferences
+import cc.musedesk.app.data.MuseDeskWsClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.UUID
 
 /**
  * Pure state-transition and cache-hydration helpers extracted from MuseDeskController
@@ -62,8 +74,26 @@ internal object ControllerActionHelpers {
         readWatermarks = hostReadIds,
         readTimestamps = hostReadTs,
         accessRole = host.accessRole,
-        sharedScope = host.sharedScope
+        sharedScope = host.sharedScope,
+        searchQuery = "",
+        searchState = WorkspaceSearchState(),
+        schedules = emptyList(),
+        schedulesLoading = false,
+        pendingScheduleIds = emptySet()
     )
+
+    fun applyWsStateChange(current: MuseDeskUiState, conn: WsConnState, notice: String?): MuseDeskUiState {
+        val clearTransient = conn != WsConnState.CONNECTED
+        return current.copy(
+            wsState = conn,
+            wsNotice = notice.orEmpty(),
+            loadingThreadIds = if (clearTransient) emptySet() else current.loadingThreadIds,
+            searchState = if (clearTransient) SearchAndSchedulesHelper.clearRemoteSearchOnDisconnect(current) else current.searchState,
+            schedulesLoading = if (clearTransient) false else current.schedulesLoading,
+            pendingScheduleIds = if (clearTransient) emptySet() else current.pendingScheduleIds,
+            toastMessage = if (conn == WsConnState.REVOKED && !notice.isNullOrBlank()) notice else current.toastMessage
+        )
+    }
 
     fun appendOptimisticUserMessage(
         state: MuseDeskUiState,
@@ -113,5 +143,93 @@ internal object ControllerActionHelpers {
         if (spoken.isBlank()) return null
         val agentName = state.agents.firstOrNull { it.id == completed.second.from }?.name ?: "AI 员工"
         return spoken to "$agentName 正在语音播报…"
+    }
+}
+
+internal class SearchAndSchedulesActions(
+    private val scope: CoroutineScope,
+    private val wsClient: MuseDeskWsClient,
+    private val uiState: MutableStateFlow<MuseDeskUiState>,
+    private val onToast: (String) -> Unit
+) {
+    private var debounceJob: Job? = null
+    private var timeoutJob: Job? = null
+
+    fun cancelJobs() {
+        debounceJob?.cancel(); timeoutJob?.cancel()
+        debounceJob = null; timeoutJob = null
+    }
+
+    fun onSearchEnvelopeSettled(loading: Boolean) {
+        if (!loading) { timeoutJob?.cancel(); timeoutJob = null }
+    }
+
+    fun updateWorkspaceSearch(query: String) {
+        cancelJobs()
+        val clean = query.trim()
+        val st = uiState.value
+        val wsId = SearchAndSchedulesHelper.effectiveSearchWorkspaceId(st.selectedWorkspaceId)
+        if (clean.isEmpty()) {
+            uiState.update { it.copy(searchState = WorkspaceSearchState()) }
+            return
+        }
+        if (st.isSharedMember) {
+            val hits = searchMemberLocalMessages(st.threads, st.selectedWorkspaceId, clean, 15)
+            uiState.update { it.copy(searchState = WorkspaceSearchState(query = query, activeRequestId = "local", workspaceId = wsId, messages = hits)) }
+            return
+        }
+        if (st.wsState != WsConnState.CONNECTED) {
+            uiState.update { it.copy(searchState = WorkspaceSearchState(query = query, workspaceId = wsId, error = "主机未连接，仅展示本地匹配会话")) }
+            return
+        }
+        val reqId = "srch_${UUID.randomUUID().toString().take(10)}"
+        uiState.update { it.copy(searchState = it.searchState.copy(query = query, activeRequestId = reqId, workspaceId = wsId, loading = true, error = "")) }
+        debounceJob = scope.launch {
+            delay(200L)
+            val cur = uiState.value
+            if (cur.isSharedMember || cur.wsState != WsConnState.CONNECTED || cur.searchState.activeRequestId != reqId) return@launch
+            val sent = wsClient.send("workspace.search", "", "", SearchAndSchedulesHelper.buildWorkspaceSearchBody(reqId, wsId, clean, 15))
+            if (!sent) {
+                uiState.update { it.copy(searchState = it.searchState.copy(loading = false, error = "主机未连接")) }
+                return@launch
+            }
+            timeoutJob = scope.launch { delay(6000L); uiState.update { SearchAndSchedulesHelper.applySearchTimeout(it, reqId) } }
+        }
+    }
+
+    fun clearWorkspaceSearch() {
+        cancelJobs()
+        uiState.update { it.copy(searchQuery = "", searchState = WorkspaceSearchState()) }
+    }
+
+    fun loadSchedules() {
+        if (uiState.value.isSharedMember) return
+        val sent = wsClient.send("schedules.list", "", "", JSONObject())
+        uiState.update {
+            it.copy(
+                schedulesLoading = sent,
+                pendingScheduleIds = if (sent) emptySet() else it.pendingScheduleIds,
+                toastMessage = if (sent) it.toastMessage else "主机未连接，无法刷新定时任务"
+            )
+        }
+    }
+
+    fun toggleSchedule(id: String, enabled: Boolean) {
+        if (uiState.value.isSharedMember || id.isBlank()) return
+        val sent = wsClient.send("schedules.toggle", "", "", SearchAndSchedulesHelper.buildScheduleToggleBody(id, enabled))
+        if (!sent) onToast("主机未连接，操作未发出") else uiState.update { it.copy(pendingScheduleIds = it.pendingScheduleIds + id) }
+    }
+
+    fun runScheduleNow(id: String) {
+        val st = uiState.value
+        if (st.isSharedMember || id.isBlank()) return
+        val item = st.schedules.firstOrNull { it.id == id } ?: return
+        if (!SearchAndSchedulesHelper.canRunScheduleNow(item, st.pendingScheduleIds)) {
+            onToast("该任务正在执行中，请勿重复试跑")
+            return
+        }
+        val sent = wsClient.send("schedules.runNow", "", "", SearchAndSchedulesHelper.buildScheduleRunNowBody(id))
+        if (!sent) onToast("主机未连接，无法触发定时任务")
+        else uiState.update { it.copy(pendingScheduleIds = it.pendingScheduleIds + id, toastMessage = "已触发试跑：${item.name}") }
     }
 }

@@ -21,19 +21,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,21 +39,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.ThreadSummary
 import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.ui.components.HairlineDivider
-import cc.musedesk.app.ui.components.SheetHandleBar
 import cc.musedesk.app.ui.components.SquircleAvatar
 import cc.musedesk.app.ui.components.WsStatusSlimBar
 import cc.musedesk.app.ui.components.formatRelativeTime
-import cc.musedesk.app.ui.components.parseHexColor
 import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,15 +57,21 @@ import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 fun MessagesTabScreen(
     state: MuseDeskUiState,
     onSelectWorkspace: (String) -> Unit,
-    onSearchChanged: (String) -> Unit,
+    onUpdateSearch: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onLoadSchedules: () -> Unit,
+    onToggleSchedule: (String, Boolean) -> Unit,
+    onRunScheduleNow: (String) -> Unit,
     onOpenThread: (String) -> Unit,
     onTogglePin: (String) -> Unit,
     onMarkRead: (String) -> Unit,
     onOpenTeamTab: () -> Unit,
+    onShowToast: (String) -> Unit,
     onReconnect: () -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
-    var showSearch by remember { mutableStateOf(false) }
+    var showSearchSheet by remember { mutableStateOf(false) }
+    var showSchedulesSheet by remember { mutableStateOf(false) }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
     val threads = remember(state.threads, state.selectedWorkspaceId, state.searchQuery, state.pinnedThreadIds) {
         state.scopedThreads()
@@ -126,15 +124,21 @@ fun MessagesTabScreen(
                 )
             }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = {
-                showSearch = !showSearch
-                if (!showSearch) onSearchChanged("")
-            }) {
+            IconButton(onClick = { showSearchSheet = true }) {
                 Icon(
-                    imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
-                    contentDescription = "搜索",
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "空间搜索",
                     tint = colors.inkPrimary
                 )
+            }
+            if (!state.isSharedMember) {
+                IconButton(onClick = { showSchedulesSheet = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = "定时任务",
+                        tint = colors.inkPrimary
+                    )
+                }
             }
             IconButton(onClick = onOpenTeamTab) {
                 Icon(
@@ -146,30 +150,6 @@ fun MessagesTabScreen(
         }
         HairlineDivider()
         WsStatusSlimBar(state.wsState, state.wsNotice, onReconnect)
-
-        if (showSearch) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.bgCanvas)
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-            ) {
-                OutlinedTextField(
-                    value = state.searchQuery,
-                    onValueChange = onSearchChanged,
-                    placeholder = { Text("搜索群聊、AI 员工或消息摘要", fontSize = 14.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = colors.bgSurface,
-                        unfocusedContainerColor = colors.bgSurface,
-                        focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = Color.Transparent
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
 
         if (threads.isEmpty()) {
             Box(
@@ -211,6 +191,27 @@ fun MessagesTabScreen(
             selectedWorkspaceId = state.selectedWorkspaceId,
             onSelect = onSelectWorkspace,
             onDismiss = { showWorkspaceSheet = false }
+        )
+    }
+    if (showSearchSheet) {
+        WorkspaceSearchSheet(
+            state = state,
+            onQueryChange = onUpdateSearch,
+            onOpenThread = onOpenThread,
+            onShowToast = onShowToast,
+            onDismiss = {
+                showSearchSheet = false
+                onClearSearch()
+            }
+        )
+    }
+    if (showSchedulesSheet && !state.isSharedMember) {
+        SchedulesSheet(
+            state = state,
+            onRefresh = onLoadSchedules,
+            onToggle = onToggleSchedule,
+            onRunNow = onRunScheduleNow,
+            onDismiss = { showSchedulesSheet = false }
         )
     }
 }

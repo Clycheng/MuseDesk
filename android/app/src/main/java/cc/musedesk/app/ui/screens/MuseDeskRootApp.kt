@@ -152,11 +152,16 @@ fun MuseDeskRootApp(
                                     MainTab.MESSAGES -> MessagesTabScreen(
                                         state = state,
                                         onSelectWorkspace = controller::selectWorkspace,
-                                        onSearchChanged = controller::setSearchQuery,
+                                        onUpdateSearch = controller::updateWorkspaceSearch,
+                                        onClearSearch = controller::clearWorkspaceSearch,
+                                        onLoadSchedules = controller::loadSchedules,
+                                        onToggleSchedule = controller::toggleSchedule,
+                                        onRunScheduleNow = controller::runScheduleNow,
                                         onOpenThread = controller::openThread,
                                         onTogglePin = controller::togglePinThread,
                                         onMarkRead = controller::markThreadRead,
                                         onOpenTeamTab = { controller.selectTab(MainTab.TEAM) },
+                                        onShowToast = controller::showToast,
                                         onReconnect = controller::reconnectWs
                                     )
                                     MainTab.TEAM -> TeamTabScreen(
