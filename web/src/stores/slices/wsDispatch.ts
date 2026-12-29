@@ -1,6 +1,6 @@
 import { mapEngineList, normalizeEngineCatalog } from '@/lib/constants';
 import { compareSemver, isUpgradeBusyPhase, type NodeUpgradeState } from '@/lib/nodeUpgrade';
-import { hostWS } from '@/lib/ws';
+import { hostWS, sendHostSync } from '@/lib/ws';
 import { reconcileCommittedUserMessages } from '@musedesk/core';
 import {
   clearGenesisWatchdog,
@@ -17,6 +17,7 @@ import {
 } from '@/stores/slices/wireMappers';
 import { handleGenesisEnvelope } from '@/stores/slices/wsDispatchGenesis';
 import { handleHostStateEnvelope } from '@/stores/slices/wsDispatchHostState';
+import { handleMessagesPageEnvelope } from '@/stores/slices/wsDispatchMessagesPage';
 import { handleFsAndArchiveEnvelope } from '@/stores/slices/wsDispatchFs';
 import { handleEntityAndWorkspaceEnvelope } from '@/stores/slices/wsDispatchWorkspace';
 import { handleDraftEnvelope } from '@/stores/slices/wsDispatchDrafts';
@@ -89,7 +90,7 @@ export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchS
         if (online) {
           const h = get().hosts.find((x) => x.id === hostId);
           if (h) get().flash(`${h.name} 已在线`);
-          hostWS.send('host.sync', '', '', {});
+          sendHostSync();
         } else if (disconnectCode || disconnectReason) {
           const dedupKey = `${disconnectCode}|${disconnectReason}`;
           if (lastDisconnectDiagByHost.get(hostId) !== dedupKey) {
@@ -194,6 +195,8 @@ export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchS
         handleHostStateEnvelope(hostId, b, set, get);
         return;
       }
+
+      if (handleMessagesPageEnvelope(env, hostId, b, set, get)) return;
 
       if (env.type === 'memory.state') {
         const stateObj = (b.state && typeof b.state === 'object' ? b.state : b) as Record<string, unknown>;

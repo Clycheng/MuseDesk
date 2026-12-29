@@ -1,6 +1,11 @@
+import { toUIEngineKey } from '@/lib/constants';
+import { mapAdminReceiptsFromWire } from '@/stores/slices/adminMappers';
 import { scopeAgentId, scopedThreadKey, stripHostScope } from '@/stores/slices/storeHelpers';
 import type {
+  ChatMessage,
   ContextHealth,
+  MemoryCitation,
+  MessageAttachment,
   MessageWorkflowMeta,
   RelayApprovalPreview,
   RelayCheckpoint,
@@ -318,5 +323,49 @@ export function mapRelayCheckpointFromWire(raw: unknown): RelayCheckpoint | null
     ...(pendingAgentNames && pendingAgentNames.length > 0 ? { pendingAgentNames } : {}),
     ...(summaryItems && summaryItems.length > 0 ? { summaryItems } : {}),
     pausedAt: Number(r.pausedAt || Date.now()),
+  };
+}
+
+export function mapWireMessage(
+  hostId: string,
+  rawTid: string,
+  m: Record<string, unknown>,
+  fallbackIdx: number,
+): ChatMessage {
+  const rawFrom = String(m.from || 'system');
+  const from =
+    rawFrom === 'user' || rawFrom === 'system' || rawFrom === 'relay'
+      ? rawFrom
+      : rawFrom.startsWith(`${hostId}:`)
+        ? rawFrom
+        : `${hostId}:${rawFrom}`;
+  const dbId =
+    typeof m.id === 'number' && Number.isFinite(m.id) && m.id > 0 ? Math.floor(m.id) : undefined;
+  const id = dbId !== undefined ? `${rawTid}_db_${dbId}` : `${rawTid}_m_${fallbackIdx}`;
+  const relayMeta = mapRelayMetaFromWire(hostId, m.relayMeta);
+  const relayReceipts = mapRelayReceiptsFromWire(hostId, m.relayReceipts);
+  const adminReceipts = mapAdminReceiptsFromWire(hostId, m.adminReceipts);
+  const workflowMeta = mapWorkflowMetaFromWire(m.workflowMeta);
+  const stepCount = typeof m.stepCount === 'number' ? m.stepCount : undefined;
+  const textTruncated = m.textTruncated === true ? true : undefined;
+
+  return {
+    id,
+    ...(dbId !== undefined ? { dbId } : {}),
+    from,
+    engine: m.engine ? toUIEngineKey(String(m.engine)) : undefined,
+    text: String(m.text || ''),
+    steps: typeof m.steps === 'string' && m.steps ? m.steps : undefined,
+    ...(stepCount !== undefined ? { stepCount } : {}),
+    ...(textTruncated ? { textTruncated } : {}),
+    attachments: Array.isArray(m.attachments) ? (m.attachments as MessageAttachment[]) : undefined,
+    citations: Array.isArray(m.citations) ? (m.citations as MemoryCitation[]) : undefined,
+    ...(relayMeta ? { relayMeta } : {}),
+    ...(relayReceipts ? { relayReceipts } : {}),
+    ...(adminReceipts ? { adminReceipts } : {}),
+    ...(workflowMeta ? { workflowMeta } : {}),
+    ...(typeof m.clientMsgId === 'string' && m.clientMsgId ? { clientMsgId: m.clientMsgId } : {}),
+    ...(typeof m.needsUserAction === 'boolean' ? { needsUserAction: m.needsUserAction } : {}),
+    ...(typeof m.ts === 'number' && m.ts > 0 ? { ts: m.ts } : {}),
   };
 }

@@ -330,9 +330,16 @@ export function isCountableUnreadMessage(
  * Builds a reload-stable read cursor from the countable messages currently present in the thread.
  */
 export function buildReadCursor(
-  thread: Pick<Thread, 'type' | 'agentId' | 'messages'>,
+  thread: Pick<Thread, 'type' | 'agentId' | 'messages' | 'historyPaged' | 'lastMessageAt'>,
   now = Date.now(),
 ): ThreadReadCursor {
+  if (thread.messages.length === 0 && thread.historyPaged) {
+    return {
+      countableCount: 0,
+      lastTs: typeof thread.lastMessageAt === 'number' && thread.lastMessageAt > 0 ? thread.lastMessageAt : 0,
+      updatedAt: now,
+    };
+  }
   let countableCount = 0;
   let lastTs = 0;
   for (let i = 0; i < thread.messages.length; i += 1) {
@@ -376,6 +383,9 @@ export function reconcileReadStateOnHostSync(
       next[t.id] = current;
       continue;
     }
+    if (t.historyPaged && t.messages.length === 0 && (t.totalMessages ?? 0) > 0) {
+      continue;
+    }
     if (current.countableCount < existing.countableCount) {
       next[t.id] = {
         ...existing,
@@ -391,7 +401,10 @@ export function reconcileReadStateOnHostSync(
  * Computes unread count and first-unread anchor using the reload-stable countableCount + lastTs cursor.
  */
 export function computeUnreadForThread(
-  thread: Pick<Thread, 'type' | 'agentId' | 'messages'>,
+  thread: Pick<
+    Thread,
+    'type' | 'agentId' | 'messages' | 'historyPaged' | 'totalMessages' | 'lastMessageAt' | 'lastMessageFrom'
+  >,
   cursor?: ThreadReadCursor,
 ): {
   unreadCount: number;
@@ -399,6 +412,19 @@ export function computeUnreadForThread(
   firstUnreadMessageId: string | null;
 } {
   if (!cursor) {
+    return { unreadCount: 0, firstUnreadMessageIndex: -1, firstUnreadMessageId: null };
+  }
+
+  if (thread.historyPaged && thread.messages.length === 0 && (thread.totalMessages ?? 0) > 0) {
+    if (
+      cursor.lastTs > 0 &&
+      typeof thread.lastMessageAt === 'number' &&
+      thread.lastMessageAt > cursor.lastTs &&
+      thread.lastMessageFrom !== 'user' &&
+      thread.lastMessageFrom !== 'system'
+    ) {
+      return { unreadCount: 1, firstUnreadMessageIndex: -1, firstUnreadMessageId: null };
+    }
     return { unreadCount: 0, firstUnreadMessageIndex: -1, firstUnreadMessageId: null };
   }
 
@@ -410,7 +436,8 @@ export function computeUnreadForThread(
     }
   }
 
-  if (countable.length > cursor.countableCount) {
+  const metadataOnlyCursor = Boolean(thread.historyPaged && cursor.countableCount === 0 && cursor.lastTs > 0);
+  if (!metadataOnlyCursor && countable.length > cursor.countableCount) {
     const startPos = Math.max(0, cursor.countableCount);
     const first = countable[startPos];
     return {
@@ -559,6 +586,9 @@ export function computeThreadAttention(
       lastActivityTs = ts;
     }
   }
+  if (typeof thread.lastMessageAt === 'number' && thread.lastMessageAt > lastActivityTs) {
+    lastActivityTs = thread.lastMessageAt;
+  }
   if (typeof thread.workflow?.updatedAt === 'number' && thread.workflow.updatedAt > lastActivityTs) {
     lastActivityTs = thread.workflow.updatedAt;
   }
@@ -570,6 +600,19 @@ export function computeThreadAttention(
       latestSenderId = m.from;
       break;
     }
+  }
+  if (
+    !latestSenderId &&
+    thread.lastMessageFrom &&
+    thread.lastMessageFrom !== 'user' &&
+    thread.lastMessageFrom !== 'system' &&
+    thread.lastMessageFrom !== 'relay'
+  ) {
+    latestSenderId = thread.lastMessageFrom.includes(':')
+      ? thread.lastMessageFrom
+      : thread.hostId
+        ? `${thread.hostId}:${thread.lastMessageFrom}`
+        : thread.lastMessageFrom;
   }
   if (!latestSenderId && thread.agentId) {
     latestSenderId = thread.agentId;

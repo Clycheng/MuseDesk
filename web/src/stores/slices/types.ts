@@ -143,6 +143,9 @@ export interface WorkspaceStore {
   hostDiagnosticsByHostId: Record<string, HostDiagnosticsState>;
   pendingDraftsByHost: Record<string, DraftPlanItem[]>;
   draftActionBusyById: Record<string, 'approving' | 'rejecting'>;
+  loadingOlderByThread: Record<string, boolean>;
+  loadingStepsByMsg: Record<string, boolean>;
+  loadingBodyByMsg: Record<string, boolean>;
 
   boot: () => Promise<void>;
   syncServer: (preferredHostId?: string) => Promise<void>;
@@ -324,6 +327,12 @@ export interface WorkspaceStore {
   deleteHost: (hostId: string) => Promise<boolean>;
   approveDraftPlan: (draftId: string, ownerNote?: string) => boolean;
   rejectDraftPlan: (draftId: string, ownerNote?: string) => boolean;
+  fetchThreadMessages: (
+    fullTid: string,
+    opts?: { beforeId?: number; afterId?: number; limit?: number },
+  ) => boolean;
+  fetchMessageSteps: (fullTid: string, dbId: number) => boolean;
+  fetchMessageBody: (fullTid: string, dbId: number) => boolean;
   handleEnvelope: (env: WsEnvelope) => void;
 }
 
