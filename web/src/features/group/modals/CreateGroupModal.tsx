@@ -1,5 +1,7 @@
+import type { IntentWorkflowDraft } from '@musedesk/core';
 import { useEffect, useState } from 'react';
 import { Layers, Users } from 'lucide-react';
+import { IntentWorkflowPanel } from '@/components/IntentWorkflowPanel';
 import { getFirstReadyEngine } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
@@ -14,6 +16,7 @@ import {
 } from '@/features/group/modals/AutomatedWorkflowCustomTab';
 import { WorkflowCadenceFooter } from '@/features/group/modals/WorkflowCadenceFooter';
 import {
+  buildCustomStepsFromIntentDraft,
   buildCustomWorkflowPayload,
   buildTemplateWorkflowPayload,
   moveCustomWorkflowStep,
@@ -155,6 +158,20 @@ export function CreateGroupModal({
     !missingAutoHireBlocked &&
     (sourceTab === 'template' ? true : customSteps.length >= 2 && customSteps.length <= MAX_CUSTOM_WORKFLOW_STEPS);
 
+  const handleApplyIntentDraft = (draft: IntentWorkflowDraft) => {
+    clearErrors();
+    setName(draft.groupName);
+    const { customSteps: nextSteps, reviewStepIdx: nextReviewIdx, matchedRawIds } = buildCustomStepsFromIntentDraft(
+      draft,
+      MAX_CUSTOM_WORKFLOW_STEPS,
+    );
+    setPicked(matchedRawIds);
+    setGroupMode('automated');
+    setSourceTab('custom');
+    setCustomSteps(nextSteps);
+    setReviewStepIdx(nextReviewIdx);
+  };
+
   const agentByRawId = new Map(agents.map((a) => [a.rawId, a]));
 
   const handleSubmitFree = () => {
@@ -227,6 +244,8 @@ export function CreateGroupModal({
               : pick('群里成员共用同一个项目目录和对话记录，可以互相接力推进。', 'Group members share the same workspace and conversation history to collaborate.')}
         </p>
       </div>
+
+      <IntentWorkflowPanel agents={agents} onApply={handleApplyIntentDraft} />
 
       <div
         data-testid="group-mode-tabs"
