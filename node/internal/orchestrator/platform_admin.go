@@ -585,6 +585,12 @@ func (o *Orchestrator) ListAdminResourcesForThread(callerThreadID, callerAgentID
 			Message: "platform secretary privileges are not enabled for this agent",
 		}
 	}
+	if o.isActiveTurnMemberOriginLocked(ctid, cid) {
+		callerName := caller.Name
+		o.mu.Unlock()
+		o.appendAdminAudit(cid, callerName, ctid, "list_resources", "", "blocked_member_origin", nil, "platform admin tools are forbidden on collaborator turns")
+		return http.StatusForbidden, AdminResourcesResult{OK: false, Status: "blocked_member_origin", Message: "platform secretary tools are forbidden on team collaborator turns"}
+	}
 	callerWSID, callerWSPath := o.resolveAdminCallerWorkspaceLocked(ctid, cid, caller)
 
 	// Snapshot agents, threads, engines, and node metadata under lock.
@@ -1187,6 +1193,10 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	if turn == nil {
 		o.mu.Unlock()
 		return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, req.Summary, "blocked_relayed_turn", nil, "L2 orchestration plans require an active turn bound to the caller")
+	}
+	if turn.MemberOrigin {
+		o.mu.Unlock()
+		return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, req.Summary, "blocked_member_origin", nil, "platform secretary admin plans are strictly forbidden on team collaborator turns")
 	}
 	nonUserTurn := turn.HopCount > 0 || turn.GroupRelayHop > 0 || turn.TriggerMode == TriggerModeSystem || turn.TriggerMode != "user"
 	o.mu.Unlock()

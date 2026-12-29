@@ -366,6 +366,9 @@ export function mapWireMessage(
     ...(workflowMeta ? { workflowMeta } : {}),
     ...(typeof m.clientMsgId === 'string' && m.clientMsgId ? { clientMsgId: m.clientMsgId } : {}),
     ...(typeof m.needsUserAction === 'boolean' ? { needsUserAction: m.needsUserAction } : {}),
+    ...(typeof m.senderUserId === 'string' && m.senderUserId.trim() ? { senderUserId: m.senderUserId.trim() } : {}),
+    ...(typeof m.senderName === 'string' && m.senderName.trim() ? { senderName: m.senderName.trim() } : {}),
+    ...(m.senderRole === 'owner' || m.senderRole === 'member' ? { senderRole: m.senderRole } : {}),
     ...(typeof m.ts === 'number' && m.ts > 0 ? { ts: m.ts } : {}),
   };
 }

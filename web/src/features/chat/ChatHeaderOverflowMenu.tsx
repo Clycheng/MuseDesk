@@ -9,6 +9,7 @@ import type { Thread, ThreadMemoryState } from '@/types/musedesk';
 export function ChatHeaderOverflowMenu({
   activeThread,
   isSimple,
+  isSharedMember = false,
   uiMode,
   visibleDocsCount,
   showGitDiffEntry,
@@ -26,6 +27,7 @@ export function ChatHeaderOverflowMenu({
 }: {
   activeThread: Thread | null;
   isSimple: boolean;
+  isSharedMember?: boolean;
   uiMode: UIMode;
   visibleDocsCount: number;
   showGitDiffEntry: boolean;
@@ -45,15 +47,17 @@ export function ChatHeaderOverflowMenu({
 
   return (
     <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
-      <button
-        type="button"
-        onClick={onOpenSettingsOrHost}
-        aria-label="详情和设置"
-        title="详情和设置"
-        className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] whitespace-nowrap transition hover:bg-[var(--fill-strong)] lg:inline-flex"
-      >
-        <MoreHorizontal size={16} />
-      </button>
+      {!isSharedMember && (
+        <button
+          type="button"
+          onClick={onOpenSettingsOrHost}
+          aria-label="详情和设置"
+          title="详情和设置"
+          className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] whitespace-nowrap transition hover:bg-[var(--fill-strong)] lg:inline-flex"
+        >
+          <MoreHorizontal size={16} />
+        </button>
+      )}
 
       <button
         type="button"
@@ -74,18 +78,20 @@ export function ChatHeaderOverflowMenu({
             transition={APPLE_SPRING}
             className="absolute top-[calc(100%+6px)] right-0 z-50 w-52 overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--elevated)] p-1.5 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.28)] backdrop-blur-2xl lg:hidden"
           >
-            <button
-              type="button"
-              data-testid="mobile-more-files-btn"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                onOpenFiles();
-              }}
-              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
-            >
-              <FolderOpen size={14} className="shrink-0 text-sky-500" />
-              <span>{pick('工作区文件', 'Workspace Files')}</span>
-            </button>
+            {!isSharedMember && (
+              <button
+                type="button"
+                data-testid="mobile-more-files-btn"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  onOpenFiles();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
+              >
+                <FolderOpen size={14} className="shrink-0 text-sky-500" />
+                <span>{pick('工作区文件', 'Workspace Files')}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -104,7 +110,7 @@ export function ChatHeaderOverflowMenu({
               )}
             </button>
 
-            {!isSimple && activeThread && (
+            {!isSimple && !isSharedMember && activeThread && (
               <button
                 type="button"
                 onClick={() => {
@@ -122,7 +128,7 @@ export function ChatHeaderOverflowMenu({
               </button>
             )}
 
-            {showGitDiffEntry && activeThread && (
+            {showGitDiffEntry && !isSharedMember && activeThread && (
               <button
                 type="button"
                 data-testid="mobile-more-diff-btn"

@@ -57,6 +57,9 @@ type MessageRow struct {
 	RelayReceiptsJSON string
 	AdminReceiptsJSON string
 	WorkflowMetaJSON  string
+	SenderUserID      string
+	SenderName        string
+	SenderRole        string
 	TS                int64
 }
 
@@ -294,6 +297,9 @@ CREATE INDEX IF NOT EXISTS idx_platform_admin_audit_ts ON platform_admin_audit_l
 		`ALTER TABLE messages ADD COLUMN relay_receipts_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE messages ADD COLUMN admin_receipts_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE messages ADD COLUMN workflow_meta_json TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE messages ADD COLUMN sender_user_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE messages ADD COLUMN sender_name TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE messages ADD COLUMN sender_role TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE workspaces ADD COLUMN allowed_roots_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE workspaces ADD COLUMN default_engine TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE workspaces ADD COLUMN git_author_name TEXT NOT NULL DEFAULT ''`,
@@ -632,13 +638,12 @@ func (s *Store) LoadAll() ([]AgentRow, []ThreadRow, map[string][]MessageRow, err
 	_ = trows.Close()
 
 	msgs := map[string][]MessageRow{}
-	mrows, err := s.db.Query(`SELECT id, thread_id, sender, engine, text, steps, COALESCE(attachments_json, '[]'), COALESCE(citations_json, '[]'), COALESCE(relay_meta_json, ''), COALESCE(relay_receipts_json, '[]'), COALESCE(admin_receipts_json, '[]'), COALESCE(workflow_meta_json, ''), ts FROM messages ORDER BY id ASC`)
+	mrows, err := s.db.Query(`SELECT ` + messageRowSelectColumns + ` FROM messages ORDER BY id ASC`)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	for mrows.Next() {
-		var m MessageRow
-		if err := mrows.Scan(&m.ID, &m.ThreadID, &m.From, &m.Engine, &m.Text, &m.Steps, &m.AttachmentsJSON, &m.CitationsJSON, &m.RelayMetaJSON, &m.RelayReceiptsJSON, &m.AdminReceiptsJSON, &m.WorkflowMetaJSON, &m.TS); err == nil {
+		if m, serr := scanMessageRow(mrows); serr == nil {
 			msgs[m.ThreadID] = append(msgs[m.ThreadID], m)
 		}
 	}
@@ -1232,17 +1237,14 @@ FROM threads WHERE id = ?`, threadID).Scan(
 	t.SyncedCounts = map[string]int{}
 	_ = json.Unmarshal([]byte(syncedJSON), &t.SyncedCounts)
 
-	rows, err := s.db.Query(`
-SELECT id, thread_id, sender, engine, text, steps, COALESCE(attachments_json, '[]'), COALESCE(citations_json, '[]'), COALESCE(relay_meta_json, ''), COALESCE(relay_receipts_json, '[]'), COALESCE(admin_receipts_json, '[]'), COALESCE(workflow_meta_json, ''), ts
-FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?`, threadID, limit)
+	rows, err := s.db.Query(`SELECT `+messageRowSelectColumns+` FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?`, threadID, limit)
 	if err != nil {
 		return &t, nil, err
 	}
 	defer rows.Close()
 	var rev []MessageRow
 	for rows.Next() {
-		var m MessageRow
-		if rows.Scan(&m.ID, &m.ThreadID, &m.From, &m.Engine, &m.Text, &m.Steps, &m.AttachmentsJSON, &m.CitationsJSON, &m.RelayMetaJSON, &m.RelayReceiptsJSON, &m.AdminReceiptsJSON, &m.WorkflowMetaJSON, &m.TS) == nil {
+		if m, serr := scanMessageRow(rows); serr == nil {
 			rev = append(rev, m)
 		}
 	}

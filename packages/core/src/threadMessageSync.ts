@@ -138,6 +138,9 @@ export function reconcileCommittedUserMessages<Q extends { clientMsgId?: string 
     const serverAtts = Array.isArray(raw.attachments)
       ? (raw.attachments as MessageAttachment[])
       : undefined;
+    const senderUserId = typeof raw.senderUserId === 'string' && raw.senderUserId.trim() ? raw.senderUserId.trim() : undefined;
+    const senderName = typeof raw.senderName === 'string' && raw.senderName.trim() ? raw.senderName.trim() : undefined;
+    const senderRole = raw.senderRole === 'owner' || raw.senderRole === 'member' ? raw.senderRole : undefined;
 
     if (cid) {
       committedClientIds.add(cid);
@@ -153,6 +156,9 @@ export function reconcileCommittedUserMessages<Q extends { clientMsgId?: string 
       nextMessages[existingIdx] = {
         ...existing,
         ...(dbId !== undefined ? { dbId } : {}),
+        ...(senderUserId ? { senderUserId } : {}),
+        ...(senderName ? { senderName } : {}),
+        ...(senderRole ? { senderRole } : {}),
         ts: serverTs,
         ...(mergedAtts && mergedAtts.length > 0 ? { attachments: mergedAtts } : {}),
       };
@@ -167,6 +173,9 @@ export function reconcileCommittedUserMessages<Q extends { clientMsgId?: string 
       text: String(raw.text || ''),
       ts: serverTs,
       ...(cid ? { clientMsgId: cid } : {}),
+      ...(senderUserId ? { senderUserId } : {}),
+      ...(senderName ? { senderName } : {}),
+      ...(senderRole ? { senderRole } : {}),
       ...(serverAtts && serverAtts.length > 0 ? { attachments: serverAtts } : {}),
     });
     messagesChanged = true;

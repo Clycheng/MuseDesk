@@ -20,6 +20,7 @@ import { AgentMessageRow } from '@/features/chat/AgentMessageRow';
 import { ChatFeedTrailingCards } from '@/features/chat/ChatFeedTrailingCards';
 import { CollabNoticeBanner, parseCollabSystemNotice } from '@/features/chat/CollabNoticeBanner';
 import { RelayIncomingMessageCard } from '@/features/chat/RelayMessageCard';
+import { formatSenderIdentityBadge, isSharedMemberHost } from '@/features/team/teamApi';
 import { renderHighlightedMentions, renderRefFileIcon } from '@/features/chat/chatHelpers';
 import { getMinDbId } from '@/stores/slices/wsDispatchMessagesPage';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
@@ -277,20 +278,40 @@ export function ChatMessageFeed({
       const parsedRefs = extractUserMessageFileRefs(m.text || '');
       const hasFileRefs = parsedRefs.refs.length > 0;
       const displayBody = hasFileRefs ? parsedRefs.body : m.text;
+      const senderBadge = formatSenderIdentityBadge(m, locale !== 'en');
+      const isMemberBubble = senderBadge?.isMember === true;
+      const isSharedView = isSharedMemberHost(activeHost);
       nodes.push(
         <motion.div
           key={m.id}
           data-testid="chat-user-message"
+          data-sender-role={m.senderRole || undefined}
           data-client-msg-id={m.clientMsgId || undefined}
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           className="flex justify-end hover:z-10"
         >
           <div className="group/bubble relative max-w-[min(560px,82%)]">
+            {senderBadge && (
+              <div className="mb-1 flex justify-end">
+                <span
+                  data-testid="user-sender-badge"
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                    isMemberBubble
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-[var(--fill)] text-[var(--ink-2)]'
+                  }`}
+                >
+                  {senderBadge.label}
+                </span>
+              </div>
+            )}
             <div
-              className={`overflow-hidden rounded-[20px] rounded-br-md bg-[var(--accent)] text-white shadow-[0_6px_16px_-10px_var(--accent)] ${
-                hasAtts ? 'p-2' : 'px-3.5 py-2.5'
-              }`}
+              className={`overflow-hidden rounded-[20px] rounded-br-md ${
+                isMemberBubble
+                  ? 'bg-emerald-600 text-white shadow-[0_6px_16px_-10px_rgba(16,185,129,0.55)]'
+                  : 'bg-[var(--accent)] text-white shadow-[0_6px_16px_-10px_var(--accent)]'
+              } ${hasAtts ? 'p-2' : 'px-3.5 py-2.5'}`}
             >
               {hasAtts && m.attachments && (
                 <AttachmentGallery
@@ -327,7 +348,7 @@ export function ChatMessageFeed({
                 </div>
               )}
             </div>
-            {!isSimple && (displayBody || m.text)?.trim() && (
+            {!isSimple && !isSharedView && (displayBody || m.text)?.trim() && (
               <div className="absolute right-2 -bottom-3 z-10 opacity-75 transition-opacity duration-150 md:pointer-events-none md:opacity-0 md:group-hover/bubble:pointer-events-auto md:group-hover/bubble:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
                 <button
                   type="button"

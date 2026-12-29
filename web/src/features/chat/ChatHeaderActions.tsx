@@ -10,6 +10,7 @@ import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { NotificationBell } from '@/components/NotificationBell';
 import { WorkspaceIsolationBar } from '@/components/WorkspaceIsolationBar';
 import { ChatHeaderOverflowMenu } from '@/features/chat/ChatHeaderOverflowMenu';
+import { isSharedMemberHost } from '@/features/team/teamApi';
 import { WorkspaceToolsMenu } from '@/features/workspace/WorkspaceToolsMenu';
 import type { WsConnectionStatus } from '@/lib/ws';
 import type { Agent, Host, Thread, ThreadMemoryState, User, WorkspaceInfo } from '@/types/musedesk';
@@ -100,6 +101,7 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
     mobileMoreOpen,
     setMobileMoreOpen,
   } = props;
+  const isSharedMember = isSharedMemberHost(activeHost);
 
   return (
     <div className="flex shrink-0 items-center gap-1.5">
@@ -130,7 +132,7 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
         </Link>
       )}
 
-      {activeHost && (
+      {activeHost && !isSharedMember && (
         <WorkspaceIsolationBar
           activeWorkspace={topbarWorkspace}
           workspaces={workspaces}
@@ -144,9 +146,10 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
         />
       )}
 
-      {activeHost && (
+      {activeHost && !isSharedMember && (
         <WorkspaceToolsMenu
           host={activeHost}
+          activeThread={activeThread}
           wsStatus={props.wsStatus}
           topbarWorkspace={topbarWorkspace}
           workspaces={workspaces}
@@ -155,7 +158,7 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
         />
       )}
 
-      {!isSimple && activeHost && activeThread && (
+      {!isSimple && activeHost && !isSharedMember && activeThread && (
         <div className="hidden shrink-0 sm:block">
           <ContextHealthPill
             health={activeMemory?.health}
@@ -166,7 +169,7 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
         </div>
       )}
 
-      {activeHost && (
+      {activeHost && !isSharedMember && (
         <button
           type="button"
           data-testid="topbar-workspace-files-btn"
@@ -203,7 +206,7 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
         </button>
       )}
 
-      {showGitDiffEntry && activeThread && (
+      {showGitDiffEntry && !isSharedMember && activeThread && (
         <button
           type="button"
           data-testid="topbar-diff-btn"
@@ -228,6 +231,7 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
         <ChatHeaderOverflowMenu
           activeThread={activeThread}
           isSimple={isSimple}
+          isSharedMember={isSharedMember}
           uiMode={uiMode}
           visibleDocsCount={visibleDocsCount}
           showGitDiffEntry={showGitDiffEntry}

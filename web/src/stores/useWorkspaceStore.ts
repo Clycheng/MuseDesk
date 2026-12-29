@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { api } from '@/lib/api';
+import { flattenApiHostsResponse } from '@/features/team/teamApi';
 import {
   blankUsage,
   mapEngineList,
@@ -14,8 +15,7 @@ import {
 } from '@/lib/workspaceFiles';
 import { findUpgradeTarget, isUpgradeBusyPhase } from '@/lib/nodeUpgrade';
 import { fileToChunkBase64, GENESIS_CHUNK_BYTES } from '@/lib/genesisDraft';
-import { hostWS, requestHostSyncDebounced, type WsConnectionStatus } from '@/lib/ws';
-import { useI18nStore } from '@/lib/i18n';
+import { hostWS, requestHostSyncDebounced } from '@/lib/ws';
 import { parseNotifyLevel } from '@musedesk/core';
 import {
   arrayBufferToBase64,
@@ -25,6 +25,7 @@ import {
   clearHandoffTimer,
   clearPendingGenesisUploadAcks,
   clearUpgradeFallbackTimer,
+  connectHostSocket,
   GENESIS_START_ACK_TIMEOUT_MS,
   genesisWatchdogTimers,
   handoffTimers,
@@ -90,27 +91,6 @@ const EMPTY_HOST_SCOPED_RESET: Partial<WorkspaceStore> = {
   runtimeRecoveryByThread: {},
   draftActionBusyById: {},
   ...EMPTY_MESSAGES_PAGE_STATE,
-};
-
-const handleHostWsStatus = (
-  set: (partial: Partial<WorkspaceStore>) => void,
-  get: () => WorkspaceStore,
-  status: WsConnectionStatus,
-) => {
-  if (status !== 'connected') {
-    rejectAllPendingUploads('主机连接已断开，上传中断，请重连后重试');
-    if (get().creatingGroup) {
-      clearCreateGroupTimer();
-      const isZh = useI18nStore.getState().locale === 'zh-CN';
-      set({
-        wsStatus: status,
-        creatingGroup: false,
-        createGroupError: isZh ? '电脑连接已断开，建群未完成，请重连后重试' : 'Connection lost while creating group. Reconnect and try again.',
-      });
-      return;
-    }
-  }
-  set({ wsStatus: status });
 };
 
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
@@ -243,24 +223,25 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         : get().downloadsManifest;
 
     const prevMap = new Map(get().hosts.map((h) => [h.id, h]));
-    const hosts: Host[] =
-      hostRes.ok && Array.isArray(hostRes.data.hosts)
-        ? hostRes.data.hosts.map((rh) => {
-            const old = prevMap.get(rh.id);
-            return {
-              id: rh.id,
-              name: rh.name,
-              kind: rh.kind || 'mac',
-              os: rh.os || '',
-              arch: rh.arch || '',
-              status: rh.status || 'offline',
-              nodeVersion: rh.nodeVersion || old?.nodeVersion,
-              engines: mapEngineList(rh.engines),
-              engineCatalog: normalizeEngineCatalog(rh.engines),
-              usage: old ? old.usage : blankUsage(),
-            };
-          })
-        : [];
+    const rawHosts = hostRes.ok ? flattenApiHostsResponse(hostRes.data) : [];
+    const hosts: Host[] = rawHosts.map((rh) => {
+      const old = prevMap.get(rh.id);
+      return {
+        id: rh.id,
+        name: rh.name,
+        kind: rh.kind || 'mac',
+        os: rh.os || '',
+        arch: rh.arch || '',
+        status: rh.status || 'offline',
+        nodeVersion: rh.nodeVersion || old?.nodeVersion,
+        accessRole: rh.accessRole || old?.accessRole || 'owner',
+        sharedScope: rh.sharedScope || old?.sharedScope,
+        ownerName: rh.ownerName || old?.ownerName,
+        engines: mapEngineList(rh.engines),
+        engineCatalog: normalizeEngineCatalog(rh.engines),
+        usage: old ? old.usage : blankUsage(),
+      };
+    });
 
     if (hosts.length === 0) {
       hostWS.disconnect();
@@ -295,11 +276,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     if (hostWS.currentHostId() !== nextHostId) {
       set({ probingEngines: true });
-      hostWS.connect(
-        nextHostId,
-        (env) => get().handleEnvelope(env),
-        (status) => handleHostWsStatus(set, get, status),
-      );
+      connectHostSocket(nextHostId, set, get);
     }
   },
 
@@ -371,11 +348,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       readStateHydratedHostKey: null,
       pendingJump: null,
     });
-    hostWS.connect(
-      hostId,
-      (env) => get().handleEnvelope(env),
-      (status) => handleHostWsStatus(set, get, status),
-    );
+    connectHostSocket(hostId, set, get);
     const h = hosts.find((x) => x.id === hostId);
     if (h) get().flash(`已切换到 ${h.name}`);
   },
@@ -388,7 +361,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       requestHostSyncDebounced(800);
       return;
     }
-    hostWS.connect(hostId, (env) => get().handleEnvelope(env), (status) => handleHostWsStatus(set, get, status));
+    connectHostSocket(hostId, set, get);
   },
 
   ...createThreadsSlice(set, get),

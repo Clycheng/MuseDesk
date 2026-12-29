@@ -86,6 +86,9 @@ type MessageRecord struct {
 	AdminReceipts []protocol.AdminReceipt       `json:"adminReceipts,omitempty"`
 	WorkflowMeta  *protocol.MessageWorkflowMeta `json:"workflowMeta,omitempty"`
 	ClientMsgID   string                        `json:"clientMsgId,omitempty"`
+	SenderUserID  string                        `json:"senderUserId,omitempty"`
+	SenderName    string                        `json:"senderName,omitempty"`
+	SenderRole    string                        `json:"senderRole,omitempty"`
 	TS            int64                         `json:"ts"`
 }
 
@@ -131,6 +134,10 @@ type SendOptions struct {
 	CitedSessionIDs []string
 	ClientMsgID     string
 	VoiceOrigin     bool
+	MemberOrigin    bool
+	SenderUserID    string
+	SenderName      string
+	SenderRole      string
 }
 
 type liveTurnSnapshot struct {
@@ -223,6 +230,7 @@ type Orchestrator struct {
 	reaperDone             chan struct{}
 	auto                   autonomousState
 	hostSync               hostSyncState
+	threadWSKeys           sync.Map
 	seq                    atomic.Uint64
 	emit                   func(protocol.Envelope)
 }
@@ -437,41 +445,17 @@ func (o *Orchestrator) restoreFromDB() {
 			rec.Messages = append(rec.Messages, MessageRecord{
 				ID: m.ID, From: m.From, Engine: protocol.EngineID(m.Engine), Text: m.Text, Steps: m.Steps,
 				Attachments: atts, Citations: cits, RelayMeta: rMeta, RelayReceipts: rReceipts, AdminReceipts: aReceipts,
-				WorkflowMeta: wMeta, TS: m.TS,
+				WorkflowMeta: wMeta, SenderUserID: m.SenderUserID, SenderName: m.SenderName, SenderRole: m.SenderRole, TS: m.TS,
 			})
 		}
 		o.threads[t.ID] = rec
+		o.cacheThreadWorkspaceKeyLocked(rec)
 	}
 	o.hydrateThreadRunsAndQueuesLocked()
 }
 
 func (o *Orchestrator) sendEnv(typ, threadID, agentID string, body map[string]any) {
-	if typ == protocol.EnvelopeTypeAgentEvent && body != nil && o.recentErrors != nil {
-		if kind, _ := body["kind"].(string); kind == protocol.EventKindError {
-			code, _ := body["code"].(string)
-			msg, _ := body["message"].(string)
-			if code != protocol.CodeRelayLimitReached && strings.TrimSpace(msg) != "" {
-				o.recentErrors.Record("agent", code, msg, o.knownDiagnosticSecrets()...)
-			}
-		}
-	}
-	env := protocol.Envelope{
-		V:        protocol.ProtocolVersion,
-		ID:       fmt.Sprintf("ev_%d", time.Now().UnixNano()),
-		Seq:      o.seq.Add(1),
-		Type:     typ,
-		HostID:   o.hostID,
-		ThreadID: threadID,
-		AgentID:  agentID,
-		TS:       time.Now().UnixMilli(),
-		Body:     body,
-	}
-	if o.emit != nil {
-		o.emit(env)
-	}
-	if o.channelBridge != nil {
-		o.channelBridge.ObserveEnvelope(env)
-	}
+	o.emitEnvelope("", typ, threadID, agentID, body)
 }
 
 // RunHarvest executes a single-flight incremental scan of local CC, Codex, and Antigravity sessions & docs.
@@ -1428,6 +1412,7 @@ func (o *Orchestrator) DeleteAgent(ctx context.Context, agentID string) error {
 	canceledAdminPerms := o.cancelAdminPendingPermsForAgentLocked(agentID)
 	delete(o.agents, agentID)
 	delete(o.threads, dmID)
+	o.threadWSKeys.Delete(dmID)
 	delete(o.threadHealth, dmID)
 	for k := range o.agentHealth {
 		if strings.HasSuffix(k, ":"+agentID) || strings.HasPrefix(k, dmID+":") {
@@ -1499,6 +1484,7 @@ func (o *Orchestrator) DeleteGroup(ctx context.Context, threadID string) error {
 		}
 	}
 	delete(o.threads, threadID)
+	o.threadWSKeys.Delete(threadID)
 	delete(o.threadHealth, threadID)
 	for k := range o.agentHealth {
 		if strings.HasPrefix(k, threadID+":") {
@@ -1813,7 +1799,7 @@ func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) int64 {
 			ThreadID: threadID, From: msg.From, Engine: string(msg.Engine), Text: msg.Text, Steps: msg.Steps,
 			AttachmentsJSON: attJSON, CitationsJSON: citJSON,
 			RelayMetaJSON: relayMetaJSON, RelayReceiptsJSON: relayReceiptsJSON, AdminReceiptsJSON: adminReceiptsJSON,
-			WorkflowMetaJSON: workflowMetaJSON, TS: msg.TS,
+			WorkflowMetaJSON: workflowMetaJSON, SenderUserID: msg.SenderUserID, SenderName: msg.SenderName, SenderRole: msg.SenderRole, TS: msg.TS,
 		}); err == nil && id > 0 {
 			msg.ID = id
 		}

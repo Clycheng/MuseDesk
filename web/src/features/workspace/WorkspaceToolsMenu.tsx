@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookMarked, ChevronDown, Share2 } from 'lucide-react';
+import { BookMarked, ChevronDown, Share2, UserPlus } from 'lucide-react';
 import { GENERAL_WORKSPACE_ID, matchesSelectedWorkspace } from '@/features/sidebar/workspaceScope';
+import { TeamInviteModal } from '@/features/team/TeamInviteModal';
 import { useT } from '@/lib/i18n';
 import type { WsConnectionStatus } from '@/lib/ws';
 import type { Agent, Host, Thread, WorkspaceInfo } from '@/types/musedesk';
@@ -9,6 +10,7 @@ import { WorkspaceRulesModal } from './WorkspaceRulesModal';
 
 export interface WorkspaceToolsMenuProps {
   host: Host;
+  activeThread?: Thread | null;
   wsStatus?: WsConnectionStatus;
   topbarWorkspace: WorkspaceInfo | null;
   workspaces: WorkspaceInfo[];
@@ -16,11 +18,12 @@ export interface WorkspaceToolsMenuProps {
   threads: Thread[];
 }
 
-export function WorkspaceToolsMenu({ host, wsStatus = 'connected', topbarWorkspace, workspaces, agents, threads }: WorkspaceToolsMenuProps) {
+export function WorkspaceToolsMenu({ host, activeThread, wsStatus = 'connected', topbarWorkspace, workspaces, agents, threads }: WorkspaceToolsMenuProps) {
   const { pick } = useT();
   const [menuOpen, setMenuOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [bundleOpen, setBundleOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const hostOnline = host.status === 'online' && wsStatus === 'connected';
@@ -81,12 +84,17 @@ export function WorkspaceToolsMenu({ host, wsStatus = 'connected', topbarWorkspa
               <Share2 size={14} className="text-[var(--accent)]" />
               <span>{pick('分享 / 导入 AI 班底', 'Share / Import Team')}</span>
             </button>
+            <button type="button" data-testid="menu-open-team-invite" onClick={() => { setMenuOpen(false); setInviteOpen(true); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill)]">
+              <UserPlus size={14} className="text-emerald-500" />
+              <span>{pick('邀请团队协作', 'Invite Collaborators')}</span>
+            </button>
           </div>
         )}
       </div>
 
       <WorkspaceRulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} />
       <TeamBundleModal open={bundleOpen} onClose={() => setBundleOpen(false)} host={host} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} agents={scopedAgents} groups={scopedGroups} />
+      <TeamInviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} host={host} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} activeGroup={activeThread?.type === 'group' ? activeThread : null} scopedGroups={scopedGroups} />
     </>
   );
 }

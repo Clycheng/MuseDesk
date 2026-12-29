@@ -453,6 +453,7 @@ func (o *Orchestrator) hydrateCommittedDraftEntities(built *preparedDraftApprova
 	}
 	for _, th := range built.memThreads {
 		o.threads[th.ID] = th
+		o.cacheThreadWorkspaceKeyLocked(th)
 	}
 	o.mu.Unlock()
 

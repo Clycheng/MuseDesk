@@ -209,15 +209,17 @@ type AdminReceipt struct {
 
 // Envelope wraps every message exchanged between Web, Cloud Relay, and musedesk-node.
 type Envelope struct {
-	V        int            `json:"v"`
-	ID       string         `json:"id"`
-	Seq      uint64         `json:"seq,omitempty"`
-	Type     string         `json:"type"`
-	HostID   string         `json:"hostId,omitempty"`
-	ThreadID string         `json:"threadId,omitempty"`
-	AgentID  string         `json:"agentId,omitempty"`
-	TS       int64          `json:"ts"`
-	Body     map[string]any `json:"body"`
+	V              int            `json:"v"`
+	ID             string         `json:"id"`
+	Seq            uint64         `json:"seq,omitempty"`
+	Type           string         `json:"type"`
+	HostID         string         `json:"hostId,omitempty"`
+	ThreadID       string         `json:"threadId,omitempty"`
+	AgentID        string         `json:"agentId,omitempty"`
+	TargetClientID string         `json:"targetClientId,omitempty"`
+	WorkspaceKey   string         `json:"workspaceKey,omitempty"`
+	TS             int64          `json:"ts"`
+	Body           map[string]any `json:"body"`
 }
 
 type QuotaBucket struct {

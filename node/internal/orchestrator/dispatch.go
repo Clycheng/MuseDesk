@@ -262,11 +262,18 @@ func (o *Orchestrator) HandleUserMessageWithOptions(ctx context.Context, threadI
 		displayText = "请查看我发送的截图/附件并处理。"
 	}
 	o.appendMessage(threadID, MessageRecord{
-		From:        "user",
-		Text:        displayText,
-		Attachments: savedAtts,
-		TS:          time.Now().UnixMilli(),
+		From:         "user",
+		Text:         displayText,
+		Attachments:  savedAtts,
+		SenderUserID: opts.SenderUserID,
+		SenderName:   opts.SenderName,
+		SenderRole:   opts.SenderRole,
+		TS:           time.Now().UnixMilli(),
 	})
+	promptText := displayText
+	if opts.MemberOrigin || strings.EqualFold(opts.SenderRole, protocol.ActorRoleMember) {
+		promptText = protocol.FormatMemberPromptText(opts.SenderName, displayText)
+	}
 	recipients := o.ResolveRecipients(threadID, displayText)
 	turnCtx, cancel := context.WithCancel(ctx)
 	cancelGen := o.setTurnCancel(threadID, cancel)
@@ -274,7 +281,7 @@ func (o *Orchestrator) HandleUserMessageWithOptions(ctx context.Context, threadI
 		cancel()
 		o.clearTurnCancelIfMatch(threadID, cancelGen)
 	}()
-	o.dispatchChainWithMeta(turnCtx, threadID, displayText, recipients, 0, promptAtts, opts.CitedSessionIDs, a2aTurnMeta{TriggerMode: "user", VoiceOrigin: opts.VoiceOrigin || hasVoiceSafetyPrefix(displayText)})
+	o.dispatchChainWithMeta(turnCtx, threadID, promptText, recipients, 0, promptAtts, opts.CitedSessionIDs, a2aTurnMeta{TriggerMode: "user", VoiceOrigin: opts.VoiceOrigin || hasVoiceSafetyPrefix(displayText), MemberOrigin: opts.MemberOrigin || strings.EqualFold(opts.SenderRole, protocol.ActorRoleMember)})
 }
 
 type relayStep struct {
@@ -558,7 +565,7 @@ func (o *Orchestrator) registerActiveTurn(threadID, agentID string, engineID pro
 	turnState := &activeTurnState{
 		TurnID:   fmt.Sprintf("aturn_%d_%s", startedAt.UnixNano(), randomHexToken(4)),
 		ThreadID: threadID, AgentID: agentID, HopCount: meta.HopCount, GroupRelayHop: meta.GroupRelayHop,
-		CorrelationID: meta.CorrelationID, TriggerMode: triggerMode, VoiceOrigin: meta.VoiceOrigin, VisitedThreads: visited,
+		CorrelationID: meta.CorrelationID, TriggerMode: triggerMode, VoiceOrigin: meta.VoiceOrigin, MemberOrigin: meta.MemberOrigin, VisitedThreads: visited,
 	}
 	liveSnap := &liveTurnSnapshot{ThreadID: threadID, AgentID: agentID, Engine: engineID, StartedAt: startedAt.UnixMilli()}
 	sKey := sessionKey(threadID, agentID)
@@ -640,6 +647,7 @@ func (o *Orchestrator) runAgentTurnWithProgress(ctx context.Context, threadID, a
 
 	finalPrompt, turnCitations := o.buildTurnPrompt(threadID, agentID, prep.threadType, prompt, freshWithBootstrap, prevSynced, priorCount, attachments, citedSessionIDs)
 	finalPrompt = applyVoiceTurnPromptGuard(finalPrompt, meta)
+	finalPrompt = applyMemberTurnPromptGuard(finalPrompt, meta)
 	if len(turnCitations) > 0 {
 		o.sendEnv("agent.event", threadID, agentID, map[string]any{"kind": "memory.retrieved", "citations": turnCitations})
 	}

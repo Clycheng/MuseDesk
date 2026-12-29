@@ -154,6 +154,15 @@ export interface UIEngineUsage {
   detail?: string;
 }
 
+export type TeamAccessRole = 'owner' | 'member';
+export type TeamScopeType = 'workspace' | 'group';
+
+export interface SharedHostScope {
+  scopeType: TeamScopeType;
+  scopeId: string;
+  scopeName?: string;
+}
+
 export interface Host {
   id: string;
   name: string;
@@ -163,6 +172,9 @@ export interface Host {
   status: 'online' | 'offline' | 'sleep' | 'waking';
   latency?: number;
   nodeVersion?: string;
+  accessRole?: TeamAccessRole;
+  sharedScope?: SharedHostScope;
+  ownerName?: string;
   engines: Record<string, UIEngineState>;
   usage: Record<string, UIEngineUsage>;
   engineCatalog?: EngineInfo[];
@@ -436,6 +448,9 @@ export interface WorkLogEntry {
   stepCount?: number;
   /** True when >64 KiB body was truncated in list page and can be expanded on demand. */
   textTruncated?: boolean;
+  senderUserId?: string;
+  senderName?: string;
+  senderRole?: TeamAccessRole;
   ts?: number;
 }
 
@@ -465,6 +480,9 @@ export interface ChatMessage {
   stepCount?: number;
   /** True when >64 KiB body was truncated in list page and can be expanded on demand. */
   textTruncated?: boolean;
+  senderUserId?: string;
+  senderName?: string;
+  senderRole?: TeamAccessRole;
   ts?: number;
 }
 
@@ -775,6 +793,9 @@ export interface ApiHostDTO {
   arch: string;
   status: 'online' | 'offline';
   nodeVersion?: string;
+  accessRole?: TeamAccessRole;
+  sharedScope?: SharedHostScope;
+  ownerName?: string;
   engines?: EngineInfo[];
 }
 

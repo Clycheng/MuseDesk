@@ -9,7 +9,7 @@ import (
 const (
 	defaultMessagesPageLimit = 30
 	maxMessagesPageLimit     = 50
-	messageRowSelectColumns  = `id, thread_id, sender, engine, text, steps, COALESCE(attachments_json, '[]'), COALESCE(citations_json, '[]'), COALESCE(relay_meta_json, ''), COALESCE(relay_receipts_json, '[]'), COALESCE(admin_receipts_json, '[]'), COALESCE(workflow_meta_json, ''), ts`
+	messageRowSelectColumns  = `id, thread_id, sender, engine, text, steps, COALESCE(attachments_json, '[]'), COALESCE(citations_json, '[]'), COALESCE(relay_meta_json, ''), COALESCE(relay_receipts_json, '[]'), COALESCE(admin_receipts_json, '[]'), COALESCE(workflow_meta_json, ''), COALESCE(sender_user_id, ''), COALESCE(sender_name, ''), COALESCE(sender_role, ''), ts`
 )
 
 func normalizeMessageRowDefaults(m MessageRow) (attJSON, citJSON, receiptsJSON, adminReceiptsJSON string) {
@@ -39,8 +39,8 @@ func (s *Store) AppendMessageWithID(m MessageRow) (int64, error) {
 	}
 	attJSON, citJSON, receiptsJSON, adminReceiptsJSON := normalizeMessageRowDefaults(m)
 	res, err := s.db.Exec(
-		`INSERT INTO messages(thread_id, sender, engine, text, steps, attachments_json, citations_json, relay_meta_json, relay_receipts_json, admin_receipts_json, workflow_meta_json, ts) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ThreadID, m.From, m.Engine, m.Text, m.Steps, attJSON, citJSON, m.RelayMetaJSON, receiptsJSON, adminReceiptsJSON, m.WorkflowMetaJSON, m.TS,
+		`INSERT INTO messages(thread_id, sender, engine, text, steps, attachments_json, citations_json, relay_meta_json, relay_receipts_json, admin_receipts_json, workflow_meta_json, sender_user_id, sender_name, sender_role, ts) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ThreadID, m.From, m.Engine, m.Text, m.Steps, attJSON, citJSON, m.RelayMetaJSON, receiptsJSON, adminReceiptsJSON, m.WorkflowMetaJSON, m.SenderUserID, m.SenderName, m.SenderRole, m.TS,
 	)
 	if err != nil {
 		return 0, err
@@ -63,7 +63,7 @@ func (s *Store) BatchAppendMessages(msgs []MessageRow) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	stmt, err := tx.Prepare(`INSERT INTO messages(thread_id, sender, engine, text, steps, attachments_json, citations_json, relay_meta_json, relay_receipts_json, admin_receipts_json, workflow_meta_json, ts) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	stmt, err := tx.Prepare(`INSERT INTO messages(thread_id, sender, engine, text, steps, attachments_json, citations_json, relay_meta_json, relay_receipts_json, admin_receipts_json, workflow_meta_json, sender_user_id, sender_name, sender_role, ts) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -73,7 +73,8 @@ func (s *Store) BatchAppendMessages(msgs []MessageRow) error {
 		attJSON, citJSON, receiptsJSON, adminReceiptsJSON := normalizeMessageRowDefaults(m)
 		if _, err := stmt.Exec(
 			m.ThreadID, m.From, m.Engine, m.Text, m.Steps,
-			attJSON, citJSON, m.RelayMetaJSON, receiptsJSON, adminReceiptsJSON, m.WorkflowMetaJSON, m.TS,
+			attJSON, citJSON, m.RelayMetaJSON, receiptsJSON, adminReceiptsJSON, m.WorkflowMetaJSON,
+			m.SenderUserID, m.SenderName, m.SenderRole, m.TS,
 		); err != nil {
 			return err
 		}
@@ -86,7 +87,8 @@ func scanMessageRow(rows *sql.Rows) (MessageRow, error) {
 	err := rows.Scan(
 		&m.ID, &m.ThreadID, &m.From, &m.Engine, &m.Text, &m.Steps,
 		&m.AttachmentsJSON, &m.CitationsJSON, &m.RelayMetaJSON,
-		&m.RelayReceiptsJSON, &m.AdminReceiptsJSON, &m.WorkflowMetaJSON, &m.TS,
+		&m.RelayReceiptsJSON, &m.AdminReceiptsJSON, &m.WorkflowMetaJSON,
+		&m.SenderUserID, &m.SenderName, &m.SenderRole, &m.TS,
 	)
 	return m, err
 }

@@ -36,6 +36,7 @@ type a2aTurnMeta struct {
 	VisitedThreads    []string
 	ReadOnlyOverride  bool
 	VoiceOrigin       bool
+	MemberOrigin      bool
 	SkipRunRecord     bool
 	IsWatchdogNudge   bool
 	BrokenChainNudges int
@@ -51,6 +52,7 @@ type activeTurnState struct {
 	CorrelationID    string
 	TriggerMode      string // "user" | "notify" | "handoff" | "system"
 	VoiceOrigin      bool
+	MemberOrigin     bool
 	VisitedThreads   []string
 	SendCount        int
 	Receipts         []protocol.RelayReceipt
@@ -558,6 +560,18 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 			Message:        "blocked: cross-workspace A2A relay is prohibited by workspace isolation policy",
 		}
 	}
+	if turn.MemberOrigin && targetThread.Type != "group" {
+		o.mu.Unlock()
+		return A2ASendResult{
+			OK:             false,
+			Status:         "blocked_member_origin",
+			TargetThreadID: targetThreadID,
+			Mode:           string(mode),
+			HopCount:       turn.HopCount,
+			CorrelationID:  turn.CorrelationID,
+			Message:        "blocked: collaborator-originated turns cannot relay into private DM threads",
+		}
+	}
 
 	// Gate 3B (US-03L2): Cycle detection via visitedThreads (blocks A -> B -> A loops).
 	if containsString(turn.VisitedThreads, targetThreadID) {
@@ -580,6 +594,7 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 	callerAgentName := callerAgent.Name
 	callerWS := callerAgent.WorkspacePath
 	turnVoiceOrigin := turn.VoiceOrigin
+	turnMemberOrigin := turn.MemberOrigin
 	policyDec := o.evaluateA2AHandoffPolicyLocked(callerScope, callerThreadID, callerAgentID, callerAgent, turn, targetThread, mode)
 	senderReadonly := policyDec.SenderReadonly
 	fromSystem := policyDec.FromSystem
@@ -918,6 +933,7 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 		TriggerMode:    string(mode),
 		VisitedThreads: nextVisited,
 		VoiceOrigin:    turnVoiceOrigin,
+		MemberOrigin:   turnMemberOrigin,
 	}
 	o.mu.Lock()
 	if !o.closed {

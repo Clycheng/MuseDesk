@@ -23,6 +23,10 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return
 	}
+	if actor := protocol.ParseTeamActor(env.Body); actor.IsMember() {
+		o.handleIncomingMemberEnvelope(ctx, env, actor)
+		return
+	}
 	if o.handleIncomingCore(ctx, env) ||
 		o.handleIncomingRuntime(ctx, env) ||
 		o.handleIncomingAutonomousOrg(ctx, env) ||
@@ -39,19 +43,21 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 }
 
 func (o *Orchestrator) handleIncomingCore(ctx context.Context, env protocol.Envelope) bool {
+	targetClientID := resolveActorClientID(env)
 	switch env.Type {
 	case "host.sync":
-		o.handleSyncWithCapabilities(ctx, parseSyncCapabilities(env.Body))
+		o.handleSyncWithCapabilitiesForClient(ctx, parseSyncCapabilities(env.Body), targetClientID)
 	case "thread.messages.fetch":
-		o.spawnBG(func() { o.handleThreadMessagesFetch(env) })
+		o.spawnBG(func() { o.handleThreadMessagesFetchTargeted(env, targetClientID) })
 	case "message.steps.fetch":
-		o.spawnBG(func() { o.handleMessageStepsFetch(env) })
+		o.spawnBG(func() { o.handleMessageStepsFetchTargeted(env, targetClientID) })
 	case "message.body.fetch":
-		o.spawnBG(func() { o.handleMessageBodyFetch(env) })
+		o.spawnBG(func() { o.handleMessageBodyFetchTargeted(env, targetClientID) })
 	case "thread.send", "message.send", "group.message.send":
 		text, _ := env.Body["text"].(string)
 		tid := resolveEnvelopeThreadID(env)
 		opts := parseSendOptions(env.Body)
+		applyOwnerActorToSendOptions(&opts, protocol.ParseTeamActor(env.Body))
 		if tid != "" && (strings.TrimSpace(text) != "" || len(opts.Attachments) > 0) {
 			o.EnqueueUserMessage(ctx, tid, text, opts)
 		}
@@ -405,20 +411,22 @@ func (o *Orchestrator) handleIncomingArchiveAndDocs(ctx context.Context, env pro
 	case "doc.list":
 		wsID, _ := env.Body["workspaceId"].(string)
 		q, _ := env.Body["query"].(string)
+		targetClientID := resolveActorClientID(env)
 		go func() {
 			docs, _ := o.store.ListSharedDocs(wsID, q)
-			o.sendEnv("doc.list.result", "", "", map[string]any{"docs": docs})
+			o.sendTargetedEnv(targetClientID, "doc.list.result", "", "", map[string]any{"docs": docs})
 		}()
 	case "doc.read":
 		docID, _ := env.Body["docId"].(string)
+		targetClientID := resolveActorClientID(env)
 		go func() {
 			doc, err := o.store.GetSharedDoc(docID)
 			if err != nil || doc == nil {
-				o.sendEnv("doc.read.result", "", "", map[string]any{"ok": false, "docId": docID, "error": "文档不存在"})
+				o.sendTargetedEnv(targetClientID, "doc.read.result", "", "", map[string]any{"ok": false, "docId": docID, "error": "文档不存在"})
 				return
 			}
 			content, rerr := o.harvester.ReadDocContent(doc)
-			o.sendEnv("doc.read.result", "", "", map[string]any{
+			o.sendTargetedEnv(targetClientID, "doc.read.result", "", "", map[string]any{
 				"ok": rerr == nil, "docId": docID, "doc": doc, "content": content, "error": errString(rerr),
 			})
 		}()

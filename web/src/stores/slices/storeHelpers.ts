@@ -1,8 +1,8 @@
 import { useI18nStore } from '@/lib/i18n';
-import { clearDebouncedHostSync } from '@/lib/ws';
+import { clearDebouncedHostSync, hostWS, type WsConnectionStatus } from '@/lib/ws';
 import type { ReadStateMap } from '@musedesk/core';
 import type { Agent, Thread } from '@/types/musedesk';
-import type { UploadLocalFileResult } from '@/stores/slices/types';
+import type { UploadLocalFileResult, WorkspaceStore } from '@/stores/slices/types';
 
 export const NOTIFY_LEVEL_STORAGE_KEY = 'musedesk.notifyLevel';
 export const COMPLETION_DEBOUNCE_MS = 1800;
@@ -283,4 +283,44 @@ export function resolveRawThreadId(threads: Thread[], threadId: string): string 
   if (t) return t.rawId || t.id;
   const idx = threadId.indexOf(':');
   return idx >= 0 ? threadId.slice(idx + 1) : threadId;
+}
+
+export function handleHostWsStatus(
+  set: (partial: Partial<WorkspaceStore>) => void,
+  get: () => WorkspaceStore,
+  status: WsConnectionStatus,
+) {
+  if (status !== 'connected') {
+    rejectAllPendingUploads('主机连接已断开，上传中断，请重连后重试');
+    if (get().creatingGroup) {
+      clearCreateGroupTimer();
+      const isZh = useI18nStore.getState().locale === 'zh-CN';
+      set({
+        wsStatus: status,
+        creatingGroup: false,
+        createGroupError: isZh ? '电脑连接已断开，建群未完成，请重连后重试' : 'Connection lost while creating group. Reconnect and try again.',
+      });
+      return;
+    }
+  }
+  set({ wsStatus: status });
+}
+
+export function connectHostSocket(
+  hostId: string,
+  set: (partial: Partial<WorkspaceStore>) => void,
+  get: () => WorkspaceStore,
+) {
+  hostWS.connect(
+    hostId,
+    (env) => get().handleEnvelope(env),
+    (status) => handleHostWsStatus(set, get, status),
+    {
+      onRevoked: () => {
+        const isZh = useI18nStore.getState().locale === 'zh-CN';
+        get().flash(isZh ? '你已被移出该共享主机，连接已断开' : 'You have been removed from this shared host');
+        void get().syncServer();
+      },
+    },
+  );
 }
