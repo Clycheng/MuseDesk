@@ -58,6 +58,9 @@ export function createMessagesSlice(set: StoreSet, get: StoreGet): MessagesSlice
       if (citedSessionIds.length > 0) {
         payload.citedSessionIds = citedSessionIds;
       }
+      if (options?.voiceOrigin) {
+        payload.voiceOrigin = true;
+      }
       const sent = hostWS.send('thread.send', t.rawId || t.id, '', payload);
       const prevQ = get().queuedMessages[t.id] || [];
       const isBusy = shouldEnqueueThreadMessage(t, prevQ.length);

@@ -4,6 +4,7 @@ import { ArrowUp, Hash, ImagePlus, Lock, Shield, Square, Zap } from 'lucide-reac
 import { APPLE_SPRING } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import { ComposerEngineSwitcher } from '@/features/composer/ComposerEngineSwitcher';
+import { WalkieTalkieToolbarButton } from '@/features/voice/WalkieTalkieButton';
 import type { Agent, EngineKey, Host, Thread } from '@/types/musedesk';
 
 export interface ComposerToolbarProps {
@@ -29,6 +30,10 @@ export interface ComposerToolbarProps {
   onOpenEnginesModal: () => void;
   onInterrupt: () => void;
   onSend: () => void;
+  walkieModeActive?: boolean;
+  walkieRecording?: boolean;
+  ttsSpeaking?: boolean;
+  onToggleWalkieMode?: () => void;
 }
 
 export function ComposerToolbar({
@@ -54,6 +59,10 @@ export function ComposerToolbar({
   onOpenEnginesModal,
   onInterrupt,
   onSend,
+  walkieModeActive = false,
+  walkieRecording = false,
+  ttsSpeaking = false,
+  onToggleWalkieMode,
 }: ComposerToolbarProps) {
   const { t, pick } = useT();
 
@@ -70,6 +79,15 @@ export function ComposerToolbar({
           <ImagePlus size={14} />
           <span className="hidden sm:inline">{t('wb.attach')}</span>
         </button>
+
+        {onToggleWalkieMode && (
+          <WalkieTalkieToolbarButton
+            active={walkieModeActive}
+            recording={walkieRecording}
+            speaking={ttsSpeaking}
+            onToggle={onToggleWalkieMode}
+          />
+        )}
 
         {!isSimple && (
           <button

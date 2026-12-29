@@ -1,0 +1,273 @@
+package orchestrator
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/musedesk/musedesk/node/internal/driver"
+	"github.com/musedesk/musedesk/node/internal/protocol"
+)
+
+type voiceRecordedTurn struct {
+	perm   protocol.PermissionMode
+	prompt string
+}
+
+type voiceCaptureDriver struct {
+	id    protocol.EngineID
+	reply string
+	mu    sync.Mutex
+	turns []voiceRecordedTurn
+	done  chan struct{}
+}
+
+func (d *voiceCaptureDriver) ID() protocol.EngineID { return d.id }
+func (d *voiceCaptureDriver) Detect(_ context.Context) (protocol.EngineStatus, error) {
+	return protocol.EngineStatus{Engine: d.id, Installed: true, LoggedIn: true}, nil
+}
+func (d *voiceCaptureDriver) Quota(_ context.Context) (*protocol.EngineQuota, error) {
+	return &protocol.EngineQuota{Engine: d.id, LoggedIn: true}, nil
+}
+func (d *voiceCaptureDriver) OpenSession(_ context.Context, opts driver.SessionOptions) (driver.EngineSession, error) {
+	perm := opts.Permission
+	return &fakeSession{
+		id:        "voice_sess",
+		bootstrap: opts.BootstrapCtx,
+		reply:     d.reply,
+		events:    make(chan protocol.AgentEvent, 8),
+		onSend: func(txt string, _ []driver.PromptAttachment) {
+			d.mu.Lock()
+			d.turns = append(d.turns, voiceRecordedTurn{perm: perm, prompt: txt})
+			ch := d.done
+			d.mu.Unlock()
+			if ch != nil {
+				select {
+				case ch <- struct{}{}:
+				default:
+				}
+			}
+		},
+	}, nil
+}
+
+func (d *voiceCaptureDriver) waitTurn(t *testing.T, expectedCount int) voiceRecordedTurn {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		d.mu.Lock()
+		if len(d.turns) >= expectedCount {
+			turn := d.turns[expectedCount-1]
+			d.mu.Unlock()
+			return turn
+		}
+		d.mu.Unlock()
+		select {
+		case <-d.done:
+		case <-deadline:
+			d.mu.Lock()
+			got := len(d.turns)
+			d.mu.Unlock()
+			t.Fatalf("timed out waiting for turn #%d (got %d)", expectedCount, got)
+		}
+	}
+}
+
+func TestThreadSendPayloadJSONVoiceOrigin(t *testing.T) {
+	raw, err := json.Marshal(protocol.ThreadSendPayload{
+		ThreadID:    "dm-1",
+		Text:        "查一下今天进度",
+		VoiceOrigin: true,
+	})
+	if err != nil {
+		t.Fatalf("marshal failed: %v", err)
+	}
+	if !strings.Contains(string(raw), `"voiceOrigin":true`) {
+		t.Fatalf("expected voiceOrigin:true in payload, got %s", string(raw))
+	}
+
+	var decoded protocol.ThreadSendPayload
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if !decoded.VoiceOrigin || decoded.ThreadID != "dm-1" {
+		t.Fatalf("unexpected decoded payload: %+v", decoded)
+	}
+
+	plainRaw, err := json.Marshal(protocol.ThreadSendPayload{ThreadID: "dm-1", Text: "文字消息"})
+	if err != nil {
+		t.Fatalf("marshal plain failed: %v", err)
+	}
+	if strings.Contains(string(plainRaw), "voiceOrigin") {
+		t.Fatalf("expected voiceOrigin omitted when false, got %s", string(plainRaw))
+	}
+}
+
+func TestEffectiveVoicePermissionAndGuardHelpers(t *testing.T) {
+	if got := EffectiveVoicePermission(protocol.PermissionAuto, true); got != protocol.PermissionAsk {
+		t.Fatalf("expected PermissionAuto downgraded to PermissionAsk, got %q", got)
+	}
+	if got := EffectiveVoicePermission("", true); got != protocol.PermissionAsk {
+		t.Fatalf("expected empty default downgraded to PermissionAsk, got %q", got)
+	}
+	if got := EffectiveVoicePermission(protocol.PermissionAsk, true); got != protocol.PermissionAsk {
+		t.Fatalf("expected PermissionAsk preserved, got %q", got)
+	}
+	if got := EffectiveVoicePermission(protocol.PermissionReadOnly, true); got != protocol.PermissionReadOnly {
+		t.Fatalf("expected PermissionReadOnly never escalated, got %q", got)
+	}
+	if got := EffectiveVoicePermission(protocol.PermissionAuto, false); got != protocol.PermissionAuto {
+		t.Fatalf("expected non-voice PermissionAuto untouched, got %q", got)
+	}
+
+	guarded := applyVoiceTurnPromptGuard("帮我看下日报", a2aTurnMeta{VoiceOrigin: true})
+	if !strings.Contains(guarded, protocol.VoiceWalkieSafetyNote) || !strings.HasSuffix(guarded, "帮我看下日报") {
+		t.Fatalf("expected VoiceWalkieSafetyNote prepended, got %q", guarded)
+	}
+	if second := applyVoiceTurnPromptGuard(guarded, a2aTurnMeta{VoiceOrigin: true}); second != guarded {
+		t.Fatalf("expected applyVoiceTurnPromptGuard to be idempotent, got %q", second)
+	}
+	if plain := applyVoiceTurnPromptGuard("普通文字消息", a2aTurnMeta{VoiceOrigin: false}); plain != "普通文字消息" {
+		t.Fatalf("expected non-voice prompt untouched, got %q", plain)
+	}
+}
+
+func TestVoiceOriginDowngradesAutoToAskAndLeavesNormalUntouched(t *testing.T) {
+	drv := &voiceCaptureDriver{
+		id:    protocol.EngineClaude,
+		reply: "收到，进度正常。",
+		done:  make(chan struct{}, 16),
+	}
+	orch := New("hst_voice", t.TempDir(), t.TempDir(), map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineClaude: drv,
+	}, nil, nil)
+	defer func() { _ = orch.Close() }()
+
+	ag := orch.CreateAgent("语音秘书", "总助", protocol.EngineClaude)
+	if ag.PermissionMode != protocol.PermissionAuto {
+		t.Fatalf("expected new agent default PermissionAuto, got %q", ag.PermissionMode)
+	}
+	dmID := "dm-" + ag.ID
+
+	// 1. Baseline normal text turn -> PermissionAuto, no voice safety note.
+	normalEnv, _ := json.Marshal(protocol.Envelope{
+		V:        1,
+		Type:     "thread.send",
+		ThreadID: dmID,
+		Body:     map[string]any{"threadId": dmID, "text": "文字查下状态"},
+	})
+	orch.HandleIncoming(context.Background(), normalEnv)
+	turn1 := drv.waitTurn(t, 1)
+	if turn1.perm != protocol.PermissionAuto {
+		t.Fatalf("expected normal turn PermissionAuto, got %q", turn1.perm)
+	}
+	if strings.Contains(turn1.prompt, protocol.VoiceWalkieSafetyNote) {
+		t.Fatalf("normal turn must not receive VoiceWalkieSafetyNote: %q", turn1.prompt)
+	}
+
+	// 2. Voice turn over message.send (even with cached PermissionAuto session!) -> MUST downgrade to PermissionAsk + inject note.
+	voiceEnv, _ := json.Marshal(protocol.Envelope{
+		V:        1,
+		Type:     "message.send",
+		ThreadID: dmID,
+		Body:     map[string]any{"threadId": dmID, "text": "帮我改一下配置文件", "voiceOrigin": true},
+	})
+	orch.HandleIncoming(context.Background(), voiceEnv)
+	turn2 := drv.waitTurn(t, 2)
+	if turn2.perm != protocol.PermissionAsk {
+		t.Fatalf("SECURITY VIOLATION: expected voiceOrigin=true to downgrade PermissionAuto -> PermissionAsk, got %q", turn2.perm)
+	}
+	if !strings.Contains(turn2.prompt, protocol.VoiceWalkieSafetyNote) {
+		t.Fatalf("expected VoiceWalkieSafetyNote injected on voiceOrigin=true turn, got %q", turn2.prompt)
+	}
+
+	// 3. Subsequent normal turn with explicit voiceOrigin=false -> back to PermissionAuto, no voice note.
+	normalAfterEnv, _ := json.Marshal(protocol.Envelope{
+		V:        1,
+		Type:     "thread.send",
+		ThreadID: dmID,
+		Body:     map[string]any{"threadId": dmID, "text": "继续正常开发", "voiceOrigin": false},
+	})
+	orch.HandleIncoming(context.Background(), normalAfterEnv)
+	turn3 := drv.waitTurn(t, 3)
+	if turn3.perm != protocol.PermissionAuto {
+		t.Fatalf("expected subsequent normal turn PermissionAuto, got %q", turn3.perm)
+	}
+	if strings.Contains(turn3.prompt, protocol.VoiceWalkieSafetyNote) {
+		t.Fatalf("subsequent normal turn must not leak VoiceWalkieSafetyNote: %q", turn3.prompt)
+	}
+
+	// 4. Group voice turn over group.message.send -> also downgraded to PermissionAsk + safety note.
+	ag2 := orch.CreateAgent("协同成员", "开发", protocol.EngineClaude)
+	grp := orch.CreateGroup("语音协同群", []string{ag.ID, ag2.ID}, ag.ID)
+	if grp == nil {
+		t.Fatal("expected group to be created")
+	}
+	groupVoiceEnv, _ := json.Marshal(protocol.Envelope{
+		V:        1,
+		Type:     "group.message.send",
+		ThreadID: grp.ID,
+		Body:     map[string]any{"threadId": grp.ID, "text": "同步一下项目风险", "voiceOrigin": true},
+	})
+	orch.HandleIncoming(context.Background(), groupVoiceEnv)
+	turn4 := drv.waitTurn(t, 4)
+	if turn4.perm != protocol.PermissionAsk {
+		t.Fatalf("expected group voice turn PermissionAsk, got %q", turn4.perm)
+	}
+	if !strings.Contains(turn4.prompt, protocol.VoiceWalkieSafetyNote) {
+		t.Fatalf("expected VoiceWalkieSafetyNote on group voice turn, got %q", turn4.prompt)
+	}
+
+	// 5. WeChat voice prefix alone (without explicit voiceOrigin flag) also enforces server-side PermissionAsk red line.
+	wechatVoiceEnv, _ := json.Marshal(protocol.Envelope{
+		V:        1,
+		Type:     "thread.send",
+		ThreadID: dmID,
+		Body:     map[string]any{"threadId": dmID, "text": protocol.VoiceSafetyGuardPrefix + "微信语音查进度"},
+	})
+	orch.HandleIncoming(context.Background(), wechatVoiceEnv)
+	turn5 := drv.waitTurn(t, 5)
+	if turn5.perm != protocol.PermissionAsk {
+		t.Fatalf("expected WeChat voice prefix turn downgraded to PermissionAsk, got %q", turn5.perm)
+	}
+	if !strings.Contains(turn5.prompt, protocol.VoiceSafetyGuardPrefix) {
+		t.Fatalf("expected WeChat VoiceSafetyGuardPrefix preserved, got %q", turn5.prompt)
+	}
+
+	// 6. Read-only agent on voice turn stays PermissionReadOnly (never escalated).
+	if err := orch.SetAgentPermission(ag.ID, protocol.PermissionReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	roVoiceEnv, _ := json.Marshal(protocol.Envelope{
+		V:        1,
+		Type:     "thread.send",
+		ThreadID: dmID,
+		Body:     map[string]any{"threadId": dmID, "text": "只读语音汇报", "voiceOrigin": true},
+	})
+	orch.HandleIncoming(context.Background(), roVoiceEnv)
+	turn6 := drv.waitTurn(t, 6)
+	if turn6.perm != protocol.PermissionReadOnly {
+		t.Fatalf("expected readonly agent to remain PermissionReadOnly on voice turn, got %q", turn6.perm)
+	}
+}
+
+func TestVoiceOriginClampsA2AChainMinPermWatermark(t *testing.T) {
+	orch := New("hst_voice_wm", t.TempDir(), t.TempDir(), nil, nil, nil)
+	defer func() { _ = orch.Close() }()
+
+	ag := orch.CreateAgent("自动执行助手", "开发", protocol.EngineClaude)
+	orch.mu.Lock()
+	voiceWatermark := orch.resolveTurnChainMinPermLocked(a2aTurnMeta{TriggerMode: "user", VoiceOrigin: true}, ag.ID, 0)
+	normalWatermark := orch.resolveTurnChainMinPermLocked(a2aTurnMeta{TriggerMode: "user", VoiceOrigin: false}, ag.ID, 0)
+	orch.mu.Unlock()
+
+	if voiceWatermark != protocol.PermissionAsk {
+		t.Fatalf("expected voice turn ChainMinPerm clamped to PermissionAsk, got %q", voiceWatermark)
+	}
+	if normalWatermark != protocol.PermissionAuto {
+		t.Fatalf("expected normal turn ChainMinPerm to stay PermissionAuto, got %q", normalWatermark)
+	}
+}
