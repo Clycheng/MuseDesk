@@ -3,12 +3,12 @@ name: market-pain-miner
 displayName: "市场痛点与付费意愿深挖"
 displayNameEn: "Market Pain & WTP Miner"
 category: business
-version: "1.0.0"
-description: "基于合规公开信源挖掘真实用户吐槽、替代成本与高付费意愿信号，输出带证据链的痛点表与 3 个可验证 MVP 机会。"
-descriptionEn: "Mine real user pain points, workaround costs, and willingness-to-pay signals from compliant public sources into an evidence-backed table and 3 testable MVP opportunities."
+version: "1.1.0"
+description: "基于合规公开信源（含零依赖公开取证脚本）挖掘真实用户吐槽、替代成本与高付费意愿信号，输出带证据链的痛点表与 3 个可验证 MVP 机会。"
+descriptionEn: "Mine real user pain points, workaround costs, and willingness-to-pay signals from compliant public sources (with a zero-dependency public collector script) into an evidence-backed table and 3 testable MVP opportunities."
 ---
 
-# 市场痛点与付费意愿深挖（Zero-Script 合规硬规范版）
+# 市场痛点与付费意愿深挖（合规公开信源实证版）
 
 ## 1. 适用场景
 - 产品立项、独立开发选品、SaaS 新方向探索或旧产品增长停滞前的真实痛点深挖。
@@ -29,11 +29,20 @@ descriptionEn: "Mine real user pain points, workaround costs, and willingness-to
 - 明确写出 `目标角色（谁）` + `触发情境（什么时候卡住）` + `想推进的任务（JTBD）` + `本次明确不看的范围`。
 - 禁止以“中小企业”“年轻消费者”这类泛标签开工，必须收敛到具体岗位或高频行为人群（如“日均处理 30+ 票据的跨境独立站财务”）。
 
-### 第 2 步：合规公开信源采集
-优先从以下公开可读社区与评价页采集近 6–12 个月的具体吐槽、求助与替代品对比帖：
-- **海外公开源**：Reddit 细分板块、Hacker News（Ask HN / Show HN 评论）、G2 / Capterra 公开中差评、Product Hunt 评论、GitHub Issues / Discussions、App Store / Google Play 公开差评。
-- **中文公开源**：小红书公开笔记与评论、知乎高赞痛点问答、V2EX、应用商店公开差评、公开 SaaS 社区帖子。
-- 采集时优先筛选包含具体工具名、具体报错/流程卡点、具体时间或金钱损失的帖子，过滤纯情绪宣泄与水军广告。
+### 第 2 步：合规公开信源采集（支持本机脚本一键取证 + 无网自动降级）
+1. **本机有 Shell 且可访问公网时，优先使用内置零三方依赖脚本取证**（仅访问 `hn.algolia.com`、`api.github.com`、`itunes.apple.com` 三个官方免鉴权公开只读源，HTTPS-only、单次上限 1 MiB、12 秒超时、遇 `403/429` 诚实跳过不绕反爬）：
+   ```bash
+   python3 scripts/mine_pain_points.py --query "<关键词>" --sources hn,github,appstore --app-id <可选AppID> --limit 8 --format markdown
+   ```
+   - 如只需快速采 Hacker News + GitHub Issues，可省略 `--app-id` 并传 `--sources hn,github`；如需结构化二次加工可切 `--format json`。
+   - 脚本会自动输出每条真实公开 HTTPS 链接、原话精简摘录（`<= 280` 字）及启发式 `L1/L2/L3` WTP 命中词，并把限流或不可达来源写入 `warnings`。
+2. **云端沙箱无 Shell / 无外网 / 脚本受阻时自动降级**：
+   - 严禁伪造脚本执行结果或编造 URL；
+   - 优先使用会话已有联网检索工具或用户提供的公开语料文本/导出文件，从近 6–12 个月的公开社区与评价页采集：
+     - **海外公开源**：Reddit 细分板块、Hacker News（Ask HN / Show HN 评论）、G2 / Capterra 公开中差评、Product Hunt 评论、GitHub Issues / Discussions、App Store / Google Play 公开差评。
+     - **中文公开源**：小红书公开笔记与评论、知乎高赞痛点问答、V2EX、应用商店公开差评、公开 SaaS 社区帖子。
+   - 若完全无实时联网能力，严格按第 2 节降级规则显式标注 `[待核实假设]`。
+3. 采集时优先筛选包含具体工具名、具体报错/流程卡点、具体时间或金钱损失的帖子，过滤纯情绪宣泄与水军广告。
 
 ### 第 3 步：高付费意愿（WTP）信号分级
 按“真金白银和工时代价”将每条痛点划入三级，避免把“口头觉得不错”当成付费意愿：

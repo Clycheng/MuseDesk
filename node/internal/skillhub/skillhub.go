@@ -183,9 +183,9 @@ func ValidateZeroScriptDir(dir string) error {
 }
 
 // ValidateOfficialSkillDir enforces zero-script validation for standard official skills
-// and strict allowlisted-script validation for local-edition official skills.
+// and strict allowlisted-script validation for official skills with vetted helper scripts.
 func ValidateOfficialSkillDir(skillID, dir string) error {
-	if !IsLocalOnlyOfficialSkill(skillID) {
+	if !hasAllowedOfficialScripts(skillID) {
 		return ValidateZeroScriptDir(dir)
 	}
 	info, err := os.Lstat(dir)
@@ -304,7 +304,13 @@ func (h *Hub) EnsureOfficialSkills() error {
 		if err := safeExtractOfficialFile(skillDir, "SKILL.md", asset.Content); err != nil {
 			return err
 		}
+		if cloudSandbox {
+			_ = os.RemoveAll(filepath.Join(skillDir, "scripts"))
+		}
 		for _, ef := range asset.ExtraFiles {
+			if cloudSandbox && isAllowedOfficialExtraFile(asset.ID, ef.RelPath) {
+				continue
+			}
 			if err := safeExtractOfficialFile(skillDir, ef.RelPath, ef.Content); err != nil {
 				return fmt.Errorf("official skill %s extra file %q: %w", asset.ID, ef.RelPath, err)
 			}
