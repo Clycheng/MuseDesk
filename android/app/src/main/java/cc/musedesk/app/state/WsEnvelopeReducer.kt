@@ -10,12 +10,14 @@ import org.json.JSONObject
 data class EnvelopeReduction(
     val state: MuseDeskUiState,
     val completedAiMessage: Pair<String, ChatMessageItem>? = null,
-    val notifyTitleBodyThread: Triple<String, String, String>? = null
+    val notifyTitleBodyThread: Triple<String, String, String>? = null,
+    val needsHostSync: Boolean = false
 )
 
 /**
  * Pure state reducer for MuseDesk Node WebSocket envelopes (`paged_history_v1`).
- * Free of Android dependencies so it is directly unit-testable on the JVM.
+ * Aligned strictly with `node/internal/protocol/types.go`, `workflow.go`, `draft_plans_approve.go`,
+ * and `relay_checkpoint.go`. Free of Android framework dependencies for direct JVM testing.
  */
 object WsEnvelopeReducer {
 
@@ -25,14 +27,16 @@ object WsEnvelopeReducer {
         val threadId = env.optString("threadId", body.optString("threadId", "")).trim()
         return when (type) {
             "host.state" -> reduceHostState(state, body)
+            "host.status" -> reduceHostStatus(state, env, body)
+            "error" -> reduceGlobalError(state, body)
             "thread.messages.page" -> reduceMessagesPage(state, body, threadId)
             "thread.userMessages.committed" -> reduceCommittedUserMessages(state, body, threadId)
             "agent.event" -> reduceAgentEvent(state, env, body, threadId)
             "message.body.result" -> reduceFullMessageBody(state, body, threadId)
-            "draft.created" -> reduceDraftCreated(state, body)
-            "draft.approve.result", "draft.reject.result" -> reduceDraftResolved(state, body)
-            "workflow.state", "workflow.action.result" -> reduceWorkflowPatch(state, body, threadId)
-            "relay.checkpoint.updated" -> reduceRelayCheckpoint(state, body, threadId)
+            "draft.created" -> ApprovalProtocolHelper.reduceDraftCreated(state, body)
+            "draft.approve.result", "draft.reject.result" -> ApprovalProtocolHelper.reduceDraftResolved(state, body, type)
+            "workflow.updated", "workflow.action.result" -> ApprovalProtocolHelper.reduceWorkflowUpdated(state, body, threadId)
+            "relay.checkpoint.updated" -> ApprovalProtocolHelper.reduceRelayCheckpoint(state, body, threadId)
             else -> EnvelopeReduction(state)
         }
     }
@@ -42,13 +46,8 @@ object WsEnvelopeReducer {
         val existingById = state.threads.associateBy { it.id }
         val mergedThreads = snap.threads.map { incoming ->
             val prev = existingById[incoming.id]
-            val mergedMsgs = if (incoming.messages.isNotEmpty()) {
-                incoming.messages
-            } else {
-                prev?.messages.orEmpty()
-            }
             incoming.copy(
-                messages = mergedMsgs,
+                messages = if (incoming.messages.isNotEmpty()) incoming.messages else prev?.messages.orEmpty(),
                 typingAgentIds = prev?.typingAgentIds.orEmpty()
             )
         }
@@ -56,11 +55,7 @@ object WsEnvelopeReducer {
             state.selectedWorkspaceId != "all" &&
             state.selectedWorkspaceId != ProtocolParser.GENERAL_WORKSPACE_ID &&
             snap.workspaces.none { it.id == state.selectedWorkspaceId }
-        ) {
-            "all"
-        } else {
-            state.selectedWorkspaceId
-        }
+        ) "all" else state.selectedWorkspaceId
         return EnvelopeReduction(
             state = state.copy(
                 agents = snap.agents,
@@ -74,11 +69,25 @@ object WsEnvelopeReducer {
         )
     }
 
-    private fun reduceMessagesPage(
-        state: MuseDeskUiState,
-        body: JSONObject,
-        fallbackThreadId: String
-    ): EnvelopeReduction {
+    private fun reduceHostStatus(state: MuseDeskUiState, env: JSONObject, body: JSONObject): EnvelopeReduction {
+        val hostId = env.optString("hostId", body.optString("hostId", "")).trim()
+        val status = body.optString("status", "").trim().lowercase()
+        if (hostId.isEmpty() || status.isEmpty()) return EnvelopeReduction(state)
+        val updatedHosts = state.hosts.map { if (it.id == hostId) it.copy(status = status) else it }
+        val notice = when {
+            hostId == state.activeHostId && status == "offline" -> "目标主机当前离线"
+            hostId == state.activeHostId && status == "online" -> ""
+            else -> state.wsNotice
+        }
+        return EnvelopeReduction(state.copy(hosts = updatedHosts, wsNotice = notice))
+    }
+
+    private fun reduceGlobalError(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
+        val msg = body.optString("message", "").ifBlank { body.optString("error", "操作被服务器拒绝") }
+        return EnvelopeReduction(state.copy(toastMessage = msg, loadingThreadIds = emptySet()))
+    }
+
+    private fun reduceMessagesPage(state: MuseDeskUiState, body: JSONObject, fallbackThreadId: String): EnvelopeReduction {
         val page = ProtocolParser.parseMessagesPage(body, fallbackThreadId)
         if (page.threadId.isEmpty()) return EnvelopeReduction(state)
         val updatedThreads = state.threads.map { th ->
@@ -99,31 +108,22 @@ object WsEnvelopeReducer {
                 lastMessagePreview = last?.text?.take(160) ?: th.lastMessagePreview
             )
         }
-        val nextLoading = state.loadingThreadIds - page.threadId
         val nextRead = if (state.openThreadId == page.threadId && page.newestId > 0L) {
             state.readWatermarks + (page.threadId to page.newestId)
-        } else {
-            state.readWatermarks
-        }
+        } else state.readWatermarks
         return EnvelopeReduction(
-            state = state.copy(
+            state.copy(
                 threads = updatedThreads,
-                loadingThreadIds = nextLoading,
+                loadingThreadIds = state.loadingThreadIds - page.threadId,
                 readWatermarks = nextRead
             )
         )
     }
 
-    private fun reduceCommittedUserMessages(
-        state: MuseDeskUiState,
-        body: JSONObject,
-        threadId: String
-    ): EnvelopeReduction {
-        val arr = body.optJSONArray("messages") ?: return EnvelopeReduction(state)
-        val committed = ProtocolParser.parseMessages(arr, threadId)
+    private fun reduceCommittedUserMessages(state: MuseDeskUiState, body: JSONObject, threadId: String): EnvelopeReduction {
+        val committed = ProtocolParser.parseMessages(body.optJSONArray("messages"), threadId)
         if (committed.isEmpty()) return EnvelopeReduction(state)
-        val updated = state.threads.map { th ->
-            if (th.id != threadId) return@map th
+        val updated = patchThread(state.threads, threadId) { th ->
             val merged = mergeDedupMessages(th.messages, committed)
             val last = merged.lastOrNull()
             th.copy(
@@ -134,7 +134,7 @@ object WsEnvelopeReducer {
                 lastMessagePreview = last?.text?.take(160) ?: th.lastMessagePreview
             )
         }
-        return EnvelopeReduction(state = state.copy(threads = updated))
+        return EnvelopeReduction(state.copy(threads = updated))
     }
 
     private fun reduceAgentEvent(
@@ -143,10 +143,10 @@ object WsEnvelopeReducer {
         body: JSONObject,
         threadId: String
     ): EnvelopeReduction {
-        val eventType = body.optString("type", "").trim()
+        val eventKind = body.optString("kind", "").ifBlank { body.optString("type", "") }.trim()
         val agentId = env.optString("agentId", body.optString("agentId", "")).trim()
         val now = env.optLong("ts", System.currentTimeMillis())
-        return when (eventType) {
+        return when (eventKind) {
             "turn.started" -> {
                 val updated = patchThread(state.threads, threadId) { th ->
                     val typing = (th.typingAgentIds + agentId).filter { it.isNotBlank() }.distinct()
@@ -156,7 +156,7 @@ object WsEnvelopeReducer {
             }
 
             "text.delta" -> {
-                val delta = body.optString("text", "")
+                val delta = body.optString("delta", "").ifBlank { body.optString("text", "") }
                 if (delta.isEmpty()) return EnvelopeReduction(state)
                 val updated = patchThread(state.threads, threadId) { th ->
                     val msgs = th.messages.toMutableList()
@@ -185,10 +185,21 @@ object WsEnvelopeReducer {
                 EnvelopeReduction(state.copy(threads = updated))
             }
 
+            "error" -> {
+                val errMsg = body.optString("message", "").ifBlank { body.optString("error", "AI 执行异常") }
+                val updated = patchThread(state.threads, threadId) { th ->
+                    val remaining = th.typingAgentIds.filterNot { it == agentId }
+                    th.copy(typingAgentIds = remaining, runStatus = if (remaining.isEmpty()) "idle" else th.runStatus)
+                }
+                EnvelopeReduction(state.copy(threads = updated, toastMessage = errMsg))
+            }
+
             "turn.completed", "turn.failed", "turn.cancelled" -> {
                 var finishedMsg: ChatMessageItem? = null
-                val finalText = body.optString("text", "")
-                val errText = body.optString("error", "")
+                val status = body.optString("status", "").lowercase()
+                val finalText = body.optString("delta", "").ifBlank { body.optString("text", "") }
+                val errText = body.optString("message", "").ifBlank { body.optString("error", "") }
+                val failed = eventKind == "turn.failed" || status == "failed"
                 val updated = patchThread(state.threads, threadId) { th ->
                     val msgs = th.messages.toMutableList()
                     val lastIdx = msgs.indexOfLast { it.streaming && (agentId.isEmpty() || it.from == agentId) }
@@ -196,13 +207,13 @@ object WsEnvelopeReducer {
                         val cur = msgs[lastIdx]
                         val resolved = when {
                             finalText.isNotBlank() -> finalText
-                            errText.isNotBlank() && cur.text.isBlank() -> "执行失败：$errText"
+                            failed && cur.text.isBlank() -> "执行失败：${errText.ifBlank { "请稍后重试" }}"
                             else -> cur.text
                         }
                         finishedMsg = cur.copy(text = resolved, streaming = false, ts = now)
                         msgs[lastIdx] = finishedMsg!!
-                    } else if (finalText.isNotBlank() || errText.isNotBlank()) {
-                        val text = finalText.ifBlank { "执行失败：$errText" }
+                    } else if (finalText.isNotBlank() || errText.isNotBlank() || failed) {
+                        val text = finalText.ifBlank { "执行失败：${errText.ifBlank { "请稍后重试" }}" }
                         finishedMsg = ChatMessageItem(
                             id = "fin_${threadId}_${agentId}_$now",
                             from = agentId.ifBlank { "assistant" },
@@ -212,23 +223,22 @@ object WsEnvelopeReducer {
                         )
                         msgs.add(finishedMsg!!)
                     }
+                    val remaining = th.typingAgentIds.filterNot { it == agentId }
                     val last = msgs.lastOrNull()
                     th.copy(
                         messages = msgs,
-                        typingAgentIds = th.typingAgentIds.filterNot { it == agentId },
-                        runStatus = if (th.typingAgentIds.size <= 1) "idle" else th.runStatus,
+                        typingAgentIds = remaining,
+                        runStatus = if (remaining.isEmpty()) "idle" else th.runStatus,
                         lastMessageAt = maxOf(th.lastMessageAt, last?.ts ?: now),
                         lastMessageFrom = last?.from ?: th.lastMessageFrom,
                         lastMessagePreview = last?.text?.take(160) ?: th.lastMessagePreview
                     )
                 }
                 val threadName = updated.firstOrNull { it.id == threadId }?.name ?: "MuseDesk"
-                val notif = finishedMsg?.let { msg ->
-                    Triple(threadName, msg.text.take(160), threadId)
-                }
+                val notif = finishedMsg?.let { Triple(threadName, it.text.take(160), threadId) }
                 EnvelopeReduction(
                     state = state.copy(threads = updated),
-                    completedAiMessage = finishedMsg?.let { threadId to it },
+                    completedAiMessage = if (!failed) finishedMsg?.let { threadId to it } else null,
                     notifyTitleBodyThread = notif
                 )
             }
@@ -238,6 +248,12 @@ object WsEnvelopeReducer {
                 if (reqId.isEmpty()) return EnvelopeReduction(state)
                 val agentName = state.agents.firstOrNull { it.id == agentId }?.name ?: "AI 员工"
                 val th = state.threads.firstOrNull { it.id == threadId }
+                val preview = body.optJSONObject("adminPlanPreview")
+                val title = preview?.optString("summary", "").orEmpty()
+                    .ifBlank { body.optString("action", "高危操作待确认") }
+                    .ifBlank { "高危操作待确认" }
+                val summary = body.optString("command", "")
+                    .ifBlank { body.optString("summary", "需要你手动点击批准后执行") }
                 val card = ApprovalCardItem(
                     id = reqId,
                     kind = ApprovalKind.PERMISSION,
@@ -248,14 +264,13 @@ object WsEnvelopeReducer {
                     workspaceId = th?.workspaceId.orEmpty(),
                     workspaceName = state.workspaceName(th?.workspaceId.orEmpty()),
                     workspaceColor = state.workspaceColor(th?.workspaceId.orEmpty()),
-                    title = body.optString("action", "高危操作待确认").ifBlank { "高危操作待确认" },
-                    summary = body.optString("command", body.optString("summary", "需要你手动点击批准后执行")),
+                    title = title,
+                    summary = summary,
                     riskLevel = body.optString("riskLevel", "high"),
                     createdAt = now
                 )
-                val nextApprovals = listOf(card) + state.approvals.filterNot { it.id == reqId }
                 EnvelopeReduction(
-                    state = state.copy(approvals = nextApprovals),
+                    state = state.copy(approvals = listOf(card) + state.approvals.filterNot { it.id == reqId }),
                     notifyTitleBodyThread = Triple("待拍板：${card.title}", card.summary, threadId)
                 )
             }
@@ -281,61 +296,9 @@ object WsEnvelopeReducer {
         return EnvelopeReduction(state.copy(threads = updated))
     }
 
-    private fun reduceDraftCreated(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
-        val d = body.optJSONObject("draft") ?: body
-        val id = d.optString("id", "").trim()
-        if (id.isEmpty()) return EnvelopeReduction(state)
-        val tid = d.optString("sourceThreadId", "")
-        val wsId = d.optString("workspaceId", ProtocolParser.GENERAL_WORKSPACE_ID)
-        val card = ApprovalCardItem(
-            id = id,
-            kind = ApprovalKind.DRAFT,
-            threadId = tid,
-            threadName = state.threads.firstOrNull { it.id == tid }?.name ?: "平台秘书提案",
-            agentName = d.optString("sourceAgentName", "全局秘书"),
-            workspaceId = wsId,
-            workspaceName = state.workspaceName(wsId),
-            workspaceColor = state.workspaceColor(wsId),
-            title = d.optString("summary", "待确认团队草案").ifBlank { "待确认团队草案" },
-            summary = "由 ${d.optString("sourceAgentName", "AI 助手")} 发起，确认后立即生效。",
-            createdAt = d.optLong("createdAt", System.currentTimeMillis())
-        )
-        return EnvelopeReduction(
-            state = state.copy(approvals = listOf(card) + state.approvals.filterNot { it.id == id }),
-            notifyTitleBodyThread = Triple("新提案待拍板", card.title, tid)
-        )
-    }
-
-    private fun reduceDraftResolved(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
-        val id = body.optString("draftId", body.optString("id", "")).trim()
-        return EnvelopeReduction(state.copy(approvals = state.approvals.filterNot { it.id == id }))
-    }
-
-    private fun reduceWorkflowPatch(state: MuseDeskUiState, body: JSONObject, threadId: String): EnvelopeReduction {
-        val wfStatus = body.optString("status", "")
-        val nextApprovals = if (wfStatus != "waiting_approval" && wfStatus != "blocked") {
-            state.approvals.filterNot { it.id == "wf:$threadId" }
-        } else {
-            state.approvals
-        }
-        val updated = patchThread(state.threads, threadId) { it.copy(workflowStatus = wfStatus) }
-        return EnvelopeReduction(state.copy(threads = updated, approvals = nextApprovals))
-    }
-
-    private fun reduceRelayCheckpoint(state: MuseDeskUiState, body: JSONObject, threadId: String): EnvelopeReduction {
-        val paused = body.optString("status", "") == "paused"
-        val nextApprovals = if (!paused) state.approvals.filterNot { it.id == "cp:$threadId" } else state.approvals
-        val updated = patchThread(state.threads, threadId) { it.copy(relayCheckpointPaused = paused) }
-        return EnvelopeReduction(state.copy(threads = updated, approvals = nextApprovals))
-    }
-
-    private fun patchThread(
-        threads: List<ThreadSummary>,
-        threadId: String,
-        transform: (ThreadSummary) -> ThreadSummary
-    ): List<ThreadSummary> {
+    private fun patchThread(threads: List<ThreadSummary>, threadId: String, fn: (ThreadSummary) -> ThreadSummary): List<ThreadSummary> {
         if (threadId.isBlank()) return threads
-        return threads.map { if (it.id == threadId) transform(it) else it }
+        return threads.map { if (it.id == threadId) fn(it) else it }
     }
 
     fun mergeDedupMessages(first: List<ChatMessageItem>, second: List<ChatMessageItem>): List<ChatMessageItem> {

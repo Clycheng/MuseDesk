@@ -87,6 +87,7 @@ object ProtocolParser {
                         workspaceName = wsName, workspaceColor = wsColor,
                         title = if (th.workflowStatus == "blocked") "流程阻塞待处理：${th.name}" else "阶段成果待拍板：${th.name}",
                         summary = th.lastMessagePreview.ifBlank { "AI 团队已完成当前阶段，等待你确认推进。" },
+                        workflowStatus = th.workflowStatus,
                         createdAt = th.lastMessageAt
                     )
                 )
@@ -333,8 +334,10 @@ object ProtocolParser {
             val draftId = d.optString("id", "").trim()
             if (draftId.isEmpty()) continue
             val tid = d.optString("sourceThreadId", "")
-            val wsId = d.optString("workspaceId", GENERAL_WORKSPACE_ID)
+            val wsId = d.optString("workspaceId", GENERAL_WORKSPACE_ID).ifBlank { GENERAL_WORKSPACE_ID }
             val ws = wsMap[wsId]
+            val title = d.optString("title", "").ifBlank { d.optString("summary", "待确认团队草案") }.ifBlank { "待确认团队草案" }
+            val kickoff = d.optString("kickoffPrompt", "").trim()
             out.add(
                 ApprovalCardItem(
                     id = draftId,
@@ -345,8 +348,9 @@ object ProtocolParser {
                     workspaceId = wsId,
                     workspaceName = ws?.name ?: "通用空间",
                     workspaceColor = ws?.accentColor ?: "#007AFF",
-                    title = d.optString("summary", "待确认团队草案").ifBlank { "待确认团队草案" },
-                    summary = "由 ${d.optString("sourceAgentName", "AI 助手")} 发起，确认后将立即生效。",
+                    title = title,
+                    summary = kickoff.ifBlank { "由 ${d.optString("sourceAgentName", "全局秘书")} 发起，确认后将立即生效。" },
+                    payloadHash = d.optString("payloadHash", "").trim(),
                     createdAt = d.optLong("createdAt", 0L)
                 )
             )

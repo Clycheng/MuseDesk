@@ -24,18 +24,50 @@ class AppPreferences(context: Context) {
         prefs.edit().putString(KEY_SERVER_URL, clean).apply()
     }
 
-    fun getAuthToken(): String = prefs.getString(KEY_AUTH_TOKEN, "").orEmpty()
+    fun getAuthToken(): String {
+        // Purge any legacy plaintext token key immediately
+        if (prefs.contains(KEY_LEGACY_AUTH_TOKEN)) {
+            prefs.edit().remove(KEY_LEGACY_AUTH_TOKEN).apply()
+        }
+        val enc = prefs.getString(KEY_AUTH_TOKEN_ENC, null) ?: return ""
+        val decrypted = TokenCipher.decrypt(enc)
+        if (decrypted == null) {
+            // Keystore invalidated or corrupted ciphertext: fail closed and require re-login
+            clearSession()
+            return ""
+        }
+        return decrypted
+    }
 
     fun setAuthToken(token: String) {
-        prefs.edit().putString(KEY_AUTH_TOKEN, token.trim()).apply()
+        val clean = token.trim()
+        if (clean.isEmpty()) {
+            prefs.edit()
+                .remove(KEY_AUTH_TOKEN_ENC)
+                .remove(KEY_LEGACY_AUTH_TOKEN)
+                .apply()
+            return
+        }
+        val encrypted = TokenCipher.encrypt(clean)
+        if (encrypted != null) {
+            prefs.edit()
+                .putString(KEY_AUTH_TOKEN_ENC, encrypted)
+                .remove(KEY_LEGACY_AUTH_TOKEN)
+                .apply()
+        } else {
+            // Fail closed: never persist plaintext token
+            prefs.edit().remove(KEY_AUTH_TOKEN_ENC).remove(KEY_LEGACY_AUTH_TOKEN).apply()
+        }
     }
 
     fun clearSession() {
         prefs.edit()
-            .remove(KEY_AUTH_TOKEN)
+            .remove(KEY_AUTH_TOKEN_ENC)
+            .remove(KEY_LEGACY_AUTH_TOKEN)
             .remove(KEY_CACHED_USER)
             .remove(KEY_CACHED_HOSTS)
             .remove(KEY_CACHED_HOST_STATE)
+            .remove(KEY_CACHED_HOST_STATE_ID)
             .remove(KEY_ACTIVE_HOST_ID)
             .apply()
     }
@@ -125,18 +157,45 @@ class AppPreferences(context: Context) {
             put("historyPaged", true)
         }
         val text = compact.toString()
-        if (text.length <= 262_144) {
+        if (text.length <= MAX_CACHE_BYTES) {
             prefs.edit()
                 .putString(KEY_CACHED_HOST_STATE_ID, hostId)
                 .putString(KEY_CACHED_HOST_STATE, text)
+                .apply()
+            return
+        }
+        // Fallback: strip embedded thread messages to avoid retaining stale older cache
+        val rawThreads = body.optJSONArray("threads")
+        val slimThreads = JSONArray()
+        if (rawThreads != null) {
+            for (i in 0 until rawThreads.length()) {
+                val orig = rawThreads.optJSONObject(i) ?: continue
+                val copy = JSONObject(orig.toString())
+                copy.put("messages", JSONArray())
+                slimThreads.put(copy)
+            }
+        }
+        compact.put("threads", slimThreads)
+        val slimText = compact.toString()
+        if (slimText.length <= MAX_CACHE_BYTES) {
+            prefs.edit()
+                .putString(KEY_CACHED_HOST_STATE_ID, hostId)
+                .putString(KEY_CACHED_HOST_STATE, slimText)
+                .apply()
+        } else {
+            prefs.edit()
+                .remove(KEY_CACHED_HOST_STATE_ID)
+                .remove(KEY_CACHED_HOST_STATE)
                 .apply()
         }
     }
 
     companion object {
         private const val PREFS_NAME = "musedesk_native_prefs"
+        private const val MAX_CACHE_BYTES = 262_144
         private const val KEY_SERVER_URL = "server_url"
-        private const val KEY_AUTH_TOKEN = "auth_token"
+        private const val KEY_LEGACY_AUTH_TOKEN = "auth_token"
+        private const val KEY_AUTH_TOKEN_ENC = "auth_token_enc"
         private const val KEY_ACTIVE_HOST_ID = "active_host_id"
         private const val KEY_SELECTED_WS = "selected_workspace_id"
         private const val KEY_AUTO_TTS = "auto_tts"

@@ -181,7 +181,13 @@ fun TeamTabScreen(
                                         .fillMaxWidth()
                                         .height(60.dp)
                                         .combinedClickable(
-                                            onClick = { onStartAgentDm(agent.id) },
+                                            onClick = {
+                                                if (state.isSharedMember) {
+                                                    inspectingAgent = agent
+                                                } else {
+                                                    onStartAgentDm(agent.id)
+                                                }
+                                            },
                                             onLongClick = { inspectingAgent = agent }
                                         )
                                         .padding(horizontal = 14.dp),
@@ -218,7 +224,11 @@ fun TeamTabScreen(
                                         )
                                     }
                                     Text(
-                                        text = if (agent.status == "running") "工作中" else "发消息",
+                                        text = when {
+                                            agent.status == "running" -> "工作中"
+                                            state.isSharedMember -> "看简介"
+                                            else -> "发消息"
+                                        },
                                         color = if (agent.status == "running") colors.accent else colors.inkSecondary,
                                         fontSize = 12.sp
                                     )
@@ -270,18 +280,27 @@ fun TeamTabScreen(
                     lineHeight = 20.sp
                 )
                 Spacer(Modifier.height(20.dp))
-                Button(
-                    onClick = {
-                        inspectingAgent = null
-                        onStartAgentDm(agentSheet.id)
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                ) {
-                    Text("直接发起私聊", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                if (state.isSharedMember) {
+                    Text(
+                        text = "当前为受邀协作模式，不支持直接私聊；请在已授权的项目群聊中 @${agentSheet.name} 协同工作。",
+                        color = colors.inkSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                } else {
+                    Button(
+                        onClick = {
+                            inspectingAgent = null
+                            onStartAgentDm(agentSheet.id)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                    ) {
+                        Text("直接发起私聊", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
                 Spacer(Modifier.height(18.dp))
             }

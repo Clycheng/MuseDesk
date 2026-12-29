@@ -59,7 +59,7 @@ class ProtocolParserTest {
                 {"id": "grp-1", "type": "group", "name": "核心研发群", "workspaceId": "ws-1", "members": ["dev-1"], "workflow": {"status": "waiting_approval"}, "relayCheckpoint": {"status": "paused"}, "lastMessageAt": 200}
               ],
               "pendingDrafts": [
-                {"id": "draft-1", "status": "pending", "summary": "新建测试成员", "sourceThreadId": "dm-sec", "workspaceId": "ws-1"}
+                {"id": "draft-1", "status": "pending", "title": "新建测试成员", "payloadHash": "abc123hash", "kickoffPrompt": "马上开始回归测试", "sourceThreadId": "dm-sec", "workspaceId": "ws-1"}
               ],
               "activeAdminPermissions": [
                 {"requestId": "perm-1", "threadId": "grp-1", "agentId": "dev-1", "action": "执行部署脚本", "command": "deploy.sh"}
@@ -73,9 +73,13 @@ class ProtocolParserTest {
         assertTrue(snap.threads.first { it.id == "dm-sec" }.isPlatformSecretary)
         // 1 draft + 1 admin permission + 1 workflow gate + 1 relay checkpoint
         assertEquals(4, snap.pendingApprovals.size)
-        assertTrue(snap.pendingApprovals.any { it.kind == ApprovalKind.DRAFT && it.id == "draft-1" })
+        val draftCard = snap.pendingApprovals.first { it.kind == ApprovalKind.DRAFT && it.id == "draft-1" }
+        assertEquals("新建测试成员", draftCard.title)
+        assertEquals("abc123hash", draftCard.payloadHash)
+        assertEquals("马上开始回归测试", draftCard.summary)
         assertTrue(snap.pendingApprovals.any { it.kind == ApprovalKind.PERMISSION && it.id == "perm-1" })
-        assertTrue(snap.pendingApprovals.any { it.kind == ApprovalKind.WORKFLOW_GATE })
+        val wfCard = snap.pendingApprovals.first { it.kind == ApprovalKind.WORKFLOW_GATE }
+        assertEquals("waiting_approval", wfCard.workflowStatus)
         assertTrue(snap.pendingApprovals.any { it.kind == ApprovalKind.RELAY_CHECKPOINT })
     }
 

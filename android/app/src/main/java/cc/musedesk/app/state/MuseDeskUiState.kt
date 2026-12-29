@@ -109,12 +109,17 @@ data class MuseDeskUiState(
     fun scopedAgents(): List<AgentSummary> {
         val ws = selectedWorkspaceId
         if (ws == "all") return agents
-        val wsObj = workspaces.firstOrNull { it.id == ws }
-        val wsRoot = wsObj?.rootPath.orEmpty()
+        val wsRoot = workspaces.firstOrNull { it.id == ws }?.rootPath
+            ?.trim()?.trimEnd('/', '\\').orEmpty()
+        val dmWsByAgent = threads
+            .filter { it.type == "dm" && it.agentId.isNotBlank() }
+            .associate { it.agentId to it.workspaceId }
         return agents.filter { a ->
+            val aPath = a.workspacePath.trim().trimEnd('/', '\\')
             a.isPlatformAdmin ||
-                (ws == ProtocolParser.GENERAL_WORKSPACE_ID && a.workspacePath.isBlank()) ||
-                (wsRoot.isNotBlank() && a.workspacePath == wsRoot)
+                dmWsByAgent[a.id] == ws ||
+                (ws == ProtocolParser.GENERAL_WORKSPACE_ID && aPath.isBlank()) ||
+                (wsRoot.isNotBlank() && (aPath == wsRoot || aPath.startsWith("$wsRoot/") || aPath.startsWith("$wsRoot\\")))
         }
     }
 

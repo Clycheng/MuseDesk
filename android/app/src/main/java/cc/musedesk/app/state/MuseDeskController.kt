@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -114,16 +115,19 @@ class MuseDeskController(
         val s = _uiState.value
         val host = s.hosts.firstOrNull { it.id == hostId } ?: return
         prefs.setActiveHostId(host.id)
+        prefs.setSelectedWorkspaceId("all")
         val cachedSnap = prefs.getCachedHostStateJson(host.id)?.let { ProtocolParser.parseHostState(it) }
         _uiState.update {
             it.copy(
                 activeHostId = host.id,
                 wsNotice = "",
                 openThreadId = null,
-                agents = cachedSnap?.agents ?: it.agents,
-                threads = cachedSnap?.threads ?: it.threads,
-                workspaces = cachedSnap?.workspaces ?: it.workspaces,
-                approvals = cachedSnap?.pendingApprovals ?: it.approvals,
+                selectedWorkspaceId = "all",
+                loadingThreadIds = emptySet(),
+                agents = cachedSnap?.agents.orEmpty(),
+                threads = cachedSnap?.threads.orEmpty(),
+                workspaces = cachedSnap?.workspaces.orEmpty(),
+                approvals = cachedSnap?.pendingApprovals.orEmpty(),
                 accessRole = host.accessRole,
                 sharedScope = host.sharedScope
             )
@@ -188,26 +192,37 @@ class MuseDeskController(
         val mark = maxOf(th?.lastMessageId ?: 0L, th?.lastMessageAt ?: 0L)
         val nextWatermarks = if (mark > 0L) _uiState.value.readWatermarks + (threadId to mark) else _uiState.value.readWatermarks
         prefs.setReadWatermarks(nextWatermarks)
+        val body = JSONObject().put("threadId", threadId).put("limit", 40)
+        val newest = th?.messages?.lastOrNull()?.dbId ?: 0L
+        if (newest > 0L) body.put("afterId", newest)
+        val sent = wsClient.send("thread.messages.fetch", threadId, "", body)
         _uiState.update {
             it.copy(
                 openThreadId = threadId,
                 readWatermarks = nextWatermarks,
-                loadingThreadIds = it.loadingThreadIds + threadId
+                loadingThreadIds = if (sent) it.loadingThreadIds + threadId else it.loadingThreadIds - threadId
             )
         }
-        val body = JSONObject().put("threadId", threadId).put("limit", 40)
-        val newest = th?.messages?.lastOrNull()?.dbId ?: 0L
-        if (newest > 0L) body.put("afterId", newest)
-        wsClient.send("thread.messages.fetch", threadId, "", body)
     }
 
     fun openOrStartDmWithAgent(agentId: String) {
-        val existing = _uiState.value.threads.firstOrNull { it.type == "dm" && it.agentId == agentId }
+        if (_uiState.value.isSharedMember) {
+            showToast("受邀协作模式仅支持在授权群聊中 @该员工")
+            return
+        }
+        val existing = _uiState.value.threads.firstOrNull {
+            it.id == "dm-$agentId" || (it.type == "dm" && it.agentId == agentId)
+        }
         if (existing != null) {
             openThread(existing.id)
         } else {
-            wsClient.send("thread.create.dm", "", agentId, JSONObject().put("agentId", agentId))
-            showToast("正在打开与该成员的对话…")
+            val synced = wsClient.send(
+                "host.sync",
+                "",
+                "",
+                JSONObject().put("capabilities", JSONArray().put("paged_history_v1"))
+            )
+            showToast(if (synced) "正在同步该成员私聊会话，请稍候重试" else "主机未连接，无法同步会话")
         }
     }
 
@@ -217,13 +232,17 @@ class MuseDeskController(
         val th = _uiState.value.threads.firstOrNull { it.id == threadId } ?: return
         val oldest = th.messages.firstOrNull { it.dbId > 0L }?.dbId ?: return
         if (_uiState.value.loadingThreadIds.contains(threadId)) return
-        _uiState.update { it.copy(loadingThreadIds = it.loadingThreadIds + threadId) }
-        wsClient.send(
+        val sent = wsClient.send(
             "thread.messages.fetch",
             threadId,
             "",
             JSONObject().put("threadId", threadId).put("beforeId", oldest).put("limit", 40)
         )
+        if (sent) {
+            _uiState.update { it.copy(loadingThreadIds = it.loadingThreadIds + threadId) }
+        } else {
+            showToast("当前未连接到主机，无法加载更早消息")
+        }
     }
 
     fun requestFullMessageBody(threadId: String, dbId: Long) {
@@ -274,41 +293,26 @@ class MuseDeskController(
             showToast("仅主机所有者可执行审批操作")
             return
         }
-        val ok = when (card.kind) {
-            ApprovalKind.PERMISSION -> wsClient.send(
-                "permission.answer",
-                card.threadId,
-                card.agentId,
-                JSONObject().put("requestId", card.id).put("allow", approve).put("trustTarget", false)
-            )
-            ApprovalKind.DRAFT -> wsClient.send(
-                if (approve) "draft.approve" else "draft.reject",
-                card.threadId,
-                "",
-                JSONObject().put("draftId", card.id)
-            )
-            ApprovalKind.WORKFLOW_GATE -> wsClient.send(
-                "workflow.action",
-                card.threadId,
-                "",
-                JSONObject().put("threadId", card.threadId).put("action", if (approve) "approve" else "cancel")
-            )
-            ApprovalKind.RELAY_CHECKPOINT -> wsClient.send(
-                "relay.checkpoint.action",
-                card.threadId,
-                "",
-                JSONObject().put("threadId", card.threadId).put("action", if (approve) "continue" else "stop")
-            )
+        val cmd = ApprovalProtocolHelper.buildApprovalCommand(card, approve)
+        if (cmd == null) {
+            showToast("草案校验摘要缺失，正在重新同步…")
+            requestHostSync()
+            return
         }
-        if (ok) {
+        val ok = wsClient.send(cmd.type, cmd.threadId, cmd.agentId, cmd.body)
+        if (!ok) {
+            showToast("主机未连接，操作未发出")
+            return
+        }
+        if (card.kind == ApprovalKind.DRAFT) {
+            showToast(if (approve) "已提交草案批准请求…" else "已提交拒绝草案请求…")
+        } else {
             _uiState.update { st ->
                 st.copy(
                     approvals = st.approvals.filterNot { it.id == card.id },
                     toastMessage = if (approve) "已批准执行" else "已拒绝该请求"
                 )
             }
-        } else {
-            showToast("主机未连接，操作未发出")
         }
     }
 
@@ -327,22 +331,40 @@ class MuseDeskController(
         scope.cancel()
     }
 
+    private fun requestHostSync() {
+        wsClient.send("host.sync", "", "", JSONObject().put("capabilities", JSONArray().put("paged_history_v1")))
+    }
+
     private fun handleWsState(conn: WsConnState, notice: String?) {
         _uiState.update { st ->
+            val clearLoading = conn != WsConnState.CONNECTED
             st.copy(
                 wsState = conn,
                 wsNotice = notice.orEmpty(),
+                loadingThreadIds = if (clearLoading) emptySet() else st.loadingThreadIds,
                 toastMessage = if (conn == WsConnState.REVOKED && !notice.isNullOrBlank()) notice else st.toastMessage
             )
         }
     }
 
     private fun handleEnvelope(env: JSONObject) {
-        if (env.optString("type") == "host.state") {
+        val envType = env.optString("type")
+        if (envType == "host.state") {
             env.optJSONObject("body")?.let { prefs.saveCachedHostStateJson(_uiState.value.activeHostId, it) }
         }
         val reduction = WsEnvelopeReducer.reduce(_uiState.value, env)
         _uiState.value = reduction.state
+        if (reduction.needsHostSync) requestHostSync()
+        if (envType == "host.state") {
+            val openId = reduction.state.openThreadId
+            if (!openId.isNullOrBlank()) {
+                val th = reduction.state.threads.firstOrNull { it.id == openId }
+                val body = JSONObject().put("threadId", openId).put("limit", 40)
+                val newest = th?.messages?.lastOrNull()?.dbId ?: 0L
+                if (newest > 0L) body.put("afterId", newest)
+                wsClient.send("thread.messages.fetch", openId, "", body)
+            }
+        }
         val completed = reduction.completedAiMessage
         if (completed != null && reduction.state.autoTtsEnabled && reduction.state.openThreadId == completed.first) {
             val spoken = MessageDetailsParser.extractSpokenSummary(completed.second.text)

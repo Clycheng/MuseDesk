@@ -99,7 +99,8 @@ fun ChatScreen(
         state.totalUnreadCount()
     }
 
-    LaunchedEffect(thread.messages.size) {
+    val tailMessageId = thread.messages.lastOrNull()?.id
+    LaunchedEffect(thread.id, tailMessageId) {
         if (thread.messages.isNotEmpty()) {
             listState.animateScrollToItem(thread.messages.lastIndex)
         }

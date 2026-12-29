@@ -140,6 +140,8 @@ data class ApprovalCardItem(
     val title: String,
     val summary: String,
     val riskLevel: String = "medium",
+    val payloadHash: String = "",
+    val workflowStatus: String = "",
     val createdAt: Long = 0L
 )
 
