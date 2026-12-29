@@ -8,6 +8,7 @@ import cc.musedesk.app.core.MessageDetailsParser
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.WorkspaceSearchState
 import cc.musedesk.app.core.WsConnState
+import cc.musedesk.app.core.buildHubBundleImportBody
 import cc.musedesk.app.core.searchMemberLocalMessages
 import cc.musedesk.app.data.AppPreferences
 import cc.musedesk.app.data.MuseDeskWsClient
@@ -79,7 +80,9 @@ internal object ControllerActionHelpers {
         searchState = WorkspaceSearchState(),
         schedules = emptyList(),
         schedulesLoading = false,
-        pendingScheduleIds = emptySet()
+        pendingScheduleIds = emptySet(),
+        hubImporting = false,
+        hubImportFeedback = ""
     )
 
     fun applyWsStateChange(current: MuseDeskUiState, conn: WsConnState, notice: String?): MuseDeskUiState {
@@ -91,6 +94,7 @@ internal object ControllerActionHelpers {
             searchState = if (clearTransient) SearchAndSchedulesHelper.clearRemoteSearchOnDisconnect(current) else current.searchState,
             schedulesLoading = if (clearTransient) false else current.schedulesLoading,
             pendingScheduleIds = if (clearTransient) emptySet() else current.pendingScheduleIds,
+            hubImporting = if (clearTransient) false else current.hubImporting,
             toastMessage = if (conn == WsConnState.REVOKED && !notice.isNullOrBlank()) notice else current.toastMessage
         )
     }
@@ -154,14 +158,20 @@ internal class SearchAndSchedulesActions(
 ) {
     private var debounceJob: Job? = null
     private var timeoutJob: Job? = null
+    private var hubImportTimeoutJob: Job? = null
 
     fun cancelJobs() {
-        debounceJob?.cancel(); timeoutJob?.cancel()
-        debounceJob = null; timeoutJob = null
+        debounceJob?.cancel(); timeoutJob?.cancel(); hubImportTimeoutJob?.cancel()
+        debounceJob = null; timeoutJob = null; hubImportTimeoutJob = null
     }
 
     fun onSearchEnvelopeSettled(loading: Boolean) {
         if (!loading) { timeoutJob?.cancel(); timeoutJob = null }
+    }
+
+    fun onHubImportSettled() {
+        hubImportTimeoutJob?.cancel()
+        hubImportTimeoutJob = null
     }
 
     fun updateWorkspaceSearch(query: String) {
@@ -231,5 +241,39 @@ internal class SearchAndSchedulesActions(
         val sent = wsClient.send("schedules.runNow", "", "", SearchAndSchedulesHelper.buildScheduleRunNowBody(id))
         if (!sent) onToast("主机未连接，无法触发定时任务")
         else uiState.update { it.copy(pendingScheduleIds = it.pendingScheduleIds + id, toastMessage = "已触发试跑：${item.name}") }
+    }
+
+    fun importHubBundle(bundleJson: JSONObject, workspaceId: String) {
+        val st = uiState.value
+        if (st.isSharedMember) {
+            onToast("受邀协作模式不支持导入班底或雇佣员工")
+            return
+        }
+        if (st.hubImporting) return
+        if (st.wsState != WsConnState.CONNECTED) {
+            val err = "主机未连接，无法导入班底"
+            uiState.update { it.copy(hubImportFeedback = err, toastMessage = err) }
+            return
+        }
+        val body = if (bundleJson.has("bundle") && bundleJson.has("workspaceId")) {
+            buildHubBundleImportBody(bundleJson.getJSONObject("bundle"), workspaceId)
+        } else {
+            buildHubBundleImportBody(bundleJson, workspaceId)
+        }
+        val sent = wsClient.send("team.bundle.import", "", "", body)
+        if (!sent) {
+            val err = "主机未连接，导入请求未发出"
+            uiState.update { it.copy(hubImportFeedback = err, toastMessage = err) }
+            return
+        }
+        hubImportTimeoutJob?.cancel()
+        uiState.update { it.copy(hubImporting = true, hubImportFeedback = "正在向主机导入班底…") }
+        hubImportTimeoutJob = scope.launch {
+            delay(15_000L)
+            uiState.update { cur ->
+                if (!cur.hubImporting) cur
+                else cur.copy(hubImporting = false, hubImportFeedback = "导入超时，请检查主机状态后重试", toastMessage = "导入超时，请稍后重试")
+            }
+        }
     }
 }

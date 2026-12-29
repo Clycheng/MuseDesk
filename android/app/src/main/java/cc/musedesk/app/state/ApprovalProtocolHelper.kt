@@ -4,6 +4,7 @@ import cc.musedesk.app.core.ApprovalCardItem
 import cc.musedesk.app.core.ApprovalKind
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.ThreadSummary
+import cc.musedesk.app.core.WorkflowParser
 import org.json.JSONObject
 
 data class OutgoingWsCommand(
@@ -119,10 +120,15 @@ object ApprovalProtocolHelper {
 
     fun reduceWorkflowUpdated(state: MuseDeskUiState, body: JSONObject, threadId: String): EnvelopeReduction {
         val wfObj = body.optJSONObject("workflow")
-        val wfStatus = wfObj?.optString("status", "").orEmpty()
-            .ifBlank { body.optString("status", "") }
-            .trim()
-        val updated = patchThread(state.threads, threadId) { it.copy(workflowStatus = wfStatus) }
+        val wfOverview = WorkflowParser.parseWorkflowOverview(wfObj)
+        val wfStatus = wfOverview?.status
+            ?: wfObj?.optString("status", "").orEmpty().ifBlank { body.optString("status", "") }.trim()
+        val updated = patchThread(state.threads, threadId) {
+            it.copy(
+                workflowStatus = wfStatus,
+                workflow = wfOverview ?: it.workflow?.copy(status = wfStatus.ifBlank { it.workflow.status })
+            )
+        }
         val th = updated.firstOrNull { it.id == threadId }
         val cardId = "wf:$threadId"
         val nextApprovals = if (wfStatus == "waiting_approval" || wfStatus == "blocked") {

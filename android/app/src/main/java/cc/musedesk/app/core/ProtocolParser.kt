@@ -230,6 +230,7 @@ object ProtocolParser {
             val msgs = parseMessages(t.optJSONArray("messages"), id)
             val lastMsg = msgs.lastOrNull()
             val wf = t.optJSONObject("workflow")
+            val wfOverview = WorkflowParser.parseWorkflowOverview(wf)
             val cp = t.optJSONObject("relayCheckpoint")
             val wsId = t.optString("workspaceId", "").trim().ifEmpty { GENERAL_WORKSPACE_ID }
             out.add(
@@ -248,10 +249,11 @@ object ProtocolParser {
                     lastMessagePreview = t.optString("lastMessagePreview", lastMsg?.text.orEmpty()),
                     lastMessageAt = t.optLong("lastMessageAt", lastMsg?.ts ?: 0L),
                     runStatus = t.optString("runStatus", ""),
-                    workflowStatus = wf?.optString("status", "").orEmpty(),
+                    workflowStatus = wfOverview?.status ?: wf?.optString("status", "").orEmpty(),
                     relayCheckpointPaused = cp?.optString("status", "") == "paused",
                     isPlatformSecretary = type == "dm" && adminAgentIds.contains(agentId),
                     needsUser = t.optBoolean("needsUserAction", t.optBoolean("needsUser", false)),
+                    workflow = wfOverview,
                     messages = msgs
                 )
             )

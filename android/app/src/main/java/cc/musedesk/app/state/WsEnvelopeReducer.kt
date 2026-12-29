@@ -40,10 +40,7 @@ object WsEnvelopeReducer {
             "draft.approve.result", "draft.reject.result" -> ApprovalProtocolHelper.reduceDraftResolved(state, body, type)
             "workflow.updated", "workflow.action.result" -> ApprovalProtocolHelper.reduceWorkflowUpdated(state, body, threadId)
             "relay.checkpoint.updated" -> ApprovalProtocolHelper.reduceRelayCheckpoint(state, body, threadId)
-            "workspace.search.result" -> SearchAndSchedulesHelper.reduceWorkspaceSearchResult(state, body)
-            "schedules.state" -> SearchAndSchedulesHelper.reduceSchedulesState(state, body)
-            "schedules.action.result" -> SearchAndSchedulesHelper.reduceScheduleActionResult(state, body)
-            else -> EnvelopeReduction(state)
+            else -> SearchAndSchedulesHelper.reduceAuxEnvelope(state, type, body) ?: EnvelopeReduction(state)
         }
     }
 

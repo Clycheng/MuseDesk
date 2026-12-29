@@ -127,6 +127,7 @@ class MuseDeskController(
     fun loadSchedules() = searchSchedules.loadSchedules()
     fun toggleSchedule(id: String, enabled: Boolean) = searchSchedules.toggleSchedule(id, enabled)
     fun runScheduleNow(id: String) = searchSchedules.runScheduleNow(id)
+    fun importHubBundle(bundleJson: JSONObject, workspaceId: String) = searchSchedules.importHubBundle(bundleJson, workspaceId)
     fun setAutoTtsEnabled(enabled: Boolean) { prefs.setAutoTtsEnabled(enabled); _uiState.update { it.copy(autoTtsEnabled = enabled) } }
     fun setThemeMode(mode: ThemeMode) { prefs.setThemeMode(mode); _uiState.update { it.copy(themeMode = mode) } }
 
@@ -302,6 +303,7 @@ class MuseDeskController(
         val reduction = WsEnvelopeReducer.reduce(_uiState.value, env)
         _uiState.value = reduction.state
         if (envType == "workspace.search.result") searchSchedules.onSearchEnvelopeSettled(reduction.state.searchState.loading)
+        if (envType == "team.bundle.import.result") searchSchedules.onHubImportSettled()
         if (envType == "host.state" || envType == "thread.read.updated" || reduction.markReadThreadId != null) {
             prefs.setReadCursors(reduction.state.activeHostId, reduction.state.readWatermarks, reduction.state.readTimestamps)
         }

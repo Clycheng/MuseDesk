@@ -53,7 +53,9 @@ data class MuseDeskUiState(
     val searchState: WorkspaceSearchState = WorkspaceSearchState(),
     val schedules: List<ScheduleItem> = emptyList(),
     val schedulesLoading: Boolean = false,
-    val pendingScheduleIds: Set<String> = emptySet()
+    val pendingScheduleIds: Set<String> = emptySet(),
+    val hubImporting: Boolean = false,
+    val hubImportFeedback: String = ""
 ) {
     val isLoggedIn: Boolean get() = authToken.isNotBlank() || user != null
 
