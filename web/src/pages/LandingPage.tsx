@@ -15,6 +15,7 @@ import { LandingDeploySection, OssWaitlistFallbackModal } from '@/components/lan
 import { ScrollRulerRail, type RailStop } from '@/components/landing/ScrollRulerRail';
 import { LandingExtensionSlot } from '@/plugins/edition';
 import { InteractiveScenarioReplay } from '@/features/landing/InteractiveScenarioReplay';
+import { HubShowcaseSection } from '@/features/landing/HubShowcaseSection';
 import { useT } from '@/lib/i18n';
 import '@/styles/landing-choreo.css';
 
@@ -29,6 +30,7 @@ const RAIL_STOPS: RailStop[] = [
   { id: 'memory', labelZh: '防失忆记忆', labelEn: 'Memory' },
   { id: 'platforms', labelZh: '多端与本地', labelEn: 'Multi-Device' },
   { id: 'features', labelZh: '核心能力', labelEn: 'Capabilities' },
+  { id: 'hub-recipes', labelZh: '精选配方', labelEn: 'Hub Recipes' },
   { id: 'deploy', labelZh: '本机与自部署', labelEn: 'Deploy' },
 ];
 
@@ -234,6 +236,12 @@ export function LandingPage() {
             <span>GitHub</span>
           </a>
           <Link
+            to="/vs"
+            className="tactile-pill hidden h-11 items-center bg-[var(--mood-surface)]/82 px-4 text-sm font-semibold shadow-[0_8px_30px_-14px_rgba(0,0,0,0.16)] backdrop-blur-xl md:inline-flex"
+          >
+            {pick('为什么选 MuseDesk', 'Why MuseDesk')}
+          </Link>
+          <Link
             to="/demo"
             className="tactile-pill hidden h-11 items-center bg-[var(--mood-surface)]/82 px-4 text-sm font-semibold shadow-[0_8px_30px_-14px_rgba(0,0,0,0.16)] backdrop-blur-xl sm:inline-flex"
           >
@@ -404,6 +412,7 @@ export function LandingPage() {
         <MemoryStackScene />
         <DeviceMorphScene />
         <FeatureDeckScene />
+        <HubShowcaseSection />
 
         {/* Cloud Two-Card Transparent Open Access & In-Page Waitlist Slot */}
         <LandingExtensionSlot />
@@ -447,6 +456,9 @@ export function LandingPage() {
               </Link>
               <Link to="/demo" className="hover:text-[var(--ink)]">
                 {pick('在线体验', 'Demo')}
+              </Link>
+              <Link to="/vs" className="hover:text-[var(--ink)]">
+                {pick('方案对比', 'Compare')}
               </Link>
               <a
                 href="https://github.com/Clycheng/MuseDesk"

@@ -173,6 +173,49 @@ const EXTRA_HUB_RECIPES: HubSquadRecipe[] = [
     ],
     skillIds: ['market-pain-miner', 'market-research', 'decision-memo'],
   },
+  {
+    recipeId: 'hub-ideas-inbox',
+    nameZh: '老板想法收件箱',
+    nameEn: 'Founder Ideas Inbox',
+    badgeZh: '3 步 · 含挑刺打回',
+    badgeEn: '3 steps · Challenge gate',
+    descZh: '随时随地丢进碎片想法：先去重与价值定级，再拆出 MVP 排期，最后由毒舌挑战官挑刺把关立项',
+    descEn: 'Drop rough ideas anytime: dedupe and score ROI, scope an MVP schedule, and stress-test with tough critiques before greenlighting',
+    category: 'office',
+    maxBounces: 2,
+    members: [
+      {
+        localRef: 'member_1', nameZh: '想法评估官', nameEn: 'Idea Evaluator', roleZh: '想法去重与投入产出定级', roleEn: 'Idea Triage & ROI Analyst', grad: 2,
+        summaryZh: '把零散想法去重归类，量化投入产出、前置依赖与机会成本，淘汰伪紧急事项。',
+        summaryEn: 'Deduplicates rough ideas, scores ROI and prerequisites, and filters out false urgency.',
+        instructionsZh: '先把输入想法去重归类，输出投入产出、前置依赖与优先级定级表，严禁照单全收或空喊口号。',
+        instructionsEn: 'Deduplicate and categorize incoming ideas with ROI, prerequisites, and priority tiering; never rubber-stamp everything.',
+        boundSkills: ['doc-structuring', 'decision-memo'],
+      },
+      {
+        localRef: 'member_2', nameZh: '方案排期官', nameEn: 'Scope & Roadmap Planner', roleZh: 'MVP 边界与验收排期', roleEn: 'MVP Scope & Schedule Lead', grad: 1,
+        summaryZh: '把高优想法拆解为最小可行边界、先后顺序与可量化验收清单。',
+        summaryEn: 'Turns top-ranked ideas into crisp MVP boundaries, execution order, and measurable checklists.',
+        instructionsZh: '给出最小 MVP 范围、明确不做清单、先后排期与可验证验收标准，杜绝范围蔓延。',
+        instructionsEn: 'Define minimal MVP scope, explicit non-goals, phased sequence, and verifiable acceptance criteria.',
+        boundSkills: ['prd-spec-writer', 'weekly-report'],
+      },
+      {
+        localRef: 'member_3', nameZh: '毒舌挑战官', nameEn: 'Devil’s Advocate Reviewer', roleZh: '漏洞挑刺与伪需求拦截', roleEn: 'Proposal Auditor & Risk Gate', grad: 3,
+        summaryZh: '先找至少 2 个漏洞或伪需求前提，不扎实直接打回重拆，绝不顺着说好听话。',
+        summaryEn: 'Surfaces at least 2 concrete flaws or shaky assumptions first and rejects weak plans back for rescoping.',
+        instructionsZh: '先挑刺再给结论：必须列出至少 2 个逻辑漏洞、隐含前提或伪需求风险；不扎实直接打回方案排期官重拆，严禁吹捧。',
+        instructionsEn: 'Critique first: list at least 2 concrete flaws, hidden assumptions, or fake-need risks; reject back to planner if unconvincing.',
+        boundSkills: ['proposal-audit'],
+      },
+    ],
+    steps: [
+      { titleZh: '想法去重与价值定级', titleEn: 'Dedupe & Value Scoring', memberRef: 'member_1' },
+      { titleZh: 'MVP 范围与排期拆解', titleEn: 'MVP Scope & Sequencing', memberRef: 'member_2' },
+      { titleZh: '漏洞挑刺与立项拍板', titleEn: 'Flaw Challenge & Go/No-Go', memberRef: 'member_3', isReviewStep: true, rejectTargetStepIndex: 1 },
+    ],
+    skillIds: ['doc-structuring', 'decision-memo', 'prd-spec-writer', 'weekly-report', 'proposal-audit'],
+  },
 ];
 
 export const HUB_SQUAD_RECIPES: HubSquadRecipe[] = [...WORKFLOW_TEMPLATES.map(mapWorkflowTemplateToRecipe), ...EXTRA_HUB_RECIPES];
