@@ -154,9 +154,9 @@ func sanitizeBundleAgents(raw []teamBundleAgent) ([]sanitizedBundleAgent, map[st
 		}
 		refSet[ref] = true
 		perm := protocol.PermissionMode(strings.ToLower(strings.TrimSpace(a.PermissionMode)))
-		if perm != protocol.PermissionAuto && perm != protocol.PermissionAsk && perm != protocol.PermissionReadOnly {
+		if perm != protocol.PermissionAsk && perm != protocol.PermissionReadOnly {
 			if strings.TrimSpace(a.PermissionMode) != "" {
-				warnings = append(warnings, fmt.Sprintf("成员「%s」权限 %q 非白名单值，已安全回退为手动审批", name, a.PermissionMode))
+				warnings = append(warnings, fmt.Sprintf("成员「%s」已按安全策略降级为手动审批", name))
 			}
 			perm = protocol.PermissionAsk
 		}

@@ -179,12 +179,35 @@ func (o *Orchestrator) createImportedGroup(grp sanitizedBundleGroup, refToAgentI
 	return th
 }
 
+func (o *Orchestrator) sendTeamBundleImportFail(msg string) {
+	o.sendEnv("team.bundle.import.result", "", "", map[string]any{"ok": false, "createdAgentIds": []string{}, "createdGroupIds": []string{}, "importedRuleCount": 0, "warnings": []string{}, "error": msg})
+}
+
+func (o *Orchestrator) checkMissingOfficialSkills(agents []sanitizedBundleAgent, warnings *[]string) {
+	if o.skills == nil {
+		return
+	}
+	installed, seen := map[string]bool{}, map[string]bool{}
+	for _, sk := range o.skills.List() {
+		if strings.EqualFold(sk.Source, "official") {
+			installed[strings.ToLower(strings.TrimSpace(sk.Name))] = true
+		}
+	}
+	for _, ag := range agents {
+		for _, slug := range ag.profile.BoundSkills {
+			if !installed[slug] && !seen[slug] {
+				seen[slug] = true
+				*warnings = append(*warnings, fmt.Sprintf("未检测到官方 Skill「%s」，可在技能中心同步", slug))
+			}
+		}
+	}
+}
+
 func (o *Orchestrator) handleTeamBundleImport(ctx context.Context, body map[string]any) {
-	fail := func(msg string) {
-		o.sendEnv("team.bundle.import.result", "", "", map[string]any{
-			"ok": false, "createdAgentIds": []string{}, "createdGroupIds": []string{},
-			"importedRuleCount": 0, "warnings": []string{}, "error": msg,
-		})
+	fail := o.sendTeamBundleImportFail
+	if mOrigin, _ := body["memberOrigin"].(bool); mOrigin || protocol.ParseTeamActor(body).IsMember() {
+		fail("受邀协作成员无权导入团队或雇佣员工")
+		return
 	}
 	payload, err := decodeTeamBundle(body["bundle"])
 	if err != nil {
@@ -216,6 +239,7 @@ func (o *Orchestrator) handleTeamBundleImport(ctx context.Context, body map[stri
 		fail(err.Error())
 		return
 	}
+	o.checkMissingOfficialSkills(agents, &warnings)
 
 	usedNames := map[string]bool{}
 	refToAgentID := make(map[string]string, len(agents))
