@@ -25,9 +25,14 @@ import {
 import { hostWS } from '@/lib/ws';
 import { createMessagesSlice } from '@/stores/slices/messages';
 import type { StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Thread } from '@/types/musedesk';
 
+const TEST_BRIDGE_TOKEN = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+
 interface MockWindow extends MuseDeskAndroidWindow {
+  SpeechRecognition?: unknown;
+  webkitSpeechRecognition?: unknown;
   dispatchEvent?: ReturnType<typeof vi.fn>;
   matchMedia?: (query: string) => {
     matches: boolean;
@@ -83,7 +88,7 @@ afterEach(() => {
 });
 
 describe('US-03A1 androidBridge & mobile edge-swipe', () => {
-  it('is a safe zero-cost no-op outside Android WebView', () => {
+  it('is a safe zero-cost no-op outside Android WebView and rejects sandboxed frames missing bridge token (P0-1)', () => {
     setGlobals({}, undefined);
 
     expect(getAndroidBridge()).toBeNull();
@@ -92,6 +97,36 @@ describe('US-03A1 androidBridge & mobile edge-swipe', () => {
     expect(createAndroidNativeSpeechSynthAdapter()).toBeNull();
     expect(() => triggerAndroidHaptic('tap')).not.toThrow();
     expect(() => syncAndroidTheme(true)).not.toThrow();
+
+    // Sandboxed srcDoc iframe has window.MuseDeskAndroid injected by WebView, but NO origin-scoped token
+    const haptic = vi.fn();
+    const startSpeech = vi.fn(() => true);
+    setGlobals({ MuseDeskAndroid: { haptic, startSpeech, isSpeechSupported: () => true } }, undefined);
+    expect(getAndroidBridge()).toBeNull();
+    expect(isAndroidApp()).toBe(false);
+    expect(createAndroidNativeSpeechRecognitionCtor()).toBeNull();
+    triggerAndroidHaptic('tap');
+    expect(haptic).not.toHaveBeenCalled();
+    expect(startSpeech).not.toHaveBeenCalled();
+  });
+
+  it('prefers native Android SpeechRecognizer over broken WebView webkitSpeechRecognition (P1-1)', () => {
+    const startSpeech = vi.fn(() => true);
+    const fakeWebkitCtor = vi.fn();
+    const mockWin: MockWindow = {
+      MuseDeskAndroid: { isSpeechSupported: (t) => t === TEST_BRIDGE_TOKEN, startSpeech },
+      __musedeskBridgeToken: TEST_BRIDGE_TOKEN,
+      webkitSpeechRecognition: fakeWebkitCtor,
+    };
+    setGlobals(mockWin, undefined);
+
+    const Ctor = resolveSpeechRecognitionCtor();
+    expect(Ctor).not.toBeNull();
+    expect(Ctor).not.toBe(fakeWebkitCtor);
+    const inst = new (Ctor as NonNullable<typeof Ctor>)();
+    inst.start();
+    expect(startSpeech).toHaveBeenCalledWith(TEST_BRIDGE_TOKEN, 'zh-CN');
+    expect(fakeWebkitCtor).not.toHaveBeenCalled();
   });
 
   it('adapts native Android SpeechRecognizer into Walkie-Talkie while preserving voiceOrigin: true and haptics', () => {
@@ -100,13 +135,13 @@ describe('US-03A1 androidBridge & mobile edge-swipe', () => {
     const cancelSpeech = vi.fn();
     const haptic = vi.fn();
     const bridge: MuseDeskAndroidBridge = {
-      isSpeechSupported: () => true,
+      isSpeechSupported: (t) => t === TEST_BRIDGE_TOKEN,
       startSpeech,
       stopSpeech,
       cancelSpeech,
       haptic,
     };
-    const mockWin: MockWindow = { MuseDeskAndroid: bridge };
+    const mockWin: MockWindow = { MuseDeskAndroid: bridge, __musedeskBridgeToken: TEST_BRIDGE_TOKEN };
     setGlobals(mockWin, undefined);
 
     expect(isAndroidApp()).toBe(true);
@@ -149,20 +184,20 @@ describe('US-03A1 androidBridge & mobile edge-swipe', () => {
 
     // 1. Hold-to-talk starts native recognition and triggers tap haptic
     expect(walkie.startTalking(300)).toBe(true);
-    expect(startSpeech).toHaveBeenCalledWith('zh-CN');
-    expect(haptic).toHaveBeenCalledWith('tap');
+    expect(startSpeech).toHaveBeenCalledWith(TEST_BRIDGE_TOKEN, 'zh-CN');
+    expect(haptic).toHaveBeenCalledWith(TEST_BRIDGE_TOKEN, 'tap');
 
     // 2. Partial -> Final -> End flow preserves voiceOrigin: true and triggers confirm haptic
     mockWin.__musedeskNativeSpeechEvent?.(JSON.stringify({ type: 'partial', text: '帮我查一下' }));
     expect(walkie.getSnapshot().interimTranscript).toBe('帮我查一下');
 
     walkie.stopTalking();
-    expect(stopSpeech).toHaveBeenCalledTimes(1);
+    expect(stopSpeech).toHaveBeenCalledWith(TEST_BRIDGE_TOKEN);
 
     mockWin.__musedeskNativeSpeechEvent?.(JSON.stringify({ type: 'final', text: '帮我查一下线上日志' }));
     mockWin.__musedeskNativeSpeechEvent?.(JSON.stringify({ type: 'end' }));
 
-    expect(haptic).toHaveBeenCalledWith('confirm');
+    expect(haptic).toHaveBeenCalledWith(TEST_BRIDGE_TOKEN, 'confirm');
     expect(sendSpy).toHaveBeenCalledTimes(1);
     const [type, tid, _aid, body] = sendSpy.mock.calls[0];
     expect(type).toBe('thread.send');
@@ -176,9 +211,9 @@ describe('US-03A1 androidBridge & mobile edge-swipe', () => {
     // 3. Drag-up cancel triggers tick haptic + cancelSpeech and never dispatches
     walkie.startTalking(400);
     walkie.updatePointerY(400 - WALKIE_CANCEL_DRAG_PX - 12);
-    expect(haptic).toHaveBeenCalledWith('tick');
+    expect(haptic).toHaveBeenCalledWith(TEST_BRIDGE_TOKEN, 'tick');
     walkie.stopTalking();
-    expect(cancelSpeech).toHaveBeenCalledTimes(1);
+    expect(cancelSpeech).toHaveBeenCalledWith(TEST_BRIDGE_TOKEN);
     expect(sendSpy).toHaveBeenCalledTimes(1);
 
     // 4. Native error event maps to clean Chinese error message
@@ -193,10 +228,11 @@ describe('US-03A1 androidBridge & mobile edge-swipe', () => {
     const stopSpeak = vi.fn();
     const mockWin: MockWindow = {
       MuseDeskAndroid: {
-        isTtsSupported: () => true,
+        isTtsSupported: (t) => t === TEST_BRIDGE_TOKEN,
         speakText,
         stopSpeak,
       },
+      __musedeskBridgeToken: TEST_BRIDGE_TOKEN,
     };
     setGlobals(mockWin, undefined);
 
@@ -209,7 +245,7 @@ describe('US-03A1 androidBridge & mobile edge-swipe', () => {
 
     expect(tts.supported).toBe(true);
     expect(tts.speak('## 进展\n所有单元测试已通过。')).toBe(true);
-    expect(speakText).toHaveBeenCalledWith('进展\n所有单元测试已通过。', 'zh-CN');
+    expect(speakText).toHaveBeenCalledWith(TEST_BRIDGE_TOKEN, '进展\n所有单元测试已通过。', 'zh-CN');
     expect(tts.isSpeaking()).toBe(true);
 
     mockWin.__musedeskNativeTtsEvent?.(JSON.stringify({ type: 'start' }));
@@ -234,6 +270,7 @@ describe('US-03A1 androidBridge & mobile edge-swipe', () => {
     let hasDialog = false;
     const mockWin: MockWindow = {
       MuseDeskAndroid: { setTheme: vi.fn() },
+      __musedeskBridgeToken: TEST_BRIDGE_TOKEN,
       dispatchEvent: winDispatch,
     };
     const mockDoc: MockDocument = {
@@ -305,6 +342,7 @@ describe('US-03A1 androidBridge & mobile edge-swipe', () => {
 
     const mockWin: MockWindow = {
       MuseDeskAndroid: { setTheme },
+      __musedeskBridgeToken: TEST_BRIDGE_TOKEN,
       matchMedia: () => ({
         matches: false,
         addEventListener: vi.fn(),
@@ -320,13 +358,13 @@ describe('US-03A1 androidBridge & mobile edge-swipe', () => {
     const onOpenThread = vi.fn();
     const cleanup = installAndroidBridgeLifecycle({ onResume, onOpenThread });
 
-    // Initial light theme synced
-    expect(setTheme).toHaveBeenLastCalledWith(false);
+    // Initial light theme synced with bridge token
+    expect(setTheme).toHaveBeenLastCalledWith(TEST_BRIDGE_TOKEN, false);
 
     // Toggling dark class triggers MutationObserver -> syncAndroidTheme(true)
     isDarkClass = true;
     observerState.cb?.();
-    expect(setTheme).toHaveBeenLastCalledWith(true);
+    expect(setTheme).toHaveBeenLastCalledWith(TEST_BRIDGE_TOKEN, true);
 
     // Resume & openThread callbacks
     mockWin.__musedeskHandleAndroidResume?.();
@@ -404,5 +442,31 @@ describe('US-03A1 androidBridge & mobile edge-swipe', () => {
         viewportWidth: 1024,
       }),
     ).toBe('none');
+  });
+
+  it('reconnectActiveHost skips connecting state and preserves creatingGroup disconnect cleanup (P1-3)', () => {
+    const connectSpy = vi.spyOn(hostWS, 'connect').mockImplementation(() => {});
+    const prev = useWorkspaceStore.getState();
+
+    // While connecting, resume must NOT interrupt in-flight handshake
+    useWorkspaceStore.setState({ activeHostId: 'h1', wsStatus: 'connecting', creatingGroup: true });
+    useWorkspaceStore.getState().reconnectActiveHost();
+    expect(connectSpy).not.toHaveBeenCalled();
+
+    // While disconnected, reconnectActiveHost uses canonical onStatus handler that clears creatingGroup on drop
+    useWorkspaceStore.setState({ activeHostId: 'h1', wsStatus: 'disconnected', creatingGroup: true, createGroupError: null });
+    useWorkspaceStore.getState().reconnectActiveHost();
+    expect(connectSpy).toHaveBeenCalledTimes(1);
+    const onStatus = connectSpy.mock.calls[0][2];
+    onStatus?.('disconnected');
+    expect(useWorkspaceStore.getState().creatingGroup).toBe(false);
+    expect(useWorkspaceStore.getState().createGroupError).toBeTruthy();
+
+    useWorkspaceStore.setState({
+      activeHostId: prev.activeHostId,
+      wsStatus: prev.wsStatus,
+      creatingGroup: prev.creatingGroup,
+      createGroupError: prev.createGroupError,
+    });
   });
 });

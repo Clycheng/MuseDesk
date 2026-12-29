@@ -14,7 +14,7 @@ import {
 } from '@/lib/workspaceFiles';
 import { findUpgradeTarget, isUpgradeBusyPhase } from '@/lib/nodeUpgrade';
 import { fileToChunkBase64, GENESIS_CHUNK_BYTES } from '@/lib/genesisDraft';
-import { hostWS } from '@/lib/ws';
+import { hostWS, requestHostSyncDebounced, type WsConnectionStatus } from '@/lib/ws';
 import { useI18nStore } from '@/lib/i18n';
 import { parseNotifyLevel } from '@musedesk/core';
 import {
@@ -90,6 +90,27 @@ const EMPTY_HOST_SCOPED_RESET: Partial<WorkspaceStore> = {
   runtimeRecoveryByThread: {},
   draftActionBusyById: {},
   ...EMPTY_MESSAGES_PAGE_STATE,
+};
+
+const handleHostWsStatus = (
+  set: (partial: Partial<WorkspaceStore>) => void,
+  get: () => WorkspaceStore,
+  status: WsConnectionStatus,
+) => {
+  if (status !== 'connected') {
+    rejectAllPendingUploads('主机连接已断开，上传中断，请重连后重试');
+    if (get().creatingGroup) {
+      clearCreateGroupTimer();
+      const isZh = useI18nStore.getState().locale === 'zh-CN';
+      set({
+        wsStatus: status,
+        creatingGroup: false,
+        createGroupError: isZh ? '电脑连接已断开，建群未完成，请重连后重试' : 'Connection lost while creating group. Reconnect and try again.',
+      });
+      return;
+    }
+  }
+  set({ wsStatus: status });
 };
 
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
@@ -277,24 +298,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       hostWS.connect(
         nextHostId,
         (env) => get().handleEnvelope(env),
-        (status) => {
-          if (status !== 'connected') {
-            rejectAllPendingUploads('主机连接已断开，上传中断，请重连后重试');
-            if (get().creatingGroup) {
-              clearCreateGroupTimer();
-              const isZh = useI18nStore.getState().locale === 'zh-CN';
-              set({
-                wsStatus: status,
-                creatingGroup: false,
-                createGroupError: isZh
-                  ? '电脑连接已断开，建群未完成，请重连后重试'
-                  : 'Connection lost while creating group. Reconnect and try again.',
-              });
-              return;
-            }
-          }
-          set({ wsStatus: status });
-        },
+        (status) => handleHostWsStatus(set, get, status),
       );
     }
   },
@@ -370,27 +374,21 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     hostWS.connect(
       hostId,
       (env) => get().handleEnvelope(env),
-      (status) => {
-        if (status !== 'connected') {
-          rejectAllPendingUploads('主机连接已断开，上传中断，请重连后重试');
-          if (get().creatingGroup) {
-            clearCreateGroupTimer();
-            const isZh = useI18nStore.getState().locale === 'zh-CN';
-            set({
-              wsStatus: status,
-              creatingGroup: false,
-              createGroupError: isZh
-                ? '电脑连接已断开，建群未完成，请重连后重试'
-                : 'Connection lost while creating group. Reconnect and try again.',
-            });
-            return;
-          }
-        }
-        set({ wsStatus: status });
-      },
+      (status) => handleHostWsStatus(set, get, status),
     );
     const h = hosts.find((x) => x.id === hostId);
     if (h) get().flash(`已切换到 ${h.name}`);
+  },
+
+  reconnectActiveHost: () => {
+    const state = get();
+    const hostId = state.activeHostId || hostWS.currentHostId();
+    if (!hostId || state.wsStatus === 'connecting') return;
+    if (state.wsStatus === 'connected' && hostWS.currentHostId() === hostId) {
+      requestHostSyncDebounced(800);
+      return;
+    }
+    hostWS.connect(hostId, (env) => get().handleEnvelope(env), (status) => handleHostWsStatus(set, get, status));
   },
 
   ...createThreadsSlice(set, get),

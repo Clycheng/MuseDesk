@@ -68,7 +68,7 @@ export function resolveSpeechRecognitionCtor(): SpeechRecognitionCtorLike | null
     SpeechRecognition?: SpeechRecognitionCtorLike;
     webkitSpeechRecognition?: SpeechRecognitionCtorLike;
   };
-  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? createAndroidNativeSpeechRecognitionCtor();
+  return createAndroidNativeSpeechRecognitionCtor() ?? win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
 function mapRecognitionError(code: string): string | null {
