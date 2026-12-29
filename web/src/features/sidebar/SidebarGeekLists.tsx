@@ -20,6 +20,7 @@ import {
   SidebarPinButton,
 } from '@/features/sidebar/SidebarGroupMembers';
 import { filterScopedPinnedIds, mergeDefaultSecretaryPin } from '@/features/sidebar/sidebarPins';
+import { resolveDmPreviewText, resolveGroupLastText } from '@/features/sidebar/sidebarPreview';
 import { partitionFoldableDms } from '@/features/sidebar/workspaceScope';
 
 export interface GeekAgentSidebarItem {
@@ -181,7 +182,9 @@ export function SidebarGeekLists({
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
                     <AttentionPrefix info={info} active={active} />
                     <span className={`min-w-0 flex-1 truncate text-xs ${active ? 'text-white/85' : 'text-[var(--ink-2)]'}`}>
-                      {g.typing.length > 0 ? `${agentById(g.typing[0])?.name || 'Agent'} 正在输入…` : lastText(g)}
+                      {g.typing.length > 0
+                        ? `${agentById(g.typing[0])?.name || 'Agent'} 正在输入…`
+                        : resolveGroupLastText(g, lastText, agentById, pick, false)}
                     </span>
                   </span>
                   <UnreadBadge info={info} active={active} />
@@ -227,7 +230,7 @@ export function SidebarGeekLists({
     const active = dm.id === activeThreadId;
     const pinned = effectivePinnedSet.has(dm.id) || pinnedSet.has(dm.id);
     const roleLine = a.profile?.summary || a.role;
-    const previewLine = dmPreviewText(dm);
+    const previewLine = resolveDmPreviewText(dm, dmPreviewText, pick);
     const hasAttention = Boolean(info && info.kind !== 'none');
     const showStatusOrPreview =
       hasAttention || (a.status === 'working' && dm.typing.length > 0) || Boolean(previewLine);

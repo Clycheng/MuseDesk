@@ -133,6 +133,7 @@ export function reconcileCommittedUserMessages<Q extends { clientMsgId?: string 
 
   rawMsgs.forEach((raw, idx) => {
     const cid = typeof raw.clientMsgId === 'string' ? raw.clientMsgId.trim() : '';
+    const dbId = typeof raw.id === 'number' && Number.isFinite(raw.id) && raw.id > 0 ? Math.floor(raw.id) : undefined;
     const serverTs = typeof raw.ts === 'number' && raw.ts > 0 ? raw.ts : now;
     const serverAtts = Array.isArray(raw.attachments)
       ? (raw.attachments as MessageAttachment[])
@@ -151,6 +152,7 @@ export function reconcileCommittedUserMessages<Q extends { clientMsgId?: string 
       const mergedAtts = mergeCommittedAttachments(existing.attachments, serverAtts);
       nextMessages[existingIdx] = {
         ...existing,
+        ...(dbId !== undefined ? { dbId } : {}),
         ts: serverTs,
         ...(mergedAtts && mergedAtts.length > 0 ? { attachments: mergedAtts } : {}),
       };
@@ -160,6 +162,7 @@ export function reconcileCommittedUserMessages<Q extends { clientMsgId?: string 
 
     nextMessages.push({
       id: cid ? `uc_${cid}` : `uc_${now}_${idx}`,
+      ...(dbId !== undefined ? { dbId } : {}),
       from: 'user',
       text: String(raw.text || ''),
       ts: serverTs,

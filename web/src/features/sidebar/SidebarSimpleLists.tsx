@@ -22,6 +22,7 @@ import {
 } from '@/features/sidebar/SidebarGroupMembers';
 import { SidebarSimpleTeamTab } from '@/features/sidebar/SidebarSimpleTeamTab';
 import { filterScopedPinnedIds, mergeDefaultSecretaryPin } from '@/features/sidebar/sidebarPins';
+import { resolveDmPreviewText, resolveGroupLastText } from '@/features/sidebar/sidebarPreview';
 import { DEFAULT_VISIBLE_DM_LIMIT, partitionFoldableDms } from '@/features/sidebar/workspaceScope';
 
 export type SimpleMixedChatEntry =
@@ -146,7 +147,10 @@ export function SidebarSimpleLists({
           `Step ${stepIdx + 1}/${wf.steps.length} · ${ownerName} working`,
         );
       }
-      return lastText(g) || pick(`自动化项目群 · ${wf.steps.length} 步流程`, `Automated Group · ${wf.steps.length} steps`);
+      return (
+        resolveGroupLastText(g, lastText, agentById, pick, true) ||
+        pick(`自动化项目群 · ${wf.steps.length} 步流程`, `Automated Group · ${wf.steps.length} steps`)
+      );
     }
     if (g.typing.length > 0) {
       return pick(
@@ -154,12 +158,12 @@ export function SidebarSimpleLists({
         `${agentById(g.typing[0])?.name || 'Member'} is typing…`,
       );
     }
-    return lastText(g);
+    return resolveGroupLastText(g, lastText, agentById, pick, true);
   };
 
   const renderMixedRow = (entry: SimpleMixedChatEntry) => {
     const active = entry.thread.id === activeThreadId;
-    const shortTime = formatShortTime(entry.lastTs);
+    const shortTime = formatShortTime(entry.lastTs || entry.thread.lastMessageAt || 0);
     const info = entry.info;
     const pinned = effectivePinnedSet.has(entry.thread.id) || pinnedSet.has(entry.thread.id);
 
@@ -262,7 +266,7 @@ export function SidebarSimpleLists({
 
     const a = entry.agent;
     const dm = entry.thread;
-    const previewLine = dmPreviewText(dm);
+    const previewLine = resolveDmPreviewText(dm, dmPreviewText, pick);
     const subLine = previewLine || a.profile?.summary || a.role;
     return (
       <div

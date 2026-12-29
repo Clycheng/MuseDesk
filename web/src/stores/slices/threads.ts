@@ -39,8 +39,19 @@ export function createThreadsSlice(set: StoreSet, get: StoreGet): ThreadsSlice {
   return {
     selectThread: (threadId) => {
       set({ activeThreadId: threadId });
-      if (threadId && get().wsStatus === 'connected') {
-        get().fetchThreadMemory(threadId);
+      if (threadId) {
+        const thread = get().threads.find((t) => t.id === threadId);
+        if (
+          thread &&
+          thread.historyPaged === true &&
+          thread.messages.filter((m) => !m.streaming).length === 0 &&
+          (thread.totalMessages ?? 0) > 0
+        ) {
+          get().fetchThreadMessages(threadId, { limit: 30 });
+        }
+        if (get().wsStatus === 'connected') {
+          get().fetchThreadMemory(threadId);
+        }
       }
     },
 
@@ -169,6 +180,12 @@ export function createThreadsSlice(set: StoreSet, get: StoreGet): ThreadsSlice {
                 runStatus: 'idle',
                 runPausedReason: '',
                 runHasSideEffect: false,
+                hasMoreBefore: false,
+                totalMessages: 0,
+                lastMessageId: undefined,
+                lastMessageFrom: undefined,
+                lastMessagePreview: undefined,
+                lastMessageAt: undefined,
                 messages: [{ id: `sys_${Date.now()}`, from: 'system', text: '对话记录已清空，开启全新话题。' }],
               }
             : x,

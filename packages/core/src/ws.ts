@@ -7,6 +7,8 @@ export interface HostSocketConnectOptions {
   serverUrl?: string;
   /** Optional bearer/access token (used by mobile or self-hosted token mode). */
   accessToken?: string;
+  /** Optional host.sync capabilities advertised immediately on WebSocket open/reconnect. */
+  syncCapabilities?: string[];
 }
 
 function toWsBase(serverUrl?: string): string {
@@ -37,6 +39,11 @@ export class HostSocketClient {
   private onEnvelope: ((env: WsEnvelope) => void) | null = null;
   private onStatus: ((status: WsConnectionStatus) => void) | null = null;
   private hasConnectedOnce = false;
+  private defaultSyncCapabilities: string[];
+
+  constructor(opts?: { syncCapabilities?: string[] }) {
+    this.defaultSyncCapabilities = opts?.syncCapabilities ? [...opts.syncCapabilities] : [];
+  }
 
   connect(
     hostId: string,
@@ -70,7 +77,8 @@ export class HostSocketClient {
       if (this.ws !== ws) return;
       this.hasConnectedOnce = true;
       this.onStatus?.('connected');
-      this.send('host.sync', '', '', {});
+      const caps = this.opts.syncCapabilities ?? this.defaultSyncCapabilities;
+      this.send('host.sync', '', '', caps.length > 0 ? { capabilities: caps } : {});
     };
     ws.onmessage = (ev) => {
       try {

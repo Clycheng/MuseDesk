@@ -57,6 +57,7 @@ import { createMessagesSlice } from '@/stores/slices/messages';
 import { createAgentsSlice } from '@/stores/slices/agents';
 import { createWorkflowsSlice } from '@/stores/slices/workflows';
 import { createDraftActionsSlice } from '@/stores/slices/wsDispatchDrafts';
+import { createMessagesPageSlice, EMPTY_MESSAGES_PAGE_STATE } from '@/stores/slices/wsDispatchMessagesPage';
 import { createWsDispatchSlice } from '@/stores/slices/wsDispatch';
 import type { DownloadsManifest, Host, Skill, ThreadMemoryState } from '@/types/musedesk';
 
@@ -88,6 +89,7 @@ const EMPTY_HOST_SCOPED_RESET: Partial<WorkspaceStore> = {
   pendingJump: null,
   runtimeRecoveryByThread: {},
   draftActionBusyById: {},
+  ...EMPTY_MESSAGES_PAGE_STATE,
 };
 
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
@@ -396,6 +398,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   ...createAgentsSlice(set, get),
   ...createWorkflowsSlice(set, get),
   ...createDraftActionsSlice(set, get),
+  ...createMessagesPageSlice(set, get),
   ...createWsDispatchSlice(set, get),
 
   refreshQuotas: () => {

@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { History, Pin, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, History, Loader2, Pin, Sparkles } from 'lucide-react';
 import { APPLE_SPRING, getEngineInfo } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
@@ -12,6 +13,8 @@ import { ApprovalMessageCard } from '@/features/chat/ApprovalMessageCard';
 import { CollapsibleMessageBody } from '@/features/chat/CollapsibleMessageBody';
 import { extractRulePinText } from '@/features/chat/messageDetails';
 import { RelayReceiptList } from '@/features/chat/RelayMessageCard';
+import { messageLazyKey } from '@/stores/slices/wsDispatchMessagesPage';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Agent, ChatMessage, Host, Thread } from '@/types/musedesk';
 
 export function hasVisibleAgentMessageContent(m: ChatMessage): boolean {
@@ -19,6 +22,7 @@ export function hasVisibleAgentMessageContent(m: ChatMessage): boolean {
   if (m.citations && m.citations.length > 0) return true;
   const workLogEntries = m.workLog && m.workLog.length > 0 ? m.workLog : parseLegacySteps(m.steps);
   if (workLogEntries.length > 0) return true;
+  if ((m.stepCount ?? 0) > 0 && Boolean(m.dbId)) return true;
   if (m.thought && m.thought.trim().length > 0) return true;
   if (m.attachments && m.attachments.length > 0) return true;
   if (m.approval && (m.approval.kind === 'platform_admin_plan' || !m.approval.done)) return true;
@@ -83,10 +87,18 @@ export function AgentMessageRow({
   onAnswerPermission,
 }: AgentMessageRowProps) {
   const { pick } = useT();
+  const [autoExpandSteps, setAutoExpandSteps] = useState(false);
+  const lazyKey = m.dbId ? messageLazyKey(activeThread.id, m.dbId) : '';
+  const loadingSteps = useWorkspaceStore((s) => Boolean(lazyKey && s.loadingStepsByMsg[lazyKey]));
+  const loadingBody = useWorkspaceStore((s) => Boolean(lazyKey && s.loadingBodyByMsg[lazyKey]));
+  const fetchMessageSteps = useWorkspaceStore((s) => s.fetchMessageSteps);
+  const fetchMessageBody = useWorkspaceStore((s) => s.fetchMessageBody);
   const eng = m.engine || sender?.engine || 'Antigravity';
   const workLogEntries = m.workLog && m.workLog.length > 0 ? m.workLog : parseLegacySteps(m.steps);
   const hasText = Boolean(m.text && m.text.trim());
   const hasThought = Boolean(m.thought && m.thought.trim());
+  const showLazyStepsPill =
+    workLogEntries.length === 0 && !m.steps && (m.stepCount ?? 0) > 0 && Boolean(m.dbId);
 
   if (!hasVisibleAgentMessageContent(m)) return null;
 
@@ -136,9 +148,39 @@ export function AgentMessageRow({
             thought={m.thought}
             streaming={Boolean(m.streaming)}
             hasFinalText={hasText}
+            defaultExpanded={autoExpandSteps}
             uiMode={uiMode}
             onSwitchToGeek={onSwitchToGeek}
           />
+        )}
+        {showLazyStepsPill && m.dbId && (
+          <div className="w-full max-w-[min(620px,85vw)] overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)]/85 shadow-2xs backdrop-blur-xl">
+            <button
+              type="button"
+              data-testid="lazy-steps-btn"
+              disabled={loadingSteps}
+              onClick={() => {
+                if (!m.dbId) return;
+                setAutoExpandSteps(true);
+                fetchMessageSteps(activeThread.id, m.dbId);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left transition hover:bg-[var(--fill-2)]/70 disabled:cursor-wait"
+            >
+              {loadingSteps ? (
+                <Loader2 size={13} className="shrink-0 animate-spin text-[var(--accent)]" />
+              ) : (
+                <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#34c759]/15 text-[#34c759]">
+                  <Check size={10} strokeWidth={3} />
+                </span>
+              )}
+              <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--ink)]">
+                {loadingSteps
+                  ? pick(`正在加载 ${m.stepCount} 个步骤…`, `Loading ${m.stepCount} steps…`)
+                  : pick(`已完成 ${m.stepCount} 个步骤`, `Completed ${m.stepCount} steps`)}
+              </span>
+              <ChevronDown size={13} className="shrink-0 text-[var(--ink-3)]" />
+            </button>
+          </div>
         )}
         {m.attachments && m.attachments.length > 0 && (
           <AttachmentGallery
@@ -162,6 +204,29 @@ export function AgentMessageRow({
                 onOpenLocalImage={onOpenLocalImage}
                 onOpenLocalFile={onOpenLocalFile}
               />
+              {m.textTruncated && m.dbId && (
+                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[var(--sep)] pt-2">
+                  <span className="text-[11.5px] text-[var(--ink-3)]">
+                    {pick('长文已折叠以加速加载', 'Long message folded for fast sync')}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="lazy-body-btn"
+                    disabled={loadingBody}
+                    onClick={() => m.dbId && fetchMessageBody(activeThread.id, m.dbId)}
+                    className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--accent)] transition hover:brightness-95 disabled:cursor-wait disabled:opacity-60 dark:text-[#60a5fa]"
+                  >
+                    {loadingBody ? (
+                      <>
+                        <Loader2 size={11} className="animate-spin" />
+                        <span>{pick('加载中…', 'Loading…')}</span>
+                      </>
+                    ) : (
+                      <span>{pick('查看完整长文', 'View full message')}</span>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
             {!m.streaming && m.text.trim() && (
               <div className="mt-1.5 flex justify-start md:pointer-events-none md:absolute md:-bottom-3 md:left-2 md:z-10 md:mt-0 md:opacity-0 md:transition-opacity md:duration-150 md:group-hover/bubble:pointer-events-auto md:group-hover/bubble:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
