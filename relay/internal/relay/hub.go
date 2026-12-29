@@ -3,6 +3,7 @@ package relay
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"sync"
@@ -25,8 +26,10 @@ type Peer struct {
 	IsHost           bool
 	conn             *websocket.Conn
 	send             chan []byte
+	stopCh           chan struct{}
 	mu               sync.RWMutex
 	closed           bool
+	closePayload     []byte
 	disconnectCode   string
 	disconnectReason string
 }
@@ -55,6 +58,7 @@ func NewPeer(id, hostID string, isHost bool, conn *websocket.Conn) *Peer {
 		IsHost: isHost,
 		conn:   conn,
 		send:   make(chan []byte, sendBufferSize),
+		stopCh: make(chan struct{}),
 	}
 }
 
@@ -72,16 +76,29 @@ func (p *Peer) Enqueue(msg []byte) bool {
 	}
 }
 
-func (p *Peer) Close() {
+func (p *Peer) beginClose(closePayload []byte) bool {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return
+		return false
 	}
 	p.closed = true
-	close(p.send)
+	p.closePayload = closePayload
+	close(p.stopCh)
 	p.mu.Unlock()
-	_ = p.conn.Close()
+	return true
+}
+
+// CloseWithCode asks the single writer goroutine in ServePeer to emit a
+// standard RFC 6455 close control frame before tearing down the socket.
+func (p *Peer) CloseWithCode(code int, text string) {
+	p.beginClose(websocket.FormatCloseMessage(code, text))
+}
+
+func (p *Peer) Close() {
+	if p.beginClose(nil) {
+		_ = p.conn.Close()
+	}
 }
 
 // Hub relays JSON envelopes between paired local hosts and authenticated Web/Mobile clients.
@@ -257,7 +274,26 @@ func (h *Hub) BroadcastToAllHosts(payload []byte) {
 	}
 }
 
+func readMessageWithLimit(conn *websocket.Conn, limit int64) ([]byte, error) {
+	_, r, err := conn.NextReader()
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		return io.ReadAll(r)
+	}
+	msg, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(msg)) > limit {
+		return nil, websocket.ErrReadLimit
+	}
+	return msg, nil
+}
+
 func (h *Hub) ServePeer(p *Peer, onMessage func(p *Peer, raw []byte)) {
+	writerDone := make(chan struct{})
 	defer func() {
 		if p.IsHost {
 			h.UnregisterHost(p)
@@ -265,19 +301,44 @@ func (h *Hub) ServePeer(p *Peer, onMessage func(p *Peer, raw []byte)) {
 			h.UnregisterClient(p)
 		}
 		p.Close()
+		<-writerDone
 	}()
 
 	go func() {
+		defer close(writerDone)
 		ticker := time.NewTicker(pingInterval)
 		defer ticker.Stop()
 		for {
 			select {
-			case msg, ok := <-p.send:
-				_ = p.conn.SetWriteDeadline(time.Now().Add(writeWait))
-				if !ok {
+			case <-p.stopCh:
+				p.mu.RLock()
+				closePayload := p.closePayload
+				p.mu.RUnlock()
+				if len(closePayload) > 0 {
+					_ = p.conn.WriteControl(websocket.CloseMessage, closePayload, time.Now().Add(2*time.Second))
+				} else {
+					_ = p.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 					_ = p.conn.WriteMessage(websocket.CloseMessage, nil)
-					return
 				}
+				_ = p.conn.Close()
+				return
+			default:
+			}
+			select {
+			case <-p.stopCh:
+				p.mu.RLock()
+				closePayload := p.closePayload
+				p.mu.RUnlock()
+				if len(closePayload) > 0 {
+					_ = p.conn.WriteControl(websocket.CloseMessage, closePayload, time.Now().Add(2*time.Second))
+				} else {
+					_ = p.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+					_ = p.conn.WriteMessage(websocket.CloseMessage, nil)
+				}
+				_ = p.conn.Close()
+				return
+			case msg := <-p.send:
+				_ = p.conn.SetWriteDeadline(time.Now().Add(writeWait))
 				if err := p.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 					recordWriteDisconnect(p, err)
 					p.Close()
@@ -295,23 +356,18 @@ func (h *Hub) ServePeer(p *Peer, onMessage func(p *Peer, raw []byte)) {
 	}()
 
 	limit := h.effectiveReadLimit()
-	p.conn.SetReadLimit(limit)
 	_ = p.conn.SetReadDeadline(time.Now().Add(pongWait))
 	p.conn.SetPongHandler(func(string) error {
 		return p.conn.SetReadDeadline(time.Now().Add(pongWait))
 	})
 
 	for {
-		_, raw, err := p.conn.ReadMessage()
+		raw, err := readMessageWithLimit(p.conn, limit)
 		if err != nil {
 			if errors.Is(err, websocket.ErrReadLimit) {
 				p.SetDisconnectInfo("frame_too_large", "frame_limit_exceeded")
 				slog.Warn("ws peer closed: read limit exceeded", "peerId", p.ID, "hostId", p.HostID, "isHost", p.IsHost, "limitBytes", limit)
-				_ = p.conn.WriteControl(
-					websocket.CloseMessage,
-					websocket.FormatCloseMessage(websocket.CloseMessageTooBig, "frame_limit_exceeded"),
-					time.Now().Add(2*time.Second),
-				)
+				p.CloseWithCode(websocket.CloseMessageTooBig, "frame_limit_exceeded")
 			} else if !websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
 				slog.Debug("ws peer closed", "peerId", p.ID, "err", err)
 			}
