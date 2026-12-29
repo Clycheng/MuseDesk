@@ -168,22 +168,31 @@ class MinePainPointsOfflineTests(unittest.TestCase):
 
     def test_host_allowlist_and_redirect_blocking(self) -> None:
         self.assertTrue(MOD.validate_allowed_https_url("https://hn.algolia.com/api/v1/search?query=test").startswith("https://"))
+        self.assertTrue(MOD.validate_allowed_https_url("https://hn.algolia.com:443/api/v1/search?query=test").startswith("https://"))
         for bad in (
             "http://hn.algolia.com/api/v1/search",
             "https://evil.example.com/api",
             "https://169.254.169.254/latest/meta-data",
             "https://127.0.0.1:8080/internal",
             "https://user:pass@api.github.com/search/issues",
+            "https://hn.algolia.com:8443/api/v1/search",
+            "https://api.github.com:8080/search/issues",
+            "https://itunes.apple.com:80/us/rss",
+            "https://hn.algolia.com:99999/api/v1/search",
         ):
             with self.assertRaises(ValueError):
                 MOD.validate_allowed_https_url(bad)
 
         handler = MOD.NoUntrustedRedirectHandler()
         orig_req = urllib.request.Request("https://api.github.com/search/issues?q=test")
-        with self.assertRaises(ValueError):
-            handler.redirect_request(orig_req, None, 302, "Found", {}, "https://evil.example.com/steal")
-        with self.assertRaises(ValueError):
-            handler.redirect_request(orig_req, None, 302, "Found", {}, "http://hn.algolia.com/downgrade")
+        for bad_redir in (
+            "https://evil.example.com/steal",
+            "http://hn.algolia.com/downgrade",
+            "https://hn.algolia.com:8443/non-standard-port",
+            "https://api.github.com:8080/bad-port",
+        ):
+            with self.assertRaises(ValueError):
+                handler.redirect_request(orig_req, None, 302, "Found", {}, bad_redir)
 
     def test_response_size_cap_and_429_honest_downgrade(self) -> None:
         oversized = b"{" + b"a" * (MOD.MAX_RESPONSE_BYTES + 16) + b"}"

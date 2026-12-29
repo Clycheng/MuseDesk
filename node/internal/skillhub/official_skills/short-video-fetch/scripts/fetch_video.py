@@ -11,6 +11,7 @@ Supported compliant paths (zero anti-bot or CAPTCHA bypass):
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import platform as py_platform
@@ -189,8 +190,9 @@ def try_tikhub_api(url: str, platform_name: str, api_key: str, out_dir: Path, dr
             "User-Agent": "MuseDeskShortVideoFetch/1.0",
         },
     )
+    safe_opener = urllib.request.build_opener(SafeHttpRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
+        with safe_opener.open(req, timeout=25) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         return {"ok": False, "via": "tikhub_api", "error": str(exc)}
@@ -205,9 +207,8 @@ def try_tikhub_api(url: str, platform_name: str, api_key: str, out_dir: Path, dr
     )
     if not dl_url:
         return {"ok": False, "via": "tikhub_api", "error": "API response did not contain a playable video URL"}
-    parsed_dl = urllib.parse.urlparse(dl_url)
-    if parsed_dl.scheme not in ("http", "https") or not parsed_dl.netloc:
-        return {"ok": False, "via": "tikhub_api", "error": f"Blocked non-HTTP(S) download URL scheme: {parsed_dl.scheme!r}"}
+    if not is_safe_http_url(dl_url):
+        return {"ok": False, "via": "tikhub_api", "error": "Blocked unsafe download URL (scheme, port, or host)"}
 
     raw_dur = float(data.get("duration") or 0)
     meta = {
@@ -226,7 +227,7 @@ def try_tikhub_api(url: str, platform_name: str, api_key: str, out_dir: Path, dr
     target_mp4 = out_dir / "ref.mp4"
     vid_req = urllib.request.Request(dl_url, headers={"User-Agent": "Mozilla/5.0"})
     try:
-        with urllib.request.urlopen(vid_req, timeout=90) as resp, target_mp4.open("wb") as fh:
+        with safe_opener.open(vid_req, timeout=90) as resp, target_mp4.open("wb") as fh:
             shutil.copyfileobj(resp, fh)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         return {"ok": False, "via": "tikhub_api", "error": str(exc)}
@@ -243,9 +244,47 @@ DOUYIN_MOBILE_UA = (
 
 
 def is_safe_http_url(raw_url: str) -> bool:
-    """Allow only standard http(s) URLs with an explicit hostname."""
-    parsed = urllib.parse.urlparse(raw_url.strip())
-    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+    """Allow only public http(s) URLs on standard ports without credentials or private/loopback IP literals."""
+    try:
+        parsed = urllib.parse.urlparse(str(raw_url or "").strip())
+        port = parsed.port
+    except ValueError:
+        return False
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if scheme not in ("http", "https") or not host:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if (scheme == "http" and port not in (None, 80)) or (scheme == "https" and port not in (None, 443)):
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(host.strip("[]"))
+        if not ip_obj.is_global or ip_obj.is_multicast:
+            return False
+    except ValueError:
+        pass
+    return True
+
+
+class SafeHttpRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Block redirects to non-HTTP(S) schemes, non-standard ports, credentials, or private/loopback targets."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if not is_safe_http_url(target):
+            raise urllib.error.URLError(f"blocked unsafe redirect target: {target}")
+        return super().redirect_request(req, fp, code, msg, headers, target)
 
 
 def build_douyin_share_url(url: str) -> str:
@@ -324,9 +363,9 @@ def try_douyin_mobile_share(
 
     if opener is None:
         opener = (
-            urllib.request.build_opener()
+            urllib.request.build_opener(SafeHttpRedirectHandler())
             if use_proxy
-            else urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            else urllib.request.build_opener(urllib.request.ProxyHandler({}), SafeHttpRedirectHandler())
         )
     try:
         req = urllib.request.Request(target_url, headers={"User-Agent": DOUYIN_MOBILE_UA})
