@@ -303,22 +303,20 @@ func (c *Connector) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		started := time.Now()
-		connected, err := c.connectOnceTracked(ctx)
+		connected, connectedDuration, err := c.connectOnceTracked(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		elapsed := time.Since(started)
 		if connected {
 			if isCloseMessageTooBig(err) {
 				rapidKickCount++
 				c.notifyRapidKick("close_1009")
-			} else if elapsed < rapidWindow {
+			} else if connectedDuration < rapidWindow {
 				rapidKickCount++
 				if rapidKickCount >= rapidKickThreshold {
 					c.notifyRapidKick("rapid_disconnect")
 				}
-			} else if elapsed >= healthyWindow {
+			} else if connectedDuration >= healthyWindow {
 				rapidKickCount = 0
 				backoff = initBackoff
 			}
@@ -346,14 +344,14 @@ func (c *Connector) Run(ctx context.Context) error {
 }
 
 func (c *Connector) connectOnce(ctx context.Context) error {
-	_, err := c.connectOnceTracked(ctx)
+	_, _, err := c.connectOnceTracked(ctx)
 	return err
 }
 
-func (c *Connector) connectOnceTracked(ctx context.Context) (bool, error) {
+func (c *Connector) connectOnceTracked(ctx context.Context) (bool, time.Duration, error) {
 	target, err := c.wsURL()
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	hdr := http.Header{
 		"Authorization": []string{"Bearer " + c.cfg.DeviceToken},
@@ -361,10 +359,11 @@ func (c *Connector) connectOnceTracked(ctx context.Context) (bool, error) {
 	conn, resp, err := c.dialRelay(ctx, target, hdr)
 	if err != nil {
 		if resp != nil {
-			return false, &dialHTTPError{target: target, statusCode: resp.StatusCode, err: err}
+			return false, 0, &dialHTTPError{target: target, statusCode: resp.StatusCode, err: err}
 		}
-		return false, err
+		return false, 0, err
 	}
+	connectedAt := time.Now()
 	log.Printf("connected to MuseDesk relay: %s", target)
 
 	pingInterval := c.pingInterval
@@ -421,11 +420,15 @@ func (c *Connector) connectOnceTracked(ctx context.Context) (bool, error) {
 	for {
 		_, msg, err := conn.ReadMessage()
 		if err != nil {
+			dur := time.Since(connectedAt)
+			if isCloseMessageTooBig(err) {
+				return true, dur, err
+			}
 			select {
 			case werr := <-writeErrCh:
-				return true, werr
+				return true, dur, werr
 			default:
-				return true, err
+				return true, dur, err
 			}
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(pongWait))

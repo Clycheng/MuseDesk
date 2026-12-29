@@ -470,4 +470,83 @@ describe('wsDispatch envelope handling', () => {
     });
     expect(useWorkspaceStore.getState().flashText).toBe('已进入轻量保活同步模式以防止断连（close_1009）');
   });
+
+  it('preserves cached non-streaming thread messages when emergency_light host.state sends empty messages', () => {
+    sendEnv({
+      type: 'host.state',
+      hostId: 'h1',
+      body: {
+        agents: [{ id: 'a1', name: '负责人', role: '全栈开发', engine: 'antigravity', status: 'idle' }],
+        threads: [
+          {
+            id: 'dm-a1',
+            type: 'dm',
+            name: '负责人',
+            agentIds: ['a1'],
+            messages: [
+              { from: 'user', text: '帮我查一下日志', ts: 1000 },
+              { from: 'a1', text: '日志排查完毕，已定位根因。', ts: 2000 },
+            ],
+          },
+        ],
+      },
+    });
+
+    // Inject an in-flight streaming message and a completed platform_admin approval card to verify filtering & dedup.
+    useWorkspaceStore.setState((s) => ({
+      threads: s.threads.map((th) =>
+        th.id === 'h1:dm-a1'
+          ? {
+              ...th,
+              messages: [
+                ...th.messages,
+                {
+                  id: 'perm_card_1',
+                  from: 'h1:a1',
+                  text: '审批卡',
+                  ts: 2500,
+                  approval: {
+                    reqId: 'req_admin_1',
+                    kind: 'platform_admin_plan',
+                    cmd: 'platform_admin_plan',
+                    action: 'platform_admin_plan',
+                    summary: '测试审批卡',
+                    done: true,
+                    decision: 'approved',
+                  },
+                },
+                { id: 'live_stream_1', from: 'h1:a1', text: '流式输出中...', streaming: true, ts: 3000 },
+              ],
+            }
+          : th,
+      ),
+    }));
+
+    sendEnv({
+      type: 'host.state',
+      hostId: 'h1',
+      body: {
+        syncMode: 'emergency_light',
+        syncNotice: '已进入轻量保活同步模式以防止断连（close_1009）',
+        agents: [{ id: 'a1', name: '负责人', role: '全栈开发', engine: 'antigravity', status: 'idle' }],
+        threads: [
+          {
+            id: 'dm-a1',
+            type: 'dm',
+            name: '负责人',
+            agentIds: ['a1'],
+            historyTruncated: true,
+            totalMessages: 2,
+            messages: [],
+          },
+        ],
+      },
+    });
+
+    const th = useWorkspaceStore.getState().threads.find((t) => t.id === 'h1:dm-a1');
+    expect(th).toBeDefined();
+    expect(th?.messages.map((m) => m.text)).toEqual(['帮我查一下日志', '日志排查完毕，已定位根因。', '审批卡']);
+    expect(th?.messages.filter((m) => m.approval?.reqId === 'req_admin_1')).toHaveLength(1);
+    expect(useWorkspaceStore.getState().flashText).toBe('已进入轻量保活同步模式以防止断连（close_1009）');
+  });
 });

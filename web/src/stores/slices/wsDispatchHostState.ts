@@ -102,33 +102,39 @@ export function handleHostStateEnvelope(
     activeAdminPermsByThread.set(ptid, arr);
   }
 
+  const isEmergencyLightSync = b.syncMode === 'emergency_light';
   const newThreads: Thread[] = rawThreads.map((t) => {
     const mapFrom = (f: string) => (f === 'user' || f === 'system' || f === 'relay' ? f : `${hostId}:${f}`);
     const rawTid = String(t.id);
     const fullTid = `${hostId}:${rawTid}`;
+    const prevThread = prevThreadsById.get(fullTid);
     const rawMsgs = (t.messages as Array<Record<string, unknown>>) || [];
-    const messages: ChatMessage[] = rawMsgs.map((m, idx) => {
-      const relayMeta = mapRelayMetaFromWire(hostId, m.relayMeta);
-      const relayReceipts = mapRelayReceiptsFromWire(hostId, m.relayReceipts);
-      const adminReceipts = mapAdminReceiptsFromWire(hostId, m.adminReceipts);
-      const workflowMeta = mapWorkflowMetaFromWire(m.workflowMeta);
-      return {
-        id: `${rawTid}_m_${idx}`,
-        from: mapFrom(String(m.from || 'system')),
-        engine: m.engine ? toUIEngineKey(String(m.engine)) : undefined,
-        text: String(m.text || ''),
-        steps: m.steps ? String(m.steps) : undefined,
-        attachments: Array.isArray(m.attachments) ? (m.attachments as MessageAttachment[]) : undefined,
-        citations: Array.isArray(m.citations) ? (m.citations as MemoryCitation[]) : undefined,
-        ...(relayMeta ? { relayMeta } : {}),
-        ...(relayReceipts ? { relayReceipts } : {}),
-        ...(adminReceipts ? { adminReceipts } : {}),
-        ...(workflowMeta ? { workflowMeta } : {}),
-        ...(typeof m.clientMsgId === 'string' && m.clientMsgId ? { clientMsgId: m.clientMsgId } : {}),
-        ...(typeof m.needsUserAction === 'boolean' ? { needsUserAction: m.needsUserAction } : {}),
-        ...(typeof m.ts === 'number' && m.ts > 0 ? { ts: m.ts } : {}),
-      };
-    });
+    const preserveCachedMessages =
+      isEmergencyLightSync && rawMsgs.length === 0 && Boolean(prevThread && prevThread.messages.length > 0);
+    const messages: ChatMessage[] = preserveCachedMessages
+      ? (prevThread?.messages ?? []).filter((m) => !m.streaming)
+      : rawMsgs.map((m, idx) => {
+          const relayMeta = mapRelayMetaFromWire(hostId, m.relayMeta);
+          const relayReceipts = mapRelayReceiptsFromWire(hostId, m.relayReceipts);
+          const adminReceipts = mapAdminReceiptsFromWire(hostId, m.adminReceipts);
+          const workflowMeta = mapWorkflowMetaFromWire(m.workflowMeta);
+          return {
+            id: `${rawTid}_m_${idx}`,
+            from: mapFrom(String(m.from || 'system')),
+            engine: m.engine ? toUIEngineKey(String(m.engine)) : undefined,
+            text: String(m.text || ''),
+            steps: m.steps ? String(m.steps) : undefined,
+            attachments: Array.isArray(m.attachments) ? (m.attachments as MessageAttachment[]) : undefined,
+            citations: Array.isArray(m.citations) ? (m.citations as MemoryCitation[]) : undefined,
+            ...(relayMeta ? { relayMeta } : {}),
+            ...(relayReceipts ? { relayReceipts } : {}),
+            ...(adminReceipts ? { adminReceipts } : {}),
+            ...(workflowMeta ? { workflowMeta } : {}),
+            ...(typeof m.clientMsgId === 'string' && m.clientMsgId ? { clientMsgId: m.clientMsgId } : {}),
+            ...(typeof m.needsUserAction === 'boolean' ? { needsUserAction: m.needsUserAction } : {}),
+            ...(typeof m.ts === 'number' && m.ts > 0 ? { ts: m.ts } : {}),
+          };
+        });
 
     const typing: string[] = [];
     const liveTurn = activeByThread.get(rawTid);
@@ -217,6 +223,7 @@ export function handleHostStateEnvelope(
       }
       for (const pm of prevThreadForAdmin.messages) {
         if (pm.approval?.kind !== 'platform_admin_plan') continue;
+        if (messages.some((m) => m.id === pm.id)) continue;
         const reqId = pm.approval.reqId || '';
         if (reqId && messages.some((m) => m.approval?.reqId === reqId)) continue;
         if (pm.approval.done) {
