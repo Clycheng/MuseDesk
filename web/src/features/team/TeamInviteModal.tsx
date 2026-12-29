@@ -335,7 +335,7 @@ export function TeamInviteModal({
                   >
                     <div className="min-w-0">
                       <div className="truncate text-xs font-semibold text-[var(--ink)]">
-                        {m.memberName || m.memberEmail || m.memberUserId}
+                        {m.memberDisplayName || m.memberName || m.memberEmail || m.memberUserId}
                       </div>
                       <div className="text-[11px] text-[var(--ink-2)]">
                         {m.scopeType === 'group' ? pick('群聊', 'Group') : pick('工作区', 'Workspace')} · {m.scopeName || m.scopeId}

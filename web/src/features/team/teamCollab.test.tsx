@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reconcileCommittedUserMessages } from '@musedesk/core';
+import type { ApiHostDTO } from '@/lib/api';
 import { mapWireMessage } from '@/stores/slices/wireMappers';
 import {
   buildInviteShareUrl,
@@ -46,6 +47,42 @@ describe('US-03T1 team collaboration helpers, wire mapping, and REST client', ()
     expect(
       formatSharedScopeLabel({ scopeType: 'group', scopeId: 'grp_1', scopeName: '研发群' }, true),
     ).toBe('共享群聊 · 研发群');
+
+    // Cloud wire compatibility: sharedScope { type, id, name } & ownerDisplayName
+    const cloudWire = flattenApiHostsResponse({
+      sharedHosts: [
+        {
+          id: 'h_cloud_wire',
+          name: 'Cloud Host',
+          kind: 'mac',
+          os: 'darwin',
+          arch: 'arm64',
+          status: 'online',
+          sharedScope: { type: 'workspace', id: 'ws_beta', name: 'Beta 空间' } as unknown as {
+            scopeType: 'workspace';
+            scopeId: string;
+            scopeName: string;
+          },
+          ownerDisplayName: '小磊',
+        } as unknown as ApiHostDTO,
+      ],
+    });
+    expect(cloudWire[0].sharedScope).toEqual({
+      scopeType: 'workspace',
+      scopeId: 'ws_beta',
+      scopeName: 'Beta 空间',
+    });
+    expect(cloudWire[0].ownerName).toBe('小磊');
+    expect(
+      normalizeInvitePreview({
+        invite: {
+          scopeType: 'workspace',
+          scopeId: 'ws_beta',
+          scopeName: 'Beta 空间',
+          ownerDisplayName: '小磊',
+        },
+      })?.ownerName,
+    ).toBe('小磊');
   });
 
   it('distinguishes Owner vs Team Member sender badges and preserves sender fields across wire sync', () => {

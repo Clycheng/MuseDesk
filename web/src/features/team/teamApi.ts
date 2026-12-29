@@ -19,6 +19,7 @@ export interface TeamMemberDTO {
   hostId: string;
   memberUserId: string;
   memberName?: string;
+  memberDisplayName?: string;
   memberEmail?: string;
   scopeType: TeamScopeType;
   scopeId: string;
@@ -71,11 +72,23 @@ export interface AcceptTeamInviteResponse {
   scopeId?: string;
   scopeName?: string;
   membership?: TeamMemberDTO;
+  sharedHost?: { id?: string; name?: string };
   error?: string;
 }
 
 export function isSharedMemberHost(host: Pick<Host, 'accessRole'> | null | undefined): boolean {
   return host?.accessRole === 'member';
+}
+
+function normalizeSharedScope(raw: unknown): SharedHostScope | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const rawType = typeof obj.scopeType === 'string' ? obj.scopeType : typeof obj.type === 'string' ? obj.type : '';
+  const scopeType: TeamScopeType = rawType === 'group' ? 'group' : 'workspace';
+  const scopeId = String(obj.scopeId ?? obj.id ?? '').trim();
+  const scopeName = String(obj.scopeName ?? obj.name ?? scopeId).trim();
+  if (!scopeId && !scopeName) return undefined;
+  return { scopeType, scopeId, scopeName };
 }
 
 export function flattenApiHostsResponse(data?: {
@@ -88,7 +101,20 @@ export function flattenApiHostsResponse(data?: {
     if (!raw?.id || seen.has(raw.id)) return;
     seen.add(raw.id);
     const accessRole = raw.accessRole === 'member' || defaultRole === 'member' ? 'member' : 'owner';
-    out.push({ ...raw, accessRole });
+    const rawRec = raw as unknown as Record<string, unknown>;
+    const sharedScope = normalizeSharedScope(rawRec.sharedScope);
+    const ownerName =
+      typeof rawRec.ownerName === 'string' && rawRec.ownerName.trim()
+        ? rawRec.ownerName
+        : typeof rawRec.ownerDisplayName === 'string' && rawRec.ownerDisplayName.trim()
+          ? rawRec.ownerDisplayName
+          : undefined;
+    out.push({
+      ...raw,
+      accessRole,
+      ...(sharedScope ? { sharedScope } : {}),
+      ...(ownerName ? { ownerName } : {}),
+    });
   };
   if (Array.isArray(data?.hosts)) {
     for (const h of data.hosts) pushHost(h, 'owner');
@@ -152,7 +178,16 @@ export function normalizeInvitePreview(
     valid: raw.valid !== false && src.valid !== false,
     hostId: typeof src.hostId === 'string' ? src.hostId : undefined,
     hostName: typeof src.hostName === 'string' ? src.hostName : typeof raw.hostName === 'string' ? raw.hostName : undefined,
-    ownerName: typeof src.ownerName === 'string' ? src.ownerName : typeof raw.ownerName === 'string' ? raw.ownerName : undefined,
+    ownerName:
+      typeof src.ownerName === 'string'
+        ? src.ownerName
+        : typeof src.ownerDisplayName === 'string'
+          ? src.ownerDisplayName
+          : typeof raw.ownerName === 'string'
+            ? raw.ownerName
+            : typeof raw.ownerDisplayName === 'string'
+              ? raw.ownerDisplayName
+              : undefined,
     scopeType,
     scopeId,
     scopeName,

@@ -78,7 +78,8 @@ export function InviteAcceptPage() {
       return;
     }
     setAccepted(true);
-    const hostId = res.data.hostId || res.data.membership?.hostId || preview?.hostId;
+    const hostId =
+      res.data.sharedHost?.id || res.data.hostId || res.data.membership?.hostId || preview?.hostId;
     await useWorkspaceStore.getState().syncServer(hostId || undefined);
     navigate('/app', { replace: true });
   }, [token, preview?.hostId, navigate, pick]);
