@@ -984,7 +984,9 @@ func (o *Orchestrator) handleWorkflowUserMessage(ctx context.Context, threadID, 
 			ClientMsgID: clientMsgID,
 			TS:          time.Now().UnixMilli(),
 		}
-		o.appendMessage(threadID, userMsg)
+		if id := o.appendMessage(threadID, userMsg); id > 0 {
+			userMsg.ID = id
+		}
 		if clientMsgID != "" {
 			o.sendEnv("thread.userMessages.committed", threadID, "", map[string]any{
 				"threadId": threadID,

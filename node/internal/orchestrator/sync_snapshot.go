@@ -35,14 +35,15 @@ const (
 )
 
 type hostSyncState struct {
-	mu              sync.Mutex
-	minInterval     time.Duration
-	minIntervalSet  bool
-	lastSentAt      time.Time
-	pendingTimer    *time.Timer
-	emergencyUntil  time.Time
-	emergencyReason string
-	emergencyTTL    time.Duration
+	mu               sync.Mutex
+	minInterval      time.Duration
+	minIntervalSet   bool
+	lastSentAt       time.Time
+	pendingTimer     *time.Timer
+	pendingPagedHist bool
+	emergencyUntil   time.Time
+	emergencyReason  string
+	emergencyTTL     time.Duration
 }
 
 type hostStateCompactStats struct {
@@ -79,6 +80,7 @@ func (o *Orchestrator) ResetSyncThrottle() {
 		o.hostSync.pendingTimer.Stop()
 		o.hostSync.pendingTimer = nil
 	}
+	o.hostSync.pendingPagedHist = false
 	o.hostSync.mu.Unlock()
 }
 
@@ -88,6 +90,7 @@ func (o *Orchestrator) stopHostSyncTimer() {
 		o.hostSync.pendingTimer.Stop()
 		o.hostSync.pendingTimer = nil
 	}
+	o.hostSync.pendingPagedHist = false
 	o.hostSync.mu.Unlock()
 }
 
@@ -134,6 +137,11 @@ func (o *Orchestrator) effectiveSyncMinInterval() time.Duration {
 // the first call fires immediately (0ms delay), and rapid follow-ups within
 // syncMinInterval (default 500ms) coalesce into at most one trailing sync.
 func (o *Orchestrator) handleSync(ctx context.Context) {
+	o.handleSyncWithCapabilities(ctx, nil)
+}
+
+func (o *Orchestrator) handleSyncWithCapabilities(ctx context.Context, caps []string) {
+	paged := hasCapability(caps, capPagedHistoryV1)
 	now := time.Now()
 	o.hostSync.mu.Lock()
 	minInterval := o.effectiveSyncMinInterval()
@@ -142,10 +150,17 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 			o.hostSync.pendingTimer.Stop()
 			o.hostSync.pendingTimer = nil
 		}
+		if o.hostSync.pendingPagedHist {
+			paged = true
+			o.hostSync.pendingPagedHist = false
+		}
 		o.hostSync.lastSentAt = now
 		o.hostSync.mu.Unlock()
-		o.handleSyncNow(ctx)
+		o.handleSyncNowWithMode(ctx, paged)
 		return
+	}
+	if paged {
+		o.hostSync.pendingPagedHist = true
 	}
 	if o.hostSync.pendingTimer == nil {
 		wait := minInterval - now.Sub(o.hostSync.lastSentAt)
@@ -156,11 +171,13 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 			o.hostSync.mu.Lock()
 			o.hostSync.pendingTimer = nil
 			o.hostSync.lastSentAt = time.Now()
+			usePaged := o.hostSync.pendingPagedHist
+			o.hostSync.pendingPagedHist = false
 			o.hostSync.mu.Unlock()
 			o.spawnBG(func() {
 				runCtx, cancel := o.withBaseContext(context.Background())
 				defer cancel()
-				o.handleSyncNow(runCtx)
+				o.handleSyncNowWithMode(runCtx, usePaged)
 			})
 		})
 	}
@@ -223,6 +240,10 @@ func resolveThreadsGitRepo(threads []*ThreadRecord, defaultWS string) {
 }
 
 func (o *Orchestrator) handleSyncNow(ctx context.Context) {
+	o.handleSyncNowWithMode(ctx, false)
+}
+
+func (o *Orchestrator) handleSyncNowWithMode(ctx context.Context, pagedHistory bool) {
 	o.mu.Lock()
 	defaultWS, agents, threads, activeTurns, activeAdminPerms := o.snapshotSyncCoreLocked()
 	o.mu.Unlock()
@@ -231,7 +252,9 @@ func (o *Orchestrator) handleSyncNow(ctx context.Context) {
 	resolveThreadsGitRepo(threads, defaultWS)
 
 	emergencyActive, emergencyReason := o.IsEmergencyLightSyncActive()
-	if emergencyActive {
+	if pagedHistory {
+		applyPagedHistoryMetadata(threads)
+	} else if emergencyActive {
 		stripAllThreadMessagesForEmergency(threads)
 	} else {
 		compactStats := compactHostStateThreads(threads, hostStateSoftBudgetBytes)
@@ -245,6 +268,9 @@ func (o *Orchestrator) handleSyncNow(ctx context.Context) {
 	workspaces, _ := o.store.ListRealWorkspaces()
 	stats, _ := o.store.ArchiveSummary()
 	docs, _ := o.store.ListSharedDocs("all", "")
+	if pagedHistory {
+		docs = trimSharedDocSummaries(docs, maxPagedDocSummaryRunes)
+	}
 	pendingDrafts, _ := o.store.ListAllPendingDraftPlans(50)
 
 	body := map[string]any{
@@ -263,21 +289,29 @@ func (o *Orchestrator) handleSyncNow(ctx context.Context) {
 	if len(activeAdminPerms) > 0 {
 		body["activeAdminPermissions"] = activeAdminPerms
 	}
+	if pagedHistory {
+		body["historyPaged"] = true
+		body["protocolCapabilities"] = []string{capPagedHistoryV1}
+	}
 	if emergencyActive {
 		body["syncMode"] = "emergency_light"
 		body["syncNotice"] = formatEmergencySyncNotice(emergencyReason)
 	}
 
-	budgetStats := enforceHostStateBodyBudget(body, hostStateHardBudgetBytes)
-	if budgetStats.ForcedEmergencyLight {
-		body["syncMode"] = "emergency_light"
-		if _, exists := body["syncNotice"]; !exists {
-			body["syncNotice"] = formatEmergencySyncNotice("body_budget_exceeded")
+	if pagedHistory {
+		enforcePagedHostStateBodyBudget(body, hostStatePagedHardBudgetBytes-1024)
+	} else {
+		budgetStats := enforceHostStateBodyBudget(body, hostStateHardBudgetBytes)
+		if budgetStats.ForcedEmergencyLight {
+			body["syncMode"] = "emergency_light"
+			if _, exists := body["syncNotice"]; !exists {
+				body["syncNotice"] = formatEmergencySyncNotice("body_budget_exceeded")
+			}
 		}
-	}
-	if budgetStats.TrimmedDocs || budgetStats.TrimmedActiveTurns || budgetStats.ForcedThreadCap >= 0 {
-		log.Printf("host.state hard budget enforced: initialBytes=%d finalBytes=%d trimmedDocs=%v trimmedActiveTurns=%v threadCap=%d emergency=%v",
-			budgetStats.InitialBytes, budgetStats.FinalBytes, budgetStats.TrimmedDocs, budgetStats.TrimmedActiveTurns, budgetStats.ForcedThreadCap, budgetStats.ForcedEmergencyLight)
+		if budgetStats.TrimmedDocs || budgetStats.TrimmedActiveTurns || budgetStats.ForcedThreadCap >= 0 {
+			log.Printf("host.state hard budget enforced: initialBytes=%d finalBytes=%d trimmedDocs=%v trimmedActiveTurns=%v threadCap=%d emergency=%v",
+				budgetStats.InitialBytes, budgetStats.FinalBytes, budgetStats.TrimmedDocs, budgetStats.TrimmedActiveTurns, budgetStats.ForcedThreadCap, budgetStats.ForcedEmergencyLight)
+		}
 	}
 
 	o.sendEnv("host.state", "", "", body)
