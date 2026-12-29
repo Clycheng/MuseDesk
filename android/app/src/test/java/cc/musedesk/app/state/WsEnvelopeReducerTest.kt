@@ -162,10 +162,17 @@ class WsEnvelopeReducerTest {
 
         val rOff = WsEnvelopeReducer.reduce(
             base,
-            JSONObject("""{"type":"host.status","hostId":"h1","body":{"status":"offline"}}""")
+            JSONObject("""{"type":"host.status","hostId":"h1","body":{"online":false,"disconnectCode":"host_disconnected","disconnectReason":"电脑已休眠离线"}}""")
         )
         assertEquals("offline", rOff.state.hosts[0].status)
-        assertEquals("目标主机当前离线", rOff.state.wsNotice)
+        assertEquals("电脑已休眠离线", rOff.state.wsNotice)
+
+        val rOn = WsEnvelopeReducer.reduce(
+            rOff.state,
+            JSONObject("""{"type":"host.status","hostId":"h1","body":{"online":true}}""")
+        )
+        assertEquals("online", rOn.state.hosts[0].status)
+        assertEquals("", rOn.state.wsNotice)
 
         val optimistic = ChatMessageItem(id = "uc_mob_1", from = "user", text = "hello", clientMsgId = "mob_1")
         val committed = ChatMessageItem(id = "t1_db_42", dbId = 42L, from = "user", text = "hello", clientMsgId = "mob_1")

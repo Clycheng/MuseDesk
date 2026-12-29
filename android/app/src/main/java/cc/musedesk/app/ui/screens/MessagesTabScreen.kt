@@ -105,7 +105,7 @@ fun MessagesTabScreen(
                         .size(8.dp)
                         .clip(CircleShape)
                         .background(
-                            if (state.wsState == WsConnState.CONNECTED) colors.success
+                            if (state.wsState == WsConnState.CONNECTED && state.activeHost?.isOnline != false) colors.success
                             else colors.warn
                         )
                 )

@@ -150,9 +150,10 @@ fun WsStatusSlimBar(
     notice: String,
     onReconnect: () -> Unit
 ) {
-    if (wsState == WsConnState.CONNECTED || wsState == WsConnState.IDLE) return
+    if (wsState == WsConnState.IDLE || (wsState == WsConnState.CONNECTED && notice.isBlank())) return
     val colors = LocalMuseDeskColors.current
     val (bg, fg, label) = when (wsState) {
+        WsConnState.CONNECTED -> Triple(colors.warn.copy(alpha = 0.15f), colors.warn, notice)
         WsConnState.CONNECTING -> Triple(colors.accent.copy(alpha = 0.12f), colors.accent, "正在连接主机…")
         WsConnState.RECONNECTING -> Triple(colors.warn.copy(alpha = 0.15f), colors.warn, "连接已断开，正在重连 · 点此重试")
         WsConnState.REVOKED -> Triple(colors.danger.copy(alpha = 0.14f), colors.danger, notice.ifBlank { "你已被移出该共享协作" })

@@ -71,11 +71,15 @@ object WsEnvelopeReducer {
 
     private fun reduceHostStatus(state: MuseDeskUiState, env: JSONObject, body: JSONObject): EnvelopeReduction {
         val hostId = env.optString("hostId", body.optString("hostId", "")).trim()
-        val status = body.optString("status", "").trim().lowercase()
+        val status = when {
+            body.has("online") -> if (body.optBoolean("online", false)) "online" else "offline"
+            else -> body.optString("status", "").trim().lowercase()
+        }
         if (hostId.isEmpty() || status.isEmpty()) return EnvelopeReduction(state)
         val updatedHosts = state.hosts.map { if (it.id == hostId) it.copy(status = status) else it }
+        val offlineReason = body.optString("disconnectReason", "").trim().ifBlank { "目标主机当前离线" }
         val notice = when {
-            hostId == state.activeHostId && status == "offline" -> "目标主机当前离线"
+            hostId == state.activeHostId && status == "offline" -> offlineReason
             hostId == state.activeHostId && status == "online" -> ""
             else -> state.wsNotice
         }
