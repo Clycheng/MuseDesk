@@ -44,7 +44,17 @@ export function InviteAcceptPage() {
       } else {
         const parsed = normalizeInvitePreview(invRes.data);
         if (!parsed || parsed.valid === false) {
-          setError(invRes.data?.error || pick('该邀请已失效', 'This invite is no longer valid'));
+          const reasonByStatus =
+            parsed?.status === 'revoked'
+              ? pick('该邀请链接已被主机拥有者撤销', 'This invite link was revoked by the host owner')
+              : parsed?.status === 'expired'
+                ? pick('该邀请链接已过期', 'This invite link has expired')
+                : parsed?.status === 'exhausted'
+                  ? pick('该邀请链接名额已用完', 'This invite link has reached its usage limit')
+                  : pick('该邀请已失效', 'This invite is no longer valid');
+          setError(
+            (typeof invRes.data?.error === 'string' && invRes.data.error) || reasonByStatus,
+          );
           setPreview(null);
         } else {
           setPreview(parsed);

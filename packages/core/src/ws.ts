@@ -2,6 +2,9 @@ import type { WsEnvelope } from './types';
 
 export type WsConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
+/** Custom RFC 6455 close code sent by Cloud Relay when a team collaborator is removed from a shared host. */
+export const WS_CLOSE_MEMBERSHIP_REVOKED = 4003;
+
 export interface HostSocketConnectOptions {
   /** HTTP/HTTPS/WS/WSS server base URL (e.g. https://musedesk.cc). Omit in browser to use current origin. */
   serverUrl?: string;
@@ -9,6 +12,8 @@ export interface HostSocketConnectOptions {
   accessToken?: string;
   /** Optional host.sync capabilities advertised immediately on WebSocket open/reconnect. */
   syncCapabilities?: string[];
+  /** Invoked when the server closes the connection with code 4003 (membership revoked); disables auto-reconnect. */
+  onRevoked?: (reason: string) => void;
 }
 
 export interface ThreadSendAttachmentPayload {
@@ -107,8 +112,15 @@ export class HostSocketClient {
         // Ignore malformed frames
       }
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (this.ws === ws && this.hostId === expectedHost) {
+        if (ev && ev.code === WS_CLOSE_MEMBERSHIP_REVOKED) {
+          this.ws = null;
+          this.hostId = '';
+          this.onStatus?.('disconnected');
+          this.opts.onRevoked?.(ev.reason || 'membership_revoked');
+          return;
+        }
         this.onStatus?.('reconnecting');
         this.reconnectTimer = setTimeout(() => this.open(), 3000);
       }

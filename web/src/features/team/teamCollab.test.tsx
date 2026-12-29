@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { reconcileCommittedUserMessages } from '@musedesk/core';
+import { HostSocketClient, reconcileCommittedUserMessages, WS_CLOSE_MEMBERSHIP_REVOKED } from '@musedesk/core';
 import type { ApiHostDTO } from '@/lib/api';
+import { hostWS } from '@/lib/ws';
+import { handleHostStateEnvelope } from '@/stores/slices/wsDispatchHostState';
 import { mapWireMessage } from '@/stores/slices/wireMappers';
 import {
   buildInviteShareUrl,
+  filterActiveTeamInvites,
   flattenApiHostsResponse,
   formatSenderIdentityBadge,
   formatSharedScopeLabel,
@@ -191,5 +194,99 @@ describe('US-03T1 team collaboration helpers, wire mapping, and REST client', ()
     );
 
     expect(buildInviteShareUrl('tok_abc', 'https://musedesk.cc')).toBe('https://musedesk.cc/invite/tok_abc');
+  });
+
+  it('marks revoked/expired/exhausted invite previews invalid and filters non-active invites (CR P1-1 & P1-3)', () => {
+    for (const status of ['revoked', 'expired', 'exhausted']) {
+      const parsed = normalizeInvitePreview({
+        invite: {
+          scopeType: 'workspace',
+          scopeId: 'ws_alpha',
+          scopeName: 'Alpha 空间',
+          status,
+        },
+      });
+      expect(parsed?.valid).toBe(false);
+      expect(parsed?.status).toBe(status);
+    }
+    const activeParsed = normalizeInvitePreview({
+      invite: { scopeType: 'workspace', scopeId: 'ws_alpha', scopeName: 'Alpha 空间', status: 'active' },
+    });
+    expect(activeParsed?.valid).toBe(true);
+
+    const filtered = filterActiveTeamInvites([
+      { id: 'i_1', hostId: 'h_1', scopeType: 'workspace', scopeId: 'ws_a', scopeName: 'A', maxUses: 1, usedCount: 0, status: 'active', expiresAt: 9999999999999 },
+      { id: 'i_2', hostId: 'h_1', scopeType: 'workspace', scopeId: 'ws_a', scopeName: 'A', maxUses: 1, usedCount: 0, status: 'revoked', revokedAt: 1000, expiresAt: 9999999999999 },
+      { id: 'i_3', hostId: 'h_1', scopeType: 'workspace', scopeId: 'ws_a', scopeName: 'A', maxUses: 1, usedCount: 1, status: 'exhausted', expiresAt: 9999999999999 },
+      { id: 'i_4', hostId: 'h_1', scopeType: 'workspace', scopeId: 'ws_a', scopeName: 'A', maxUses: 1, usedCount: 0, status: 'expired', expiresAt: 1 },
+    ]);
+    expect(filtered.map((x) => x.id)).toEqual(['i_1']);
+  });
+
+  it('skips agent.genesis.status on member host.state and halts reconnect on WS close 4003 (CR P1-2)', () => {
+    const sendSpy = vi.spyOn(hostWS, 'send').mockReturnValue(true);
+    const mockState = {
+      activeHostId: 'h_shared',
+      hosts: [{ id: 'h_shared', name: 'Shared', kind: 'mac', status: 'online', accessRole: 'member' }],
+      user: { id: 'u_mem' },
+      threads: [],
+      agents: [],
+      skills: [],
+      workspaces: [],
+      activeThreadId: null,
+      pendingSelectThreadId: null,
+      selectedWorkspaceId: 'ws_a',
+      readState: {},
+      readStateHydratedHostKey: null,
+      pendingDraftsByHost: {},
+      runtimeRecoveryByThread: {},
+      threadMessagePages: {},
+      threadMessageLoading: {},
+      threadMessageHasMore: {},
+      fetchThreadMessages: vi.fn(),
+      flash: vi.fn(),
+    };
+    const setMock = vi.fn();
+    handleHostStateEnvelope(
+      'h_shared',
+      { accessRole: 'member', agents: [], threads: [], workspaces: [], skills: [] },
+      setMock as never,
+      () => mockState as never,
+    );
+    expect(sendSpy).not.toHaveBeenCalledWith('agent.genesis.status', expect.anything(), expect.anything(), expect.anything());
+
+    vi.useFakeTimers();
+    try {
+      const createdSockets: Array<{ onclose?: (ev: { code: number; reason: string }) => void; close: () => void }> = [];
+      class FakeWS {
+        static OPEN = 1;
+        readyState = 1;
+        onopen?: () => void;
+        onmessage?: (ev: { data: string }) => void;
+        onclose?: (ev: { code: number; reason: string }) => void;
+        onerror?: () => void;
+        constructor(_url: string) {
+          createdSockets.push(this);
+        }
+        send() {}
+        close() {}
+      }
+      vi.stubGlobal('WebSocket', FakeWS);
+      const statuses: string[] = [];
+      const revokedReasons: string[] = [];
+      const client = new HostSocketClient();
+      client.connect('h_shared', () => {}, (st) => statuses.push(st), {
+        serverUrl: 'https://musedesk.cc',
+        onRevoked: (reason) => revokedReasons.push(reason),
+      });
+      expect(createdSockets).toHaveLength(1);
+      createdSockets[0].onclose?.({ code: WS_CLOSE_MEMBERSHIP_REVOKED, reason: 'membership_revoked' });
+      vi.advanceTimersByTime(10000);
+      expect(createdSockets).toHaveLength(1);
+      expect(statuses[statuses.length - 1]).toBe('disconnected');
+      expect(revokedReasons).toEqual(['membership_revoked']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

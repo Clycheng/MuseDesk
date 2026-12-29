@@ -1412,6 +1412,7 @@ func (o *Orchestrator) DeleteAgent(ctx context.Context, agentID string) error {
 	canceledAdminPerms := o.cancelAdminPendingPermsForAgentLocked(agentID)
 	delete(o.agents, agentID)
 	delete(o.threads, dmID)
+	o.threadWSKeys.Delete(dmID)
 	delete(o.threadHealth, dmID)
 	for k := range o.agentHealth {
 		if strings.HasSuffix(k, ":"+agentID) || strings.HasPrefix(k, dmID+":") {
@@ -1483,6 +1484,7 @@ func (o *Orchestrator) DeleteGroup(ctx context.Context, threadID string) error {
 		}
 	}
 	delete(o.threads, threadID)
+	o.threadWSKeys.Delete(threadID)
 	delete(o.threadHealth, threadID)
 	for k := range o.agentHealth {
 		if strings.HasPrefix(k, threadID+":") {

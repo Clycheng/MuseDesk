@@ -9,6 +9,7 @@ export interface TeamInviteDTO {
   scopeName: string;
   maxUses: number;
   usedCount: number;
+  status?: 'active' | 'revoked' | 'expired' | 'exhausted' | string;
   expiresAt: string | number;
   revokedAt?: string | number | null;
   createdAt?: string | number;
@@ -52,6 +53,7 @@ export interface CreateTeamInviteResponse {
 
 export interface TeamInvitePreviewDTO {
   valid?: boolean;
+  status?: 'active' | 'revoked' | 'expired' | 'exhausted' | string;
   hostId?: string;
   hostName?: string;
   ownerName?: string;
@@ -165,6 +167,14 @@ export function buildInviteShareUrl(token: string, origin?: string): string {
   return `${base}/invite/${encodeURIComponent(clean)}`;
 }
 
+export function filterActiveTeamInvites(invites: TeamInviteDTO[]): TeamInviteDTO[] {
+  return invites.filter((inv) => {
+    const status = typeof inv.status === 'string' ? inv.status.trim().toLowerCase() : '';
+    if (status) return status === 'active';
+    return !inv.revokedAt;
+  });
+}
+
 export function normalizeInvitePreview(
   raw: Record<string, unknown>,
 ): TeamInvitePreviewDTO | null {
@@ -174,8 +184,16 @@ export function normalizeInvitePreview(
   const scopeId = String(src.scopeId || '').trim();
   const scopeName = String(src.scopeName || scopeId || '').trim();
   if (!scopeId && !scopeName) return null;
+  const rawStatus =
+    typeof src.status === 'string'
+      ? src.status.trim().toLowerCase()
+      : typeof raw.status === 'string'
+        ? raw.status.trim().toLowerCase()
+        : undefined;
+  const statusValid = !rawStatus || rawStatus === 'active';
   return {
-    valid: raw.valid !== false && src.valid !== false,
+    valid: raw.valid !== false && src.valid !== false && statusValid,
+    status: rawStatus,
     hostId: typeof src.hostId === 'string' ? src.hostId : undefined,
     hostName: typeof src.hostName === 'string' ? src.hostName : typeof raw.hostName === 'string' ? raw.hostName : undefined,
     ownerName:

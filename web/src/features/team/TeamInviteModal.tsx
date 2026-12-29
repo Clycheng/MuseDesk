@@ -5,6 +5,7 @@ import { useT } from '@/lib/i18n';
 import type { Host, TeamScopeType, Thread } from '@/types/musedesk';
 import {
   buildInviteShareUrl,
+  filterActiveTeamInvites,
   teamApi,
   type TeamInviteDTO,
   type TeamMemberDTO,
@@ -146,6 +147,7 @@ export function TeamInviteModal({
   };
 
   const activeMembers = members.filter((m) => m.status !== 'revoked');
+  const activeInvites = filterActiveTeamInvites(invites);
 
   return (
     <ModalShell open={open} onClose={onClose} wide>
@@ -356,13 +358,13 @@ export function TeamInviteModal({
             )}
           </div>
 
-          {invites.length > 0 && (
+          {activeInvites.length > 0 && (
             <div>
               <div className="mb-2 text-xs font-semibold text-[var(--ink)]">
-                {pick(`有效邀请链接 (${invites.length})`, `Active Invites (${invites.length})`)}
+                {pick(`有效邀请链接 (${activeInvites.length})`, `Active Invites (${activeInvites.length})`)}
               </div>
               <div className="space-y-1.5">
-                {invites.map((inv) => (
+                {activeInvites.map((inv) => (
                   <div
                     key={inv.id}
                     className="flex items-center justify-between gap-2 rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] px-3 py-2 text-xs"

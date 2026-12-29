@@ -384,3 +384,42 @@ func TestMemberOrigin_TurnRedLinesSenderPersistenceAndAdminBlocking(t *testing.T
 		t.Fatalf("expected A2A to DM on memberOrigin turn blocked_member_origin, got %+v", a2aRes)
 	}
 }
+
+func TestTeamScope_DraftApprovedGroupCachesAndDeleteClearsThreadWSKey(t *testing.T) {
+	orch, _, emittedMu, emitted, wsA, _, _, _, _, _, _, _, _, _ := setupTeamScopeTestFixture(t)
+	defer func() { _ = orch.Close() }()
+
+	gid := "g_draft_cached_1"
+	th := &ThreadRecord{
+		ID:          gid,
+		Type:        "group",
+		Name:        "草案新建群",
+		WorkspaceID: wsA,
+		RunMode:     storage.RunModeDiscussion,
+	}
+	orch.hydrateCommittedDraftEntities(&preparedDraftApproval{
+		memThreads: []*ThreadRecord{th},
+	})
+
+	if got := orch.resolveCachedThreadWorkspaceKey(gid); got != wsA {
+		t.Fatalf("expected threadWSKeys cached for draft-created group=%q, got %q", wsA, got)
+	}
+	emittedMu.Lock()
+	foundWSKey := ""
+	for _, ev := range *emitted {
+		if ev.Type == "group.created" && ev.ThreadID == gid {
+			foundWSKey = ev.WorkspaceKey
+		}
+	}
+	emittedMu.Unlock()
+	if foundWSKey != wsA {
+		t.Fatalf("expected group.created envelope to carry workspaceKey=%q, got %q", wsA, foundWSKey)
+	}
+
+	if err := orch.DeleteGroup(context.Background(), gid); err != nil {
+		t.Fatalf("DeleteGroup: %v", err)
+	}
+	if got := orch.resolveCachedThreadWorkspaceKey(gid); got != "" {
+		t.Fatalf("expected threadWSKeys entry cleared after DeleteGroup, got %q", got)
+	}
+}

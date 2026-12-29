@@ -114,6 +114,25 @@ const handleHostWsStatus = (
   set({ wsStatus: status });
 };
 
+const connectHostSocket = (
+  hostId: string,
+  set: (partial: Partial<WorkspaceStore>) => void,
+  get: () => WorkspaceStore,
+) => {
+  hostWS.connect(
+    hostId,
+    (env) => get().handleEnvelope(env),
+    (status) => handleHostWsStatus(set, get, status),
+    {
+      onRevoked: () => {
+        const isZh = useI18nStore.getState().locale === 'zh-CN';
+        get().flash(isZh ? '你已被移出该共享主机，连接已断开' : 'You have been removed from this shared host');
+        void get().syncServer();
+      },
+    },
+  );
+};
+
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   initialized: true,
   booted: false,
@@ -297,11 +316,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     if (hostWS.currentHostId() !== nextHostId) {
       set({ probingEngines: true });
-      hostWS.connect(
-        nextHostId,
-        (env) => get().handleEnvelope(env),
-        (status) => handleHostWsStatus(set, get, status),
-      );
+      connectHostSocket(nextHostId, set, get);
     }
   },
 
@@ -373,11 +388,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       readStateHydratedHostKey: null,
       pendingJump: null,
     });
-    hostWS.connect(
-      hostId,
-      (env) => get().handleEnvelope(env),
-      (status) => handleHostWsStatus(set, get, status),
-    );
+    connectHostSocket(hostId, set, get);
     const h = hosts.find((x) => x.id === hostId);
     if (h) get().flash(`已切换到 ${h.name}`);
   },
@@ -390,7 +401,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       requestHostSyncDebounced(800);
       return;
     }
-    hostWS.connect(hostId, (env) => get().handleEnvelope(env), (status) => handleHostWsStatus(set, get, status));
+    connectHostSocket(hostId, set, get);
   },
 
   ...createThreadsSlice(set, get),
