@@ -79,15 +79,16 @@ function makeGroup(): Thread {
   };
 }
 
-describe('US-03H2 + US-03P2 Hub catalog & 3-format share codes (AC-1)', () => {
-  it('converts all 8 curated employees and 6 squad recipes (including hub-ideas-inbox) into valid ask-mode TeamBundles', () => {
+describe('US-03H2 + US-03P2 + US-03O3 Hub catalog & 3-format share codes (AC-1, AC-4)', () => {
+  it('converts all 8 curated employees and 7 squad recipes (including hub-ideas-inbox & hub-startup-validation) into valid ask-mode TeamBundles', () => {
     expect(CURATED_EMPLOYEES).toHaveLength(8);
-    expect(HUB_SQUAD_RECIPES).toHaveLength(6);
+    expect(HUB_SQUAD_RECIPES).toHaveLength(7);
 
     const recipeIds = HUB_SQUAD_RECIPES.map((r) => r.recipeId);
     expect(recipeIds).toContain('hub-short-video-remake');
     expect(recipeIds).toContain('hub-market-pain-radar');
     expect(recipeIds).toContain('hub-ideas-inbox');
+    expect(recipeIds).toContain('hub-startup-validation');
 
     const officialSkillSet = new Set([
       'business-email', 'code-review-guard', 'contract-review', 'decision-memo',
@@ -106,6 +107,20 @@ describe('US-03H2 + US-03P2 Hub catalog & 3-format share codes (AC-1)', () => {
     expect(ideasInbox?.steps[2].rejectTargetStepIndex).toBe(1);
     expect(getMissingOfficialSkills(ideasInbox?.skillIds ?? [], officialSkillSet)).toEqual([]);
     for (const member of ideasInbox?.members ?? []) {
+      expect(getMissingOfficialSkills(member.boundSkills, officialSkillSet)).toEqual([]);
+    }
+
+    const startupVal = HUB_SQUAD_RECIPES.find((r) => r.recipeId === 'hub-startup-validation');
+    expect(startupVal).toBeDefined();
+    expect(startupVal?.category).toBe('research');
+    expect(startupVal?.maxBounces).toBe(2);
+    expect(startupVal?.members).toHaveLength(4);
+    expect(startupVal?.steps).toHaveLength(4);
+    expect(startupVal?.steps[3].isReviewStep).toBe(true);
+    expect(startupVal?.steps[3].rejectTargetStepIndex).toBe(2);
+    expect(startupVal?.skillIds).toContain('market-pain-miner');
+    expect(getMissingOfficialSkills(startupVal?.skillIds ?? [], officialSkillSet)).toEqual([]);
+    for (const member of startupVal?.members ?? []) {
       expect(getMissingOfficialSkills(member.boundSkills, officialSkillSet)).toEqual([]);
     }
 
@@ -289,7 +304,7 @@ describe('US-03H2 Hub modal rendering, double-click lock & member isolation (AC-
     expect(ownerHtml).toContain('data-testid="hub-tab-squads"');
     expect(ownerHtml).toContain('data-testid="hub-tab-share"');
     expect(ownerHtml).toContain('(8)');
-    expect(ownerHtml).toContain('(6)');
+    expect(ownerHtml).toContain('(7)');
 
     // Member host: HubModal renders empty, canOpenHubForHost=false, dispatchHubBundleImport blocked with 0 WS calls
     expect(canOpenHubForHost(memberHost)).toBe(false);

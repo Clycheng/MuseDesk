@@ -4,6 +4,7 @@ import { AppUpdateBanner } from '@/components/AppUpdateBanner';
 import { installAndroidBridgeLifecycle } from '@/lib/androidBridge';
 import { LandingPage } from '@/pages/LandingPage';
 import { ComparePage } from '@/pages/ComparePage';
+import { UseCasesPage } from '@/pages/UseCasesPage';
 import { WorkspacePage } from '@/pages/WorkspacePage';
 import { DemoPage } from '@/pages/DemoPage';
 import { InviteAcceptPage } from '@/features/team/InviteAcceptPage';
@@ -35,6 +36,7 @@ export function App() {
         <Route path="/invite/:token" element={<InviteAcceptPage />} />
         <Route path="/demo" element={<DemoPage />} />
         <Route path="/vs" element={<ComparePage />} />
+        <Route path="/use-cases" element={<UseCasesPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <AppUpdateBanner />

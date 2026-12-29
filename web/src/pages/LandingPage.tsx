@@ -236,6 +236,12 @@ export function LandingPage() {
             <span>GitHub</span>
           </a>
           <Link
+            to="/use-cases"
+            className="tactile-pill hidden h-11 items-center bg-[var(--mood-surface)]/82 px-4 text-sm font-semibold shadow-[0_8px_30px_-14px_rgba(0,0,0,0.16)] backdrop-blur-xl lg:inline-flex"
+          >
+            {pick('实战场景', 'Use Cases')}
+          </Link>
+          <Link
             to="/vs"
             className="tactile-pill hidden h-11 items-center bg-[var(--mood-surface)]/82 px-4 text-sm font-semibold shadow-[0_8px_30px_-14px_rgba(0,0,0,0.16)] backdrop-blur-xl md:inline-flex"
           >
@@ -456,6 +462,9 @@ export function LandingPage() {
               </Link>
               <Link to="/demo" className="hover:text-[var(--ink)]">
                 {pick('在线体验', 'Demo')}
+              </Link>
+              <Link to="/use-cases" className="hover:text-[var(--ink)]">
+                {pick('实战场景', 'Use Cases')}
               </Link>
               <Link to="/vs" className="hover:text-[var(--ink)]">
                 {pick('方案对比', 'Compare')}

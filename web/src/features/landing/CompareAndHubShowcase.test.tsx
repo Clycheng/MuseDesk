@@ -64,6 +64,8 @@ describe('US-03O2 /vs ComparePage & public routing (AC-2)', () => {
     expect(html).toContain('0600');
     expect(html).toContain('FTS5');
     expect(html).toContain('1.4M');
+    expect(html).toContain(`${HUB_SQUAD_RECIPES.length} 套配方`);
+    expect(html).toContain('href="/use-cases"');
     expect(html).toContain('href="/app"');
     expect(html).toContain('href="/demo"');
     expect(html).toContain('href="https://github.com/Clycheng/MuseDesk"');
@@ -83,15 +85,16 @@ describe('US-03O2 /vs ComparePage & public routing (AC-2)', () => {
     expect(html).toContain('Multi-Engine &amp; Anti-Amnesia');
     expect(html).toContain('Effortless UX &amp; Mobile');
     expect(html).toContain('Lightweight Collab &amp; Reuse');
+    expect(html).toContain(`${HUB_SQUAD_RECIPES.length} one-click squad recipes`);
     expect(html).toContain('Open Workbench');
     expect(html).toContain('Try Live Demo');
     expect(html).toContain('View GitHub Source');
   });
 });
 
-describe('US-03O2 HubShowcaseSection & LandingPage integration (AC-2)', () => {
-  it('renders all 6 HUB_SQUAD_RECIPES dynamically from hubCatalog in both zh-CN and en', () => {
-    expect(HUB_SQUAD_RECIPES).toHaveLength(6);
+describe('US-03O2 + US-03O3 HubShowcaseSection & LandingPage integration (AC-2, AC-4)', () => {
+  it('renders all 7 HUB_SQUAD_RECIPES dynamically from hubCatalog in both zh-CN and en', () => {
+    expect(HUB_SQUAD_RECIPES).toHaveLength(7);
 
     useI18nStore.setState({ locale: 'zh-CN' });
     const zhHtml = renderToStaticMarkup(
@@ -100,7 +103,7 @@ describe('US-03O2 HubShowcaseSection & LandingPage integration (AC-2)', () => {
       </MemoryRouter>,
     );
     expect(zhHtml).toContain('data-testid="landing-hub-showcase"');
-    expect(zhHtml).toContain('共 6 套实盘编排');
+    expect(zhHtml).toContain('共 7 套实盘编排');
     expect(zhHtml).toContain('href="/app"');
     expect(zhHtml).toContain('href="/vs"');
     for (const recipe of HUB_SQUAD_RECIPES) {
@@ -121,13 +124,13 @@ describe('US-03O2 HubShowcaseSection & LandingPage integration (AC-2)', () => {
         <HubShowcaseSection />
       </MemoryRouter>,
     );
-    expect(enHtml).toContain('6 Ready-to-Hire Recipes');
+    expect(enHtml).toContain('7 Ready-to-Hire Recipes');
     for (const recipe of HUB_SQUAD_RECIPES) {
       expect(enHtml).toContain(escapeHtml(recipe.nameEn));
     }
   });
 
-  it('mounts HubShowcaseSection inside LandingPage and exposes /vs links in both header and footer', () => {
+  it('mounts HubShowcaseSection inside LandingPage and exposes /vs and /use-cases links in both header and footer', () => {
     useI18nStore.setState({ locale: 'zh-CN' });
     const landingHtml = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
@@ -137,11 +140,15 @@ describe('US-03O2 HubShowcaseSection & LandingPage integration (AC-2)', () => {
 
     expect(landingHtml).toContain('data-testid="landing-hub-showcase"');
     expect(landingHtml).toContain('data-testid="hub-showcase-card-hub-ideas-inbox"');
+    expect(landingHtml).toContain('data-testid="hub-showcase-card-hub-startup-validation"');
     expect(landingHtml).toContain('老板想法收件箱');
+    expect(landingHtml).toContain('创业选题与痛点验证群');
 
     const headerMatch = landingHtml.match(/<header[\s\S]*?<\/header>/);
     const footerMatch = landingHtml.match(/<footer[\s\S]*?<\/footer>/);
     expect(headerMatch?.[0]).toContain('href="/vs"');
     expect(footerMatch?.[0]).toContain('href="/vs"');
+    expect(headerMatch?.[0]).toContain('href="/use-cases"');
+    expect(footerMatch?.[0]).toContain('href="/use-cases"');
   });
 });
