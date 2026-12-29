@@ -1302,6 +1302,44 @@
         "warnings": { "type": "array", "items": { "type": "string" } },
         "error": { "type": "string" }
       }
+    },
+    "ThreadReadCursor": {
+      "type": "object",
+      "required": ["threadId", "lastReadMsgId", "lastReadTs", "countableCount", "updatedAt"],
+      "additionalProperties": false,
+      "properties": {
+        "threadId": { "type": "string", "minLength": 1 },
+        "lastReadMsgId": { "type": "integer", "minimum": 0 },
+        "lastReadTs": { "type": "integer", "minimum": 0 },
+        "countableCount": { "type": "integer", "minimum": 0 },
+        "updatedAt": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ThreadMarkReadBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threadId": { "type": "string" },
+        "threadIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "lastReadMsgId": { "type": "integer", "minimum": 0 },
+        "lastReadTs": { "type": "integer", "minimum": 0 },
+        "countableCount": { "type": "integer", "minimum": 0 },
+        "cursors": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/ThreadReadCursor" }
+        }
+      }
+    },
+    "ThreadReadUpdatedBody": {
+      "type": "object",
+      "required": ["cursors"],
+      "additionalProperties": false,
+      "properties": {
+        "cursors": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/ThreadReadCursor" }
+        }
+      }
     }
   }
 }

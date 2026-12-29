@@ -1,12 +1,17 @@
 import { mapEngineList, normalizeEngineCatalog } from '@/lib/constants';
 import { compareSemver, isUpgradeBusyPhase, type NodeUpgradeState } from '@/lib/nodeUpgrade';
 import { hostWS, sendHostSync } from '@/lib/ws';
-import { reconcileCommittedUserMessages } from '@musedesk/core';
+import {
+  parseWireReadCursors,
+  reconcileCommittedUserMessages,
+  reconcileRemoteReadCursors,
+} from '@musedesk/core';
 import {
   clearGenesisWatchdog,
   clearHandoffTimer,
   clearUpgradeFallbackTimer,
   rejectAllPendingUploads,
+  saveHostReadState,
   scopedThreadKey,
 } from '@/stores/slices/storeHelpers';
 import {
@@ -286,6 +291,16 @@ export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchS
           set({ handoffLoading: {} });
         }
         get().flash(b.ok ? '已整理记忆，保留重点并开启新一轮对话' : `整理失败：${String(b.error || b.message || '未知错误')}`);
+        return;
+      }
+
+      if (env.type === 'thread.read.updated') {
+        const remoteMap = parseWireReadCursors(b.cursors, (rawTid) => scopedThreadKey(hostId, rawTid));
+        if (Object.keys(remoteMap).length > 0 && get().activeHostId === hostId) {
+          const merged = reconcileRemoteReadCursors(get().readState, remoteMap);
+          set({ readState: merged });
+          saveHostReadState(get().user?.id, hostId, merged);
+        }
         return;
       }
 

@@ -1,6 +1,7 @@
 import { hostWS } from '@/lib/ws';
 import {
   buildReadCursor,
+  mergeReadCursor,
   parseNotifyLevel,
   type ReadStateMap,
   type ThreadReadCursor,
@@ -34,6 +35,25 @@ export type ThreadsSlice = Pick<
   | 'requestDiff'
   | 'commitWorkspace'
 >;
+
+function emitMarkReadIfOwner(
+  get: StoreGet,
+  hostId: string,
+  entries: Array<{ rawThreadId: string; cursor: ThreadReadCursor }>,
+) {
+  if (!hostId || entries.length === 0) return;
+  const st = get();
+  if (st.wsStatus !== 'connected') return;
+  const host = st.hosts.find((h) => h.id === hostId);
+  if (host?.accessRole === 'member') return;
+  const wireCursors = entries.map(({ rawThreadId, cursor }) => ({
+    threadId: rawThreadId,
+    lastReadMsgId: cursor.lastReadMsgId ?? 0,
+    lastReadTs: cursor.lastTs,
+    countableCount: cursor.countableCount,
+  }));
+  hostWS.send('thread.mark_read', entries[0].rawThreadId, '', { cursors: wireCursors });
+}
 
 export function createThreadsSlice(set: StoreSet, get: StoreGet): ThreadsSlice {
   return {
@@ -73,14 +93,22 @@ export function createThreadsSlice(set: StoreSet, get: StoreGet): ThreadsSlice {
       const { threads, readState, user, activeHostId } = get();
       const thread = threads.find((t) => t.id === threadId);
       if (!thread) return;
-      const cursor: ThreadReadCursor = buildReadCursor(thread);
+      const built: ThreadReadCursor = buildReadCursor(thread);
       const prev = readState[threadId];
-      if (prev && prev.countableCount === cursor.countableCount && prev.lastTs === cursor.lastTs) {
+      const cursor = mergeReadCursor(prev, built) ?? built;
+      if (
+        prev &&
+        prev.countableCount === cursor.countableCount &&
+        prev.lastTs === cursor.lastTs &&
+        (prev.lastReadMsgId ?? 0) === (cursor.lastReadMsgId ?? 0)
+      ) {
         return;
       }
       const nextMap: ReadStateMap = { ...readState, [threadId]: cursor };
+      const targetHostId = thread.hostId || activeHostId || '';
       set({ readState: nextMap });
-      saveHostReadState(user?.id, thread.hostId || activeHostId, nextMap);
+      saveHostReadState(user?.id, targetHostId, nextMap);
+      emitMarkReadIfOwner(get, targetHostId, [{ rawThreadId: thread.rawId || thread.id, cursor }]);
     },
 
     markThreadsRead: (threadIds) => {
@@ -89,19 +117,28 @@ export function createThreadsSlice(set: StoreSet, get: StoreGet): ThreadsSlice {
       const targetSet = new Set(threadIds);
       const now = Date.now();
       const nextMap: ReadStateMap = { ...readState };
+      const changedEntries: Array<{ rawThreadId: string; cursor: ThreadReadCursor }> = [];
       let clearedCount = 0;
       for (const t of threads) {
         if (t.hostId !== activeHostId || !targetSet.has(t.id)) continue;
-        const cursor = buildReadCursor(t, now);
+        const built = buildReadCursor(t, now);
         const prev = nextMap[t.id];
-        if (!prev || prev.countableCount !== cursor.countableCount || prev.lastTs !== cursor.lastTs) {
+        const cursor = mergeReadCursor(prev, built) ?? built;
+        if (
+          !prev ||
+          prev.countableCount !== cursor.countableCount ||
+          prev.lastTs !== cursor.lastTs ||
+          (prev.lastReadMsgId ?? 0) !== (cursor.lastReadMsgId ?? 0)
+        ) {
           nextMap[t.id] = cursor;
+          changedEntries.push({ rawThreadId: t.rawId || t.id, cursor });
           clearedCount += 1;
         }
       }
       if (clearedCount === 0) return 0;
       set({ readState: nextMap });
       saveHostReadState(user?.id, activeHostId, nextMap);
+      emitMarkReadIfOwner(get, activeHostId, changedEntries);
       return clearedCount;
     },
 
@@ -110,19 +147,26 @@ export function createThreadsSlice(set: StoreSet, get: StoreGet): ThreadsSlice {
       if (!activeHostId) return;
       const now = Date.now();
       const nextMap: ReadStateMap = { ...readState };
-      let changed = false;
+      const changedEntries: Array<{ rawThreadId: string; cursor: ThreadReadCursor }> = [];
       for (const t of threads) {
         if (t.hostId !== activeHostId) continue;
-        const cursor = buildReadCursor(t, now);
+        const built = buildReadCursor(t, now);
         const prev = nextMap[t.id];
-        if (!prev || prev.countableCount !== cursor.countableCount || prev.lastTs !== cursor.lastTs) {
+        const cursor = mergeReadCursor(prev, built) ?? built;
+        if (
+          !prev ||
+          prev.countableCount !== cursor.countableCount ||
+          prev.lastTs !== cursor.lastTs ||
+          (prev.lastReadMsgId ?? 0) !== (cursor.lastReadMsgId ?? 0)
+        ) {
           nextMap[t.id] = cursor;
-          changed = true;
+          changedEntries.push({ rawThreadId: t.rawId || t.id, cursor });
         }
       }
-      if (!changed) return;
+      if (changedEntries.length === 0) return;
       set({ readState: nextMap });
       saveHostReadState(user?.id, activeHostId, nextMap);
+      emitMarkReadIfOwner(get, activeHostId, changedEntries);
     },
 
     setViewerReadingState: (visible, atBottom) => {

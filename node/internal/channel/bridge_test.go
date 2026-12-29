@@ -14,15 +14,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/musedesk/musedesk/node/internal/protocol"
 	lark "github.com/larksuite/oapi-sdk-go/v3"
+	"github.com/musedesk/musedesk/node/internal/protocol"
 )
 
 type fakeBackend struct {
-	mu           sync.Mutex
-	threads      []ThreadInfo
-	dispatched   []map[string]any
-	latestAssist map[string]string
+	mu              sync.Mutex
+	threads         []ThreadInfo
+	dispatched      []map[string]any
+	latestAssist    map[string]string
+	unreadSince     func(threadID string, sinceTs int64) bool
+	pendingApproval func(threadID string) bool
 }
 
 func (f *fakeBackend) ListChannelThreads() []ThreadInfo {
@@ -53,6 +55,26 @@ func (f *fakeBackend) GetLatestAssistantMessage(threadID string) (string, bool) 
 	}
 	txt, ok := f.latestAssist[threadID]
 	return txt, ok && strings.TrimSpace(txt) != ""
+}
+
+func (f *fakeBackend) IsThreadUnreadSince(threadID string, sinceTs int64) bool {
+	f.mu.Lock()
+	fn := f.unreadSince
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(threadID, sinceTs)
+	}
+	return true
+}
+
+func (f *fakeBackend) HasPendingApproval(threadID string) bool {
+	f.mu.Lock()
+	fn := f.pendingApproval
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(threadID)
+	}
+	return true
 }
 
 func TestWeixinILinkQRLoginAndBridgeRoundTrip(t *testing.T) {

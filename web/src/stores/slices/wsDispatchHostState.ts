@@ -1,7 +1,13 @@
 import { resolveAvatarGradIndex } from '@/lib/avatarIdentity';
 import { normalizeAgentProfile, toUIEngineKey } from '@/lib/constants';
 import { hostWS } from '@/lib/ws';
-import { buildReadCursor, reconcileReadStateOnHostSync } from '@musedesk/core';
+import {
+  buildReadCursor,
+  mergeReadCursor,
+  parseWireReadCursors,
+  reconcileReadStateOnHostSync,
+  reconcileRemoteReadCursors,
+} from '@musedesk/core';
 import {
   loadHostReadState,
   loadHostSelectedWorkspaceId,
@@ -393,7 +399,10 @@ export function handleHostStateEnvelope(
     const baseLoaded = alreadyHydrated
       ? { map: get().readState, persisted: true }
       : loadHostReadState(userId, hostId);
-    const reconciled = reconcileReadStateOnHostSync(newThreads, baseLoaded.map, baseLoaded.persisted);
+    const remoteCursors = parseWireReadCursors(b.readCursors, (rawTid) => scopedThreadKey(hostId, rawTid));
+    const hasRemote = Object.keys(remoteCursors).length > 0;
+    const baseMerged = hasRemote ? reconcileRemoteReadCursors(baseLoaded.map, remoteCursors) : baseLoaded.map;
+    const reconciled = reconcileReadStateOnHostSync(newThreads, baseMerged, baseLoaded.persisted || hasRemote);
     const resolvedActiveTid = patch.activeThreadId as string | null;
     const readingActive =
       Boolean(resolvedActiveTid) &&
@@ -403,7 +412,7 @@ export function handleHostStateEnvelope(
     if (resolvedActiveTid && readingActive) {
       const activeT = newThreads.find((t) => t.id === resolvedActiveTid);
       if (activeT) {
-        reconciled[resolvedActiveTid] = buildReadCursor(activeT);
+        reconciled[resolvedActiveTid] = mergeReadCursor(reconciled[resolvedActiveTid], buildReadCursor(activeT)) ?? buildReadCursor(activeT);
       }
     }
     saveHostReadState(userId, hostId, reconciled);

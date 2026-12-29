@@ -53,6 +53,8 @@ func (o *Orchestrator) handleIncomingCore(ctx context.Context, env protocol.Enve
 		o.spawnBG(func() { o.handleMessageStepsFetchTargeted(env, targetClientID) })
 	case "message.body.fetch":
 		o.spawnBG(func() { o.handleMessageBodyFetchTargeted(env, targetClientID) })
+	case "thread.mark_read":
+		o.handleThreadMarkRead(env)
 	case "thread.send", "message.send", "group.message.send":
 		text, _ := env.Body["text"].(string)
 		tid := resolveEnvelopeThreadID(env)
