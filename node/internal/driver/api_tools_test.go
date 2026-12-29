@@ -609,16 +609,23 @@ func TestAPIToolsPlatformAdminIsolationAndDynamicAuth(t *testing.T) {
 	if !hasTool(adminDefs, "musedesk_admin_list_resources") || !hasTool(adminDefs, "musedesk_admin_apply_plan") {
 		t.Fatalf("authorized admin missing platform admin tools")
 	}
-	var applySchemaHasUpdateAgents bool
+	var applySchemaHasUpdateAgents, applySchemaHasUpsertSchedules, applySchemaHasToggleSchedules, listSchemaHasSchedules bool
 	for _, d := range adminDefs {
+		if d.Name == "musedesk_admin_list_resources" {
+			raw, _ := json.Marshal(d.Parameters)
+			listSchemaHasSchedules = strings.Contains(string(raw), `"schedules"`)
+		}
 		if d.Name == "musedesk_admin_apply_plan" {
 			if props, ok := d.Parameters["properties"].(map[string]any); ok {
 				_, applySchemaHasUpdateAgents = props["updateAgents"]
+				_, applySchemaHasUpsertSchedules = props["upsertSchedules"]
+				_, applySchemaHasToggleSchedules = props["toggleSchedules"]
 			}
 		}
 	}
-	if !applySchemaHasUpdateAgents {
-		t.Fatalf("musedesk_admin_apply_plan API tool schema missing updateAgents property")
+	if !applySchemaHasUpdateAgents || !applySchemaHasUpsertSchedules || !applySchemaHasToggleSchedules || !listSchemaHasSchedules {
+		t.Fatalf("musedesk_admin API tool schema missing expected fields: updateAgents=%v upsertSchedules=%v toggleSchedules=%v listSchedules=%v",
+			applySchemaHasUpdateAgents, applySchemaHasUpsertSchedules, applySchemaHasToggleSchedules, listSchemaHasSchedules)
 	}
 
 	// 3. Dynamic runtime authorization toggle & verbatim raw JSON forwarding.

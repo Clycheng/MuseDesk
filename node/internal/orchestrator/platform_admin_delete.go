@@ -360,7 +360,7 @@ func (o *Orchestrator) reverifyAdminDeleteGuardrails(callerAgentID, callerScopeI
 }
 
 func isEligibleForAdminFreeDelete(req AdminApplyPlanRequest, nonUserTurn bool, prepDeletes *preparedDeletePlan) bool {
-	if nonUserTurn || prepDeletes == nil || len(req.CreateAgents) > 0 || len(req.UpdateAgents) > 0 || len(req.CreateGroups) > 0 || len(req.UpdateGroups) > 0 {
+	if nonUserTurn || prepDeletes == nil || len(req.CreateAgents) > 0 || len(req.UpdateAgents) > 0 || len(req.CreateGroups) > 0 || len(req.UpdateGroups) > 0 || hasAdminScheduleOps(req) {
 		return false
 	}
 	if len(prepDeletes.Agents) == 0 && len(prepDeletes.Groups) == 0 {

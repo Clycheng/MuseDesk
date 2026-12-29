@@ -214,7 +214,7 @@ func buildAdminUpdateAgentPreviews(prep []preparedUpdateAgent) []protocol.AdminP
 
 func isEligibleForAdminDirectUpdateAgents(req AdminApplyPlanRequest, nonUserTurn bool, prep []preparedUpdateAgent, delAgentIDs, delGroupIDs []string) bool {
 	return !nonUserTurn && len(prep) > 0 && len(req.CreateAgents) == 0 && len(req.CreateGroups) == 0 &&
-		len(req.UpdateGroups) == 0 && len(delAgentIDs) == 0 && len(delGroupIDs) == 0
+		len(req.UpdateGroups) == 0 && len(delAgentIDs) == 0 && len(delGroupIDs) == 0 && !hasAdminScheduleOps(req)
 }
 
 func buildAdminUpdateAgentsAuditSummary(updated []protocol.AdminUpdatedAgentRef, direct bool) map[string]any {

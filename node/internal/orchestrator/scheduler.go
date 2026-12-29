@@ -202,6 +202,29 @@ func (c *CronSpec) Next(from time.Time) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("no matching schedule time within 4 years")
 }
 
+// ValidateMinCronInterval verifies 12 consecutive cron trigger gaps are all >= minGap.
+func ValidateMinCronInterval(expr string, minGap time.Duration) error {
+	spec, err := ParseCron(expr)
+	if err != nil || minGap <= 0 {
+		return err
+	}
+	prev, err := spec.Next(time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	for i := 1; i < 12; i++ {
+		next, err := spec.Next(prev)
+		if err != nil {
+			return err
+		}
+		if gap := next.Sub(prev); gap < minGap {
+			return fmt.Errorf("cron trigger interval %s is below minimum allowed %s", gap, minGap)
+		}
+		prev = next
+	}
+	return nil
+}
+
 func computeNextRunMs(job storage.ScheduleRow, now time.Time) (int64, error) {
 	if !job.Enabled {
 		return 0, nil
