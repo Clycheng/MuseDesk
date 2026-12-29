@@ -64,6 +64,10 @@ func (c *Connector) SendEnvelope(env protocol.Envelope) {
 	if err != nil {
 		return
 	}
+	if len(b) > maxReadMessageSize {
+		log.Printf("connector dropping oversized %s envelope (%d bytes > %d limit)", env.Type, len(b), maxReadMessageSize)
+		return
+	}
 	select {
 	case c.sendCh <- b:
 	default:

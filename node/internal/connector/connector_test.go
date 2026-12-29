@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -230,5 +231,33 @@ func TestConnector_DirectFallbackWhenProxyUnreachable(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("connectOnce did not return after cancel")
+	}
+}
+
+func TestConnector_DropsOversizedEnvelope(t *testing.T) {
+	c := New(&config.NodeConfig{
+		ServerURL:   "https://example.invalid",
+		HostID:      "hst_oversized",
+		DeviceToken: "tok_test",
+	}, nil, nil)
+
+	c.SendEnvelope(protocol.Envelope{
+		V:    1,
+		Type: "host.state",
+		Body: map[string]any{
+			"blob": strings.Repeat("a", maxReadMessageSize+1024),
+		},
+	})
+	if got := len(c.sendCh); got != 0 {
+		t.Fatalf("expected oversized envelope to be dropped, sendCh len=%d", got)
+	}
+
+	c.SendEnvelope(protocol.Envelope{
+		V:    1,
+		Type: "host.state",
+		Body: map[string]any{"ok": true},
+	})
+	if got := len(c.sendCh); got != 1 {
+		t.Fatalf("expected normal envelope to be enqueued, sendCh len=%d", got)
 	}
 }

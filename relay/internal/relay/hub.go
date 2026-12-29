@@ -2,6 +2,7 @@ package relay
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -263,7 +264,9 @@ func (h *Hub) ServePeer(p *Peer, onMessage func(p *Peer, raw []byte)) {
 	for {
 		_, raw, err := p.conn.ReadMessage()
 		if err != nil {
-			if !websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+			if errors.Is(err, websocket.ErrReadLimit) {
+				slog.Warn("ws peer closed: read limit exceeded", "peerId", p.ID, "hostId", p.HostID, "isHost", p.IsHost, "limitBytes", maxMessageSize)
+			} else if !websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
 				slog.Debug("ws peer closed", "peerId", p.ID, "err", err)
 			}
 			return

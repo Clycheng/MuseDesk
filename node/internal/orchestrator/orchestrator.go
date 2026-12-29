@@ -106,6 +106,8 @@ type ThreadRecord struct {
 	RunStatus        string                    `json:"runStatus,omitempty"`
 	RunPausedReason  string                    `json:"runPausedReason,omitempty"`
 	RunHasSideEffect bool                      `json:"runHasSideEffect,omitempty"`
+	HistoryTruncated bool                      `json:"historyTruncated,omitempty"`
+	TotalMessages    int                       `json:"totalMessages,omitempty"`
 	Messages         []MessageRecord           `json:"messages"`
 }
 
@@ -883,6 +885,9 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 	}
 	activeAdminPerms := o.snapshotActiveAdminPermissionsLocked()
 	o.mu.Unlock()
+
+	compactStats := compactHostStateThreads(threads, hostStateSoftBudgetBytes)
+	logHostStateCompaction(compactStats)
 
 	var skills []skillhub.Skill
 	if o.skills != nil {
