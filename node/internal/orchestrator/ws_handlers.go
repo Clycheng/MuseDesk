@@ -534,20 +534,29 @@ func (o *Orchestrator) handleIncomingChannelsAndSchedules(ctx context.Context, e
 	case "channels.setDefaultThread":
 		tid, _ := env.Body["threadId"].(string)
 		go o.handleChannelsSetDefaultThread(tid)
-	case "schedules.list":
-		go o.handleSchedulesList()
-	case "schedules.upsert":
-		go o.handleScheduleUpsert(env.Body)
-	case "schedules.toggle":
-		id, _ := env.Body["id"].(string)
-		enabled, _ := env.Body["enabled"].(bool)
-		go o.handleScheduleToggle(id, enabled)
-	case "schedules.delete":
-		id, _ := env.Body["id"].(string)
-		go o.handleScheduleDelete(id)
-	case "schedules.runNow":
-		id, _ := env.Body["id"].(string)
-		go o.handleScheduleRunNow(ctx, id)
+	case "schedules.list", "schedules.upsert", "schedules.toggle", "schedules.delete", "schedules.runNow":
+		if isMemberOrigin(env) {
+			if env.Type != "schedules.list" {
+				o.sendEnv("schedules.action.result", "", "", map[string]any{"ok": false, "error": "受邀协作成员无权管理定时任务"})
+			}
+			return true
+		}
+		switch env.Type {
+		case "schedules.list":
+			go o.handleSchedulesList()
+		case "schedules.upsert":
+			go o.handleScheduleUpsert(env.Body)
+		case "schedules.toggle":
+			id, _ := env.Body["id"].(string)
+			enabled, _ := env.Body["enabled"].(bool)
+			go o.handleScheduleToggle(id, enabled)
+		case "schedules.delete":
+			id, _ := env.Body["id"].(string)
+			go o.handleScheduleDelete(id)
+		case "schedules.runNow":
+			id, _ := env.Body["id"].(string)
+			go o.handleScheduleRunNow(ctx, id)
+		}
 	default:
 		return false
 	}
