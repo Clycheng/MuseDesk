@@ -122,4 +122,48 @@ class ProtocolParserTest {
         assertTrue(ProtocolParser.isMembershipRevokedClose(1008, "membership_revoked"))
         assertFalse(ProtocolParser.isMembershipRevokedClose(1000, "normal"))
     }
+
+    @Test
+    fun parsesReadCursorsFromHostStateMapAndBroadcastArray() {
+        val hostStateBody = JSONObject(
+            """
+            {
+              "accessRole": "owner",
+              "threads": [
+                {"id": "grp-1", "type": "group", "name": "研发群", "lastMessageId": 42, "lastMessageAt": 1700000005000}
+              ],
+              "readCursors": {
+                "grp-1": {
+                  "threadId": "grp-1",
+                  "lastReadMsgId": 42,
+                  "lastReadTs": 1700000005000,
+                  "countableCount": 5,
+                  "updatedAt": 1700000006000
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        val snap = ProtocolParser.parseHostState(hostStateBody)
+        val cur = snap.readCursors["grp-1"]!!
+        assertEquals(42L, cur.lastReadMsgId)
+        assertEquals(1700000005000L, cur.lastReadTs)
+        assertEquals(5, cur.countableCount)
+
+        val broadcastArr = JSONObject(
+            """
+            {
+              "cursors": [
+                {"threadId": "grp-1", "lastReadMsgId": 40, "lastReadTs": 1700000001000},
+                {"threadId": "grp-1", "lastReadMsgId": 50, "lastReadTs": 1700000009000},
+                {"threadId": "empty-1", "lastReadMsgId": 0, "lastReadTs": 0}
+              ]
+            }
+            """.trimIndent()
+        ).getJSONArray("cursors")
+        val parsed = ProtocolParser.parseReadCursors(broadcastArr)
+        assertEquals(1, parsed.size)
+        assertEquals(50L, parsed["grp-1"]?.lastReadMsgId)
+        assertEquals(1700000009000L, parsed["grp-1"]?.lastReadTs)
+    }
 }

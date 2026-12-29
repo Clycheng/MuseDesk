@@ -54,6 +54,7 @@ import cc.musedesk.app.core.ThreadSummary
 import cc.musedesk.app.media.VoiceUiState
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.ui.components.HairlineDivider
+import cc.musedesk.app.ui.components.NativeMarkdownView
 import cc.musedesk.app.ui.components.SheetHandleBar
 import cc.musedesk.app.ui.components.WsStatusSlimBar
 import cc.musedesk.app.ui.components.formatRelativeTime
@@ -95,7 +96,7 @@ fun ChatScreen(
         if (thread.type != "group") emptyList()
         else state.agents.filter { thread.members.contains(it.id) }
     }
-    val unreadOthers = remember(state.threads, state.readWatermarks, state.openThreadId) {
+    val unreadOthers = remember(state.threads, state.readWatermarks, state.readTimestamps, state.openThreadId) {
         state.totalUnreadCount()
     }
 
@@ -305,9 +306,9 @@ fun ChatScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(12.dp))
-                Text(
-                    text = detailSheetContent,
-                    color = colors.inkPrimary,
+                NativeMarkdownView(
+                    markdown = detailSheetContent,
+                    textColor = colors.inkPrimary,
                     fontSize = 14.sp,
                     lineHeight = 22.sp
                 )

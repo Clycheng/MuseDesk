@@ -194,6 +194,7 @@ fun MessagesTabScreen(
                         isPinned = state.isThreadPinned(thread),
                         isUnread = state.isThreadUnread(thread),
                         hasPendingApproval = state.hasPendingApproval(thread.id),
+                        showNeedsUser = thread.needsUser && !state.isSharedMember,
                         onClick = { onOpenThread(thread.id) },
                         onTogglePin = { onTogglePin(thread.id) },
                         onMarkRead = { onMarkRead(thread.id) }
@@ -221,6 +222,7 @@ private fun ThreadMessageRow(
     isPinned: Boolean,
     isUnread: Boolean,
     hasPendingApproval: Boolean,
+    showNeedsUser: Boolean,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onMarkRead: () -> Unit
@@ -310,6 +312,18 @@ private fun ThreadMessageRow(
                             color = colors.accent,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
+                        )
+                    } else if (showNeedsUser) {
+                        Text(
+                            text = "待回复",
+                            color = colors.warn,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.warn.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
                         )
                     }
                     val preview = thread.lastMessagePreview

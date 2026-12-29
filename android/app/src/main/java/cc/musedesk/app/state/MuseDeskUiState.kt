@@ -34,6 +34,7 @@ data class MuseDeskUiState(
     val approvals: List<ApprovalCardItem> = emptyList(),
     val pinnedThreadIds: Set<String> = emptySet(),
     val readWatermarks: Map<String, Long> = emptyMap(),
+    val readTimestamps: Map<String, Long> = emptyMap(),
     val activeTab: MainTab = MainTab.MESSAGES,
     val openThreadId: String? = null,
     val loadingThreadIds: Set<String> = emptySet(),
@@ -74,9 +75,18 @@ data class MuseDeskUiState(
 
     fun isThreadUnread(thread: ThreadSummary): Boolean {
         if (thread.id == openThreadId) return false
-        val watermark = readWatermarks[thread.id] ?: 0L
-        if (thread.lastMessageId > 0L) return thread.lastMessageId > watermark
-        return thread.lastMessageAt > watermark && thread.lastMessageFrom != "user"
+        if (thread.lastMessageFrom == "user") return false
+        val watermarkId = readWatermarks[thread.id] ?: 0L
+        val watermarkTs = readTimestamps[thread.id] ?: 0L
+        if (thread.lastMessageId > 0L) {
+            if (watermarkId > 0L && thread.lastMessageId <= watermarkId) return false
+            if (watermarkTs > 0L && thread.lastMessageAt > 0L && thread.lastMessageAt <= watermarkTs) return false
+            return true
+        }
+        if (thread.lastMessageAt > 0L) {
+            return thread.lastMessageAt > watermarkTs
+        }
+        return false
     }
 
     fun hasPendingApproval(threadId: String): Boolean =

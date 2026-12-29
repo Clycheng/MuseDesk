@@ -3,6 +3,7 @@ package cc.musedesk.app.data
 import android.content.Context
 import cc.musedesk.app.ServerUrlValidator
 import cc.musedesk.app.core.ThemeMode
+import cc.musedesk.app.state.ReadSyncHelper
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -69,6 +70,9 @@ class AppPreferences(context: Context) {
             .remove(KEY_CACHED_HOST_STATE)
             .remove(KEY_CACHED_HOST_STATE_ID)
             .remove(KEY_ACTIVE_HOST_ID)
+            .remove(KEY_READ_CURSORS_HOST_ID)
+            .remove(KEY_READ_WATERMARKS)
+            .remove(KEY_READ_TIMESTAMPS)
             .apply()
     }
 
@@ -103,24 +107,44 @@ class AppPreferences(context: Context) {
         prefs.edit().putStringSet(KEY_PINNED_THREADS, ids).apply()
     }
 
-    fun getReadWatermarks(): Map<String, Long> {
-        val raw = prefs.getString(KEY_READ_WATERMARKS, null) ?: return emptyMap()
+    fun getReadCursors(hostId: String): Pair<Map<String, Long>, Map<String, Long>> {
+        if (hostId.isBlank()) return emptyMap<String, Long>() to emptyMap()
+        val savedHost = prefs.getString(KEY_READ_CURSORS_HOST_ID, "").orEmpty()
+        if (savedHost != hostId) return emptyMap<String, Long>() to emptyMap()
+        return ReadSyncHelper.normalizeLegacyWatermarks(
+            parseLongMap(prefs.getString(KEY_READ_WATERMARKS, null)),
+            parseLongMap(prefs.getString(KEY_READ_TIMESTAMPS, null))
+        )
+    }
+
+    fun setReadCursors(hostId: String, watermarks: Map<String, Long>, timestamps: Map<String, Long>) {
+        if (hostId.isBlank()) return
+        prefs.edit()
+            .putString(KEY_READ_CURSORS_HOST_ID, hostId)
+            .putString(KEY_READ_WATERMARKS, serializeLongMap(watermarks))
+            .putString(KEY_READ_TIMESTAMPS, serializeLongMap(timestamps))
+            .apply()
+    }
+
+    private fun parseLongMap(raw: String?): Map<String, Long> {
+        if (raw.isNullOrBlank()) return emptyMap()
         return runCatching {
             val obj = JSONObject(raw)
             val map = mutableMapOf<String, Long>()
             val keys = obj.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
-                map[k] = obj.optLong(k, 0L)
+                val v = obj.optLong(k, 0L)
+                if (v > 0L) map[k] = v
             }
             map
         }.getOrDefault(emptyMap())
     }
 
-    fun setReadWatermarks(map: Map<String, Long>) {
+    private fun serializeLongMap(map: Map<String, Long>): String {
         val obj = JSONObject()
-        for ((k, v) in map) obj.put(k, v)
-        prefs.edit().putString(KEY_READ_WATERMARKS, obj.toString()).apply()
+        for ((k, v) in map) if (v > 0L) obj.put(k, v)
+        return obj.toString()
     }
 
     fun getCachedUserJson(): JSONObject? =
@@ -154,6 +178,7 @@ class AppPreferences(context: Context) {
             put("pendingDrafts", body.optJSONArray("pendingDrafts") ?: JSONArray())
             put("accessRole", body.optString("accessRole", "owner"))
             body.optJSONObject("sharedScope")?.let { put("sharedScope", it) }
+            body.optJSONObject("readCursors")?.let { put("readCursors", it) }
             put("historyPaged", true)
         }
         val text = compact.toString()
@@ -201,7 +226,9 @@ class AppPreferences(context: Context) {
         private const val KEY_AUTO_TTS = "auto_tts"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_PINNED_THREADS = "pinned_threads"
+        private const val KEY_READ_CURSORS_HOST_ID = "read_cursors_host_id"
         private const val KEY_READ_WATERMARKS = "read_watermarks"
+        private const val KEY_READ_TIMESTAMPS = "read_timestamps"
         private const val KEY_CACHED_USER = "cached_user_json"
         private const val KEY_CACHED_HOSTS = "cached_hosts_json"
         private const val KEY_CACHED_HOST_STATE_ID = "cached_host_state_id"

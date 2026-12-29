@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.ChatMessageItem
 import cc.musedesk.app.core.MessageDetailsParser
 import cc.musedesk.app.ui.components.HairlineDivider
+import cc.musedesk.app.ui.components.NativeMarkdownView
 import cc.musedesk.app.ui.components.formatRelativeTime
 import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 
@@ -113,12 +114,21 @@ fun MessageBubbleItem(
             modifier = Modifier.widthIn(max = 310.dp)
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text(
-                    text = split?.summary ?: msg.text,
-                    color = textColor,
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp
-                )
+                if (isUser) {
+                    Text(
+                        text = msg.text,
+                        color = textColor,
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp
+                    )
+                } else {
+                    NativeMarkdownView(
+                        markdown = split?.summary ?: msg.text,
+                        textColor = textColor,
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp
+                    )
+                }
                 if (msg.streaming) {
                     Spacer(Modifier.height(4.dp))
                     Text("生成中…", color = colors.accent, fontSize = 11.sp)
@@ -164,10 +174,10 @@ fun MessageBubbleItem(
                         Spacer(Modifier.height(8.dp))
                         HairlineDivider()
                         Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = split.details,
-                            color = colors.inkSecondary,
-                            fontSize = 13.sp,
+                        NativeMarkdownView(
+                            markdown = split.details,
+                            textColor = colors.inkSecondary,
+                            fontSize = 13.5.sp,
                             lineHeight = 20.sp
                         )
                     }

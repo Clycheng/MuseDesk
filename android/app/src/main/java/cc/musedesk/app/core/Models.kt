@@ -116,8 +116,17 @@ data class ThreadSummary(
     val workflowStatus: String = "",
     val relayCheckpointPaused: Boolean = false,
     val isPlatformSecretary: Boolean = false,
+    val needsUser: Boolean = false,
     val messages: List<ChatMessageItem> = emptyList(),
     val typingAgentIds: List<String> = emptyList()
+)
+
+data class ReadCursorItem(
+    val threadId: String,
+    val lastReadMsgId: Long = 0L,
+    val lastReadTs: Long = 0L,
+    val countableCount: Int = 0,
+    val updatedAt: Long = 0L
 )
 
 enum class ApprovalKind {
@@ -171,6 +180,7 @@ data class HostStateSnapshot(
     val threads: List<ThreadSummary>,
     val workspaces: List<WorkspaceSummary>,
     val pendingApprovals: List<ApprovalCardItem>,
+    val readCursors: Map<String, ReadCursorItem> = emptyMap(),
     val accessRole: String = "owner",
     val sharedScope: SharedHostScope? = null,
     val historyPaged: Boolean = true
