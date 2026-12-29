@@ -161,4 +161,36 @@ class NativeMarkdownParserTest {
         assertNull(NativeMarkdownParser.sanitizeLinkUrl("https://"))
         assertEquals("https://musedesk.cc", NativeMarkdownParser.sanitizeLinkUrl("https://musedesk.cc"))
     }
+
+    @Test
+    fun parsesBalancedParenthesesUrlsWithSafeUnclosedFallbackAndSchemeBlocking() {
+        // 1. Valid URL containing balanced parentheses (e.g. Wikipedia)
+        val wikiMd = "参考 [Kotlin](https://en.wikipedia.org/wiki/Kotlin_(programming_language)) 文档"
+        val wikiInlines = (NativeMarkdownParser.parse(wikiMd).single() as MarkdownBlock.Paragraph).inlines
+        val wikiLinks = wikiInlines.filterIsInstance<MarkdownInline.Link>()
+        assertEquals(1, wikiLinks.size)
+        assertEquals("Kotlin", wikiLinks[0].label)
+        assertEquals("https://en.wikipedia.org/wiki/Kotlin_(programming_language)", wikiLinks[0].url)
+        val wikiPlain = wikiInlines.filterIsInstance<MarkdownInline.Text>().joinToString("") { it.text }
+        assertEquals("参考  文档", wikiPlain)
+
+        // 2. Unclosed parenthesis or whitespace/newline inside URL safely falls back to plain text
+        val unclosedMd = "未闭合 [Broken](https://example.com/a_(b) 以及 [Cross](https://example.com/a_(b)\nnext)"
+        val unclosedBlocks = NativeMarkdownParser.parse(unclosedMd)
+        val allLinks = unclosedBlocks
+            .filterIsInstance<MarkdownBlock.Paragraph>()
+            .flatMap { it.inlines }
+            .filterIsInstance<MarkdownInline.Link>()
+        assertTrue(allLinks.isEmpty())
+
+        // 3. Dangerous javascript: scheme with nested parentheses remains strictly blocked
+        val xssMd = "点这里 [危险](javascript:alert(1)) 和 [嵌套](javascript:fn(a(b)))"
+        val xssInlines = (NativeMarkdownParser.parse(xssMd).single() as MarkdownBlock.Paragraph).inlines
+        assertTrue(xssInlines.filterIsInstance<MarkdownInline.Link>().isEmpty())
+        val xssPlain = xssInlines.filterIsInstance<MarkdownInline.Text>().joinToString("") { it.text }
+        assertTrue(xssPlain.contains("危险"))
+        assertTrue(xssPlain.contains("嵌套"))
+        assertTrue(!xssPlain.contains("javascript:"))
+        assertTrue(!xssPlain.contains("alert(1)"))
+    }
 }

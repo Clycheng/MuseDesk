@@ -4,9 +4,7 @@ import android.content.Context
 import cc.musedesk.app.MuseDeskNotificationHelper
 import cc.musedesk.app.core.ApprovalCardItem
 import cc.musedesk.app.core.ApprovalKind
-import cc.musedesk.app.core.ChatMessageItem
 import cc.musedesk.app.core.MainTab
-import cc.musedesk.app.core.MessageDetailsParser
 import cc.musedesk.app.core.OutgoingImageAttachment
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.ThemeMode
@@ -42,7 +40,7 @@ class MuseDeskController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val readSyncTracker = ReadSyncTracker()
 
-    private val _uiState = MutableStateFlow(hydrateFromCache())
+    private val _uiState = MutableStateFlow(ControllerActionHelpers.hydrateFromCache(prefs))
     val uiState: StateFlow<MuseDeskUiState> = _uiState.asStateFlow()
 
     @Volatile
@@ -67,36 +65,6 @@ class MuseDeskController(
         if (_uiState.value.isLoggedIn) rest.bootstrapSession()
     }
 
-    private fun hydrateFromCache(): MuseDeskUiState {
-        val server = prefs.getServerUrl()
-        val token = prefs.getAuthToken()
-        val user = ProtocolParser.parseUser(prefs.getCachedUserJson())
-        val hosts = prefs.getCachedHostsJson()?.let { ProtocolParser.parseHostsList(it) }.orEmpty()
-        val activeHostId = prefs.getActiveHostId().ifBlank { hosts.firstOrNull()?.id.orEmpty() }
-        val snap = prefs.getCachedHostStateJson(activeHostId)?.let { ProtocolParser.parseHostState(it) }
-        val (savedIds, savedTs) = prefs.getReadCursors(activeHostId)
-        val (mergedIds, mergedTs) = ReadSyncHelper.mergeReadCursors(savedIds, savedTs, snap?.readCursors.orEmpty())
-        return MuseDeskUiState(
-            serverUrl = server,
-            authToken = token,
-            user = user,
-            hosts = hosts,
-            activeHostId = activeHostId,
-            workspaces = snap?.workspaces.orEmpty(),
-            selectedWorkspaceId = prefs.getSelectedWorkspaceId(),
-            agents = snap?.agents.orEmpty(),
-            threads = snap?.threads.orEmpty(),
-            approvals = snap?.pendingApprovals.orEmpty(),
-            accessRole = snap?.accessRole ?: "owner",
-            sharedScope = snap?.sharedScope,
-            pinnedThreadIds = prefs.getPinnedThreadIds(),
-            readWatermarks = mergedIds,
-            readTimestamps = mergedTs,
-            autoTtsEnabled = prefs.isAutoTtsEnabled(),
-            themeMode = prefs.getThemeMode()
-        )
-    }
-
     fun loginWithEmail(serverUrl: String, email: String, password: String) = rest.loginWithEmail(serverUrl, email, password)
     fun registerWithEmail(serverUrl: String, email: String, password: String, displayName: String) = rest.registerWithEmail(serverUrl, email, password, displayName)
     fun loginSelfHosted(serverUrl: String, accessToken: String) = rest.loginSelfHosted(serverUrl, accessToken)
@@ -115,22 +83,7 @@ class MuseDeskController(
         readSyncTracker.reset()
         val cachedSnap = prefs.getCachedHostStateJson(host.id)?.let { ProtocolParser.parseHostState(it) }
         val (hostReadIds, hostReadTs) = ReadSyncHelper.mergeReadCursors(emptyMap(), emptyMap(), cachedSnap?.readCursors.orEmpty())
-        _uiState.update { st ->
-            ReadSyncHelper.clearReadStateForHostSwitch(st).copy(
-                activeHostId = host.id,
-                wsNotice = "",
-                selectedWorkspaceId = "all",
-                loadingThreadIds = emptySet(),
-                agents = cachedSnap?.agents.orEmpty(),
-                threads = cachedSnap?.threads.orEmpty(),
-                workspaces = cachedSnap?.workspaces.orEmpty(),
-                approvals = cachedSnap?.pendingApprovals.orEmpty(),
-                readWatermarks = hostReadIds,
-                readTimestamps = hostReadTs,
-                accessRole = host.accessRole,
-                sharedScope = host.sharedScope
-            )
-        }
+        _uiState.update { st -> ControllerActionHelpers.applyHostSwitch(st, host, cachedSnap, hostReadIds, hostReadTs) }
         prefs.setReadCursors(host.id, hostReadIds, hostReadTs)
         wsClient.connect(s.serverUrl, host.id, s.authToken, host.membershipId)
     }
@@ -259,28 +212,9 @@ class MuseDeskController(
             showToast("当前未连接到主机，请稍后重试")
             return
         }
-        val user = _uiState.value.user
-        val optimistic = ChatMessageItem(
-            id = "uc_$clientMsgId",
-            from = "user",
-            text = clean.ifEmpty { "[已发送 ${attachments.size} 张图片]" },
-            ts = System.currentTimeMillis(),
-            clientMsgId = clientMsgId,
-            senderUserId = user?.id.orEmpty(),
-            senderName = user?.label.orEmpty(),
-            senderRole = _uiState.value.accessRole
-        )
+        val nowMs = System.currentTimeMillis()
         _uiState.update { st ->
-            st.copy(threads = st.threads.map { th ->
-                if (th.id != threadId) th
-                else th.copy(
-                    messages = WsEnvelopeReducer.mergeDedupMessages(th.messages, listOf(optimistic)),
-                    needsUser = false,
-                    lastMessageAt = optimistic.ts,
-                    lastMessageFrom = "user",
-                    lastMessagePreview = optimistic.text.take(160)
-                )
-            })
+            ControllerActionHelpers.appendOptimisticUserMessage(st, threadId, clean, attachments.size, clientMsgId, nowMs)
         }
     }
 
@@ -303,12 +237,7 @@ class MuseDeskController(
         if (card.kind == ApprovalKind.DRAFT) {
             showToast(if (approve) "已提交草案批准请求…" else "已提交拒绝草案请求…")
         } else {
-            _uiState.update { st ->
-                st.copy(
-                    approvals = st.approvals.filterNot { it.id == card.id },
-                    toastMessage = if (approve) "已批准执行" else "已拒绝该请求"
-                )
-            }
+            _uiState.update { st -> ControllerActionHelpers.removeResolvedApproval(st, card, approve) }
         }
     }
 
@@ -372,11 +301,8 @@ class MuseDeskController(
         if (reduction.needsHostSync) requestHostSync()
         reduction.markReadThreadId?.let { emitMarkReadIfOwner(it) }
         reduction.catchUpThreadId?.let { sendCatchUpIfNeeded(it) }
-        val completed = reduction.completedAiMessage
-        if (completed != null && reduction.state.autoTtsEnabled && reduction.state.openThreadId == completed.first) {
-            val spoken = MessageDetailsParser.extractSpokenSummary(completed.second.text)
-            val agentName = reduction.state.agents.firstOrNull { it.id == completed.second.from }?.name ?: "AI 员工"
-            if (spoken.isNotBlank()) onAutoSpeakSummary(spoken, "$agentName 正在语音播报…")
+        ControllerActionHelpers.extractAutoSpeakPayload(reduction.state, reduction.completedAiMessage)?.let { (spoken, hint) ->
+            onAutoSpeakSummary(spoken, hint)
         }
         if (!isAppInForeground) {
             reduction.notifyTitleBodyThread?.let { (title, body, tid) ->

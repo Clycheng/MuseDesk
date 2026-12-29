@@ -191,11 +191,11 @@ object NativeMarkdownParser {
                     continue
                 }
             }
-            // Markdown link [label](url)
+            // Markdown link [label](url) with balanced parentheses support
             if (ch == '[') {
                 val closeBracket = findMatchingCloseBracket(text, i)
                 if (closeBracket > i && closeBracket + 1 < n && text[closeBracket + 1] == '(') {
-                    val closeParen = text.indexOf(')', closeBracket + 2)
+                    val closeParen = findMatchingCloseParen(text, closeBracket + 1)
                     if (closeParen > closeBracket + 2) {
                         val label = text.substring(i + 1, closeBracket)
                         val rawUrl = text.substring(closeBracket + 2, closeParen).trim()
@@ -320,6 +320,33 @@ object NativeMarkdownParser {
             }
             if (text[i] == ']') return i
             if (text[i] == '\n') return -1
+            i++
+        }
+        return -1
+    }
+
+    /**
+     * Finds the matching `)` for a Markdown link URL starting at `openIdx` (`(`).
+     * Supports balanced parentheses inside URLs (e.g. Wikipedia links) while stopping
+     * immediately on whitespace or line breaks so malformed links fall back to plain text.
+     */
+    private fun findMatchingCloseParen(text: String, openIdx: Int): Int {
+        var i = openIdx + 1
+        var depth = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c.isWhitespace()) return -1
+            if (c == '\\' && i + 1 < text.length) {
+                i += 2
+                continue
+            }
+            if (c == '(') {
+                depth++
+                if (depth > 4) return -1
+            } else if (c == ')') {
+                if (depth == 0) return i
+                depth--
+            }
             i++
         }
         return -1
