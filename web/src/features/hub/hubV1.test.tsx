@@ -79,14 +79,35 @@ function makeGroup(): Thread {
   };
 }
 
-describe('US-03H2 Hub V1 catalog & 3-format share codes (AC-1)', () => {
-  it('converts all 8 curated employees and 5 squad recipes (including 2 new squads) into valid ask-mode TeamBundles', () => {
+describe('US-03H2 + US-03P2 Hub catalog & 3-format share codes (AC-1)', () => {
+  it('converts all 8 curated employees and 6 squad recipes (including hub-ideas-inbox) into valid ask-mode TeamBundles', () => {
     expect(CURATED_EMPLOYEES).toHaveLength(8);
-    expect(HUB_SQUAD_RECIPES).toHaveLength(5);
+    expect(HUB_SQUAD_RECIPES).toHaveLength(6);
 
     const recipeIds = HUB_SQUAD_RECIPES.map((r) => r.recipeId);
     expect(recipeIds).toContain('hub-short-video-remake');
     expect(recipeIds).toContain('hub-market-pain-radar');
+    expect(recipeIds).toContain('hub-ideas-inbox');
+
+    const officialSkillSet = new Set([
+      'business-email', 'code-review-guard', 'contract-review', 'decision-memo',
+      'doc-structuring', 'editorial-critique', 'interview-prep', 'market-pain-miner',
+      'market-research', 'meeting-minutes', 'plain-tone-polish', 'prd-spec-writer',
+      'proposal-audit', 'short-video-deconstruct', 'short-video-fetch', 'social-copywriting',
+      'spreadsheet-insights', 'weekly-report',
+    ]);
+    const ideasInbox = HUB_SQUAD_RECIPES.find((r) => r.recipeId === 'hub-ideas-inbox');
+    expect(ideasInbox).toBeDefined();
+    expect(ideasInbox?.category).toBe('office');
+    expect(ideasInbox?.maxBounces).toBe(2);
+    expect(ideasInbox?.members).toHaveLength(3);
+    expect(ideasInbox?.steps).toHaveLength(3);
+    expect(ideasInbox?.steps[2].isReviewStep).toBe(true);
+    expect(ideasInbox?.steps[2].rejectTargetStepIndex).toBe(1);
+    expect(getMissingOfficialSkills(ideasInbox?.skillIds ?? [], officialSkillSet)).toEqual([]);
+    for (const member of ideasInbox?.members ?? []) {
+      expect(getMissingOfficialSkills(member.boundSkills, officialSkillSet)).toEqual([]);
+    }
 
     for (const emp of CURATED_EMPLOYEES) {
       const bundle = buildHubEmployeeBundle(emp, 'zh-CN');
@@ -268,7 +289,7 @@ describe('US-03H2 Hub modal rendering, double-click lock & member isolation (AC-
     expect(ownerHtml).toContain('data-testid="hub-tab-squads"');
     expect(ownerHtml).toContain('data-testid="hub-tab-share"');
     expect(ownerHtml).toContain('(8)');
-    expect(ownerHtml).toContain('(5)');
+    expect(ownerHtml).toContain('(6)');
 
     // Member host: HubModal renders empty, canOpenHubForHost=false, dispatchHubBundleImport blocked with 0 WS calls
     expect(canOpenHubForHost(memberHost)).toBe(false);
