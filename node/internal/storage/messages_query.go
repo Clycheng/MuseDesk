@@ -122,13 +122,13 @@ func (s *Store) ListThreadMessagesPage(threadID string, beforeID, afterID int64,
 	if afterID > 0 {
 		qrows, qerr := s.db.Query(
 			`SELECT `+messageRowSelectColumns+` FROM messages WHERE thread_id = ? AND id > ? ORDER BY id ASC LIMIT ?`,
-			tid, afterID, limit,
+			tid, afterID, limit+1,
 		)
 		if qerr != nil {
 			return nil, total, false, qerr
 		}
 		defer func() { _ = qrows.Close() }()
-		out := make([]MessageRow, 0)
+		out := make([]MessageRow, 0, limit+1)
 		for qrows.Next() {
 			m, serr := scanMessageRow(qrows)
 			if serr != nil {
@@ -136,7 +136,15 @@ func (s *Store) ListThreadMessagesPage(threadID string, beforeID, afterID int64,
 			}
 			out = append(out, m)
 		}
-		return out, total, false, qrows.Err()
+		if err = qrows.Err(); err != nil {
+			return nil, total, false, err
+		}
+		hasMoreAfter := false
+		if len(out) > limit {
+			hasMoreAfter = true
+			out = out[:limit]
+		}
+		return out, total, hasMoreAfter, nil
 	}
 
 	var qrows *sql.Rows

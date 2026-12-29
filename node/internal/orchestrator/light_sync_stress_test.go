@@ -884,4 +884,32 @@ func TestLightSync_LegacyCompatAndPageByteCapBoundary(t *testing.T) {
 			t.Fatalf("byte-capped pages out of order at %d: %d <= %d", i, collected[i].ID, collected[i-1].ID)
 		}
 	}
+
+	// 4. P2-1: Subsequent internal handleSync(ctx) without explicit caps preserves lastClientPaged=true.
+	orch.handleSync(context.Background())
+	mu.Lock()
+	internalSyncEnv := lastState
+	mu.Unlock()
+	if hp, _ := internalSyncEnv.Body["historyPaged"].(bool); !hp {
+		t.Fatalf("expected internal handleSync to reuse lastClientPaged=true, got historyPaged=%v", hp)
+	}
+
+	// 5. P2-2: afterId catch-up returns hasMoreAfter=true when > limit rows exist.
+	orch.handleThreadMessagesFetch(protocol.Envelope{
+		V:        1,
+		Type:     "thread.messages.fetch",
+		ThreadID: "th_cap",
+		Body: map[string]any{
+			"requestId": "after_more",
+			"threadId":  "th_cap",
+			"afterId":   collected[0].ID,
+			"limit":     5,
+		},
+	})
+	mu.Lock()
+	afterEnv := pages[len(pages)-1]
+	mu.Unlock()
+	if hasMoreAfter, _ := afterEnv.Body["hasMoreAfter"].(bool); !hasMoreAfter {
+		t.Fatalf("expected hasMoreAfter=true when >5 rows remain after cursor, got %+v", afterEnv.Body)
+	}
 }

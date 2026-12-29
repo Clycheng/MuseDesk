@@ -362,7 +362,12 @@ describe('US-03R2 paged_history_v1 light sync & lazy hydration', () => {
     let msgs = useWorkspaceStore.getState().threads[0].messages;
     expect(msgs.map((m) => m.id)).toEqual(['dm-a1_db_10', 'dm-a1_db_11', 'perm_live_1', 'st_live_1']);
 
-    // 2. older prepends and deduplicates overlapping dbId=10, clears loadingOlderByThread
+    // 2. canonical Go wire mode 'before' prepends older messages without wiping newer ones, deduplicates dbId=10, and compensates read cursor (CR P0-1)
+    useWorkspaceStore.setState({
+      readState: {
+        'h1:dm-a1': { countableCount: 2, lastTs: 2000, updatedAt: 2000 },
+      },
+    });
     useWorkspaceStore.getState().fetchThreadMessages('h1:dm-a1', { beforeId: 10, limit: 30 });
     expect(useWorkspaceStore.getState().loadingOlderByThread['h1:dm-a1']).toBe(true);
 
@@ -372,7 +377,7 @@ describe('US-03R2 paged_history_v1 light sync & lazy hydration', () => {
       threadId: 'dm-a1',
       body: {
         threadId: 'dm-a1',
-        mode: 'older',
+        mode: 'before',
         hasMoreBefore: false,
         totalMessages: 5,
         messages: [
@@ -384,6 +389,8 @@ describe('US-03R2 paged_history_v1 light sync & lazy hydration', () => {
     });
     expect(useWorkspaceStore.getState().loadingOlderByThread['h1:dm-a1']).toBeUndefined();
     expect(useWorkspaceStore.getState().threads[0].hasMoreBefore).toBe(false);
+    // Only Msg 9 (from: 'a1') is a countable unread message; Msg 8 (from: 'user') is excluded -> 2 + 1 = 3.
+    expect(useWorkspaceStore.getState().readState['h1:dm-a1']?.countableCount).toBe(3);
     msgs = useWorkspaceStore.getState().threads[0].messages;
     expect(msgs.map((m) => m.id)).toEqual([
       'dm-a1_db_8',
@@ -703,5 +710,163 @@ describe('US-03R2 paged_history_v1 light sync & lazy hydration', () => {
     expect(simpleHtml).toContain('私聊最新进展预览');
     expect(simpleHtml).toContain('TS_1700000010000');
     expect(simpleHtml).toContain('TS_1700000020000');
+  });
+
+  it('reconciles live-completed agent messages without dbId on afterId catch-up and message.persisted without duplicate bubbles (CR P1-1)', () => {
+    sendEnv({
+      type: 'host.state',
+      hostId: 'h1',
+      body: {
+        historyPaged: true,
+        agents: [{ id: 'a1', name: 'Alice', role: 'Dev', engine: 'antigravity', status: 'idle' }],
+        threads: [
+          {
+            id: 'dm-a1',
+            type: 'dm',
+            name: 'Alice',
+            agentIds: ['a1'],
+            historyPaged: true,
+            totalMessages: 1,
+            hasMoreBefore: true,
+            messages: [],
+          },
+        ],
+      },
+    });
+
+    sendEnv({
+      type: 'thread.messages.page',
+      hostId: 'h1',
+      threadId: 'dm-a1',
+      body: {
+        threadId: 'dm-a1',
+        mode: 'initial',
+        hasMoreBefore: false,
+        totalMessages: 1,
+        messages: [{ id: 100, from: 'user', text: '查一下状态', ts: 10_000 }],
+      },
+    });
+
+    // Simulate a live agent message completed locally without dbId yet (e.g. before reconnect).
+    useWorkspaceStore.setState((s) => ({
+      threads: s.threads.map((t) => ({
+        ...t,
+        messages: [
+          ...t.messages,
+          { id: 'live_dm-a1_1', from: 'h1:a1', text: '已核实全部正常。', streaming: false, ts: 11_000 },
+        ],
+      })),
+    }));
+
+    // afterId catch-up brings persisted dbId=101 -> must backfill in-place, zero duplicate bubbles.
+    sendEnv({
+      type: 'thread.messages.page',
+      hostId: 'h1',
+      threadId: 'dm-a1',
+      body: {
+        threadId: 'dm-a1',
+        mode: 'after',
+        totalMessages: 2,
+        messages: [{ id: 101, from: 'a1', text: '已核实全部正常。', stepCount: 3, ts: 11_050 }],
+      },
+    });
+
+    let msgs = useWorkspaceStore.getState().threads[0].messages;
+    expect(msgs).toHaveLength(2);
+    expect(msgs[1].id).toBe('dm-a1_db_101');
+    expect(msgs[1].dbId).toBe(101);
+    expect(msgs[1].stepCount).toBe(3);
+
+    // Also verify message.persisted backfills a newly finished local agent reply immediately.
+    useWorkspaceStore.setState((s) => ({
+      threads: s.threads.map((t) => ({
+        ...t,
+        messages: [
+          ...t.messages,
+          { id: 'live_dm-a1_2', from: 'h1:a1', text: '第二条实时回复', streaming: false, ts: 12_000 },
+        ],
+      })),
+    }));
+    sendEnv({
+      type: 'agent.event',
+      hostId: 'h1',
+      threadId: 'dm-a1',
+      agentId: 'a1',
+      body: { kind: 'message.persisted', messageId: 102, ts: 12_010 },
+    });
+    msgs = useWorkspaceStore.getState().threads[0].messages;
+    expect(msgs).toHaveLength(3);
+    expect(msgs[2].id).toBe('dm-a1_db_102');
+    expect(msgs[2].dbId).toBe(102);
+  });
+
+  it('clears in-flight loading locks on host offline so buttons re-enable after reconnect (CR P1-2) and chains hasMoreAfter (CR P2-2)', () => {
+    const sendSpy = vi.spyOn(hostWS, 'send').mockReturnValue(true);
+    sendEnv({
+      type: 'host.state',
+      hostId: 'h1',
+      body: {
+        historyPaged: true,
+        agents: [{ id: 'a1', name: 'Alice', role: 'Dev', engine: 'antigravity', status: 'idle' }],
+        threads: [
+          {
+            id: 'dm-a1',
+            type: 'dm',
+            name: 'Alice',
+            agentIds: ['a1'],
+            historyPaged: true,
+            totalMessages: 10,
+            hasMoreBefore: true,
+            messages: [],
+          },
+        ],
+      },
+    });
+    useWorkspaceStore.getState().fetchThreadMessages('h1:dm-a1', { beforeId: 50, limit: 30 });
+    useWorkspaceStore.getState().fetchMessageSteps('h1:dm-a1', 50);
+    useWorkspaceStore.getState().fetchMessageBody('h1:dm-a1', 50);
+    expect(useWorkspaceStore.getState().loadingOlderByThread['h1:dm-a1']).toBe(true);
+    expect(useWorkspaceStore.getState().loadingStepsByMsg['h1:dm-a1:50']).toBe(true);
+    expect(useWorkspaceStore.getState().loadingBodyByMsg['h1:dm-a1:50']).toBe(true);
+
+    // Host goes offline -> all 3 loading maps for h1 must be cleared.
+    sendEnv({
+      type: 'host.status',
+      hostId: 'h1',
+      body: { online: false },
+    });
+    expect(useWorkspaceStore.getState().loadingOlderByThread['h1:dm-a1']).toBeUndefined();
+    expect(useWorkspaceStore.getState().loadingStepsByMsg['h1:dm-a1:50']).toBeUndefined();
+    expect(useWorkspaceStore.getState().loadingBodyByMsg['h1:dm-a1:50']).toBeUndefined();
+
+    // User can immediately re-click after reconnect.
+    sendSpy.mockClear();
+    expect(useWorkspaceStore.getState().fetchThreadMessages('h1:dm-a1', { beforeId: 50, limit: 30 })).toBe(true);
+
+    // P2-2: hasMoreAfter=true chains follow-up afterId fetch bounded at most 5 times.
+    sendSpy.mockClear();
+    for (let i = 0; i < 6; i += 1) {
+      sendEnv({
+        type: 'thread.messages.page',
+        hostId: 'h1',
+        threadId: 'dm-a1',
+        body: {
+          threadId: 'dm-a1',
+          mode: 'after',
+          hasMoreAfter: true,
+          newestId: 200 + i,
+          totalMessages: 300,
+          messages: [{ id: 200 + i, from: 'a1', text: `Catchup ${i}`, ts: 20_000 + i }],
+        },
+      });
+    }
+    const afterFetches = sendSpy.mock.calls.filter(
+      (call) =>
+        call[0] === 'thread.messages.fetch' &&
+        typeof (call[3] as Record<string, unknown> | undefined)?.afterId === 'number',
+    );
+    expect(afterFetches).toHaveLength(5);
+    expect((afterFetches[0][3] as Record<string, unknown>).afterId).toBe(200);
+    expect((afterFetches[4][3] as Record<string, unknown>).afterId).toBe(204);
   });
 });

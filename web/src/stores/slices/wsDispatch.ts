@@ -17,7 +17,7 @@ import {
 } from '@/stores/slices/wireMappers';
 import { handleGenesisEnvelope } from '@/stores/slices/wsDispatchGenesis';
 import { handleHostStateEnvelope } from '@/stores/slices/wsDispatchHostState';
-import { handleMessagesPageEnvelope } from '@/stores/slices/wsDispatchMessagesPage';
+import { clearLoadingMapsForHost, handleMessagesPageEnvelope } from '@/stores/slices/wsDispatchMessagesPage';
 import { handleFsAndArchiveEnvelope } from '@/stores/slices/wsDispatchFs';
 import { handleEntityAndWorkspaceEnvelope } from '@/stores/slices/wsDispatchWorkspace';
 import { handleDraftEnvelope } from '@/stores/slices/wsDispatchDrafts';
@@ -80,6 +80,7 @@ export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchS
         if (!online) {
           rejectAllPendingUploads('主机已离线，上传中断');
           clearGenesisWatchdog(hostId);
+          clearLoadingMapsForHost(hostId, get, set);
         } else {
           lastDisconnectDiagByHost.delete(hostId);
         }

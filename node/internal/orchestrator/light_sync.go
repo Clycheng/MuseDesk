@@ -364,10 +364,18 @@ func (o *Orchestrator) handleThreadMessagesFetch(env protocol.Envelope) {
 		return
 	}
 
-	rows, total, hasMoreBefore, err := o.store.ListThreadMessagesPage(tid, beforeID, afterID, limit)
+	rows, total, hasMoreEdge, err := o.store.ListThreadMessagesPage(tid, beforeID, afterID, limit)
 	if err != nil {
 		emitEmpty(err.Error())
 		return
+	}
+
+	hasMoreBefore := false
+	hasMoreAfter := false
+	if mode == "after" {
+		hasMoreAfter = hasMoreEdge
+	} else {
+		hasMoreBefore = hasMoreEdge
 	}
 
 	records := make([]MessageRecord, 0, len(rows))
@@ -376,8 +384,12 @@ func (o *Orchestrator) handleThreadMessagesFetch(env protocol.Envelope) {
 	}
 
 	kept, trimmed := packMessagesPageUnderBudget(records, mode, maxMessagesPageBytes-messagesPageEnvelopeHeadroom)
-	if trimmed && mode != "after" {
-		hasMoreBefore = true
+	if trimmed {
+		if mode == "after" {
+			hasMoreAfter = true
+		} else {
+			hasMoreBefore = true
+		}
 	}
 
 	var oldestID, newestID int64
@@ -386,7 +398,7 @@ func (o *Orchestrator) handleThreadMessagesFetch(env protocol.Envelope) {
 		newestID = kept[len(kept)-1].ID
 	}
 
-	o.sendEnv("thread.messages.page", tid, "", map[string]any{
+	respBody := map[string]any{
 		"requestId":     reqID,
 		"threadId":      tid,
 		"mode":          mode,
@@ -395,7 +407,11 @@ func (o *Orchestrator) handleThreadMessagesFetch(env protocol.Envelope) {
 		"hasMoreBefore": hasMoreBefore,
 		"oldestId":      oldestID,
 		"newestId":      newestID,
-	})
+	}
+	if mode == "after" {
+		respBody["hasMoreAfter"] = hasMoreAfter
+	}
+	o.sendEnv("thread.messages.page", tid, "", respBody)
 }
 
 func (o *Orchestrator) handleMessageStepsFetch(env protocol.Envelope) {

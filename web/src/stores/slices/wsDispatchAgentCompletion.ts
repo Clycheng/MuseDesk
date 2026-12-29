@@ -268,5 +268,37 @@ export function handleAgentCompletionEvent(
     return true;
   }
 
+  if (b.kind === 'message.persisted') {
+    const rawMsgId = typeof b.messageId === 'number' && b.messageId > 0 ? Math.floor(b.messageId) : 0;
+    if (!rawMsgId || !aid) return true;
+    set({
+      threads: get().threads.map((t) => {
+        if (t.id !== tid) return t;
+        if (t.messages.some((m) => m.dbId === rawMsgId)) return t;
+        const rawTid = t.rawId || (tid.includes(':') ? tid.slice(tid.indexOf(':') + 1) : tid);
+        const stableId = rawTid ? `${rawTid}_db_${rawMsgId}` : undefined;
+        let matchIdx = -1;
+        for (let i = t.messages.length - 1; i >= 0; i -= 1) {
+          const m = t.messages[i];
+          if (m.from === aid && !m.streaming && !m.approval && !(typeof m.dbId === 'number' && m.dbId > 0)) {
+            matchIdx = i;
+            break;
+          }
+        }
+        if (matchIdx < 0) return t;
+        const nextMsgs = t.messages.slice();
+        const prevMsg = nextMsgs[matchIdx];
+        nextMsgs[matchIdx] = {
+          ...prevMsg,
+          ...(stableId ? { id: stableId } : {}),
+          dbId: rawMsgId,
+          ...(typeof b.ts === 'number' && b.ts > 0 && !prevMsg.ts ? { ts: b.ts } : {}),
+        };
+        return { ...t, messages: nextMsgs };
+      }),
+    });
+    return true;
+  }
+
   return false;
 }

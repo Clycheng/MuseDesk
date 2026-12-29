@@ -41,6 +41,7 @@ type hostSyncState struct {
 	lastSentAt       time.Time
 	pendingTimer     *time.Timer
 	pendingPagedHist bool
+	lastClientPaged  bool
 	emergencyUntil   time.Time
 	emergencyReason  string
 	emergencyTTL     time.Duration
@@ -133,10 +134,17 @@ func (o *Orchestrator) effectiveSyncMinInterval() time.Duration {
 	return defaultHostSyncMinInterval
 }
 
-// handleSync emits a full host.state snapshot with a lightweight coalesce window:
-// the first call fires immediately (0ms delay), and rapid follow-ups within
-// syncMinInterval (default 500ms) coalesce into at most one trailing sync.
+// handleSync emits a host.state snapshot with a lightweight coalesce window:
+// internal callers reuse the most recently negotiated client pagination capability
+// (paged_history_v1) so modern clients never receive legacy multi-megabyte snapshots.
 func (o *Orchestrator) handleSync(ctx context.Context) {
+	o.hostSync.mu.Lock()
+	usePaged := o.hostSync.lastClientPaged
+	o.hostSync.mu.Unlock()
+	if usePaged {
+		o.handleSyncWithCapabilities(ctx, []string{capPagedHistoryV1})
+		return
+	}
 	o.handleSyncWithCapabilities(ctx, nil)
 }
 
@@ -144,6 +152,9 @@ func (o *Orchestrator) handleSyncWithCapabilities(ctx context.Context, caps []st
 	paged := hasCapability(caps, capPagedHistoryV1)
 	now := time.Now()
 	o.hostSync.mu.Lock()
+	if caps != nil {
+		o.hostSync.lastClientPaged = paged
+	}
 	minInterval := o.effectiveSyncMinInterval()
 	if minInterval <= 0 || o.hostSync.lastSentAt.IsZero() || now.Sub(o.hostSync.lastSentAt) >= minInterval {
 		if o.hostSync.pendingTimer != nil {

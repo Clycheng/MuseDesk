@@ -22,7 +22,7 @@ import {
 } from '@/stores/slices/wireMappers';
 import { mapAdminPlanPreviewFromWire, mapAdminReceiptsFromWire } from '@/stores/slices/adminMappers';
 import { applyPendingDraftCounts, reconcilePendingDraftsForHost } from '@/stores/slices/wsDispatchDrafts';
-import { getMaxDbId } from '@/stores/slices/wsDispatchMessagesPage';
+import { clearLoadingMapsForHost, getMaxDbId } from '@/stores/slices/wsDispatchMessagesPage';
 import { parseThreadRunStatus } from '@/stores/slices/wsDispatchRuntime';
 import type { QueuedMessageItem, StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
 import type {
@@ -412,6 +412,7 @@ export function handleHostStateEnvelope(
   }
 
   set(patch);
+  clearLoadingMapsForHost(hostId, get, set);
   const resolvedActiveTid = patch.activeThreadId as string | null;
   if (resolvedActiveTid) {
     const activeT = finalMergedThreads.find((t) => t.id === resolvedActiveTid && t.hostId === hostId);

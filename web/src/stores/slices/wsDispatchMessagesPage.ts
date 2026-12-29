@@ -1,11 +1,12 @@
 import { hostWS } from '@/lib/ws';
-import { isCountableUnreadMessage, mergeCommittedAttachments } from '@musedesk/core';
+import { isCountableUnreadMessage } from '@musedesk/core';
 import {
   resolveRawThreadId,
   saveHostReadState,
   scopedThreadKey,
 } from '@/stores/slices/storeHelpers';
 import { mapWireMessage } from '@/stores/slices/wireMappers';
+import { mergeAfterPage, mergeInitialPage, mergeOlderPage } from '@/stores/slices/wsDispatchMessagesPageMerge';
 import type { StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
 import type { ChatMessage, Thread, WsEnvelope } from '@/types/musedesk';
 
@@ -27,6 +28,42 @@ export const EMPTY_MESSAGES_PAGE_STATE: Pick<
   loadingStepsByMsg: {},
   loadingBodyByMsg: {},
 };
+
+const MAX_AFTER_CHAIN_PAGES = 5;
+const afterChainCountByThread = new Map<string, number>();
+
+export function clearLoadingMapsForHost(hostId: string, get: StoreGet, set: StoreSet): void {
+  if (!hostId) return;
+  const prefix = `${hostId}:`;
+  const prune = (
+    map: Record<string, boolean> | undefined,
+  ): { next: Record<string, boolean>; changed: boolean } => {
+    if (!map) return { next: {}, changed: false };
+    let changed = false;
+    const next: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(map)) {
+      if (k.startsWith(prefix)) {
+        changed = true;
+      } else {
+        next[k] = v;
+      }
+    }
+    return { next: changed ? next : map, changed };
+  };
+  const older = prune(get().loadingOlderByThread);
+  const steps = prune(get().loadingStepsByMsg);
+  const body = prune(get().loadingBodyByMsg);
+  for (const key of afterChainCountByThread.keys()) {
+    if (key.startsWith(prefix)) afterChainCountByThread.delete(key);
+  }
+  if (older.changed || steps.changed || body.changed) {
+    set({
+      ...(older.changed ? { loadingOlderByThread: older.next } : {}),
+      ...(steps.changed ? { loadingStepsByMsg: steps.next } : {}),
+      ...(body.changed ? { loadingBodyByMsg: body.next } : {}),
+    });
+  }
+}
 
 export function messageLazyKey(fullTid: string, dbId: number): string {
   return `${fullTid}:${dbId}`;
@@ -124,89 +161,6 @@ export function createMessagesPageSlice(set: StoreSet, get: StoreGet): MessagesP
   };
 }
 
-function mergeInitialPage(prevMessages: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
-  const next: ChatMessage[] = [...incoming];
-  const seenIds = new Set(next.map((m) => m.id));
-  const seenDbIds = new Set(next.map((m) => m.dbId).filter((x): x is number => typeof x === 'number'));
-  const seenApprovalReqIds = new Set(
-    next.map((m) => m.approval?.reqId).filter((x): x is string => Boolean(x)),
-  );
-  for (const pm of prevMessages) {
-    if (pm.streaming) {
-      if (!seenIds.has(pm.id)) {
-        next.push(pm);
-        seenIds.add(pm.id);
-      }
-      continue;
-    }
-    if (pm.approval && (!pm.approval.done || pm.approval.kind === 'platform_admin_plan')) {
-      const reqId = pm.approval.reqId || '';
-      if (seenIds.has(pm.id)) continue;
-      if (reqId && seenApprovalReqIds.has(reqId)) continue;
-      if (typeof pm.dbId === 'number' && seenDbIds.has(pm.dbId)) continue;
-      next.push(pm);
-      seenIds.add(pm.id);
-      if (reqId) seenApprovalReqIds.add(reqId);
-    }
-  }
-  return next;
-}
-
-function mergeOlderPage(
-  prevMessages: ChatMessage[],
-  incoming: ChatMessage[],
-): { messages: ChatMessage[]; prepended: ChatMessage[] } {
-  const existingIds = new Set(prevMessages.map((m) => m.id));
-  const existingDbIds = new Set(
-    prevMessages.map((m) => m.dbId).filter((x): x is number => typeof x === 'number'),
-  );
-  const prepended: ChatMessage[] = [];
-  for (const m of incoming) {
-    if (existingIds.has(m.id)) continue;
-    if (typeof m.dbId === 'number' && existingDbIds.has(m.dbId)) continue;
-    existingIds.add(m.id);
-    if (typeof m.dbId === 'number') existingDbIds.add(m.dbId);
-    prepended.push(m);
-  }
-  return { messages: [...prepended, ...prevMessages], prepended };
-}
-
-function mergeAfterPage(prevMessages: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
-  const nonStreaming: ChatMessage[] = [];
-  const trailingStreaming: ChatMessage[] = [];
-  for (const pm of prevMessages) {
-    if (pm.streaming) trailingStreaming.push(pm);
-    else nonStreaming.push(pm);
-  }
-  const existingIds = new Set(nonStreaming.map((m) => m.id));
-  const existingDbIds = new Set(
-    nonStreaming.map((m) => m.dbId).filter((x): x is number => typeof x === 'number'),
-  );
-  for (const m of incoming) {
-    if (typeof m.dbId === 'number' && existingDbIds.has(m.dbId)) continue;
-    if (existingIds.has(m.id)) continue;
-    if (m.clientMsgId) {
-      const cidIdx = nonStreaming.findIndex((x) => x.clientMsgId === m.clientMsgId);
-      if (cidIdx >= 0) {
-        const existing = nonStreaming[cidIdx];
-        const mergedAtts = mergeCommittedAttachments(existing.attachments, m.attachments);
-        nonStreaming[cidIdx] = {
-          ...existing,
-          ...m,
-          id: existing.id,
-          ...(mergedAtts && mergedAtts.length > 0 ? { attachments: mergedAtts } : {}),
-        };
-        if (typeof m.dbId === 'number') existingDbIds.add(m.dbId);
-        continue;
-      }
-    }
-    nonStreaming.push(m);
-    existingIds.add(m.id);
-    if (typeof m.dbId === 'number') existingDbIds.add(m.dbId);
-  }
-  return [...nonStreaming, ...trailingStreaming];
-}
-
 function clearMapKey(map: Record<string, boolean>, key: string): Record<string, boolean> {
   if (!map[key]) return map;
   const next = { ...map };
@@ -225,10 +179,13 @@ export function handleMessagesPageEnvelope(
     const rawTid = String(b.threadId || env.threadId || '').trim();
     if (!rawTid) return true;
     const fullTid = scopedThreadKey(hostId, rawTid);
-    const mode = b.mode === 'older' || b.mode === 'after' ? b.mode : 'initial';
+    const mode =
+      b.mode === 'before' || b.mode === 'older' ? 'older' : b.mode === 'after' ? 'after' : 'initial';
     const rawMsgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>) : [];
     const incoming = rawMsgs.map((m, idx) => mapWireMessage(hostId, rawTid, m, idx));
     const hasMoreBefore = typeof b.hasMoreBefore === 'boolean' ? b.hasMoreBefore : undefined;
+    const hasMoreAfter = b.hasMoreAfter === true;
+    const newestId = typeof b.newestId === 'number' && b.newestId > 0 ? b.newestId : getMaxDbId(incoming);
     const totalMessages = typeof b.totalMessages === 'number' ? b.totalMessages : undefined;
     const nextLoadingOlder =
       mode === 'older' || mode === 'initial'
@@ -304,6 +261,19 @@ export function handleMessagesPageEnvelope(
     }
 
     set(patch);
+    if (mode === 'after') {
+      if (hasMoreAfter && newestId > 0) {
+        const prevChain = afterChainCountByThread.get(fullTid) ?? 0;
+        if (prevChain < MAX_AFTER_CHAIN_PAGES) {
+          afterChainCountByThread.set(fullTid, prevChain + 1);
+          get().fetchThreadMessages(fullTid, { afterId: newestId, limit: 50 });
+        } else {
+          afterChainCountByThread.delete(fullTid);
+        }
+      } else {
+        afterChainCountByThread.delete(fullTid);
+      }
+    }
     return true;
   }
 
