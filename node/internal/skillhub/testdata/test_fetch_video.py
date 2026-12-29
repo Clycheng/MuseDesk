@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 SCRIPT_PATH = (
@@ -140,6 +142,47 @@ class FetchVideoTests(unittest.TestCase):
         res = self.mod.parse_douyin_router_html(html, "https://v.douyin.com/x/", "https://v.douyin.com/x/")
         self.assertFalse(res["ok"])
         self.assertIn("non-HTTP", res["error"])
+
+    def test_is_safe_http_url_and_redirect_handler_security(self) -> None:
+        for ok_url in (
+            "https://www.iesdouyin.com/share/video/123456/",
+            "https://cdn.example.com:443/video.mp4",
+            "http://cdn.example.com:80/video.mp4",
+        ):
+            self.assertTrue(self.mod.is_safe_http_url(ok_url), f"expected safe URL: {ok_url}")
+
+        for bad_url in (
+            "https://cdn.example.com:8443/video.mp4",
+            "http://cdn.example.com:8080/video.mp4",
+            "https://cdn.example.com:99999/video.mp4",
+            "https://user:pass@cdn.example.com/video.mp4",
+            "http://127.0.0.1/internal",
+            "https://[::1]/internal",
+            "https://[::ffff:127.0.0.1]/internal",
+            "http://169.254.169.254/latest/meta-data",
+            "http://100.64.0.1/internal",
+            "https://10.0.0.5/internal",
+            "https://192.168.1.1/admin",
+            "https://localhost/admin",
+            "https://localhost./admin",
+            "file:///etc/passwd",
+        ):
+            self.assertFalse(self.mod.is_safe_http_url(bad_url), f"expected unsafe URL rejected: {bad_url}")
+
+        handler = self.mod.SafeHttpRedirectHandler()
+        orig = urllib.request.Request("https://www.iesdouyin.com/share/video/123456/")
+        for bad_redir in (
+            "https://cdn.example.com:8443/video.mp4",
+            "http://cdn.example.com:8080/video.mp4",
+            "http://127.0.0.1/admin",
+            "file:///etc/passwd",
+        ):
+            with self.assertRaises(urllib.error.URLError):
+                handler.redirect_request(orig, None, 302, "Found", {}, bad_redir)
+
+        allowed = handler.redirect_request(orig, None, 302, "Found", {}, "https://cdn.example.com/v2.mp4")
+        self.assertIsNotNone(allowed)
+        self.assertEqual(allowed.full_url, "https://cdn.example.com/v2.mp4")
 
     def test_try_douyin_mobile_share_dry_run_and_download(self) -> None:
         router = {

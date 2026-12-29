@@ -66,6 +66,9 @@ def validate_allowed_https_url(url: str) -> str:
         raise ValueError(f"disallowed url scheme or host: {parsed.scheme}://{host}")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("credentials in URL are not allowed")
+    port = parsed.port
+    if port not in (None, 443):
+        raise ValueError(f"disallowed non-standard HTTPS port: {port}")
     return parsed.geturl()
 
 
