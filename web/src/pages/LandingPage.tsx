@@ -14,6 +14,7 @@ import { FeatureDeckScene } from '@/components/landing/FeatureDeckScene';
 import { LandingDeploySection, OssWaitlistFallbackModal } from '@/components/landing/LandingDeploySection';
 import { ScrollRulerRail, type RailStop } from '@/components/landing/ScrollRulerRail';
 import { LandingExtensionSlot } from '@/plugins/edition';
+import { InteractiveScenarioReplay } from '@/features/landing/InteractiveScenarioReplay';
 import { useT } from '@/lib/i18n';
 import '@/styles/landing-choreo.css';
 
@@ -22,6 +23,7 @@ type Mood = 'blue' | 'violet' | 'teal' | 'amber';
 const WORDMARK_LETTERS = [...'MuseDesk'];
 
 const RAIL_STOPS: RailStop[] = [
+  { id: 'replay', labelZh: '场景回放', labelEn: 'Replay' },
   { id: 'paths', labelZh: '上手方式', labelEn: 'Get Started' },
   { id: 'core', labelZh: '模型热切', labelEn: 'Hot Swap' },
   { id: 'memory', labelZh: '防失忆记忆', labelEn: 'Memory' },
@@ -365,7 +367,7 @@ export function LandingPage() {
 
             <div className="mt-10 flex flex-col items-center">
               <a
-                href="#paths"
+                href="#replay"
                 className="mb-3 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold text-[var(--ink-2)] transition hover:text-[var(--ink)]"
                 style={{ background: 'var(--mood-block)' }}
               >
@@ -386,6 +388,7 @@ export function LandingPage() {
           </div>
         </section>
 
+        <InteractiveScenarioReplay />
         <UserPathsSection onJumpToDeploy={jumpToDeploy} />
         <CoreFlowScene />
         <MemoryStackScene />
