@@ -337,7 +337,7 @@ func adminToolDefinitions() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "musedesk_admin_list_resources",
-			"description": "Read-only platform inventory for the dedicated Platform Secretary. Lists sanitized workspaces, employees (agents), groups, official/private skills, ready engines, and local node summary before drafting a team setup plan.",
+			"description": "Read-only platform inventory for the dedicated Platform Secretary. Lists sanitized workspaces, employees (agents), groups, official/private skills, ready engines, same-workspace schedules, and local node summary before drafting a team setup plan.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -345,7 +345,7 @@ func adminToolDefinitions() []map[string]any {
 						"type": "array",
 						"items": map[string]any{
 							"type": "string",
-							"enum": []string{"workspaces", "agents", "groups", "skills", "engines", "node"},
+							"enum": []string{"workspaces", "agents", "groups", "skills", "engines", "schedules", "node"},
 						},
 						"description": "Optional subset of resource scopes to return. Defaults to all scopes.",
 					},
@@ -487,6 +487,41 @@ func adminToolDefinitions() []map[string]any {
 						"maxItems":    5,
 						"items":       map[string]any{"type": "string"},
 						"description": "Same-workspace idle groupIds to delete (Option B: <=30m direct user turn free-deletes; >30m/mixed/relayed requires approval).",
+					},
+					"upsertSchedules": map[string]any{
+						"type":        "array",
+						"maxItems":    5,
+						"description": "Up to 5 same-workspace scheduled tasks (cron >=5m or once >now+30s; always requires Owner click approval; blocked on voice/member turns).",
+						"items": map[string]any{
+							"type":     "object",
+							"required": []string{"name", "threadId", "prompt", "kind"},
+							"properties": map[string]any{
+								"id":                map[string]any{"type": "string", "description": "Existing same-workspace scheduleId when updating."},
+								"name":              map[string]any{"type": "string", "description": "Schedule name (1-48 chars; duplicate name without id/overwriteExisting returns 409)."},
+								"threadId":          map[string]any{"type": "string", "description": "Target same-workspace DM or group threadId."},
+								"prompt":            map[string]any{"type": "string", "description": "Scheduled instruction prompt (1-2000 chars)."},
+								"kind":              map[string]any{"type": "string", "enum": []string{"cron", "once"}},
+								"cronExpr":          map[string]any{"type": "string", "description": "5-field cron expression with >=5m minimum gap between triggers."},
+								"runAtMs":           map[string]any{"type": "integer", "description": "Epoch milliseconds (>now+30s) when kind='once'."},
+								"enabled":           map[string]any{"type": "boolean"},
+								"notifyChannels":    map[string]any{"type": "boolean"},
+								"probeType":         map[string]any{"type": "string"},
+								"overwriteExisting": map[string]any{"type": "boolean", "description": "Set true to explicitly update a same-workspace schedule with the same name."},
+							},
+						},
+					},
+					"toggleSchedules": map[string]any{
+						"type":        "array",
+						"maxItems":    5,
+						"description": "Up to 5 same-workspace schedules to enable/disable (always requires Owner click approval; blocked on voice/member turns).",
+						"items": map[string]any{
+							"type":     "object",
+							"required": []string{"scheduleId", "enabled"},
+							"properties": map[string]any{
+								"scheduleId": map[string]any{"type": "string"},
+								"enabled":    map[string]any{"type": "boolean"},
+							},
+						},
 					},
 				},
 			},

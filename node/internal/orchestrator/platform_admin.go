@@ -140,6 +140,7 @@ type AdminResourcesResult struct {
 	Groups     []AdminGroupItem     `json:"groups,omitempty"`
 	Skills     []AdminSkillItem     `json:"skills,omitempty"`
 	Engines    []AdminEngineItem    `json:"engines,omitempty"`
+	Schedules  []AdminScheduleItem  `json:"schedules,omitempty"`
 	Node       *AdminNodeSummary    `json:"node,omitempty"`
 }
 
@@ -180,29 +181,33 @@ type AdminCreateGroupInput struct {
 }
 
 type AdminApplyPlanRequest struct {
-	Summary        string                          `json:"summary"`
-	CreateAgents   []AdminCreateAgentInput         `json:"createAgents,omitempty"`
-	UpdateAgents   []protocol.AdminUpdateAgentSpec `json:"updateAgents,omitempty"`
-	CreateGroups   []AdminCreateGroupInput         `json:"createGroups,omitempty"`
-	UpdateGroups   []AdminUpdateGroupInput         `json:"updateGroups,omitempty"`
-	DeleteAgentIDs []string                        `json:"deleteAgentIds,omitempty"`
-	DeleteGroupIDs []string                        `json:"deleteGroupIds,omitempty"`
+	Summary         string                          `json:"summary"`
+	CreateAgents    []AdminCreateAgentInput         `json:"createAgents,omitempty"`
+	UpdateAgents    []protocol.AdminUpdateAgentSpec `json:"updateAgents,omitempty"`
+	CreateGroups    []AdminCreateGroupInput         `json:"createGroups,omitempty"`
+	UpdateGroups    []AdminUpdateGroupInput         `json:"updateGroups,omitempty"`
+	DeleteAgentIDs  []string                        `json:"deleteAgentIds,omitempty"`
+	DeleteGroupIDs  []string                        `json:"deleteGroupIds,omitempty"`
+	UpsertSchedules []AdminUpsertScheduleInput      `json:"upsertSchedules,omitempty"`
+	ToggleSchedules []AdminToggleScheduleInput      `json:"toggleSchedules,omitempty"`
 }
 
 type AdminApplyPlanResult struct {
-	OK            bool                            `json:"ok"`
-	Status        string                          `json:"status"`
-	AuditID       string                          `json:"auditId,omitempty"`
-	DraftID       string                          `json:"draftId,omitempty"`
-	PayloadHash   string                          `json:"payloadHash,omitempty"`
-	CreatedAgents []protocol.AdminCreatedAgentRef `json:"createdAgents,omitempty"`
-	UpdatedAgents []protocol.AdminUpdatedAgentRef `json:"updatedAgents,omitempty"`
-	CreatedGroups []protocol.AdminCreatedGroupRef `json:"createdGroups,omitempty"`
-	UpdatedGroups []AdminUpdatedGroupRef          `json:"updatedGroups,omitempty"`
-	DeletedAgents []AdminDeletedEntityRef         `json:"deletedAgents,omitempty"`
-	DeletedGroups []AdminDeletedEntityRef         `json:"deletedGroups,omitempty"`
-	FreeDelete    bool                            `json:"freeDelete,omitempty"`
-	Message       string                          `json:"message"`
+	OK                bool                            `json:"ok"`
+	Status            string                          `json:"status"`
+	AuditID           string                          `json:"auditId,omitempty"`
+	DraftID           string                          `json:"draftId,omitempty"`
+	PayloadHash       string                          `json:"payloadHash,omitempty"`
+	CreatedAgents     []protocol.AdminCreatedAgentRef `json:"createdAgents,omitempty"`
+	UpdatedAgents     []protocol.AdminUpdatedAgentRef `json:"updatedAgents,omitempty"`
+	CreatedGroups     []protocol.AdminCreatedGroupRef `json:"createdGroups,omitempty"`
+	UpdatedGroups     []AdminUpdatedGroupRef          `json:"updatedGroups,omitempty"`
+	DeletedAgents     []AdminDeletedEntityRef         `json:"deletedAgents,omitempty"`
+	DeletedGroups     []AdminDeletedEntityRef         `json:"deletedGroups,omitempty"`
+	UpsertedSchedules []AdminScheduleActionRef        `json:"upsertedSchedules,omitempty"`
+	ToggledSchedules  []AdminScheduleActionRef        `json:"toggledSchedules,omitempty"`
+	FreeDelete        bool                            `json:"freeDelete,omitempty"`
+	Message           string                          `json:"message"`
 }
 
 // IsAgentPlatformAdmin reports whether agentID currently holds authoritative platform admin permission.
@@ -627,14 +632,7 @@ func (o *Orchestrator) ListAdminResourcesForThread(callerThreadID, callerAgentID
 	sort.Slice(threadList, func(i, j int) bool { return threadList[i].ID < threadList[j].ID })
 
 	scopeSet := map[string]bool{}
-	validScopes := map[string]bool{
-		"workspaces": true,
-		"agents":     true,
-		"groups":     true,
-		"skills":     true,
-		"engines":    true,
-		"node":       true,
-	}
+	validScopes := map[string]bool{"workspaces": true, "agents": true, "groups": true, "skills": true, "engines": true, "schedules": true, "node": true}
 	for _, sc := range scopes {
 		k := strings.ToLower(strings.TrimSpace(sc))
 		if validScopes[k] {
@@ -917,6 +915,9 @@ func (o *Orchestrator) ListAdminResourcesForThread(callerThreadID, callerAgentID
 			DefaultWorkspaceName: defName,
 		}
 	}
+	if scopeSet["schedules"] {
+		res.Schedules = o.listAdminSchedules(callerScopeID, wsByID, wsByPath, matchesQuery)
+	}
 
 	return http.StatusOK, res
 }
@@ -1194,9 +1195,9 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		o.mu.Unlock()
 		return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, req.Summary, "blocked_relayed_turn", nil, "L2 orchestration plans require an active turn bound to the caller")
 	}
-	if turn.MemberOrigin {
+	if code, status, detail := checkAdminTurnOrigin(turn, req); code != 0 {
 		o.mu.Unlock()
-		return o.failAdminPlan(http.StatusForbidden, aid, callerName, tid, req.Summary, "blocked_member_origin", nil, "platform secretary admin plans are strictly forbidden on team collaborator turns")
+		return o.failAdminPlan(code, aid, callerName, tid, req.Summary, status, nil, detail)
 	}
 	nonUserTurn := turn.HopCount > 0 || turn.GroupRelayHop > 0 || turn.TriggerMode == TriggerModeSystem || turn.TriggerMode != "user"
 	o.mu.Unlock()
@@ -1207,13 +1208,8 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	if req.Summary == "" || utf8.RuneCountInString(req.Summary) > AdminMaxSummaryRunes {
 		return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, fmt.Sprintf("summary is required and must be at most %d characters", AdminMaxSummaryRunes))
 	}
-	if len(req.CreateAgents) == 0 && len(req.UpdateAgents) == 0 && len(req.CreateGroups) == 0 && len(req.UpdateGroups) == 0 && len(delAgentIDs) == 0 && len(delGroupIDs) == 0 {
-		return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "invalid_plan", nil, "plan must include at least one create, update, or delete action")
-	}
-	if len(req.CreateAgents) > AdminMaxCreateAgents || len(req.UpdateAgents) > AdminMaxUpdateAgents || len(req.CreateGroups) > AdminMaxCreateGroups ||
-		len(req.UpdateGroups) > AdminMaxUpdateGroups || len(delAgentIDs) > AdminMaxDeleteAgents || len(delGroupIDs) > AdminMaxDeleteGroups {
-		detail := fmt.Sprintf("plan exceeds batch limits (max create %d/%d, update %d/%d, delete %d/%d)", AdminMaxCreateAgents, AdminMaxCreateGroups, AdminMaxUpdateAgents, AdminMaxUpdateGroups, AdminMaxDeleteAgents, AdminMaxDeleteGroups)
-		return o.failAdminPlan(http.StatusBadRequest, aid, callerName, tid, req.Summary, "blocked_plan_limit", nil, detail)
+	if code, status, detail := checkAdminPlanBatchBounds(req, delAgentIDs, delGroupIDs); code != 0 {
+		return o.failAdminPlan(code, aid, callerName, tid, req.Summary, status, nil, detail)
 	}
 
 	_, wsByID, wsByPath := o.loadAdminWorkspaceMaps()
@@ -1576,10 +1572,14 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	if delCode != 0 {
 		return o.failAdminPlan(delCode, aid, callerName, tid, req.Summary, delStatus, buildAdminDeleteAuditSummary(prepDeletes, false), delDetail)
 	}
+	prepScheds, scCode, scStatus, scDetail := o.validateAdminSchedulePlan(callerScopeID, req.UpsertSchedules, req.ToggleSchedules, delAgentIDs, delGroupIDs, wsByID, wsByPath)
+	if scCode != 0 {
+		return o.failAdminPlan(scCode, aid, callerName, tid, req.Summary, scStatus, nil, scDetail)
+	}
 
 	// Step 5B: Non-user / relayed / system turns route to immutable draft_plans (never free-delete or direct-update on relayed turns).
 	if nonUserTurn {
-		if len(prepAgentUpdates) > 0 || len(prepUpdates) > 0 || len(delAgentIDs) > 0 || len(delGroupIDs) > 0 {
+		if len(prepAgentUpdates) > 0 || len(prepUpdates) > 0 || len(delAgentIDs) > 0 || len(delGroupIDs) > 0 || prepScheds.hasOps() {
 			return o.finalizeExtendedAdminPlanAsDraft(aid, callerName, tid, callerScopeID, callerWSPath, req, prepDeletes)
 		}
 		return o.finalizeAdminPlanAsDraft(aid, callerName, tid, callerScopeID, callerWSPath, req)
@@ -1661,7 +1661,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		preview.CreateGroups = append(preview.CreateGroups, gp)
 	}
 
-	previewPayload := buildAdminPlanPreviewPayload(preview, prepUpdates, prepDeletes)
+	previewPayload := buildAdminPlanPreviewPayload(preview, prepUpdates, prepDeletes, prepScheds)
 	riskLevel := "medium"
 	if len(delAgentIDs) > 0 || len(delGroupIDs) > 0 {
 		riskLevel = "high"
@@ -1779,10 +1779,14 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		return o.failAdminPlan(code, aid, callerName, tid, req.Summary, status, nil, detail)
 	}
 	if code, status, detail := o.reverifyAdminDeleteGuardrails(aid, callerScopeID, prepDeletes, wsByID, wsByPath); code != 0 {
-		o.sendEnv("agent.event", tid, aid, map[string]any{
-			"kind": "permission.resolved", "requestId": reqID, "permissionKind": "platform_admin_plan", "decision": "declined",
-		})
+		o.sendEnv("agent.event", tid, aid, map[string]any{"kind": "permission.resolved", "requestId": reqID, "permissionKind": "platform_admin_plan", "decision": "declined"})
 		return o.failAdminPlan(code, aid, callerName, tid, req.Summary, status, buildAdminDeleteAuditSummary(prepDeletes, false), detail)
+	}
+	if reScheds, code, status, detail := o.validateAdminSchedulePlan(callerScopeID, req.UpsertSchedules, req.ToggleSchedules, delAgentIDs, delGroupIDs, wsByID, wsByPath); code != 0 {
+		o.sendEnv("agent.event", tid, aid, map[string]any{"kind": "permission.resolved", "requestId": reqID, "permissionKind": "platform_admin_plan", "decision": "declined"})
+		return o.failAdminPlan(code, aid, callerName, tid, req.Summary, status, nil, detail)
+	} else {
+		prepScheds = reScheds
 	}
 	o.mu.Lock()
 	turn = o.activeTurns[turnKey]
@@ -1930,7 +1934,8 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	updatedGroups, updErrs := o.executeAdminUpdateGroups(prepUpdates, resolveFinalAgentID)
 	partialErrors = append(partialErrors, updErrs...)
 	deletedAgents, deletedGroups, delErrs := o.executeAdminDeletions(ctx, prepDeletes)
-	partialErrors = append(partialErrors, delErrs...)
+	upsertedSchedules, toggledSchedules, schedErrs := o.executeAdminSchedules(prepScheds)
+	partialErrors = append(partialErrors, append(delErrs, schedErrs...)...)
 
 	receiptStatus := "applied"
 	auditDecision := "approved_applied"
@@ -1963,6 +1968,7 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 	for k, v := range buildAdminDeleteAuditSummary(prepDeletes, false) {
 		auditPayload[k] = v
 	}
+	mergeAdminScheduleAuditSummary(auditPayload, upsertedSchedules, toggledSchedules)
 	auditID := o.appendAdminAudit(aid, callerName, tid, "apply_plan", req.Summary, auditDecision, auditPayload, errMsg)
 
 	receipt := protocol.AdminReceipt{
@@ -1996,16 +2002,10 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		resultMsg += " Partial failure: " + errMsg
 	}
 	return http.StatusOK, AdminApplyPlanResult{
-		OK:            receiptStatus == "applied",
-		Status:        receiptStatus,
-		AuditID:       auditID,
-		CreatedAgents: createdAgents,
-		UpdatedAgents: updatedAgents,
-		CreatedGroups: createdGroups,
-		UpdatedGroups: updatedGroups,
-		DeletedAgents: deletedAgents,
-		DeletedGroups: deletedGroups,
-		Message:       resultMsg,
+		OK: receiptStatus == "applied", Status: receiptStatus, AuditID: auditID,
+		CreatedAgents: createdAgents, UpdatedAgents: updatedAgents, CreatedGroups: createdGroups, UpdatedGroups: updatedGroups,
+		DeletedAgents: deletedAgents, DeletedGroups: deletedGroups, UpsertedSchedules: upsertedSchedules, ToggledSchedules: toggledSchedules,
+		Message: resultMsg,
 	}
 }
 

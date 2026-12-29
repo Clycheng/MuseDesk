@@ -658,8 +658,8 @@ func TestMemoryMCPPlatformAdminDynamicVisibilityAndIPC(t *testing.T) {
 	if !strings.Contains(list2, "musedesk_admin_list_resources") || !strings.Contains(list2, "musedesk_admin_apply_plan") {
 		t.Fatalf("enabled admin tools/list missing platform admin tools: %s", list2)
 	}
-	if !strings.Contains(list2, `"updateAgents"`) {
-		t.Fatalf("enabled admin tools/list missing updateAgents schema on musedesk_admin_apply_plan: %s", list2)
+	if !strings.Contains(list2, `"updateAgents"`) || !strings.Contains(list2, `"schedules"`) || !strings.Contains(list2, `"upsertSchedules"`) || !strings.Contains(list2, `"toggleSchedules"`) {
+		t.Fatalf("enabled admin tools/list missing updateAgents or schedules schema: %s", list2)
 	}
 	callRes := runSingle(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"musedesk_admin_list_resources","arguments":{"scopes":["agents"]}}}`)
 	if !strings.Contains(callRes, `"isError":false`) || !strings.Contains(callRes, `"status\":\"ok\"`) {

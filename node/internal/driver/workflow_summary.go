@@ -65,4 +65,39 @@ func appendAdminApplyPlanExtendedProps(props map[string]any) {
 		"items":       map[string]any{"type": "string"},
 		"description": "Same-workspace idle groupIds to delete (<=30m direct user turn free-deletes; >30m/mixed/relayed requires confirmation).",
 	}
+	props["upsertSchedules"] = map[string]any{
+		"type":        "array",
+		"maxItems":    5,
+		"description": "Up to 5 same-workspace schedules (cron >=5m or once >now+30s; always requires Owner click confirmation; blocked on voice/member turns).",
+		"items": map[string]any{
+			"type":     "object",
+			"required": []string{"name", "threadId", "prompt", "kind"},
+			"properties": map[string]any{
+				"id":                map[string]any{"type": "string"},
+				"name":              map[string]any{"type": "string"},
+				"threadId":          map[string]any{"type": "string"},
+				"prompt":            map[string]any{"type": "string"},
+				"kind":              map[string]any{"type": "string", "enum": []string{"cron", "once"}},
+				"cronExpr":          map[string]any{"type": "string"},
+				"runAtMs":           map[string]any{"type": "integer"},
+				"enabled":           map[string]any{"type": "boolean"},
+				"notifyChannels":    map[string]any{"type": "boolean"},
+				"probeType":         map[string]any{"type": "string"},
+				"overwriteExisting": map[string]any{"type": "boolean"},
+			},
+		},
+	}
+	props["toggleSchedules"] = map[string]any{
+		"type":        "array",
+		"maxItems":    5,
+		"description": "Up to 5 same-workspace schedules to enable or disable (always requires Owner click confirmation; blocked on voice/member turns).",
+		"items": map[string]any{
+			"type":     "object",
+			"required": []string{"scheduleId", "enabled"},
+			"properties": map[string]any{
+				"scheduleId": map[string]any{"type": "string"},
+				"enabled":    map[string]any{"type": "boolean"},
+			},
+		},
+	}
 }

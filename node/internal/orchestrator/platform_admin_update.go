@@ -37,9 +37,11 @@ type AdminPlanUpdateGroupPreview struct {
 
 type AdminPlanExtendedPreview struct {
 	protocol.AdminPlanPreview
-	UpdateGroups []AdminPlanUpdateGroupPreview `json:"updateGroups,omitempty"`
-	DeleteAgents []AdminPlanDeleteItemPreview  `json:"deleteAgents,omitempty"`
-	DeleteGroups []AdminPlanDeleteItemPreview  `json:"deleteGroups,omitempty"`
+	UpdateGroups    []AdminPlanUpdateGroupPreview    `json:"updateGroups,omitempty"`
+	DeleteAgents    []AdminPlanDeleteItemPreview     `json:"deleteAgents,omitempty"`
+	DeleteGroups    []AdminPlanDeleteItemPreview     `json:"deleteGroups,omitempty"`
+	UpsertSchedules []AdminPlanUpsertSchedulePreview `json:"upsertSchedules,omitempty"`
+	ToggleSchedules []AdminPlanToggleSchedulePreview `json:"toggleSchedules,omitempty"`
 }
 
 type preparedUpdateGroup struct {
@@ -73,9 +75,35 @@ func toStringSet(in []string) map[string]bool {
 	return out
 }
 
-func buildAdminPlanPreviewPayload(base *protocol.AdminPlanPreview, updates []preparedUpdateGroup, deletes *preparedDeletePlan) any {
+func checkAdminTurnOrigin(turn *activeTurnState, req AdminApplyPlanRequest) (int, string, string) {
+	if hasAdminScheduleOps(req) && (turn.VoiceOrigin || turn.MemberOrigin) {
+		return http.StatusForbidden, "forbidden_schedule_origin", "schedule changes are strictly forbidden on voice-originated or collaborator turns"
+	}
+	if turn.MemberOrigin {
+		return http.StatusForbidden, "blocked_member_origin", "platform secretary admin plans are strictly forbidden on team collaborator turns"
+	}
+	return 0, "", ""
+}
+
+func checkAdminPlanBatchBounds(req AdminApplyPlanRequest, delAgentIDs, delGroupIDs []string) (int, string, string) {
+	schedOps := len(req.UpsertSchedules) + len(req.ToggleSchedules)
+	if len(req.CreateAgents) == 0 && len(req.UpdateAgents) == 0 && len(req.CreateGroups) == 0 &&
+		len(req.UpdateGroups) == 0 && len(delAgentIDs) == 0 && len(delGroupIDs) == 0 && schedOps == 0 {
+		return http.StatusBadRequest, "invalid_plan", "plan must include at least one create, update, delete, or schedule action"
+	}
+	if len(req.CreateAgents) > AdminMaxCreateAgents || len(req.UpdateAgents) > AdminMaxUpdateAgents || len(req.CreateGroups) > AdminMaxCreateGroups ||
+		len(req.UpdateGroups) > AdminMaxUpdateGroups || len(delAgentIDs) > AdminMaxDeleteAgents || len(delGroupIDs) > AdminMaxDeleteGroups ||
+		schedOps > AdminMaxSchedulesPerPlan {
+		return http.StatusBadRequest, "blocked_plan_limit", fmt.Sprintf("plan exceeds batch limits (max create %d/%d, update %d/%d, delete %d/%d, schedules %d)",
+			AdminMaxCreateAgents, AdminMaxCreateGroups, AdminMaxUpdateAgents, AdminMaxUpdateGroups, AdminMaxDeleteAgents, AdminMaxDeleteGroups, AdminMaxSchedulesPerPlan)
+	}
+	return 0, "", ""
+}
+
+func buildAdminPlanPreviewPayload(base *protocol.AdminPlanPreview, updates []preparedUpdateGroup, deletes *preparedDeletePlan, schedules *preparedSchedulePlan) any {
 	hasDeletes := deletes != nil && (len(deletes.Agents) > 0 || len(deletes.Groups) > 0)
-	if len(updates) == 0 && !hasDeletes {
+	hasSchedules := schedules.hasOps()
+	if len(updates) == 0 && !hasDeletes && !hasSchedules {
 		return base
 	}
 	ext := &AdminPlanExtendedPreview{AdminPlanPreview: *base}
@@ -85,6 +113,14 @@ func buildAdminPlanPreviewPayload(base *protocol.AdminPlanPreview, updates []pre
 	if deletes != nil {
 		ext.DeleteAgents = buildAdminDeletePreviewItems(deletes.Agents)
 		ext.DeleteGroups = buildAdminDeletePreviewItems(deletes.Groups)
+	}
+	if hasSchedules {
+		for _, s := range schedules.Upserts {
+			ext.UpsertSchedules = append(ext.UpsertSchedules, s.Preview)
+		}
+		for _, t := range schedules.Toggles {
+			ext.ToggleSchedules = append(ext.ToggleSchedules, t.Preview)
+		}
 	}
 	return ext
 }
@@ -383,6 +419,12 @@ func (o *Orchestrator) finalizeExtendedAdminPlanAsDraft(
 	}
 	if ids := dedupeTrimmedStrings(req.DeleteGroupIDs); len(ids) > 0 {
 		payloadObj["deleteGroupIds"] = ids
+	}
+	if len(req.UpsertSchedules) > 0 {
+		payloadObj["upsertSchedules"] = req.UpsertSchedules
+	}
+	if len(req.ToggleSchedules) > 0 {
+		payloadObj["toggleSchedules"] = req.ToggleSchedules
 	}
 	if prepDeletes != nil {
 		if items := buildAdminDeletePreviewItems(prepDeletes.Agents); len(items) > 0 {

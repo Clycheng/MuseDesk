@@ -309,7 +309,7 @@ func builtinAPIToolDefs(perm protocol.PermissionMode, hasRelay bool, hasWorkflow
 							"type": "array",
 							"items": map[string]any{
 								"type": "string",
-								"enum": []string{"workspaces", "agents", "groups", "skills", "engines", "node"},
+								"enum": []string{"workspaces", "agents", "groups", "skills", "engines", "schedules", "node"},
 							},
 							"description": "Optional subset of resource scopes to return. Defaults to all scopes.",
 						},
@@ -335,85 +335,85 @@ func builtinAPIToolDefs(perm protocol.PermissionMode, hasRelay bool, hasWorkflow
 								"type":        "array",
 								"maxItems":    20,
 								"description": "Up to 20 new employees to create in this batch.",
-							"items": map[string]any{
-								"type": "object",
-								"properties": map[string]any{
-									"clientRef":      map[string]any{"type": "string", "description": "Unique batch reference ID so createGroups in the same plan can reference this newly created employee."},
-									"name":           map[string]any{"type": "string", "description": "Employee display name (1-40 chars)."},
-									"role":           map[string]any{"type": "string", "description": "Employee role or title (1-40 chars)."},
-									"engine":         map[string]any{"type": "string", "description": "Optional engine ID from musedesk_admin_list_resources. Omit to auto-pick the best ready engine."},
-									"workspaceId":    map[string]any{"type": "string", "description": "Preferred registered workspaceId from musedesk_admin_list_resources or '__general__'."},
-									"workspacePath":  map[string]any{"type": "string", "description": "Optional existing safe directory path (subject to strict server path security guard)."},
-									"permissionMode": map[string]any{"type": "string", "enum": []string{"auto", "ask", "readonly"}, "description": "Optional permission mode (default 'auto')."},
-									"profile": map[string]any{
-										"type": "object",
-										"properties": map[string]any{
-											"summary":        map[string]any{"type": "string"},
-											"instructions":   map[string]any{"type": "string"},
-											"strengths":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-											"examplePrompts": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-											"skillRefs": map[string]any{
-												"type": "array",
-												"items": map[string]any{
-													"type": "object",
-													"properties": map[string]any{
-														"id":     map[string]any{"type": "string"},
-														"source": map[string]any{"type": "string", "enum": []string{"official", "private"}},
+								"items": map[string]any{
+									"type": "object",
+									"properties": map[string]any{
+										"clientRef":      map[string]any{"type": "string", "description": "Unique batch reference ID so createGroups in the same plan can reference this newly created employee."},
+										"name":           map[string]any{"type": "string", "description": "Employee display name (1-40 chars)."},
+										"role":           map[string]any{"type": "string", "description": "Employee role or title (1-40 chars)."},
+										"engine":         map[string]any{"type": "string", "description": "Optional engine ID from musedesk_admin_list_resources. Omit to auto-pick the best ready engine."},
+										"workspaceId":    map[string]any{"type": "string", "description": "Preferred registered workspaceId from musedesk_admin_list_resources or '__general__'."},
+										"workspacePath":  map[string]any{"type": "string", "description": "Optional existing safe directory path (subject to strict server path security guard)."},
+										"permissionMode": map[string]any{"type": "string", "enum": []string{"auto", "ask", "readonly"}, "description": "Optional permission mode (default 'auto')."},
+										"profile": map[string]any{
+											"type": "object",
+											"properties": map[string]any{
+												"summary":        map[string]any{"type": "string"},
+												"instructions":   map[string]any{"type": "string"},
+												"strengths":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+												"examplePrompts": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+												"skillRefs": map[string]any{
+													"type": "array",
+													"items": map[string]any{
+														"type": "object",
+														"properties": map[string]any{
+															"id":     map[string]any{"type": "string"},
+															"source": map[string]any{"type": "string", "enum": []string{"official", "private"}},
+														},
+														"required": []string{"id", "source"},
 													},
-													"required": []string{"id", "source"},
 												},
-											},
-											"grad": map[string]any{"type": "integer", "minimum": 0, "maximum": 5},
-										},
-									},
-								},
-								"required": []string{"name", "role"},
-							},
-						},
-						"createGroups": map[string]any{
-							"type":        "array",
-							"maxItems":    5,
-							"description": "Up to 5 new standard or automated project groups to create in this batch.",
-							"items": map[string]any{
-								"type": "object",
-								"properties": map[string]any{
-									"name":          map[string]any{"type": "string", "description": "Group name (1-60 chars)."},
-									"workspaceId":   map[string]any{"type": "string", "description": "Optional workspaceId or '__general__'."},
-									"workspacePath": map[string]any{"type": "string", "description": "Optional existing safe directory path."},
-									"memberRefs":    map[string]any{"type": "array", "minItems": 2, "maxItems": 20, "items": map[string]any{"type": "string"}, "description": "Existing agentIds or createAgents[].clientRef values (at least 2 unique members)."},
-									"leadRef":       map[string]any{"type": "string", "description": "Optional lead memberRef (defaults to first member)."},
-									"runMode":       map[string]any{"type": "string", "enum": []string{"discussion", "execution"}, "description": "Optional group run mode ('discussion' default for free groups; 'execution' default when workflow is attached)."},
-									"workflow": map[string]any{
-										"type": "object",
-										"properties": map[string]any{
-											"gateMode": map[string]any{"type": "string", "enum": []string{"checkpoint", "auto"}},
-											"goal":     map[string]any{"type": "string"},
-											"steps": map[string]any{
-												"type":     "array",
-												"minItems": 2,
-												"maxItems": 5,
-												"items": map[string]any{
-													"type": "object",
-													"properties": map[string]any{
-														"title":                 map[string]any{"type": "string"},
-														"agentRef":              map[string]any{"type": "string"},
-														"isReviewStep":          map[string]any{"type": "boolean"},
-														"rejectTargetStepIndex": map[string]any{"type": "integer", "minimum": 0},
-													},
-													"required": []string{"title", "agentRef"},
-												},
+												"grad": map[string]any{"type": "integer", "minimum": 0, "maximum": 5},
 											},
 										},
-										"required": []string{"steps"},
 									},
+									"required": []string{"name", "role"},
 								},
-								"required": []string{"name", "memberRefs"},
 							},
-						},
-					}
-					appendAdminApplyPlanExtendedProps(props)
-					return props
-				}(),
+							"createGroups": map[string]any{
+								"type":        "array",
+								"maxItems":    5,
+								"description": "Up to 5 new standard or automated project groups to create in this batch.",
+								"items": map[string]any{
+									"type": "object",
+									"properties": map[string]any{
+										"name":          map[string]any{"type": "string", "description": "Group name (1-60 chars)."},
+										"workspaceId":   map[string]any{"type": "string", "description": "Optional workspaceId or '__general__'."},
+										"workspacePath": map[string]any{"type": "string", "description": "Optional existing safe directory path."},
+										"memberRefs":    map[string]any{"type": "array", "minItems": 2, "maxItems": 20, "items": map[string]any{"type": "string"}, "description": "Existing agentIds or createAgents[].clientRef values (at least 2 unique members)."},
+										"leadRef":       map[string]any{"type": "string", "description": "Optional lead memberRef (defaults to first member)."},
+										"runMode":       map[string]any{"type": "string", "enum": []string{"discussion", "execution"}, "description": "Optional group run mode ('discussion' default for free groups; 'execution' default when workflow is attached)."},
+										"workflow": map[string]any{
+											"type": "object",
+											"properties": map[string]any{
+												"gateMode": map[string]any{"type": "string", "enum": []string{"checkpoint", "auto"}},
+												"goal":     map[string]any{"type": "string"},
+												"steps": map[string]any{
+													"type":     "array",
+													"minItems": 2,
+													"maxItems": 5,
+													"items": map[string]any{
+														"type": "object",
+														"properties": map[string]any{
+															"title":                 map[string]any{"type": "string"},
+															"agentRef":              map[string]any{"type": "string"},
+															"isReviewStep":          map[string]any{"type": "boolean"},
+															"rejectTargetStepIndex": map[string]any{"type": "integer", "minimum": 0},
+														},
+														"required": []string{"title", "agentRef"},
+													},
+												},
+											},
+											"required": []string{"steps"},
+										},
+									},
+									"required": []string{"name", "memberRefs"},
+								},
+							},
+						}
+						appendAdminApplyPlanExtendedProps(props)
+						return props
+					}(),
 					"required": []string{"summary"},
 				},
 			},
