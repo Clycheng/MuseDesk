@@ -176,6 +176,34 @@ class ServerUrlValidatorTest {
     }
 
     @Test
+    fun `extracts canonical HTTP(S) origins and rejects unsafe URLs`() {
+        assertEquals("https://musedesk.cc", ServerUrlValidator.extractOrigin("https://musedesk.cc/app?tab=chat"))
+        assertEquals("https://musedesk.cc", ServerUrlValidator.extractOrigin("HTTPS://MUSEDESK.CC:443/app"))
+        assertEquals(
+            "https://workspace.example.com:8443",
+            ServerUrlValidator.extractOrigin("https://workspace.example.com:8443/app")
+        )
+        assertEquals("http://localhost", ServerUrlValidator.extractOrigin("http://LOCALHOST:80/app"))
+        assertEquals("http://192.168.1.42:8787", ServerUrlValidator.extractOrigin("http://192.168.1.42:8787/app"))
+        assertEquals("http://[::1]:8787", ServerUrlValidator.extractOrigin("http://[::1]:8787/app"))
+
+        val rejected = listOf(
+            null,
+            "",
+            "   ",
+            "about:srcdoc",
+            "about:blank",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<h1>hi</h1>",
+            "https://user:pass@musedesk.cc/app"
+        )
+        for (url in rejected) {
+            assertEquals("Expected null origin for $url", null, ServerUrlValidator.extractOrigin(url))
+        }
+    }
+
+    @Test
     fun `sanitizes filenames against traversal and illegal characters`() {
         assertEquals("report.pdf", ServerUrlValidator.sanitizeFilename("../../etc/report.pdf"))
         assertEquals("secret.txt", ServerUrlValidator.sanitizeFilename("C:\\Users\\test\\secret.txt"))

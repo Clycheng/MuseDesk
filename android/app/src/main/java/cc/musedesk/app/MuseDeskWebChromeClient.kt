@@ -1,6 +1,8 @@
 package cc.musedesk.app
 
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
@@ -31,6 +33,8 @@ class MuseDeskWebChromeClient(
         fun onNavigateSameOrigin(url: String)
         fun onOpenExternalUrl(url: String)
     }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onProgressChanged(view: WebView?, newProgress: Int) {
         super.onProgressChanged(view, newProgress)
@@ -74,15 +78,25 @@ class MuseDeskWebChromeClient(
         isUserGesture: Boolean,
         resultMsg: Message?
     ): Boolean {
+        if (!isUserGesture) return false
         val context = view?.context ?: return false
         val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
 
         val popupWebView = WebView(context)
+        var popupDestroyed = false
+        val cleanupRunnable = Runnable {
+            if (!popupDestroyed) {
+                popupDestroyed = true
+                popupWebView.stopLoading()
+                popupWebView.destroy()
+            }
+        }
         popupWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 popup: WebView?,
                 request: WebResourceRequest?
             ): Boolean {
+                mainHandler.removeCallbacks(cleanupRunnable)
                 val targetUrl = request?.url?.toString()?.trim().orEmpty()
                 if (targetUrl.isNotEmpty()) {
                     if (ServerUrlValidator.isSameOrigin(serverUrlProvider(), targetUrl)) {
@@ -91,10 +105,14 @@ class MuseDeskWebChromeClient(
                         callbacks.onOpenExternalUrl(targetUrl)
                     }
                 }
-                popup?.destroy()
+                if (!popupDestroyed) {
+                    popupDestroyed = true
+                    (popup ?: popupWebView).destroy()
+                }
                 return true
             }
         }
+        mainHandler.postDelayed(cleanupRunnable, POPUP_CLEANUP_TIMEOUT_MS)
 
         transport.webView = popupWebView
         resultMsg.sendToTarget()
@@ -123,5 +141,9 @@ class MuseDeskWebChromeClient(
             }
         }
         return results.toTypedArray()
+    }
+
+    companion object {
+        private const val POPUP_CLEANUP_TIMEOUT_MS = 5_000L
     }
 }

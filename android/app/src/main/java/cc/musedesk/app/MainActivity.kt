@@ -17,6 +17,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.google.android.material.button.MaterialButton
 import org.json.JSONObject
 
@@ -31,6 +34,8 @@ class MainActivity : AppCompatActivity(), MuseDeskJsBridge.Host {
     private lateinit var notificationHelper: MuseDeskNotificationHelper
     private lateinit var jsBridge: MuseDeskJsBridge
     private lateinit var fileChooserHelper: FileChooserHelper
+    private val bridgeTokenGuard = BridgeTokenGuard()
+    private var bridgeTokenScriptHandler: ScriptHandler? = null
 
     @Volatile
     private var activeServerUrl: String = AppConfig.DEFAULT_SERVER_URL
@@ -115,6 +120,9 @@ class MainActivity : AppCompatActivity(), MuseDeskJsBridge.Host {
 
     override fun onPause() {
         inForeground = false
+        if (!speechBridge.isAwaitingAudioPermission()) {
+            speechBridge.cancelSpeech()
+        }
         CookieManager.getInstance().flush()
         webView.onPause()
         super.onPause()
@@ -126,15 +134,20 @@ class MainActivity : AppCompatActivity(), MuseDeskJsBridge.Host {
         pendingWebAudioRequest = null
 
         speechBridge.release()
+        bridgeTokenScriptHandler?.remove()
+        bridgeTokenScriptHandler = null
         webView.removeJavascriptInterface(WebViewConfigurator.JS_BRIDGE_NAME)
         webView.stopLoading()
         webView.destroy()
         super.onDestroy()
     }
 
+    override fun isValidBridgeToken(token: String?): Boolean = bridgeTokenGuard.isValid(token)
+
     override fun isAuthorizedOriginFast(): Boolean = currentAuthorizedOrigin
 
     override fun isAuthorizedOriginOnMainThread(): Boolean {
+        if (isDestroyed || isFinishing) return false
         val allowed = ServerUrlValidator.isSameOrigin(activeServerUrl, webView.url)
         currentAuthorizedOrigin = allowed
         return allowed
@@ -151,6 +164,7 @@ class MainActivity : AppCompatActivity(), MuseDeskJsBridge.Host {
             appConfig.setServerUrl(updatedUrl)
             activeServerUrl = updatedUrl
             WebViewConfigurator.updateMixedContentPolicy(webView, updatedUrl)
+            installOriginBridgeToken(rotate = true)
             loadConfiguredServer()
         }
     }
@@ -260,6 +274,22 @@ class MainActivity : AppCompatActivity(), MuseDeskJsBridge.Host {
             webViewClient = webViewClient,
             webChromeClient = webChromeClient
         )
+        installOriginBridgeToken(rotate = false)
+    }
+
+    private fun installOriginBridgeToken(rotate: Boolean) {
+        bridgeTokenScriptHandler?.remove()
+        bridgeTokenScriptHandler = null
+        val bridgeToken = if (rotate) bridgeTokenGuard.rotate() else bridgeTokenGuard.currentToken()
+        val allowedOrigin = ServerUrlValidator.extractOrigin(activeServerUrl) ?: return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val script = "window.__musedeskBridgeToken = ${JSONObject.quote(bridgeToken)};"
+            bridgeTokenScriptHandler = WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                script,
+                setOf(allowedOrigin)
+            )
+        }
     }
 
     private fun loadConfiguredServer() {

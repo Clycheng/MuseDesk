@@ -125,10 +125,15 @@ class MuseDeskFileSaver(
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
         return try {
-            resolver.openOutputStream(uri)?.use { stream ->
-                stream.write(bytes)
-                stream.flush()
-            } ?: return false
+            val stream = resolver.openOutputStream(uri)
+            if (stream == null) {
+                resolver.delete(uri, null, null)
+                return false
+            }
+            stream.use { out ->
+                out.write(bytes)
+                out.flush()
+            }
             val done = ContentValues().apply {
                 put(MediaStore.Downloads.IS_PENDING, 0)
             }

@@ -170,6 +170,21 @@ object ServerUrlValidator {
     }
 
     /**
+     * Extracts canonical HTTP(S) origin rule (e.g. `https://musedesk.cc` or `http://192.168.1.10:8787`)
+     * suitable for AndroidX WebView origin allowlists. Returns null for unsafe or malformed URLs.
+     */
+    fun extractOrigin(url: String?): String? {
+        val origin = parseHttpOrigin(url) ?: return null
+        val isDefaultPort = (origin.scheme == "https" && origin.effectivePort == 443) ||
+            (origin.scheme == "http" && origin.effectivePort == 80)
+        return if (isDefaultPort) {
+            "${origin.scheme}://${origin.host}"
+        } else {
+            "${origin.scheme}://${origin.host}:${origin.effectivePort}"
+        }
+    }
+
+    /**
      * Returns true if [url] is an external HTTP(S) URL safe to open in Chrome Custom Tabs.
      */
     fun isCustomTabSafeUrl(url: String?): Boolean {

@@ -10,17 +10,14 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
-import java.util.Locale
-import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Manages Android native SpeechRecognizer (ASR) and TextToSpeech (TTS)
- * and streams JSON events back into the authorized MuseDesk WebView page.
+ * Manages Android native SpeechRecognizer (ASR) and delegates TextToSpeech (TTS)
+ * while streaming JSON events back into the authorized MuseDesk WebView page.
  */
 class MuseDeskSpeechBridge(
     context: Context,
@@ -31,26 +28,33 @@ class MuseDeskSpeechBridge(
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val speechSessionSeq = AtomicLong(0L)
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var isListening = false
     private var endDispatched = false
     private var pendingSpeechLang: String? = null
 
-    private var textToSpeech: TextToSpeech? = null
+    @Volatile
+    private var awaitingAudioPermission = false
 
     @Volatile
-    private var ttsReady = false
+    private var released = false
 
-    init {
-        initTextToSpeech()
-    }
+    private val ttsController = MuseDeskTtsController(
+        context = appContext,
+        mainHandler = mainHandler,
+        emitEvent = { json -> emitTtsEvent(json) }
+    )
+
+    fun isAwaitingAudioPermission(): Boolean = awaitingAudioPermission
 
     fun isSpeechSupported(): Boolean {
-        return SpeechRecognizer.isRecognitionAvailable(appContext)
+        return !released && SpeechRecognizer.isRecognitionAvailable(appContext)
     }
 
     fun startSpeech(lang: String): Boolean {
+        if (released) return false
         if (!isSpeechSupported()) {
             emitSpeechEvent(JSONObject().put("type", "error").put("code", "audio-capture"))
             emitSpeechEvent(JSONObject().put("type", "end"))
@@ -58,124 +62,105 @@ class MuseDeskSpeechBridge(
         }
 
         val effectiveLang = lang.trim().ifEmpty { DEFAULT_LANG }
+        val seq = speechSessionSeq.incrementAndGet()
         val hasAudioPermission = ContextCompat.checkSelfPermission(
             appContext,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
 
         if (!hasAudioPermission) {
+            awaitingAudioPermission = true
             mainHandler.post {
+                if (released || speechSessionSeq.get() != seq) {
+                    awaitingAudioPermission = false
+                    return@post
+                }
                 pendingSpeechLang = effectiveLang
+                endDispatched = false
+                awaitingAudioPermission = true
                 requestAudioPermission()
             }
             return true
         }
 
         mainHandler.post {
-            startRecognizerOnMainThread(effectiveLang)
+            if (!released && speechSessionSeq.get() == seq) {
+                startRecognizerOnMainThread(effectiveLang)
+            }
         }
         return true
     }
 
     fun onAudioPermissionResult(granted: Boolean) {
+        awaitingAudioPermission = false
         val lang = pendingSpeechLang ?: return
         pendingSpeechLang = null
+        if (released) return
         if (granted) {
             startRecognizerOnMainThread(lang)
         } else {
             emitSpeechEvent(JSONObject().put("type", "error").put("code", "not-allowed"))
-            emitSpeechEvent(JSONObject().put("type", "end"))
+            dispatchEndOnce()
         }
     }
 
     fun stopSpeech() {
+        speechSessionSeq.incrementAndGet()
+        awaitingAudioPermission = false
         mainHandler.post {
-            runCatching { speechRecognizer?.stopListening() }
-        }
-    }
-
-    fun cancelSpeech() {
-        mainHandler.post {
-            val wasListening = isListening
-            destroyRecognizerOnMainThread()
-            if (wasListening && !endDispatched) {
+            val hadPendingPermission = pendingSpeechLang != null
+            pendingSpeechLang = null
+            awaitingAudioPermission = false
+            val current = speechRecognizer
+            if (current != null) {
+                runCatching { current.stopListening() }
+            } else if (hadPendingPermission && !endDispatched) {
                 endDispatched = true
                 emitSpeechEvent(JSONObject().put("type", "end"))
             }
         }
     }
 
-    fun isTtsSupported(): Boolean = ttsReady
-
-    fun speakText(text: String, lang: String): Boolean {
-        if (!ttsReady) return false
-        val sanitized = sanitizeSpeakText(text)
-        if (sanitized.isEmpty()) return false
-
-        val effectiveLang = lang.trim().ifEmpty { DEFAULT_LANG }
+    fun cancelSpeech() {
+        speechSessionSeq.incrementAndGet()
+        awaitingAudioPermission = false
         mainHandler.post {
-            val engine = textToSpeech ?: return@post
-            val locale = Locale.forLanguageTag(effectiveLang)
-            runCatching { engine.language = locale }
-            val utteranceId = "md-tts-${UUID.randomUUID()}"
-            val result = engine.speak(sanitized, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-            if (result != TextToSpeech.SUCCESS) {
-                emitTtsEvent(JSONObject().put("type", "error"))
+            val wasActive = isListening || pendingSpeechLang != null
+            pendingSpeechLang = null
+            awaitingAudioPermission = false
+            destroyRecognizerOnMainThread()
+            if (wasActive && !endDispatched) {
+                endDispatched = true
+                emitSpeechEvent(JSONObject().put("type", "end"))
             }
         }
-        return true
+    }
+
+    fun isTtsSupported(): Boolean = !released && ttsController.isSupported()
+
+    fun speakText(text: String, lang: String): Boolean {
+        if (released) return false
+        return ttsController.speakText(text, lang)
     }
 
     fun stopSpeak() {
-        mainHandler.post {
-            runCatching { textToSpeech?.stop() }
-        }
+        ttsController.stopSpeak()
     }
 
     fun release() {
-        mainHandler.post {
+        released = true
+        speechSessionSeq.incrementAndGet()
+        awaitingAudioPermission = false
+        val cleanup = {
             pendingSpeechLang = null
             destroyRecognizerOnMainThread()
-            ttsReady = false
-            runCatching {
-                textToSpeech?.stop()
-                textToSpeech?.shutdown()
-            }
-            textToSpeech = null
+            ttsController.releaseOnMainThread()
+            mainHandler.removeCallbacksAndMessages(null)
         }
-    }
-
-    private fun initTextToSpeech() {
-        runCatching {
-            textToSpeech = TextToSpeech(appContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    ttsReady = true
-                    textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            emitTtsEvent(JSONObject().put("type", "start"))
-                        }
-
-                        override fun onDone(utteranceId: String?) {
-                            emitTtsEvent(JSONObject().put("type", "end"))
-                        }
-
-                        @Deprecated("Deprecated in Android API")
-                        override fun onError(utteranceId: String?) {
-                            emitTtsEvent(JSONObject().put("type", "error"))
-                        }
-
-                        override fun onError(utteranceId: String?, errorCode: Int) {
-                            emitTtsEvent(JSONObject().put("type", "error"))
-                        }
-
-                        override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                            emitTtsEvent(JSONObject().put("type", "end"))
-                        }
-                    })
-                } else {
-                    ttsReady = false
-                }
-            }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cleanup()
+        } else {
+            mainHandler.post(cleanup)
         }
     }
 
@@ -277,15 +262,11 @@ class MuseDeskSpeechBridge(
         else -> "aborted"
     }
 
-    private fun sanitizeSpeakText(raw: String): String {
-        val cleaned = raw.replace(CONTROL_CHARS, " ").trim()
-        return if (cleaned.length <= MAX_TTS_LENGTH) cleaned else cleaned.substring(0, MAX_TTS_LENGTH)
-    }
-
     private fun emitSpeechEvent(json: JSONObject) {
+        if (released) return
         val payload = json.toString()
         mainHandler.post {
-            if (!isAuthorizedOriginProvider()) return@post
+            if (released || !isAuthorizedOriginProvider()) return@post
             val webView = webViewProvider() ?: return@post
             val js = "window.__musedeskNativeSpeechEvent && window.__musedeskNativeSpeechEvent(" +
                 JSONObject.quote(payload) + ")"
@@ -294,9 +275,10 @@ class MuseDeskSpeechBridge(
     }
 
     private fun emitTtsEvent(json: JSONObject) {
+        if (released) return
         val payload = json.toString()
         mainHandler.post {
-            if (!isAuthorizedOriginProvider()) return@post
+            if (released || !isAuthorizedOriginProvider()) return@post
             val webView = webViewProvider() ?: return@post
             val js = "window.__musedeskNativeTtsEvent && window.__musedeskNativeTtsEvent(" +
                 JSONObject.quote(payload) + ")"
@@ -306,7 +288,5 @@ class MuseDeskSpeechBridge(
 
     companion object {
         private const val DEFAULT_LANG = "zh-CN"
-        private const val MAX_TTS_LENGTH = 500
-        private val CONTROL_CHARS = Regex("[\\u0000-\\u001F\\u007F]")
     }
 }

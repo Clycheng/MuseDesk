@@ -5,8 +5,8 @@ import android.os.Looper
 import android.webkit.JavascriptInterface
 
 /**
- * Origin-guarded JavaScript bridge exposed as `window.MuseDeskAndroid`.
- * Every action verifies the active WebView page matches the validated MuseDesk server origin.
+ * Origin- and token-guarded JavaScript bridge exposed as `window.MuseDeskAndroid`.
+ * Every action requires both a valid per-session document-start token and an authorized server origin.
  */
 class MuseDeskJsBridge(
     private val host: Host,
@@ -16,6 +16,7 @@ class MuseDeskJsBridge(
 ) {
 
     interface Host {
+        fun isValidBridgeToken(token: String?): Boolean
         fun isAuthorizedOriginFast(): Boolean
         fun isAuthorizedOriginOnMainThread(): Boolean
         fun isInForeground(): Boolean
@@ -26,78 +27,82 @@ class MuseDeskJsBridge(
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private fun isAuthorizedFast(token: String?): Boolean {
+        return host.isValidBridgeToken(token) && host.isAuthorizedOriginFast()
+    }
+
     @JavascriptInterface
-    fun getAppVersion(): String {
-        if (!host.isAuthorizedOriginFast()) return ""
+    fun getAppVersion(token: String?): String {
+        if (!isAuthorizedFast(token)) return ""
         return BuildConfig.VERSION_NAME
     }
 
     @JavascriptInterface
-    fun isSpeechSupported(): Boolean {
-        if (!host.isAuthorizedOriginFast()) return false
+    fun isSpeechSupported(token: String?): Boolean {
+        if (!isAuthorizedFast(token)) return false
         return speechBridge.isSpeechSupported()
     }
 
     @JavascriptInterface
-    fun startSpeech(lang: String?): Boolean {
-        if (!host.isAuthorizedOriginFast()) return false
+    fun startSpeech(token: String?, lang: String?): Boolean {
+        if (!isAuthorizedFast(token)) return false
         return speechBridge.startSpeech(lang.orEmpty())
     }
 
     @JavascriptInterface
-    fun stopSpeech() {
-        if (!host.isAuthorizedOriginFast()) return
+    fun stopSpeech(token: String?) {
+        if (!isAuthorizedFast(token)) return
         speechBridge.stopSpeech()
     }
 
     @JavascriptInterface
-    fun cancelSpeech() {
-        if (!host.isAuthorizedOriginFast()) return
+    fun cancelSpeech(token: String?) {
+        if (!isAuthorizedFast(token)) return
         speechBridge.cancelSpeech()
     }
 
     @JavascriptInterface
-    fun isTtsSupported(): Boolean {
-        if (!host.isAuthorizedOriginFast()) return false
+    fun isTtsSupported(token: String?): Boolean {
+        if (!isAuthorizedFast(token)) return false
         return speechBridge.isTtsSupported()
     }
 
     @JavascriptInterface
-    fun speakText(text: String?, lang: String?): Boolean {
-        if (!host.isAuthorizedOriginFast()) return false
+    fun speakText(token: String?, text: String?, lang: String?): Boolean {
+        if (!isAuthorizedFast(token)) return false
         return speechBridge.speakText(text.orEmpty(), lang.orEmpty())
     }
 
     @JavascriptInterface
-    fun stopSpeak() {
-        if (!host.isAuthorizedOriginFast()) return
+    fun stopSpeak(token: String?) {
+        if (!isAuthorizedFast(token)) return
         speechBridge.stopSpeak()
     }
 
     @JavascriptInterface
-    fun haptic(kind: String?) {
-        if (!host.isAuthorizedOriginFast()) return
+    fun haptic(token: String?, kind: String?) {
+        if (!isAuthorizedFast(token)) return
         val safeKind = kind.orEmpty()
         mainHandler.post {
-            if (host.isAuthorizedOriginOnMainThread()) {
+            if (host.isValidBridgeToken(token) && host.isAuthorizedOriginOnMainThread()) {
                 host.performHaptic(safeKind)
             }
         }
     }
 
     @JavascriptInterface
-    fun setTheme(isDark: Boolean) {
-        if (!host.isAuthorizedOriginFast()) return
+    fun setTheme(token: String?, isDark: Boolean) {
+        if (!isAuthorizedFast(token)) return
         mainHandler.post {
-            if (host.isAuthorizedOriginOnMainThread()) {
+            if (host.isValidBridgeToken(token) && host.isAuthorizedOriginOnMainThread()) {
                 host.applyTheme(isDark)
             }
         }
     }
 
     @JavascriptInterface
-    fun notify(title: String?, body: String?, threadId: String?) {
-        if (!host.isAuthorizedOriginFast()) return
+    fun notify(token: String?, title: String?, body: String?, threadId: String?) {
+        if (!isAuthorizedFast(token)) return
         if (host.isInForeground()) return
         notificationHelper.showBackgroundNotification(
             title = title.orEmpty(),
@@ -107,8 +112,13 @@ class MuseDeskJsBridge(
     }
 
     @JavascriptInterface
-    fun saveBase64File(filename: String?, mimeType: String?, base64Data: String?): Boolean {
-        if (!host.isAuthorizedOriginFast()) return false
+    fun saveBase64File(
+        token: String?,
+        filename: String?,
+        mimeType: String?,
+        base64Data: String?
+    ): Boolean {
+        if (!isAuthorizedFast(token)) return false
         return fileSaver.saveBase64File(
             filename = filename.orEmpty(),
             mimeType = mimeType.orEmpty(),
@@ -117,10 +127,10 @@ class MuseDeskJsBridge(
     }
 
     @JavascriptInterface
-    fun openServerSettings() {
-        if (!host.isAuthorizedOriginFast()) return
+    fun openServerSettings(token: String?) {
+        if (!isAuthorizedFast(token)) return
         mainHandler.post {
-            if (host.isAuthorizedOriginOnMainThread()) {
+            if (host.isValidBridgeToken(token) && host.isAuthorizedOriginOnMainThread()) {
                 host.openServerSettings()
             }
         }

@@ -94,7 +94,7 @@ echo "Verifying APK signature with ${APKSIGNER}..."
 "${APKSIGNER}" verify --verbose "${BUILT_APK}"
 
 VERSION_NAME="$(grep -E 'versionName\s*=' "${ANDROID_DIR}/app/build.gradle.kts" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
-OUT_DIR="/Users/liuxiajiang/.musedesk/general/artifacts"
+OUT_DIR="${MUSEDESK_APK_OUT_DIR:-${REPO_ROOT}/android/dist}"
 OUT_APK="${OUT_DIR}/MuseDesk-v${VERSION_NAME}-android.apk"
 mkdir -p "${OUT_DIR}"
 cp -f "${BUILT_APK}" "${OUT_APK}"

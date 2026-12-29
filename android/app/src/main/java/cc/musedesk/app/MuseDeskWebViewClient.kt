@@ -33,6 +33,11 @@ class MuseDeskWebViewClient(
             return false
         }
 
+        // Block cross-origin navigations triggered from subframes (e.g. sandboxed srcDoc iframes)
+        if (request?.isForMainFrame == false) {
+            return true
+        }
+
         if (ServerUrlValidator.isCustomTabSafeUrl(targetUrl)) {
             callbacks.onOpenExternalUrl(targetUrl)
             return true
