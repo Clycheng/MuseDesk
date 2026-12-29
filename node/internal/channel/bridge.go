@@ -43,6 +43,7 @@ type HostBackend interface {
 	HandleIncoming(ctx context.Context, raw []byte)
 	GetLatestAssistantMessage(threadID string) (text string, ok bool)
 	IsThreadUnreadSince(threadID string, sinceTs int64) bool
+	HasPendingApproval(threadID string) bool
 }
 
 type pendingReply struct {

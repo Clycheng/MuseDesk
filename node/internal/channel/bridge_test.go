@@ -19,11 +19,12 @@ import (
 )
 
 type fakeBackend struct {
-	mu           sync.Mutex
-	threads      []ThreadInfo
-	dispatched   []map[string]any
-	latestAssist map[string]string
-	unreadSince  func(threadID string, sinceTs int64) bool
+	mu              sync.Mutex
+	threads         []ThreadInfo
+	dispatched      []map[string]any
+	latestAssist    map[string]string
+	unreadSince     func(threadID string, sinceTs int64) bool
+	pendingApproval func(threadID string) bool
 }
 
 func (f *fakeBackend) ListChannelThreads() []ThreadInfo {
@@ -62,6 +63,16 @@ func (f *fakeBackend) IsThreadUnreadSince(threadID string, sinceTs int64) bool {
 	f.mu.Unlock()
 	if fn != nil {
 		return fn(threadID, sinceTs)
+	}
+	return true
+}
+
+func (f *fakeBackend) HasPendingApproval(threadID string) bool {
+	f.mu.Lock()
+	fn := f.pendingApproval
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(threadID)
 	}
 	return true
 }

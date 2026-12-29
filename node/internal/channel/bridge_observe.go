@@ -46,6 +46,8 @@ func (b *Bridge) ObserveEnvelope(env protocol.Envelope) {
 		case protocol.EventKindTurnCompleted:
 			if needsUser, _ := env.Body["needsUserAction"].(bool); needsUser {
 				b.scheduleUnreadFallbackLocked(env.ThreadID, env.TS, env.AgentID, false, "")
+			} else {
+				b.cancelUnreadPermissionFallbackLocked(env.ThreadID)
 			}
 			b.mu.Unlock()
 			return
@@ -55,6 +57,10 @@ func (b *Bridge) ObserveEnvelope(env protocol.Envelope) {
 				cmd, _ = env.Body["action"].(string)
 			}
 			b.scheduleUnreadFallbackLocked(env.ThreadID, env.TS, env.AgentID, true, cmd)
+			b.mu.Unlock()
+			return
+		case protocol.EventKindPermissionRes:
+			b.cancelUnreadPermissionFallbackLocked(env.ThreadID)
 			b.mu.Unlock()
 			return
 		}

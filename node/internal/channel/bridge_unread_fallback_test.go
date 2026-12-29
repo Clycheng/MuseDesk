@@ -205,3 +205,102 @@ func TestBridgeUnreadFallbackAntiSpamGates(t *testing.T) {
 		}())
 	}
 }
+
+func TestBridgeUnreadFallbackPermissionResolutionAndLiveness(t *testing.T) {
+	var hasApproval atomic.Bool
+	hasApproval.Store(true)
+
+	backend := &fakeBackend{
+		threads: []ThreadInfo{
+			{ID: "dm_perm", Type: "dm", Name: "平台秘书", WorkspaceName: "默认空间"},
+		},
+		latestAssist: map[string]string{
+			"dm_perm": "请确认是否继续部署生产环境？",
+		},
+		unreadSince:     func(string, int64) bool { return true },
+		pendingApproval: func(string) bool { return hasApproval.Load() },
+	}
+
+	b := NewBridge(t.TempDir(), backend, nil)
+	defer b.Stop()
+
+	adapter := &recordingAdapter{kind: KindWeixin, enabled: true, sentCh: make(chan string, 8)}
+	b.mu.Lock()
+	b.adapters[KindWeixin] = adapter
+	b.cfg.LastTargets = map[string]OutboundTarget{
+		string(KindWeixin): {Channel: KindWeixin, ChatID: "wx_owner"},
+	}
+	b.unreadDelayOverride = 40 * time.Millisecond
+	nowVal := time.Date(2026, 12, 29, 17, 25, 0, 0, time.UTC)
+	b.nowFn = func() time.Time { return nowVal }
+	b.mu.Unlock()
+
+	// Case 1: permission.requested followed by permission.resolved -> cancelled with 0 pushes & no cooldown consumed.
+	b.ObserveEnvelope(protocol.Envelope{
+		Type:     protocol.EnvelopeTypeAgentEvent,
+		ThreadID: "dm_perm",
+		TS:       1000,
+		Body:     map[string]any{"kind": protocol.EventKindPermissionReq, "command": "upsertSchedules"},
+	})
+	b.ObserveEnvelope(protocol.Envelope{
+		Type:     protocol.EnvelopeTypeAgentEvent,
+		ThreadID: "dm_perm",
+		TS:       1100,
+		Body:     map[string]any{"kind": protocol.EventKindPermissionRes, "decision": "approved"},
+	})
+	time.Sleep(80 * time.Millisecond)
+	if adapter.count() != 0 {
+		t.Fatalf("permission.resolved must cancel fallback timer, got %d push(es)", adapter.count())
+	}
+
+	// Case 2: permission.requested where approval is cleared in backend before timeout (e.g. driver tool approved & still running)
+	// -> fire-time HasPendingApproval()==false silently cancels with 0 pushes & no cooldown consumed.
+	hasApproval.Store(true)
+	b.ObserveEnvelope(protocol.Envelope{
+		Type:     protocol.EnvelopeTypeAgentEvent,
+		ThreadID: "dm_perm",
+		TS:       2000,
+		Body:     map[string]any{"kind": protocol.EventKindPermissionReq, "command": "go test ./..."},
+	})
+	hasApproval.Store(false)
+	time.Sleep(80 * time.Millisecond)
+	if adapter.count() != 0 {
+		t.Fatalf("resolved backend approval must produce 0 fallback pushes, got %d", adapter.count())
+	}
+
+	// Case 3: permission.requested followed by routine turn.completed(needsUserAction=false) -> cancelled with 0 pushes.
+	hasApproval.Store(true)
+	b.ObserveEnvelope(protocol.Envelope{
+		Type:     protocol.EnvelopeTypeAgentEvent,
+		ThreadID: "dm_perm",
+		TS:       2500,
+		Body:     map[string]any{"kind": protocol.EventKindPermissionReq, "command": "npm run build"},
+	})
+	b.ObserveEnvelope(protocol.Envelope{
+		Type:     protocol.EnvelopeTypeAgentEvent,
+		ThreadID: "dm_perm",
+		TS:       2600,
+		Body:     map[string]any{"kind": protocol.EventKindTurnCompleted, "needsUserAction": false},
+	})
+	time.Sleep(80 * time.Millisecond)
+	if adapter.count() != 0 {
+		t.Fatalf("routine turn.completed must cancel residual permission fallback, got %d", adapter.count())
+	}
+
+	// Verify cooldown was NOT polluted by any of the 3 cancelled permission timers:
+	// a genuinely unread await_user turn immediately after still triggers 1 push.
+	b.ObserveEnvelope(protocol.Envelope{
+		Type:     protocol.EnvelopeTypeAgentEvent,
+		ThreadID: "dm_perm",
+		TS:       3000,
+		Body:     map[string]any{"kind": protocol.EventKindTurnCompleted, "needsUserAction": true},
+	})
+	select {
+	case msg := <-adapter.sentCh:
+		if !strings.Contains(msg, "请确认是否继续部署生产环境") {
+			t.Fatalf("unexpected fallback after unpolluted cooldown: %q", msg)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected unread fallback push to fire (cooldown must not be polluted by cancelled permission timers)")
+	}
+}

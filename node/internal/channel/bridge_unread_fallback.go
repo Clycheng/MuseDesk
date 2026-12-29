@@ -27,6 +27,22 @@ func (b *Bridge) currentTimeLocked() time.Time {
 	return time.Now()
 }
 
+func (b *Bridge) inUnreadCooldownLocked(threadID string, now time.Time) bool {
+	prevTS, ok := b.unreadLastNotify[threadID]
+	return ok && now.Sub(prevTS) < unreadFallbackCooldown
+}
+
+// cancelUnreadPermissionFallbackLocked cancels an armed permission fallback timer without
+// recording a push or consuming the 10-minute anti-spam cooldown window.
+func (b *Bridge) cancelUnreadPermissionFallbackLocked(threadID string) {
+	if prev, ok := b.unreadTimers[threadID]; ok && prev != nil && prev.isPermission {
+		if prev.timer != nil {
+			prev.timer.Stop()
+		}
+		delete(b.unreadTimers, threadID)
+	}
+}
+
 // recordProactivePushLocked cancels any pending unread fallback timer for threadID
 // and records the push timestamp so the 10-minute anti-spam cooldown applies.
 func (b *Bridge) recordProactivePushLocked(threadID string, now time.Time) {
@@ -100,7 +116,7 @@ func (b *Bridge) scheduleUnreadFallbackLocked(threadID string, eventTs int64, ag
 		return
 	}
 	now := b.currentTimeLocked()
-	if prevTS, ok := b.unreadLastNotify[threadID]; ok && now.Sub(prevTS) < unreadFallbackCooldown {
+	if b.inUnreadCooldownLocked(threadID, now) {
 		return
 	}
 	if b.unreadTimers == nil {
@@ -119,11 +135,8 @@ func (b *Bridge) scheduleUnreadFallbackLocked(threadID string, eventTs int64, ag
 		eventTs = now.UnixMilli()
 	}
 	entry := &unreadFallbackEntry{
-		seq:          nextSeq,
-		sinceTs:      eventTs,
-		agentID:      agentID,
-		isPermission: isPermission,
-		permHint:     strings.TrimSpace(permHint),
+		seq: nextSeq, sinceTs: eventTs, agentID: agentID,
+		isPermission: isPermission, permHint: strings.TrimSpace(permHint),
 	}
 	entry.timer = time.AfterFunc(delay, func() { b.fireUnreadFallback(threadID, nextSeq) })
 	b.unreadTimers[threadID] = entry
@@ -137,29 +150,22 @@ func (b *Bridge) fireUnreadFallback(threadID string, seq uint64) {
 		return
 	}
 	delete(b.unreadTimers, threadID)
-	now := b.currentTimeLocked()
-	if b.pending[threadID] != nil {
-		b.mu.Unlock()
-		return
-	}
-	if prevTS, ok := b.unreadLastNotify[threadID]; ok && now.Sub(prevTS) < unreadFallbackCooldown {
+	if b.pending[threadID] != nil || b.inUnreadCooldownLocked(threadID, b.currentTimeLocked()) {
 		b.mu.Unlock()
 		return
 	}
 	targets, backend := b.collectActiveLastTargetsLocked(), b.backend
 	b.mu.Unlock()
 
-	if len(targets) == 0 || backend == nil || !backend.IsThreadUnreadSince(threadID, entry.sinceTs) {
+	if len(targets) == 0 || backend == nil ||
+		(entry.isPermission && !backend.HasPendingApproval(threadID)) ||
+		!backend.IsThreadUnreadSince(threadID, entry.sinceTs) {
 		return
 	}
 
 	b.mu.Lock()
-	now = b.currentTimeLocked()
-	if b.stopped || b.pending[threadID] != nil {
-		b.mu.Unlock()
-		return
-	}
-	if prevTS, ok := b.unreadLastNotify[threadID]; ok && now.Sub(prevTS) < unreadFallbackCooldown {
+	now := b.currentTimeLocked()
+	if b.stopped || b.pending[threadID] != nil || b.inUnreadCooldownLocked(threadID, now) {
 		b.mu.Unlock()
 		return
 	}
@@ -178,11 +184,10 @@ func (b *Bridge) dispatchUnreadFallbackPush(threadID string, entry *unreadFallba
 	if b.backend != nil {
 		for i, th := range b.backend.ListChannelThreads() {
 			if th.ID == threadID {
-				threadIdx = i + 1
+				threadIdx, wsName = i+1, strings.TrimSpace(th.WorkspaceName)
 				if n := strings.TrimSpace(th.Name); n != "" {
 					threadName = n
 				}
-				wsName = strings.TrimSpace(th.WorkspaceName)
 				break
 			}
 		}
@@ -191,12 +196,10 @@ func (b *Bridge) dispatchUnreadFallbackPush(threadID string, entry *unreadFallba
 	if wsName != "" {
 		header = fmt.Sprintf("会话：**%s**（空间：%s）", threadName, wsName)
 	}
-	title := "⏰ 有待处理回复（网页端暂未阅读）"
+	title, rawBody := "⏰ 有待处理回复（网页端暂未阅读）", entry.permHint
 	if entry.isPermission {
 		title = "🛡️ 有待审批操作（网页端暂未处理）"
-	}
-	rawBody := entry.permHint
-	if !entry.isPermission && b.backend != nil {
+	} else if b.backend != nil {
 		if latest, ok := b.backend.GetLatestAssistantMessage(threadID); ok && strings.TrimSpace(latest) != "" {
 			rawBody = strings.TrimSpace(latest)
 		}

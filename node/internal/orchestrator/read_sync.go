@@ -100,7 +100,7 @@ func splitClausesPreservingQuestion(text string) []string {
 	return out
 }
 
-func (o *Orchestrator) hasPendingApprovalForThread(threadID string) bool {
+func (o *Orchestrator) HasPendingApproval(threadID string) bool {
 	tid := strings.TrimSpace(threadID)
 	if tid == "" {
 		return false

@@ -11,6 +11,7 @@ const (
 	EventKindTextDelta      = "text.delta"
 	EventKindTurnCompleted  = "turn.completed"
 	EventKindPermissionReq  = "permission.requested"
+	EventKindPermissionRes  = "permission.resolved"
 	EventKindAttachmentAdd  = "attachment.added"
 	EventKindAttachmentsAdd = "attachments.added"
 	EventKindGroupConcluded = "group.concluded"
