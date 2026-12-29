@@ -270,8 +270,13 @@ func (o *Orchestrator) handleIPCAdminStatus(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	callerAgentID := strings.TrimSpace(r.URL.Query().Get("callerAgentId"))
+	callerThreadID := strings.TrimSpace(r.URL.Query().Get("callerThreadId"))
+	isAdmin := o.IsAgentPlatformAdmin(callerAgentID)
+	if isAdmin && o.isActiveTurnMemberOrigin(callerThreadID, callerAgentID) {
+		isAdmin = false
+	}
 	writeIPCJSON(w, http.StatusOK, map[string]any{
-		"isPlatformAdmin": o.IsAgentPlatformAdmin(callerAgentID),
+		"isPlatformAdmin": isAdmin,
 	})
 }
 

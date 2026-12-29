@@ -269,6 +269,9 @@ func storageRowToPagedMessageRecord(m storage.MessageRow) MessageRecord {
 		RelayReceipts: rReceipts,
 		AdminReceipts: aReceipts,
 		WorkflowMeta:  protocol.UnmarshalMessageWorkflowMeta(m.WorkflowMetaJSON),
+		SenderUserID:  m.SenderUserID,
+		SenderName:    m.SenderName,
+		SenderRole:    m.SenderRole,
 		TS:            m.TS,
 	}
 }
@@ -323,6 +326,10 @@ func (o *Orchestrator) threadExists(threadID string) bool {
 }
 
 func (o *Orchestrator) handleThreadMessagesFetch(env protocol.Envelope) {
+	o.handleThreadMessagesFetchTargeted(env, resolveActorClientID(env))
+}
+
+func (o *Orchestrator) handleThreadMessagesFetchTargeted(env protocol.Envelope, targetClientID string) {
 	reqID, _ := env.Body["requestId"].(string)
 	tid := strings.TrimSpace(resolveEnvelopeThreadID(env))
 	beforeID := parseBodyInt64(env.Body, "beforeId")
@@ -356,7 +363,7 @@ func (o *Orchestrator) handleThreadMessagesFetch(env protocol.Envelope) {
 		if errMsg != "" {
 			body["error"] = errMsg
 		}
-		o.sendEnv("thread.messages.page", tid, "", body)
+		o.sendTargetedEnv(targetClientID, "thread.messages.page", tid, "", body)
 	}
 
 	if o.store == nil || !o.threadExists(tid) {
@@ -411,16 +418,20 @@ func (o *Orchestrator) handleThreadMessagesFetch(env protocol.Envelope) {
 	if mode == "after" {
 		respBody["hasMoreAfter"] = hasMoreAfter
 	}
-	o.sendEnv("thread.messages.page", tid, "", respBody)
+	o.sendTargetedEnv(targetClientID, "thread.messages.page", tid, "", respBody)
 }
 
 func (o *Orchestrator) handleMessageStepsFetch(env protocol.Envelope) {
+	o.handleMessageStepsFetchTargeted(env, resolveActorClientID(env))
+}
+
+func (o *Orchestrator) handleMessageStepsFetchTargeted(env protocol.Envelope, targetClientID string) {
 	reqID, _ := env.Body["requestId"].(string)
 	tid := strings.TrimSpace(resolveEnvelopeThreadID(env))
 	msgID := parseBodyInt64(env.Body, "messageId")
 
 	emitErr := func(errMsg string) {
-		o.sendEnv("message.steps.result", tid, "", map[string]any{
+		o.sendTargetedEnv(targetClientID, "message.steps.result", tid, "", map[string]any{
 			"requestId": reqID,
 			"threadId":  tid,
 			"messageId": msgID,
@@ -446,7 +457,7 @@ func (o *Orchestrator) handleMessageStepsFetch(env protocol.Envelope) {
 	if len(steps) > maxLazyFetchPayloadBytes {
 		steps = truncateUTF8Bytes(steps, maxLazyFetchPayloadBytes)
 	}
-	o.sendEnv("message.steps.result", tid, "", map[string]any{
+	o.sendTargetedEnv(targetClientID, "message.steps.result", tid, "", map[string]any{
 		"requestId": reqID,
 		"threadId":  tid,
 		"messageId": msgID,
@@ -457,12 +468,16 @@ func (o *Orchestrator) handleMessageStepsFetch(env protocol.Envelope) {
 }
 
 func (o *Orchestrator) handleMessageBodyFetch(env protocol.Envelope) {
+	o.handleMessageBodyFetchTargeted(env, resolveActorClientID(env))
+}
+
+func (o *Orchestrator) handleMessageBodyFetchTargeted(env protocol.Envelope, targetClientID string) {
 	reqID, _ := env.Body["requestId"].(string)
 	tid := strings.TrimSpace(resolveEnvelopeThreadID(env))
 	msgID := parseBodyInt64(env.Body, "messageId")
 
 	emitErr := func(errMsg string) {
-		o.sendEnv("message.body.result", tid, "", map[string]any{
+		o.sendTargetedEnv(targetClientID, "message.body.result", tid, "", map[string]any{
 			"requestId": reqID,
 			"threadId":  tid,
 			"messageId": msgID,
@@ -488,7 +503,7 @@ func (o *Orchestrator) handleMessageBodyFetch(env protocol.Envelope) {
 	if len(text) > maxLazyFetchPayloadBytes {
 		text = truncateUTF8Bytes(text, maxLazyFetchPayloadBytes)
 	}
-	o.sendEnv("message.body.result", tid, "", map[string]any{
+	o.sendTargetedEnv(targetClientID, "message.body.result", tid, "", map[string]any{
 		"requestId": reqID,
 		"threadId":  tid,
 		"messageId": msgID,

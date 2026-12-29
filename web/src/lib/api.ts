@@ -31,7 +31,7 @@ export const api = {
   checkSession: () => getMuseDeskPlugins().auth.checkSession(),
   logout: () => getMuseDeskPlugins().auth.signOut(),
 
-  listHosts: () => request<{ hosts: ApiHostDTO[] }>('/api/hosts'),
+  listHosts: () => request<{ hosts: ApiHostDTO[]; sharedHosts?: ApiHostDTO[] }>('/api/hosts'),
   createPairCode: () => request<PairCodeResponse>('/api/hosts/pair-code', { method: 'POST', body: '{}' }),
   deleteHost: (hostId: string) =>
     request<{ ok: boolean }>(`/api/hosts/${encodeURIComponent(hostId)}`, { method: 'DELETE' }),

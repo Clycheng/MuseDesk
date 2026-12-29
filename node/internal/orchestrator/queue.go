@@ -21,6 +21,10 @@ type QueuedMessage struct {
 	AttachmentCount int                  `json:"attachmentCount,omitempty"`
 	CitedSessionIDs []string             `json:"citedSessionIds,omitempty"`
 	VoiceOrigin     bool                 `json:"voiceOrigin,omitempty"`
+	MemberOrigin    bool                 `json:"memberOrigin,omitempty"`
+	SenderUserID    string               `json:"senderUserId,omitempty"`
+	SenderName      string               `json:"senderName,omitempty"`
+	SenderRole      string               `json:"senderRole,omitempty"`
 	EnqueuedAt      int64                `json:"enqueuedAt"`
 	Committed       bool                 `json:"-"`
 }
@@ -86,6 +90,10 @@ func (o *Orchestrator) EnqueueUserMessage(ctx context.Context, threadID, text st
 		AttachmentCount: len(opts.Attachments),
 		CitedSessionIDs: opts.CitedSessionIDs,
 		VoiceOrigin:     opts.VoiceOrigin,
+		MemberOrigin:    opts.MemberOrigin,
+		SenderUserID:    opts.SenderUserID,
+		SenderName:      opts.SenderName,
+		SenderRole:      opts.SenderRole,
 		EnqueuedAt:      time.Now().UnixMilli(),
 	}
 
@@ -165,7 +173,7 @@ func (o *Orchestrator) runThreadQueueWorkerWithMeta(ctx context.Context, threadI
 			isFromQueue := len(batch) > 1 || batch[0].ID != initialBatch[0].ID
 			hasClientMsgID := false
 			for _, item := range batch {
-				if item.ClientMsgID != "" {
+				if item.ClientMsgID != "" || item.MemberOrigin || item.SenderUserID != "" {
 					hasClientMsgID = true
 					break
 				}
@@ -236,6 +244,7 @@ type preparedTurnBatch struct {
 	cited          []string
 	consumedIDs    []string
 	voiceOrigin    bool
+	memberOrigin   bool
 }
 
 func (o *Orchestrator) commitQueuedBatch(threadID string, batch []QueuedMessage, emitCommitted bool, meta a2aTurnMeta) preparedTurnBatch {
@@ -260,11 +269,14 @@ func (o *Orchestrator) commitQueuedBatch(threadID string, batch []QueuedMessage,
 		alreadyAppended := item.Committed || o.hasCommittedQueuedUserMessage(threadID, item.ClientMsgID, displayText, item.EnqueuedAt, meta.TriggerMode == TriggerModeSystem)
 		if !alreadyAppended {
 			rec := MessageRecord{
-				From:        "user",
-				Text:        displayText,
-				Attachments: savedAtts,
-				ClientMsgID: item.ClientMsgID,
-				TS:          time.Now().UnixMilli(),
+				From:         "user",
+				Text:         displayText,
+				Attachments:  savedAtts,
+				ClientMsgID:  item.ClientMsgID,
+				SenderUserID: item.SenderUserID,
+				SenderName:   item.SenderName,
+				SenderRole:   item.SenderRole,
+				TS:           time.Now().UnixMilli(),
 			}
 			if id := o.appendMessage(threadID, rec); id > 0 {
 				rec.ID = id
@@ -273,7 +285,7 @@ func (o *Orchestrator) commitQueuedBatch(threadID string, batch []QueuedMessage,
 			item.Committed = true
 			o.markPendingQueueItemCommitted(threadID, wsID, item)
 		}
-		displayTexts = append(displayTexts, displayText)
+		displayTexts = append(displayTexts, formatBatchPromptLine(item, displayText))
 
 		for _, pa := range promptAtts {
 			if len(allPromptAtts) < maxAttachmentsCount*2 {
@@ -310,6 +322,7 @@ func (o *Orchestrator) commitQueuedBatch(threadID string, batch []QueuedMessage,
 		cited:          allCited,
 		consumedIDs:    consumedIDs,
 		voiceOrigin:    batchHasVoiceOrigin(batch),
+		memberOrigin:   batchHasMemberOrigin(batch),
 	}
 }
 
@@ -366,6 +379,7 @@ func (o *Orchestrator) executeTurnBatchWithMeta(ctx context.Context, threadID st
 	}()
 
 	meta = withVoiceOrigin(meta, prep.voiceOrigin)
+	meta = withMemberOrigin(meta, prep.memberOrigin)
 	o.dispatchChainWithMeta(turnCtx, threadID, prep.combinedPrompt, recipients, 0, prep.promptAtts, prep.cited, meta)
 	wasSteered := o.consumeSteeredState(threadID, true)
 	if (ctx.Err() == nil && turnCtx.Err() == nil) || wasSteered {

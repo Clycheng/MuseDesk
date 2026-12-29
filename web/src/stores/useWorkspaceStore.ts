@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { api } from '@/lib/api';
+import { flattenApiHostsResponse } from '@/features/team/teamApi';
 import {
   blankUsage,
   mapEngineList,
@@ -243,24 +244,25 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         : get().downloadsManifest;
 
     const prevMap = new Map(get().hosts.map((h) => [h.id, h]));
-    const hosts: Host[] =
-      hostRes.ok && Array.isArray(hostRes.data.hosts)
-        ? hostRes.data.hosts.map((rh) => {
-            const old = prevMap.get(rh.id);
-            return {
-              id: rh.id,
-              name: rh.name,
-              kind: rh.kind || 'mac',
-              os: rh.os || '',
-              arch: rh.arch || '',
-              status: rh.status || 'offline',
-              nodeVersion: rh.nodeVersion || old?.nodeVersion,
-              engines: mapEngineList(rh.engines),
-              engineCatalog: normalizeEngineCatalog(rh.engines),
-              usage: old ? old.usage : blankUsage(),
-            };
-          })
-        : [];
+    const rawHosts = hostRes.ok ? flattenApiHostsResponse(hostRes.data) : [];
+    const hosts: Host[] = rawHosts.map((rh) => {
+      const old = prevMap.get(rh.id);
+      return {
+        id: rh.id,
+        name: rh.name,
+        kind: rh.kind || 'mac',
+        os: rh.os || '',
+        arch: rh.arch || '',
+        status: rh.status || 'offline',
+        nodeVersion: rh.nodeVersion || old?.nodeVersion,
+        accessRole: rh.accessRole || old?.accessRole || 'owner',
+        sharedScope: rh.sharedScope || old?.sharedScope,
+        ownerName: rh.ownerName || old?.ownerName,
+        engines: mapEngineList(rh.engines),
+        engineCatalog: normalizeEngineCatalog(rh.engines),
+        usage: old ? old.usage : blankUsage(),
+      };
+    });
 
     if (hosts.length === 0) {
       hostWS.disconnect();

@@ -65,7 +65,7 @@ func resolveTurnPermissionOverride(agentPerm protocol.PermissionMode, meta a2aTu
 	if meta.ReadOnlyOverride {
 		return protocol.PermissionReadOnly, protocol.PermissionReadOnly
 	}
-	if meta.VoiceOrigin {
+	if meta.VoiceOrigin || meta.MemberOrigin {
 		eff := EffectiveVoicePermission(agentPerm, true)
 		return eff, eff
 	}

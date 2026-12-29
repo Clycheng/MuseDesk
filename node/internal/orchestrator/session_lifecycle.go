@@ -126,7 +126,15 @@ func formatDeltaLine(m MessageRecord, names map[string]string) string {
 		return ""
 	}
 	who := resolveSenderName(m.From, names)
-	if m.From == "relay" && m.RelayMeta != nil {
+	if m.From == "user" && strings.EqualFold(m.SenderRole, protocol.ActorRoleMember) {
+		name := protocol.SanitizeActorDisplayName(m.SenderName)
+		if name == "" {
+			name = "协作成员"
+		}
+		who = fmt.Sprintf("团队成员 · %s", name)
+	} else if m.From == "user" && strings.EqualFold(m.SenderRole, protocol.ActorRoleOwner) && strings.TrimSpace(m.SenderName) != "" {
+		who = fmt.Sprintf("Owner · %s", protocol.SanitizeActorDisplayName(m.SenderName))
+	} else if m.From == "relay" && m.RelayMeta != nil {
 		kindLabel := "同步通知"
 		if m.RelayMeta.Mode == protocol.RelayModeHandoff {
 			kindLabel = "正式转交"

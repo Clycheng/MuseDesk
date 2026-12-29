@@ -74,6 +74,7 @@ func (o *Orchestrator) verifyAdminGenesisCaller(
 	}
 	turn := o.activeTurns[sessionKey(tid, aid)]
 	turnVoiceOrigin := turn != nil && turn.VoiceOrigin
+	turnMemberOrigin := turn != nil && turn.MemberOrigin
 	o.mu.Unlock()
 
 	if !isAdmin && o.store != nil {
@@ -83,6 +84,9 @@ func (o *Orchestrator) verifyAdminGenesisCaller(
 	}
 	if !isAdmin {
 		return callerName, "", "", http.StatusForbidden, "blocked_not_admin", "caller is not an authorized platform admin"
+	}
+	if turnMemberOrigin {
+		return callerName, "", "", http.StatusForbidden, "blocked_member_origin", "platform admin genesis is strictly forbidden on team collaborator turns"
 	}
 	if requireUserTurn {
 		if turn == nil || turn.TriggerMode != "user" || turn.HopCount > 0 || turn.GroupRelayHop > 0 {

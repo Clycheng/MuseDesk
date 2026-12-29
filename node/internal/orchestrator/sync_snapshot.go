@@ -149,7 +149,20 @@ func (o *Orchestrator) handleSync(ctx context.Context) {
 }
 
 func (o *Orchestrator) handleSyncWithCapabilities(ctx context.Context, caps []string) {
+	o.handleSyncWithCapabilitiesForClient(ctx, caps, "")
+}
+
+func (o *Orchestrator) handleSyncWithCapabilitiesForClient(ctx context.Context, caps []string, targetClientID string) {
 	paged := hasCapability(caps, capPagedHistoryV1)
+	if targetClientID != "" {
+		o.hostSync.mu.Lock()
+		if caps != nil {
+			o.hostSync.lastClientPaged = paged
+		}
+		o.hostSync.mu.Unlock()
+		o.handleSyncNowWithModeForClient(ctx, paged, targetClientID)
+		return
+	}
 	now := time.Now()
 	o.hostSync.mu.Lock()
 	if caps != nil {
@@ -255,6 +268,10 @@ func (o *Orchestrator) handleSyncNow(ctx context.Context) {
 }
 
 func (o *Orchestrator) handleSyncNowWithMode(ctx context.Context, pagedHistory bool) {
+	o.handleSyncNowWithModeForClient(ctx, pagedHistory, "")
+}
+
+func (o *Orchestrator) handleSyncNowWithModeForClient(ctx context.Context, pagedHistory bool, targetClientID string) {
 	o.mu.Lock()
 	defaultWS, agents, threads, activeTurns, activeAdminPerms := o.snapshotSyncCoreLocked()
 	o.mu.Unlock()
@@ -325,7 +342,7 @@ func (o *Orchestrator) handleSyncNowWithMode(ctx context.Context, pagedHistory b
 		}
 	}
 
-	o.sendEnv("host.state", "", "", body)
+	o.sendTargetedEnv(targetClientID, "host.state", "", "", body)
 	o.emitCachedQuotas()
 	o.broadcastAccountsState()
 	o.mu.Lock()

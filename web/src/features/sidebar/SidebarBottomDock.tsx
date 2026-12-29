@@ -3,6 +3,7 @@ import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
 import { SidebarFooterSlot } from '@/plugins/edition';
 import { UIModeSwitcher } from '@/components/UIModeSwitcher';
+import { isSharedMemberHost } from '@/features/team/teamApi';
 import type { Host, User } from '@/types/musedesk';
 
 export function SidebarBottomDock({
@@ -33,11 +34,13 @@ export function SidebarBottomDock({
   onOpenAccount: () => void;
 }) {
   const { t, pick } = useT();
+  const isSharedMember = isSharedMemberHost(activeHost);
 
   return (
     <div className="shrink-0 border-t border-[var(--sep)] bg-[var(--sidebar)]">
       <SidebarFooterSlot identity={user} />
 
+      {!isSharedMember && (
       <div className="flex items-center gap-1.5 px-3 pt-2.5">
         <button
           type="button"
@@ -82,6 +85,7 @@ export function SidebarBottomDock({
           </>
         )}
       </div>
+      )}
 
       <div className="px-3 pt-2">
         <UIModeSwitcher fullWidth value={uiMode} onChange={onChangeUIMode} />

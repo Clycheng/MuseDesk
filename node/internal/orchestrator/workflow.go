@@ -392,6 +392,9 @@ type workflowCreateInput struct {
 // persistThreadLocked saves a ThreadRecord to SQLite while preserving WorkflowJSON.
 // Caller must hold o.mu.
 func (o *Orchestrator) persistThreadLocked(t *ThreadRecord) {
+	if t != nil {
+		o.cacheThreadWorkspaceKeyLocked(t)
+	}
 	if o.store == nil || t == nil {
 		return
 	}
@@ -978,16 +981,19 @@ func (o *Orchestrator) handleWorkflowUserMessage(ctx context.Context, threadID, 
 		}
 		clientMsgID := sanitizeClientMsgID(opts.ClientMsgID)
 		userMsg := MessageRecord{
-			From:        "user",
-			Text:        displayText,
-			Attachments: savedAtts,
-			ClientMsgID: clientMsgID,
-			TS:          time.Now().UnixMilli(),
+			From:         "user",
+			Text:         displayText,
+			Attachments:  savedAtts,
+			ClientMsgID:  clientMsgID,
+			SenderUserID: opts.SenderUserID,
+			SenderName:   opts.SenderName,
+			SenderRole:   opts.SenderRole,
+			TS:           time.Now().UnixMilli(),
 		}
 		if id := o.appendMessage(threadID, userMsg); id > 0 {
 			userMsg.ID = id
 		}
-		if clientMsgID != "" {
+		if clientMsgID != "" || opts.MemberOrigin || opts.SenderUserID != "" {
 			o.sendEnv("thread.userMessages.committed", threadID, "", map[string]any{
 				"threadId": threadID,
 				"messages": []MessageRecord{userMsg},
@@ -1200,9 +1206,13 @@ func (o *Orchestrator) handleWorkflowUserMessage(ctx context.Context, threadID, 
 			o.mu.Unlock()
 
 			o.broadcastWorkflowUpdated(threadID, snap, nil)
+			promptBody := displayText
+			if opts.MemberOrigin || strings.EqualFold(opts.SenderRole, protocol.ActorRoleMember) {
+				promptBody = protocol.FormatMemberPromptText(opts.SenderName, displayText)
+			}
 			return &workflowLaunchSpec{
 				runGen:           runGen,
-				extraInstruction: instructionPrefix + displayText,
+				extraInstruction: instructionPrefix + promptBody,
 				atts:             promptAtts,
 				cited:            opts.CitedSessionIDs,
 			}
@@ -1211,7 +1221,8 @@ func (o *Orchestrator) handleWorkflowUserMessage(ctx context.Context, threadID, 
 	}()
 
 	if launch != nil {
-		o.runWorkflowLoop(ctx, threadID, launch.runGen, launch.extraInstruction, launch.atts, launch.cited, opts.VoiceOrigin || hasVoiceSafetyPrefix(text))
+		isMember := opts.MemberOrigin || strings.EqualFold(opts.SenderRole, protocol.ActorRoleMember)
+		o.runWorkflowLoop(ctx, threadID, launch.runGen, launch.extraInstruction, launch.atts, launch.cited, opts.VoiceOrigin || hasVoiceSafetyPrefix(text), isMember)
 	}
 }
 
@@ -1299,7 +1310,9 @@ func (o *Orchestrator) runWorkflowLoop(
 			stepPrompt := buildWorkflowStepPrompt(wfSnap, stepIdx, agentNames, wsPath, pendingNote)
 			pendingNote = ""
 
-			replyText := o.runAgentTurnWithMeta(turnCtx, threadID, step.AgentID, stepPrompt, atts, cited, withVoiceOrigin(o.workflowTurnMeta(threadID), voiceOrigin...))
+			meta := withVoiceOrigin(o.workflowTurnMeta(threadID), len(voiceOrigin) > 0 && voiceOrigin[0])
+			meta = withMemberOrigin(meta, len(voiceOrigin) > 1 && voiceOrigin[1])
+			replyText := o.runAgentTurnWithMeta(turnCtx, threadID, step.AgentID, stepPrompt, atts, cited, meta)
 			atts = nil
 			cited = nil
 
