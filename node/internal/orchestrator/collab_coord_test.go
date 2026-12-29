@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -218,6 +219,43 @@ func TestWriteConflictCrossWorkspaceHardIsolation(t *testing.T) {
 	// Absolute path outside workspace root must be rejected (fail-closed)
 	if ev := tr.RecordFileWrite(wsA, filepath.Join(wsB, "README.md"), "a2", "后端", "t_alpha", base.Add(20*time.Second)); ev != nil {
 		t.Fatalf("path outside workspace root must be ignored, got %+v", ev)
+	}
+}
+
+func TestWriteConflictRelativeSymlinkAliasAndEscapeDefense(t *testing.T) {
+	wsDir := t.TempDir()
+	outsideDir := t.TempDir()
+	realSub := filepath.Join(wsDir, "real_pkg")
+	if err := os.MkdirAll(realSub, 0o755); err != nil {
+		t.Fatalf("mkdir real_pkg: %v", err)
+	}
+	aliasSub := filepath.Join(wsDir, "alias_pkg")
+	if err := os.Symlink(realSub, aliasSub); err != nil {
+		t.Skipf("symlink unsupported on this platform: %v", err)
+	}
+	escapeLink := filepath.Join(wsDir, "escape_link")
+	if err := os.Symlink(outsideDir, escapeLink); err != nil {
+		t.Skipf("symlink unsupported on this platform: %v", err)
+	}
+
+	tr := newWorkspaceWriteTracker()
+	base := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+
+	// Agent A writes via relative symlink alias, Agent B writes via real relative path -> MUST detect conflict
+	if ev := tr.RecordFileWrite(wsDir, "alias_pkg/service.go", "a1", "前端", "g1", base); ev != nil {
+		t.Fatalf("first symlink-alias write should not conflict: %+v", ev)
+	}
+	conflict := tr.RecordFileWrite(wsDir, "real_pkg/service.go", "a2", "后端", "g1", base.Add(5*time.Second))
+	if conflict == nil {
+		t.Fatal("expected write conflict between relative symlink alias and real path inside workspace")
+	}
+	if conflict.Path != "real_pkg/service.go" {
+		t.Fatalf("expected canonical conflict path real_pkg/service.go, got %q", conflict.Path)
+	}
+
+	// Relative symlink pointing outside workspace root must be rejected (fail-closed)
+	if got := normalizeTrackedPath("escape_link/secret.txt", wsDir); got != "" {
+		t.Fatalf("expected symlink escape path to be rejected, got %q", got)
 	}
 }
 

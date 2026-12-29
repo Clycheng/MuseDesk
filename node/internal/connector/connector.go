@@ -453,8 +453,10 @@ func (c *Connector) runWriterLoop(
 		case writeErrCh <- werr:
 		default:
 		}
-		// Wake up ReadMessage immediately so we reconnect instead of hanging until pongWait.
-		_ = conn.Close()
+		// Give the reader loop a brief bounded window to drain any peer Close control frame
+		// (e.g. RFC 6455 1009 CloseMessageTooBig) already in the TCP receive buffer instead
+		// of aborting ReadMessage immediately with "use of closed network connection".
+		_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
 	}
 	for {
 		select {

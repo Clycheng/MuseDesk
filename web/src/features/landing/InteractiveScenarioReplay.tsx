@@ -57,16 +57,18 @@ export function InteractiveScenarioReplay({
   const visibleSteps = scenario.steps.slice(0, safeActiveStep + 1);
 
   useEffect(() => {
-    if (!isPlaying) return undefined;
+    if (!isPlaying || isAtEnd) return undefined;
     const timer = window.setInterval(() => {
-      setActiveStep((prev) => {
-        const result = nextReplayStep(prev, totalSteps, { wrap: false });
-        if (result.reachedEnd) setIsPlaying(false);
-        return result.step;
-      });
+      setActiveStep((prev) => nextReplayStep(prev, totalSteps, { wrap: false }).step);
     }, AUTO_ADVANCE_MS);
     return () => window.clearInterval(timer);
-  }, [isPlaying, totalSteps]);
+  }, [isPlaying, isAtEnd, totalSteps]);
+
+  useEffect(() => {
+    if (isPlaying && isAtEnd) {
+      setIsPlaying(false);
+    }
+  }, [isPlaying, isAtEnd]);
 
   const handleSelectScenario = (nextId: ReplayScenarioId) => {
     const target = getScenarioById(nextId);
