@@ -211,6 +211,7 @@ type Orchestrator struct {
 	recentErrors           *diagnostics.ErrorRing
 	reaperDone             chan struct{}
 	auto                   autonomousState
+	hostSync               hostSyncState
 	seq                    atomic.Uint64
 	emit                   func(protocol.Envelope)
 }
@@ -309,6 +310,7 @@ func (o *Orchestrator) Close() error {
 	adminPending := o.cancelAllAdminPendingPermsLocked()
 	reaperDone := o.reaperDone
 	o.mu.Unlock()
+	o.stopHostSyncTimer()
 	if cancel != nil {
 		cancel()
 	}
@@ -841,90 +843,6 @@ func (o *Orchestrator) AdoptSession(sessionID string, targetEngine protocol.Engi
 	o.MarkSyncDirty()
 
 	return t, a, nil
-}
-
-func (o *Orchestrator) handleSync(ctx context.Context) {
-	o.mu.Lock()
-	agents := make([]*AgentRecord, 0, len(o.agents))
-	for _, a := range o.agents {
-		cp := *a
-		cp.Profile = protocol.CloneAgentProfile(a.Profile)
-		agents = append(agents, &cp)
-	}
-	threads := make([]*ThreadRecord, 0, len(o.threads))
-	for _, t := range o.threads {
-		cp := *t
-		cp.Workflow = protocol.CloneWorkflowState(t.Workflow)
-		cp.RelayCheckpoint = t.RelayCheckpoint.PublicView()
-		if t.Messages != nil {
-			cp.Messages = append([]MessageRecord(nil), t.Messages...)
-		}
-		ws := t.WorkspacePath
-		if ws == "" {
-			ws = o.defaultWorkspace
-		}
-		isGit := isGitRepoDir(ws)
-		cp.IsGitRepo = &isGit
-		threads = append(threads, &cp)
-	}
-	activeTurns := make([]liveTurnSnapshot, 0, len(o.liveTurns))
-	for _, lt := range o.liveTurns {
-		if lt != nil {
-			cp := *lt
-			if len(lt.Citations) > 0 {
-				cp.Citations = append([]protocol.MemoryCitation(nil), lt.Citations...)
-			}
-			if len(lt.RelayReceipts) > 0 {
-				cp.RelayReceipts = append([]protocol.RelayReceipt(nil), lt.RelayReceipts...)
-			}
-			if len(lt.AdminReceipts) > 0 {
-				cp.AdminReceipts = append([]protocol.AdminReceipt(nil), lt.AdminReceipts...)
-			}
-			activeTurns = append(activeTurns, cp)
-		}
-	}
-	activeAdminPerms := o.snapshotActiveAdminPermissionsLocked()
-	o.mu.Unlock()
-
-	compactStats := compactHostStateThreads(threads, hostStateSoftBudgetBytes)
-	logHostStateCompaction(compactStats)
-
-	var skills []skillhub.Skill
-	if o.skills != nil {
-		skills = o.skills.List()
-	}
-	workspaces, _ := o.store.ListRealWorkspaces()
-	stats, _ := o.store.ArchiveSummary()
-	docs, _ := o.store.ListSharedDocs("all", "")
-	pendingDrafts, _ := o.store.ListAllPendingDraftPlans(50)
-
-	body := map[string]any{
-		"workspace":      o.defaultWorkspace,
-		"agents":         agents,
-		"threads":        threads,
-		"activeTurns":    activeTurns,
-		"queuedMessages": o.snapshotAllQueues(),
-		"contextHealth":  o.snapshotAllContextHealth(),
-		"skills":         skills,
-		"workspaces":     workspaces,
-		"archiveStats":   stats,
-		"docs":           docs,
-		"pendingDrafts":  pendingDrafts,
-	}
-	if len(activeAdminPerms) > 0 {
-		body["activeAdminPermissions"] = activeAdminPerms
-	}
-	o.sendEnv("host.state", "", "", body)
-	o.emitCachedQuotas()
-	o.broadcastAccountsState()
-	o.mu.Lock()
-	lastAt := o.lastQuotaAt
-	o.mu.Unlock()
-	if lastAt.IsZero() {
-		go o.RefreshQuotas(ctx, true)
-	} else if time.Since(lastAt) > 2*time.Minute {
-		go o.RefreshQuotas(ctx, false)
-	}
 }
 
 func (o *Orchestrator) getThread(id string) *ThreadRecord {

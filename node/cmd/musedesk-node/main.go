@@ -1364,12 +1364,16 @@ func startDaemon(cfg *config.NodeConfig, heldLock *config.InstanceLock) error {
 	conn = connector.New(
 		cfg,
 		func() {
+			orch.ResetSyncThrottle()
 			orch.RefreshQuotas(ctx, false)
 		},
 		func(raw []byte) {
 			orch.HandleIncoming(ctx, raw)
 		},
 	)
+	conn.SetOnRapidKick(func(reason string) {
+		orch.EnableEmergencyLightSync(reason)
+	})
 
 	go func() {
 		quotaTicker := time.NewTicker(3 * time.Minute)

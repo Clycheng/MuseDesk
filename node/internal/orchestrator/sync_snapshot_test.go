@@ -1,10 +1,16 @@
 package orchestrator
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"github.com/musedesk/musedesk/node/internal/protocol"
+	"github.com/musedesk/musedesk/node/internal/storage"
 )
 
 func TestCompactHostStateThreads_SmallUnchanged(t *testing.T) {
@@ -121,5 +127,224 @@ func TestCompactHostStateThreads_EnforcesBudgetOnOversizedHistory(t *testing.T) 
 				t.Fatalf("thread %s msg %d produced invalid UTF-8 after truncation", th.ID, i)
 			}
 		}
+	}
+}
+
+func TestTruncateUTF8Bytes_PreservesValidRuneBoundaries(t *testing.T) {
+	src := "你好世界MuseDesk测试"
+	for maxBytes := 0; maxBytes <= len(src)+2; maxBytes++ {
+		got := truncateUTF8Bytes(src, maxBytes)
+		if !utf8.ValidString(got) {
+			t.Fatalf("truncateUTF8Bytes(max=%d) produced invalid UTF-8: %q", maxBytes, got)
+		}
+		if len(got) > maxBytes {
+			t.Fatalf("truncateUTF8Bytes(max=%d) exceeded limit: len=%d", maxBytes, len(got))
+		}
+	}
+}
+
+func TestHostState_EnforceBodyBudget_Compacts200PlusThreadsUnderHardCap(t *testing.T) {
+	// 220 threads each with 20 messages + 100 verbose docs + huge activeTurns.
+	threads := make([]*ThreadRecord, 0, 220)
+	for i := 0; i < 220; i++ {
+		msgs := make([]MessageRecord, 20)
+		for j := range msgs {
+			msgs[j] = MessageRecord{
+				From: "agent-1",
+				Text: strings.Repeat("历史记录片段", 200),
+				TS:   int64(j + 1),
+			}
+		}
+		threads = append(threads, &ThreadRecord{
+			ID:       fmt.Sprintf("th_%03d", i),
+			Type:     "group",
+			Name:     fmt.Sprintf("Thread %d", i),
+			Messages: msgs,
+		})
+	}
+	docs := make([]storage.SharedDocRow, 0, 100)
+	for i := 0; i < 100; i++ {
+		docs = append(docs, storage.SharedDocRow{
+			ID:      fmt.Sprintf("doc_%d", i),
+			Title:   fmt.Sprintf("Doc %d", i),
+			Summary: strings.Repeat("文档摘要内容", 400),
+		})
+	}
+	activeTurns := []liveTurnSnapshot{
+		{
+			ThreadID: "th_001",
+			AgentID:  "a1",
+			Engine:   protocol.EngineClaude,
+			Text:     strings.Repeat("流式输出内容", 4000),
+			Steps:    strings.Repeat("x", 64<<10),
+		},
+	}
+
+	body := map[string]any{
+		"threads":     threads,
+		"docs":        docs,
+		"activeTurns": activeTurns,
+	}
+
+	// Tight budget (200 KiB) forces all stages down to 0-message metadata-only fallback.
+	const tightBudget = 200 << 10
+	stats := enforceHostStateBodyBudget(body, tightBudget)
+	if stats.FinalBytes > tightBudget {
+		t.Fatalf("expected final body <= %d bytes, got %d bytes", tightBudget, stats.FinalBytes)
+	}
+	if !stats.TrimmedDocs || !stats.TrimmedActiveTurns {
+		t.Fatalf("expected docs and activeTurns trimmed, got %+v", stats)
+	}
+	if !stats.ForcedEmergencyLight || stats.ForcedThreadCap != 0 {
+		t.Fatalf("expected emergency metadata-only fallback (cap=0), got %+v", stats)
+	}
+	trimmedDocs := body["docs"].([]storage.SharedDocRow)
+	if len(trimmedDocs) > maxSyncDocsOnTightBudget {
+		t.Fatalf("expected docs capped <= %d, got %d", maxSyncDocsOnTightBudget, len(trimmedDocs))
+	}
+	for _, th := range threads {
+		if len(th.Messages) != 0 {
+			t.Fatalf("expected thread %s messages stripped to 0, got %d", th.ID, len(th.Messages))
+		}
+		if !th.HistoryTruncated || th.TotalMessages != 20 {
+			t.Fatalf("expected thread %s HistoryTruncated=true TotalMessages=20, got truncated=%v total=%d",
+				th.ID, th.HistoryTruncated, th.TotalMessages)
+		}
+	}
+}
+
+func TestHostState_HandleSyncDebounceAndReset(t *testing.T) {
+	tmp := t.TempDir()
+	var mu sync.Mutex
+	hostStateCount := 0
+	orch := New("hst_debounce", tmp, tmp, nil, nil, func(env protocol.Envelope) {
+		if env.Type == "host.state" {
+			mu.Lock()
+			hostStateCount++
+			mu.Unlock()
+		}
+	})
+	defer func() { _ = orch.Close() }()
+	orch.SetSyncMinInterval(80 * time.Millisecond)
+
+	// Very first host.sync must fire immediately (0ms delay).
+	orch.handleSync(context.Background())
+	mu.Lock()
+	afterFirst := hostStateCount
+	mu.Unlock()
+	if afterFirst != 1 {
+		t.Fatalf("expected first host.sync to fire immediately (1), got %d", afterFirst)
+	}
+
+	// 3 rapid follow-ups within 80ms must coalesce into at most 1 trailing sync.
+	orch.handleSync(context.Background())
+	orch.handleSync(context.Background())
+	orch.handleSync(context.Background())
+
+	mu.Lock()
+	duringWindow := hostStateCount
+	mu.Unlock()
+	if duringWindow != 1 {
+		t.Fatalf("expected follow-ups within window to be debounced (still 1), got %d", duringWindow)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		c := hostStateCount
+		mu.Unlock()
+		if c >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(60 * time.Millisecond)
+	mu.Lock()
+	afterTrailing := hostStateCount
+	mu.Unlock()
+	if afterTrailing != 2 {
+		t.Fatalf("expected exactly 2 host.state emissions (1 immediate + 1 coalesced trailing), got %d", afterTrailing)
+	}
+
+	// ResetSyncThrottle allows the next sync to fire immediately.
+	orch.ResetSyncThrottle()
+	orch.handleSync(context.Background())
+	mu.Lock()
+	afterReset := hostStateCount
+	mu.Unlock()
+	if afterReset != 3 {
+		t.Fatalf("expected immediate sync after ResetSyncThrottle (3), got %d", afterReset)
+	}
+}
+
+func TestHostState_EmergencyLightSyncMode(t *testing.T) {
+	tmp := t.TempDir()
+	var mu sync.Mutex
+	var lastBody map[string]any
+	orch := New("hst_emerg", tmp, tmp, nil, nil, func(env protocol.Envelope) {
+		if env.Type == "host.state" {
+			mu.Lock()
+			lastBody = env.Body
+			mu.Unlock()
+		}
+	})
+	defer func() { _ = orch.Close() }()
+
+	orch.mu.Lock()
+	orch.threads["dm-1"] = &ThreadRecord{
+		ID:            "dm-1",
+		Type:          "dm",
+		WorkspacePath: tmp,
+		Messages: []MessageRecord{
+			{From: "user", Text: "hello", TS: 1},
+			{From: "agent-1", Text: "world", TS: 2},
+		},
+	}
+	orch.mu.Unlock()
+
+	orch.EnableEmergencyLightSync("close_1009")
+	orch.handleSyncNow(context.Background())
+
+	mu.Lock()
+	body := lastBody
+	mu.Unlock()
+	if body == nil {
+		t.Fatal("expected host.state body")
+	}
+	if mode, _ := body["syncMode"].(string); mode != "emergency_light" {
+		t.Fatalf("expected syncMode=emergency_light, got %q", mode)
+	}
+	if notice, _ := body["syncNotice"].(string); !strings.Contains(notice, "轻量保活同步模式") {
+		t.Fatalf("expected Chinese syncNotice, got %q", notice)
+	}
+	threads, _ := body["threads"].([]*ThreadRecord)
+	if len(threads) != 1 {
+		t.Fatalf("expected 1 thread, got %d", len(threads))
+	}
+	if len(threads[0].Messages) != 0 || !threads[0].HistoryTruncated || threads[0].TotalMessages != 2 {
+		t.Fatalf("expected stripped emergency thread (msgs=0 truncated=true total=2), got msgs=%d truncated=%v total=%d",
+			len(threads[0].Messages), threads[0].HistoryTruncated, threads[0].TotalMessages)
+	}
+
+	// Verify in-memory orchestrator thread messages were NOT mutated.
+	orch.mu.Lock()
+	inMemLen := len(orch.threads["dm-1"].Messages)
+	orch.mu.Unlock()
+	if inMemLen != 2 {
+		t.Fatalf("expected in-memory messages preserved (2), got %d", inMemLen)
+	}
+
+	// Clearing emergency mode restores full sync.
+	orch.ClearEmergencyLightSync()
+	orch.handleSyncNow(context.Background())
+	mu.Lock()
+	normalBody := lastBody
+	mu.Unlock()
+	if _, hasMode := normalBody["syncMode"]; hasMode {
+		t.Fatalf("expected normal sync without syncMode after clear, got %v", normalBody["syncMode"])
+	}
+	normalThreads, _ := normalBody["threads"].([]*ThreadRecord)
+	if len(normalThreads[0].Messages) != 2 {
+		t.Fatalf("expected 2 messages after clearing emergency mode, got %d", len(normalThreads[0].Messages))
 	}
 }

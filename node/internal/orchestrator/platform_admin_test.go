@@ -756,7 +756,7 @@ func TestPlatformAdminCR03G1_1_LiveTurnReceiptSurvivesConcurrentSync(t *testing.
 	}
 
 	// Trigger a final handleSync after apply finishes so host.state definitely includes the receipt.
-	orch.handleSync(context.Background())
+	orch.handleSyncNow(context.Background())
 	close(stopSync)
 	wg.Wait()
 

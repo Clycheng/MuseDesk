@@ -376,4 +376,98 @@ describe('wsDispatch envelope handling', () => {
       expect(st.flashText).toContain(`cloud-err:${code}`);
     }
   });
+
+  it('flashes Chinese diagnostic banner on envelope.oversized', () => {
+    sendEnv({
+      type: 'envelope.oversized',
+      hostId: 'h1',
+      body: {
+        originalType: 'host.state',
+        sizeBytes: 13 * 1024 * 1024,
+        limitBytes: 12 * 1024 * 1024,
+        message: 'blocked oversized frame',
+      },
+    });
+    const flash = useWorkspaceStore.getState().flashText;
+    expect(flash).toContain('单条同步数据过大');
+    expect(flash).toContain('13.0 MB');
+    expect(flash).toContain('防断连保护');
+  });
+
+  it('flashes deduped diagnostic notice on host.status offline with disconnectCode/disconnectReason', () => {
+    // First bring host online to guarantee clean dedup state for h1.
+    sendEnv({
+      type: 'host.status',
+      hostId: 'h1',
+      body: { online: true },
+    });
+    useWorkspaceStore.setState({ flashText: null });
+
+    sendEnv({
+      type: 'host.status',
+      hostId: 'h1',
+      body: {
+        online: false,
+        disconnectCode: 'frame_too_large',
+        disconnectReason: 'frame_limit_exceeded',
+      },
+    });
+    expect(useWorkspaceStore.getState().hosts[0].status).toBe('offline');
+    expect(useWorkspaceStore.getState().flashText).toContain('单条同步数据超过上限');
+
+    // Repeat identical offline notice should be deduped and NOT flash again.
+    useWorkspaceStore.setState({ flashText: null });
+    sendEnv({
+      type: 'host.status',
+      hostId: 'h1',
+      body: {
+        online: false,
+        disconnectCode: 'frame_too_large',
+        disconnectReason: 'frame_limit_exceeded',
+      },
+    });
+    expect(useWorkspaceStore.getState().flashText).toBeNull();
+
+    // Reconnecting online resets dedup so a later disconnectReason flashes again.
+    sendEnv({
+      type: 'host.status',
+      hostId: 'h1',
+      body: { online: true },
+    });
+    useWorkspaceStore.setState({ flashText: null });
+    sendEnv({
+      type: 'host.status',
+      hostId: 'h1',
+      body: {
+        online: false,
+        disconnectReason: 'network_reset',
+      },
+    });
+    expect(useWorkspaceStore.getState().flashText).toContain('network_reset');
+  });
+
+  it('flashes non-alarming notice on host.state emergency_light syncMode', () => {
+    sendEnv({
+      type: 'host.state',
+      hostId: 'h1',
+      body: {
+        syncMode: 'emergency_light',
+        agents: [],
+        threads: [],
+      },
+    });
+    expect(useWorkspaceStore.getState().flashText).toBe('已进入轻量保活同步模式以防止断连');
+
+    sendEnv({
+      type: 'host.state',
+      hostId: 'h1',
+      body: {
+        syncMode: 'emergency_light',
+        syncNotice: '已进入轻量保活同步模式以防止断连（close_1009）',
+        agents: [],
+        threads: [],
+      },
+    });
+    expect(useWorkspaceStore.getState().flashText).toBe('已进入轻量保活同步模式以防止断连（close_1009）');
+  });
 });

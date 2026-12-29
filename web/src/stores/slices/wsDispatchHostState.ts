@@ -405,5 +405,9 @@ export function handleHostStateEnvelope(
   }
 
   set(patch);
+  if (b.syncMode === 'emergency_light') {
+    const notice = typeof b.syncNotice === 'string' && b.syncNotice.trim() ? b.syncNotice.trim() : '已进入轻量保活同步模式以防止断连';
+    get().flash(notice);
+  }
   hostWS.send('agent.genesis.status', '', '', {});
 }
