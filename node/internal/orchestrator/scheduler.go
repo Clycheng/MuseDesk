@@ -488,6 +488,27 @@ func (o *Orchestrator) executeScheduleJob(ctx context.Context, scheduleID string
 	}
 }
 
+type scheduleStateItem struct {
+	storage.ScheduleRow
+	WorkspaceID string `json:"workspaceId,omitempty"`
+}
+
+func (o *Orchestrator) toScheduleStateItem(job storage.ScheduleRow) scheduleStateItem {
+	wsID := o.resolveThreadWorkspaceID(job.ThreadID)
+	if strings.HasPrefix(wsID, "path:") {
+		if normalizeWorkspaceCompare(strings.TrimPrefix(wsID, "path:")) == normalizeWorkspaceCompare(o.defaultWorkspace) {
+			wsID = storage.GeneralWorkspaceID
+		} else {
+			wsID = ""
+		}
+	}
+	return scheduleStateItem{ScheduleRow: job, WorkspaceID: wsID}
+}
+
+func (o *Orchestrator) sendScheduleActionErr(msg string) {
+	o.sendEnv("schedules.action.result", "", "", map[string]any{"ok": false, "error": msg})
+}
+
 func (o *Orchestrator) broadcastSchedulesState() {
 	if o.store == nil {
 		return
@@ -496,9 +517,11 @@ func (o *Orchestrator) broadcastSchedulesState() {
 	if err != nil {
 		jobs = []storage.ScheduleRow{}
 	}
-	o.sendEnv("schedules.state", "", "", map[string]any{
-		"schedules": jobs,
-	})
+	items := make([]scheduleStateItem, 0, len(jobs))
+	for _, j := range jobs {
+		items = append(items, o.toScheduleStateItem(j))
+	}
+	o.sendEnv("schedules.state", "", "", map[string]any{"schedules": items})
 }
 
 func (o *Orchestrator) handleSchedulesList() {
@@ -596,27 +619,25 @@ func (o *Orchestrator) handleScheduleUpsert(body map[string]any) {
 		row.CreatedAt = existing.CreatedAt
 	}
 
+	if row.Kind == "cron" && row.Enabled {
+		if err := ValidateMinCronInterval(row.CronExpr, 5*time.Minute); err != nil {
+			o.sendScheduleActionErr("定时规则触发过密（最小间隔需 >= 5 分钟），请调整 cron 表达式")
+			return
+		}
+	}
+
 	nextMs, err := computeNextRunMs(row, time.Now())
 	if err != nil {
-		o.sendEnv("schedules.action.result", "", "", map[string]any{
-			"ok":    false,
-			"error": "定时规则无效：" + err.Error(),
-		})
+		o.sendScheduleActionErr("定时规则无效：" + err.Error())
 		return
 	}
 	row.NextRunMs = nextMs
 
 	if err := o.store.UpsertSchedule(row); err != nil {
-		o.sendEnv("schedules.action.result", "", "", map[string]any{
-			"ok":    false,
-			"error": err.Error(),
-		})
+		o.sendScheduleActionErr(err.Error())
 		return
 	}
-	o.sendEnv("schedules.action.result", "", "", map[string]any{
-		"ok":       true,
-		"schedule": row,
-	})
+	o.sendEnv("schedules.action.result", "", "", map[string]any{"ok": true, "schedule": o.toScheduleStateItem(row)})
 	o.broadcastSchedulesState()
 }
 
@@ -627,6 +648,12 @@ func (o *Orchestrator) handleScheduleToggle(id string, enabled bool) {
 	job, err := o.store.GetSchedule(strings.TrimSpace(id))
 	if err != nil || job == nil {
 		return
+	}
+	if enabled && job.Kind == "cron" {
+		if err := ValidateMinCronInterval(job.CronExpr, 5*time.Minute); err != nil {
+			o.sendScheduleActionErr("定时规则触发过密（最小间隔需 >= 5 分钟），请调整 cron 表达式")
+			return
+		}
 	}
 	job.Enabled = enabled
 	if enabled {
@@ -652,6 +679,12 @@ func (o *Orchestrator) handleScheduleRunNow(ctx context.Context, id string) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return
+	}
+	if o.store != nil {
+		if job, err := o.store.GetSchedule(id); err == nil && job != nil && strings.EqualFold(strings.TrimSpace(job.LastStatus), "running") {
+			o.sendScheduleActionErr("该任务正在执行中，请勿重复试跑")
+			return
+		}
 	}
 	go o.executeScheduleJob(ctx, id, true)
 }

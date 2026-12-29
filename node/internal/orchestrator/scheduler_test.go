@@ -3,7 +3,9 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -115,5 +117,104 @@ func TestScheduleUpsertAndRunNow(t *testing.T) {
 	}
 	if updated.LastStatus != "ok" || updated.RunCount != 1 || updated.LastSummary == "" {
 		t.Fatalf("expected successful run result, got %+v", updated)
+	}
+}
+
+func TestScheduleGuardrailsWorkspaceIDMemberOriginAndRunNowDedup(t *testing.T) {
+	tmp := t.TempDir()
+	wsA := filepath.Join(tmp, "ws_alpha")
+	wsGen := filepath.Join(tmp, "general")
+	_ = os.MkdirAll(wsA, 0o755)
+	_ = os.MkdirAll(wsGen, 0o755)
+
+	cap := &capturedEnvelopes{}
+	orch := New("hst_sched_guard", filepath.Join(tmp, "data"), wsGen, map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineClaude: &fakeDriver{id: protocol.EngineClaude, reply: "巡检完成"},
+	}, nil, cap.push)
+	defer func() { _ = orch.Close() }()
+
+	_ = orch.Store().UpsertWorkspace(storage.WorkspaceRow{ID: "ws_alpha", Name: "Alpha", RootPath: wsA, DefaultEngine: "claude"})
+	agAlpha := orch.CreateAgent("Alpha巡检员", "运维", protocol.EngineClaude, wsA)
+	agGen := orch.CreateAgent("通用巡检员", "运维", protocol.EngineClaude, GeneralWorkspaceKey)
+	tidAlpha, tidGen := "dm-"+agAlpha.ID, "dm-"+agGen.ID
+
+	// 1. Upsert rejects < 5m cron when enabled=true (* * * * * and */2 * * * *), allows */5 and disabled legacy task.
+	for _, bad := range []string{"* * * * *", "*/2 * * * *"} {
+		orch.handleScheduleUpsert(map[string]any{
+			"name": "高频任务", "threadId": tidAlpha, "prompt": "check", "kind": "cron", "cronExpr": bad, "enabled": true,
+		})
+		ev, ok := cap.last("schedules.action.result")
+		if !ok || ev.Body["ok"] != false || !strings.Contains(stringField(ev.Body, "error"), "5 分钟") {
+			t.Fatalf("expected cron %q rejected with >=5m error, got ok=%v body=%+v", bad, ok, ev.Body)
+		}
+	}
+
+	// Disabled legacy <5m task MAY be saved/updated without breaking existing disabled rows.
+	orch.handleScheduleUpsert(map[string]any{
+		"id": "sch_legacy_off", "name": "旧停用高频任务", "threadId": tidAlpha, "prompt": "check",
+		"kind": "cron", "cronExpr": "*/2 * * * *", "enabled": false,
+	})
+	if ev, _ := cap.last("schedules.action.result"); ev.Body["ok"] != true {
+		t.Fatalf("expected disabled legacy cron upsert allowed, got %+v", ev.Body)
+	}
+
+	// 2. Toggle rejects enabling < 5m cron task.
+	orch.handleScheduleToggle("sch_legacy_off", true)
+	if ev, _ := cap.last("schedules.action.result"); ev.Body["ok"] != false || !strings.Contains(stringField(ev.Body, "error"), "5 分钟") {
+		t.Fatalf("expected toggle-on of <5m cron rejected, got %+v", ev.Body)
+	}
+	if row, _ := orch.Store().GetSchedule("sch_legacy_off"); row == nil || row.Enabled {
+		t.Fatalf("rejected toggle must keep task disabled, got %+v", row)
+	}
+
+	// Valid */5 cron succeeds in ws_alpha and __general__.
+	orch.handleScheduleUpsert(map[string]any{
+		"id": "sch_alpha_ok", "name": "Alpha每5分", "threadId": tidAlpha, "prompt": "check alpha",
+		"kind": "cron", "cronExpr": "*/5 * * * *", "enabled": true,
+	})
+	if ev, _ := cap.last("schedules.action.result"); ev.Body["ok"] != true {
+		t.Fatalf("expected */5 cron allowed, got %+v", ev.Body)
+	}
+	orch.handleScheduleUpsert(map[string]any{
+		"id": "sch_gen_ok", "name": "通用日报", "threadId": tidGen, "prompt": "check gen",
+		"kind": "cron", "cronExpr": "0 9 * * *", "enabled": true,
+	})
+
+	// 3. broadcastSchedulesState injects authoritative workspaceId on each schedule.
+	stateEv, ok := cap.last("schedules.state")
+	if !ok {
+		t.Fatalf("expected schedules.state broadcast")
+	}
+	wsByID := map[string]string{}
+	for _, raw := range stateEv.Body["schedules"].([]any) {
+		m := raw.(map[string]any)
+		wsByID[m["id"].(string)], _ = m["workspaceId"].(string)
+	}
+	if wsByID["sch_alpha_ok"] != "ws_alpha" || wsByID["sch_gen_ok"] != storage.GeneralWorkspaceID {
+		t.Fatalf("unexpected authoritative workspaceIds: %+v", wsByID)
+	}
+
+	// 4. memberOrigin calling schedules.* via HandleIncoming MUST be rejected with zero mutation.
+	for _, typ := range []string{"schedules.upsert", "schedules.toggle", "schedules.delete", "schedules.runNow"} {
+		raw, _ := json.Marshal(protocol.Envelope{
+			Type: typ,
+			Body: map[string]any{"memberOrigin": true, "id": "sch_alpha_ok", "enabled": false, "name": "x", "threadId": tidAlpha, "prompt": "x"},
+		})
+		orch.HandleIncoming(context.Background(), raw)
+		if ev, _ := cap.last("schedules.action.result"); ev.Body["ok"] != false || !strings.Contains(stringField(ev.Body, "error"), "受邀协作成员") {
+			t.Fatalf("expected memberOrigin %s rejected, got %+v", typ, ev.Body)
+		}
+	}
+	if row, _ := orch.Store().GetSchedule("sch_alpha_ok"); row == nil || !row.Enabled {
+		t.Fatalf("memberOrigin requests must not mutate or delete schedule: %+v", row)
+	}
+
+	// 5. handleScheduleRunNow refuses duplicate execution when LastStatus == "running".
+	row, _ := orch.Store().GetSchedule("sch_alpha_ok")
+	row.LastStatus = "running"
+	_ = orch.Store().UpsertSchedule(*row)
+	orch.handleScheduleRunNow(context.Background(), "sch_alpha_ok")
+	if ev, _ := cap.last("schedules.action.result"); ev.Body["ok"] != false || !strings.Contains(stringField(ev.Body, "error"), "正在执行中") {
+		t.Fatalf("expected running schedule runNow rejected, got %+v", ev.Body)
 	}
 }
