@@ -224,10 +224,11 @@ func normalizeTrackedPath(rawPath, workspaceRoot string) string {
 	slashPath := strings.ReplaceAll(cleaned, "\\", "/")
 	if root := canonicalScopePath(workspaceRoot); root != "" {
 		rootFS := filepath.FromSlash(root)
-		target := filepath.Clean(filepath.Join(rootFS, filepath.FromSlash(slashPath)))
+		candidate := filepath.Join(rootFS, filepath.FromSlash(slashPath))
 		if filepath.IsAbs(cleaned) || strings.HasPrefix(slashPath, "/") {
-			target = filepath.FromSlash(canonicalScopePath(cleaned))
+			candidate = cleaned
 		}
+		target := filepath.FromSlash(canonicalScopePath(candidate))
 		rel, err := filepath.Rel(rootFS, target)
 		if target == "" || err != nil || !config.IsWithinRootCrossPlatform(target, rootFS) {
 			return ""

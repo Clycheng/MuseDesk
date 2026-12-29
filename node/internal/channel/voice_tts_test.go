@@ -35,7 +35,7 @@ func TestExtractSpokenSummary(t *testing.T) {
 		"goroutine 42 [running]:",
 		"panic: runtime error: nil pointer",
 		"at handleOrder (/Users/dev/app/order.ts:88:12)",
-		"/Users/liuxiajiang/code/musedesk/node/internal/channel/voice_tts.go:10",
+		"/Users/dev/musedesk/node/internal/channel/voice_tts.go:10",
 		"下一步建议观察 10 分钟并通知值班同事。",
 		"第四句不应该出现在三句语音摘要里。",
 		"<!--MUSEDESK_DETAILS-->",

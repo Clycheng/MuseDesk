@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -93,6 +94,10 @@ func newTestWSRelay(t *testing.T, readLimit int64) *testWSRelay {
 					closePayloadMu.Unlock()
 					if len(cp) > 0 {
 						_ = ws.WriteControl(websocket.CloseMessage, cp, time.Now().Add(2*time.Second))
+						if tc, ok := ws.UnderlyingConn().(*net.TCPConn); ok {
+							_ = tc.CloseWrite()
+						}
+						time.Sleep(30 * time.Millisecond)
 					}
 					_ = ws.Close()
 					return

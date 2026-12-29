@@ -3,8 +3,9 @@
 
 Supported compliant paths (zero anti-bot or CAPTCHA bypass):
   1. Optional user-configured TikHub API key (TIKHUB_API_KEY via env or --env-file)
-  2. Local open-source yt-dlp with explicit --cookies, env cookie, local browser profile, or public access
-  3. Explicit structured fallback asking the user to drop/provide a local MP4 as ref/ref.mp4
+  2. Douyin zero-cookie public mobile share page metadata & stream path (pure Python stdlib)
+  3. Local open-source yt-dlp with explicit --cookies, env cookie, local browser profile, or public access
+  4. Explicit structured fallback asking the user to drop/provide a local MP4 as ref/ref.mp4
 """
 
 from __future__ import annotations
@@ -235,6 +236,142 @@ def try_tikhub_api(url: str, platform_name: str, api_key: str, out_dir: Path, dr
     return {"ok": True, "meta": meta}
 
 
+DOUYIN_MOBILE_UA = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) "
+    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Mobile/15E148 Safari/604.1"
+)
+
+
+def is_safe_http_url(raw_url: str) -> bool:
+    """Allow only standard http(s) URLs with an explicit hostname."""
+    parsed = urllib.parse.urlparse(raw_url.strip())
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
+def build_douyin_share_url(url: str) -> str:
+    """Normalize Douyin desktop /video/<id> links to the public mobile share page URL."""
+    m_vid = re.search(r"/video/(\d+)", url)
+    if m_vid and "iesdouyin.com" not in urllib.parse.urlparse(url).netloc.lower():
+        return f"https://www.iesdouyin.com/share/video/{m_vid.group(1)}/"
+    return url
+
+
+def parse_douyin_router_html(html: str, source_url: str, canonical_url: str) -> dict[str, Any]:
+    """Extract metadata and candidate stream URLs from a public Douyin mobile share page."""
+    m_data = re.search(r"window\._ROUTER_DATA\s*=\s*(\{.*?\})</script>", html, re.S)
+    if not m_data:
+        return {"ok": False, "via": "douyin_mobile_share", "error": "window._ROUTER_DATA not found in mobile share page"}
+
+    try:
+        router_data = json.loads(m_data.group(1))
+    except json.JSONDecodeError as exc:
+        return {"ok": False, "via": "douyin_mobile_share", "error": f"invalid _ROUTER_DATA JSON: {exc}"}
+
+    item: dict[str, Any] | None = None
+    for val in (router_data.get("loaderData") or {}).values():
+        if isinstance(val, dict) and "videoInfoRes" in val:
+            items = (val.get("videoInfoRes") or {}).get("item_list") or []
+            if items and isinstance(items[0], dict):
+                item = items[0]
+                break
+    if not item:
+        return {"ok": False, "via": "douyin_mobile_share", "error": "empty item_list in _ROUTER_DATA"}
+
+    desc = (item.get("desc") or "").strip()
+    author = ((item.get("author") or {}).get("nickname") or "").strip()
+    video_obj = item.get("video") or {}
+    raw_dur = float(video_obj.get("duration") or item.get("duration") or 0)
+    duration_sec = round(raw_dur / 1000.0, 2) if raw_dur > 1000 else round(raw_dur, 2)
+    url_list = (video_obj.get("play_addr") or {}).get("url_list") or []
+    if not url_list:
+        return {"ok": False, "via": "douyin_mobile_share", "error": "no play_addr video URL in _ROUTER_DATA"}
+
+    raw_play = str(url_list[0]).strip()
+    candidates: list[str] = []
+    if "/playwm/" in raw_play:
+        nwm = raw_play.replace("/playwm/", "/play/")
+        if is_safe_http_url(nwm):
+            candidates.append(nwm)
+    if is_safe_http_url(raw_play):
+        candidates.append(raw_play)
+    if not candidates:
+        return {"ok": False, "via": "douyin_mobile_share", "error": "blocked non-HTTP(S) play_addr video URL"}
+
+    meta = {
+        "platform": "douyin",
+        "sourceUrl": source_url,
+        "canonicalUrl": canonical_url,
+        "title": desc.splitlines()[0][:120] if desc else "",
+        "uploader": author,
+        "durationSec": duration_sec,
+        "description": desc,
+        "downloadedVia": "douyin_mobile_share",
+    }
+    return {"ok": True, "meta": meta, "candidates": candidates}
+
+
+def try_douyin_mobile_share(
+    url: str,
+    out_dir: Path,
+    dry_run: bool,
+    use_proxy: bool,
+    opener: urllib.request.OpenerDirector | None = None,
+) -> dict[str, Any]:
+    """Tier-2a Douyin zero-cookie open-source path via public mobile share page window._ROUTER_DATA."""
+    target_url = build_douyin_share_url(url)
+    if not is_safe_http_url(target_url):
+        return {"ok": False, "via": "douyin_mobile_share", "error": "blocked non-HTTP(S) target URL"}
+
+    if opener is None:
+        opener = (
+            urllib.request.build_opener()
+            if use_proxy
+            else urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        )
+    try:
+        req = urllib.request.Request(target_url, headers={"User-Agent": DOUYIN_MOBILE_UA})
+        with opener.open(req, timeout=20) as resp:
+            final_url = resp.geturl()
+            html = resp.read(5 * 1024 * 1024).decode("utf-8", errors="ignore")
+    except Exception as exc:
+        return {"ok": False, "via": "douyin_mobile_share", "error": str(exc)}
+
+    parsed = parse_douyin_router_html(html, url, final_url)
+    if not parsed.get("ok"):
+        return parsed
+
+    meta = parsed["meta"]
+    candidates = parsed["candidates"]
+    if dry_run:
+        return {"ok": True, "dryRun": True, "meta": meta}
+
+    target_mp4 = out_dir / "ref.mp4"
+    part_mp4 = out_dir / "ref.mp4.part"
+    last_err = ""
+    for cand in candidates:
+        try:
+            dl_req = urllib.request.Request(
+                cand,
+                headers={"User-Agent": DOUYIN_MOBILE_UA, "Referer": "https://www.iesdouyin.com/"},
+            )
+            with opener.open(dl_req, timeout=180) as r, part_mp4.open("wb") as fh:
+                shutil.copyfileobj(r, fh, length=256 * 1024)
+            if part_mp4.is_file() and part_mp4.stat().st_size > 1024:
+                part_mp4.replace(target_mp4)
+                meta["videoPath"] = str(target_mp4)
+                (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+                return {"ok": True, "dryRun": False, "meta": meta}
+            part_mp4.unlink(missing_ok=True)
+            last_err = "downloaded stream too small"
+        except Exception as exc:
+            part_mp4.unlink(missing_ok=True)
+            last_err = str(exc)
+            continue
+
+    part_mp4.unlink(missing_ok=True)
+    return {"ok": False, "via": "douyin_mobile_share", "error": last_err or "failed to download video stream"}
+
+
 def build_fallback_steps(platform_name: str, missing_ytdlp: bool) -> list[str]:
     """Return clear, compliant next steps with explicit local MP4 drag-and-drop fallback."""
     steps: list[str] = [
@@ -431,6 +568,12 @@ def main() -> int:
         api_res = try_tikhub_api(url, platform_name, tikhub_key, out_dir, args.dry_run)
         if api_res and api_res.get("ok"):
             print(json.dumps(api_res, ensure_ascii=False, indent=2))
+            return 0
+
+    if platform_name == "douyin":
+        dy_res = try_douyin_mobile_share(url, out_dir, args.dry_run, args.use_proxy)
+        if dy_res and dy_res.get("ok"):
+            print(json.dumps(dy_res, ensure_ascii=False, indent=2))
             return 0
 
     raw_cookie = douyin_cookie if platform_name == "douyin" else (xhs_cookie if platform_name == "xiaohongshu" else "")
