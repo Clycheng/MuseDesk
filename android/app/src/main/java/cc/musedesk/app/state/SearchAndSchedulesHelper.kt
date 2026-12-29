@@ -1,0 +1,135 @@
+package cc.musedesk.app.state
+
+import cc.musedesk.app.core.ProtocolParser
+import cc.musedesk.app.core.ScheduleItem
+import cc.musedesk.app.core.ThreadSummary
+import cc.musedesk.app.core.WorkspaceSearchState
+import cc.musedesk.app.core.parseScheduleActionResult
+import cc.musedesk.app.core.parseSchedulesState
+import cc.musedesk.app.core.parseWorkspaceSearchResult
+import org.json.JSONObject
+
+/**
+ * Pure protocol builders, workspace filters, and state reducers for
+ * workspace search (`US-03K1`) and scheduled tasks (`US-03N4`) on Android.
+ */
+object SearchAndSchedulesHelper {
+
+    fun effectiveSearchWorkspaceId(selectedWorkspaceId: String): String {
+        val clean = selectedWorkspaceId.trim()
+        return when {
+            clean.isEmpty() || clean.equals("ws_shared", ignoreCase = true) ->
+                ProtocolParser.GENERAL_WORKSPACE_ID
+            else -> clean
+        }
+    }
+
+    fun buildWorkspaceSearchBody(
+        requestId: String,
+        workspaceId: String,
+        query: String,
+        limit: Int = 15
+    ): JSONObject = JSONObject()
+        .put("requestId", requestId.trim())
+        .put("workspaceId", effectiveSearchWorkspaceId(workspaceId))
+        .put("query", query.trim())
+        .put("limit", limit.coerceIn(1, 30))
+
+    fun buildScheduleToggleBody(id: String, enabled: Boolean): JSONObject =
+        JSONObject().put("id", id.trim()).put("enabled", enabled)
+
+    fun buildScheduleRunNowBody(id: String): JSONObject =
+        JSONObject().put("id", id.trim())
+
+    fun reduceWorkspaceSearchResult(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
+        val parsed = parseWorkspaceSearchResult(body)
+        val cur = state.searchState
+        if (cur.activeRequestId.isBlank() || parsed.requestId != cur.activeRequestId) {
+            return EnvelopeReduction(state)
+        }
+        val expectedWs = effectiveSearchWorkspaceId(cur.workspaceId.ifBlank { state.selectedWorkspaceId })
+        if (parsed.workspaceId.isBlank() || parsed.workspaceId != expectedWs) {
+            return EnvelopeReduction(state)
+        }
+        val nextSearch = cur.copy(
+            loading = false,
+            error = if (parsed.ok) "" else parsed.error.ifBlank { "搜索失败，请稍后重试" },
+            messages = if (parsed.ok) parsed.messages else emptyList(),
+            docs = if (parsed.ok) parsed.docs else emptyList()
+        )
+        return EnvelopeReduction(state.copy(searchState = nextSearch))
+    }
+
+    fun reduceSchedulesState(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
+        val incoming = parseSchedulesState(body)
+        val prevById = state.schedules.associateBy { it.id }
+        val incomingById = incoming.associateBy { it.id }
+        val nextPending = state.pendingScheduleIds.filterNot { id ->
+            val cur = incomingById[id]
+            val prev = prevById[id]
+            cur == null ||
+                prev == null ||
+                cur.lastStatus.equals("running", ignoreCase = true) ||
+                cur.lastStatus != prev.lastStatus ||
+                cur.lastRunMs != prev.lastRunMs ||
+                cur.runCount != prev.runCount ||
+                cur.enabled != prev.enabled
+        }.toSet()
+        return EnvelopeReduction(
+            state.copy(
+                schedules = incoming,
+                schedulesLoading = false,
+                pendingScheduleIds = nextPending
+            )
+        )
+    }
+
+    fun reduceScheduleActionResult(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
+        val (ok, err) = parseScheduleActionResult(body)
+        if (!ok) {
+            return EnvelopeReduction(
+                state.copy(
+                    pendingScheduleIds = emptySet(),
+                    schedulesLoading = false,
+                    toastMessage = err.ifBlank { "定时任务操作失败" }
+                )
+            )
+        }
+        return EnvelopeReduction(state.copy(schedulesLoading = false))
+    }
+
+    fun filterSchedulesByWorkspace(
+        schedules: List<ScheduleItem>,
+        threads: List<ThreadSummary>,
+        selectedWorkspaceId: String
+    ): List<ScheduleItem> {
+        val rawWs = selectedWorkspaceId.trim()
+        if (rawWs.isEmpty() || rawWs == "all") return schedules
+        val targetWs = effectiveSearchWorkspaceId(rawWs)
+        val threadWsById = threads.associate { it.id to it.workspaceId.trim() }
+        return schedules.filter { job ->
+            val resolved = job.workspaceId.trim().ifEmpty { threadWsById[job.threadId].orEmpty() }
+            resolved.isNotEmpty() && effectiveSearchWorkspaceId(resolved) == targetWs
+        }
+    }
+
+    fun canRunScheduleNow(item: ScheduleItem, pendingIds: Set<String>): Boolean =
+        !item.lastStatus.equals("running", ignoreCase = true) && !pendingIds.contains(item.id)
+
+    fun applySearchTimeout(state: MuseDeskUiState, requestId: String): MuseDeskUiState {
+        val cur = state.searchState
+        if (cur.activeRequestId != requestId || !cur.loading) return state
+        return state.copy(searchState = cur.copy(loading = false, error = "搜索超时，请检查主机连接后重试"))
+    }
+
+    fun clearRemoteSearchOnDisconnect(state: MuseDeskUiState): WorkspaceSearchState {
+        val cur = state.searchState
+        if (state.isSharedMember) return cur
+        if (cur.query.isBlank()) return WorkspaceSearchState()
+        return WorkspaceSearchState(
+            query = cur.query,
+            workspaceId = cur.workspaceId,
+            error = "主机连接已断开，请重连后重试"
+        )
+    }
+}

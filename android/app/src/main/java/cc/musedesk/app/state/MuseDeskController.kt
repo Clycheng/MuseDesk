@@ -8,6 +8,7 @@ import cc.musedesk.app.core.MainTab
 import cc.musedesk.app.core.OutgoingImageAttachment
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.ThemeMode
+import cc.musedesk.app.core.WorkspaceSearchState
 import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.data.AppPreferences
 import cc.musedesk.app.data.MuseDeskApiClient
@@ -60,6 +61,7 @@ class MuseDeskController(
         onSelectHost = ::selectHost,
         onToast = ::showToast
     )
+    private val searchSchedules = SearchAndSchedulesActions(scope, wsClient, _uiState, ::showToast)
 
     init {
         if (_uiState.value.isLoggedIn) rest.bootstrapSession()
@@ -80,6 +82,7 @@ class MuseDeskController(
         val host = s.hosts.firstOrNull { it.id == hostId } ?: return
         prefs.setActiveHostId(host.id)
         prefs.setSelectedWorkspaceId("all")
+        searchSchedules.cancelJobs()
         readSyncTracker.reset()
         val cachedSnap = prefs.getCachedHostStateJson(host.id)?.let { ProtocolParser.parseHostState(it) }
         val (hostReadIds, hostReadTs) = ReadSyncHelper.mergeReadCursors(emptyMap(), emptyMap(), cachedSnap?.readCursors.orEmpty())
@@ -114,7 +117,16 @@ class MuseDeskController(
     fun clearToast() = _uiState.update { it.copy(toastMessage = "") }
     fun showToast(msg: String) = _uiState.update { it.copy(toastMessage = msg) }
 
-    fun selectWorkspace(wsId: String) { prefs.setSelectedWorkspaceId(wsId); _uiState.update { it.copy(selectedWorkspaceId = wsId) } }
+    fun selectWorkspace(wsId: String) {
+        searchSchedules.cancelJobs()
+        prefs.setSelectedWorkspaceId(wsId)
+        _uiState.update { it.copy(selectedWorkspaceId = wsId, searchQuery = "", searchState = WorkspaceSearchState()) }
+    }
+    fun updateWorkspaceSearch(query: String) = searchSchedules.updateWorkspaceSearch(query)
+    fun clearWorkspaceSearch() = searchSchedules.clearWorkspaceSearch()
+    fun loadSchedules() = searchSchedules.loadSchedules()
+    fun toggleSchedule(id: String, enabled: Boolean) = searchSchedules.toggleSchedule(id, enabled)
+    fun runScheduleNow(id: String) = searchSchedules.runScheduleNow(id)
     fun setAutoTtsEnabled(enabled: Boolean) { prefs.setAutoTtsEnabled(enabled); _uiState.update { it.copy(autoTtsEnabled = enabled) } }
     fun setThemeMode(mode: ThemeMode) { prefs.setThemeMode(mode); _uiState.update { it.copy(themeMode = mode) } }
 
@@ -242,6 +254,7 @@ class MuseDeskController(
     }
 
     fun logout() {
+        searchSchedules.cancelJobs()
         wsClient.disconnect(emitIdle = true)
         readSyncTracker.reset()
         prefs.clearSession()
@@ -253,6 +266,7 @@ class MuseDeskController(
     }
 
     fun destroy() {
+        searchSchedules.cancelJobs()
         wsClient.disconnect(emitIdle = false)
         scope.cancel()
     }
@@ -276,16 +290,8 @@ class MuseDeskController(
     }
 
     private fun handleWsState(conn: WsConnState, notice: String?) {
-        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected()
-        _uiState.update { st ->
-            val clearLoading = conn != WsConnState.CONNECTED
-            st.copy(
-                wsState = conn,
-                wsNotice = notice.orEmpty(),
-                loadingThreadIds = if (clearLoading) emptySet() else st.loadingThreadIds,
-                toastMessage = if (conn == WsConnState.REVOKED && !notice.isNullOrBlank()) notice else st.toastMessage
-            )
-        }
+        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else searchSchedules.cancelJobs()
+        _uiState.update { st -> ControllerActionHelpers.applyWsStateChange(st, conn, notice) }
     }
 
     private fun handleEnvelope(env: JSONObject) {
@@ -295,6 +301,7 @@ class MuseDeskController(
         }
         val reduction = WsEnvelopeReducer.reduce(_uiState.value, env)
         _uiState.value = reduction.state
+        if (envType == "workspace.search.result") searchSchedules.onSearchEnvelopeSettled(reduction.state.searchState.loading)
         if (envType == "host.state" || envType == "thread.read.updated" || reduction.markReadThreadId != null) {
             prefs.setReadCursors(reduction.state.activeHostId, reduction.state.readWatermarks, reduction.state.readTimestamps)
         }

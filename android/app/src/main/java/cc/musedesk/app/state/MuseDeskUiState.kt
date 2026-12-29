@@ -6,12 +6,14 @@ import cc.musedesk.app.core.ApprovalCardItem
 import cc.musedesk.app.core.HostSummary
 import cc.musedesk.app.core.MainTab
 import cc.musedesk.app.core.ProtocolParser
+import cc.musedesk.app.core.ScheduleItem
 import cc.musedesk.app.core.SharedHostScope
 import cc.musedesk.app.core.TeamInviteItem
 import cc.musedesk.app.core.TeamMemberItem
 import cc.musedesk.app.core.ThemeMode
 import cc.musedesk.app.core.ThreadSummary
 import cc.musedesk.app.core.UserIdentity
+import cc.musedesk.app.core.WorkspaceSearchState
 import cc.musedesk.app.core.WorkspaceSummary
 import cc.musedesk.app.core.WsConnState
 
@@ -47,7 +49,11 @@ data class MuseDeskUiState(
     val teamMembers: List<TeamMemberItem> = emptyList(),
     val teamMaxMembers: Int = 10,
     val teamLoading: Boolean = false,
-    val lastCreatedInviteUrl: String = ""
+    val lastCreatedInviteUrl: String = "",
+    val searchState: WorkspaceSearchState = WorkspaceSearchState(),
+    val schedules: List<ScheduleItem> = emptyList(),
+    val schedulesLoading: Boolean = false,
+    val pendingScheduleIds: Set<String> = emptySet()
 ) {
     val isLoggedIn: Boolean get() = authToken.isNotBlank() || user != null
 
@@ -132,6 +138,9 @@ data class MuseDeskUiState(
                 (wsRoot.isNotBlank() && (aPath == wsRoot || aPath.startsWith("$wsRoot/") || aPath.startsWith("$wsRoot\\")))
         }
     }
+
+    fun scopedSchedules(): List<ScheduleItem> =
+        SearchAndSchedulesHelper.filterSchedulesByWorkspace(schedules, threads, selectedWorkspaceId)
 
     fun totalUnreadCount(): Int = threads.count { isThreadUnread(it) }
 
