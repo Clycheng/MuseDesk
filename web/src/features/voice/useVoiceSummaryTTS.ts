@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { extractVoiceSummary } from '@/features/voice/voiceSummary';
+import { createAndroidNativeSpeechSynthAdapter } from '@/lib/androidBridge';
 
 export const VOICE_AUTO_READ_STORAGE_KEY = 'musedesk.voice.autoRead.v1';
 
@@ -76,16 +77,41 @@ function writeStoredAutoRead(storage: StorageLike | null, enabled: boolean): voi
   }
 }
 
+function makePlainUtterance(text: string): SpeechUtteranceLike {
+  return {
+    text,
+    lang: 'zh-CN',
+    rate: 1.05,
+    onstart: null,
+    onend: null,
+    onerror: null,
+  };
+}
+
+function resolveDefaultSynth(): {
+  synth: SpeechSynthesisLike | null;
+  createUtterance?: (text: string) => SpeechUtteranceLike;
+} {
+  const androidSynth = createAndroidNativeSpeechSynthAdapter();
+  if (androidSynth) {
+    return { synth: androidSynth, createUtterance: makePlainUtterance };
+  }
+  return { synth: getBrowserSynth() };
+}
+
 /**
  * Pure controller wrapping Web SpeechSynthesis for short 3-line summary TTS
  * with immediate tap-to-interrupt and persisted opt-in autoReadEnabled (default false).
  */
 export function createVoiceSummaryTTSController(deps: VoiceSummaryTTSDeps = {}): VoiceSummaryTTSController {
-  const synth = deps.synth !== undefined ? deps.synth : getBrowserSynth();
+  const defaultRuntime = deps.synth !== undefined ? null : resolveDefaultSynth();
+  const synth = deps.synth !== undefined ? deps.synth : (defaultRuntime?.synth ?? null);
   const storage = deps.storage !== undefined ? deps.storage : getBrowserStorage();
-  const makeUtterance = deps.createUtterance ?? makeDefaultUtterance;
+  const makeUtterance = deps.createUtterance ?? defaultRuntime?.createUtterance ?? makeDefaultUtterance;
   const lang = deps.lang ?? 'zh-CN';
-  const supported = Boolean(synth && (deps.createUtterance || typeof SpeechSynthesisUtterance !== 'undefined'));
+  const supported = Boolean(
+    synth && (deps.createUtterance || defaultRuntime?.createUtterance || typeof SpeechSynthesisUtterance !== 'undefined'),
+  );
 
   let speaking = false;
   let autoReadEnabled = readStoredAutoRead(storage);

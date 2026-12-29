@@ -1,6 +1,7 @@
 import { ChevronRight, Menu, ShieldCheck } from 'lucide-react';
 import { getEngineDisplayName, getHostEngineList, isEngineReady } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
+import { useRegisterMobileSidebarOpener } from '@/lib/useMobileEdgeSwipe';
 import type { UIMode } from '@/lib/uiMode';
 import type { WsConnectionStatus } from '@/lib/ws';
 import { formatBadgeCount, type AttentionKind, type NotifyLevel, type ThreadAttentionInfo } from '@musedesk/core';
@@ -145,6 +146,7 @@ export function ChatHeaderBar({
   onOpenDiff,
 }: ChatHeaderBarProps) {
   const { pick } = useT();
+  useRegisterMobileSidebarOpener(onOpenSidebar);
 
   return (
     <>

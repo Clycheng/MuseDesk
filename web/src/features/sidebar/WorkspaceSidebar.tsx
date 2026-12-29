@@ -14,6 +14,7 @@ import { SidebarGeekLists, type GeekAgentSidebarItem } from '@/features/sidebar/
 import { SidebarSearchAndScope } from '@/features/sidebar/SidebarSearchAndScope';
 import { SidebarSimpleLists, type SimpleMixedChatEntry } from '@/features/sidebar/SidebarSimpleLists';
 import { useSidebarPins } from '@/features/sidebar/useSidebarPins';
+import { useMobileEdgeSwipe } from '@/lib/useMobileEdgeSwipe';
 
 export interface WorkspaceSidebarProps {
   sbOpen: boolean;
@@ -97,6 +98,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   } = props;
 
   const { pinnedIds, pinnedSet, dismissedDefaultPinIds, togglePin } = useSidebarPins(props.activeHostId);
+  useMobileEdgeSwipe({ sbOpen, onCloseSidebar: props.onCloseSidebar });
   const handleTogglePin = (threadId: string, currentlyPinned?: boolean) => {
     const nowPinned = togglePin(threadId, currentlyPinned);
     props.onFlash(nowPinned ? pick('已置顶到「常用」', 'Pinned to Favorites') : pick('已取消置顶', 'Unpinned'));

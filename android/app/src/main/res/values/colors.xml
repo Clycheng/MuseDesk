@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="splash_background">#0C1226</color>
+    <color name="brand_dark_bg">#0C1226</color>
+    <color name="brand_light_bg">#F8FAFC</color>
+    <color name="brand_accent">#0A84FF</color>
+    <color name="brand_accent_pressed">#0066CC</color>
+
+    <color name="surface_bg">#F8FAFC</color>
+    <color name="card_bg">#FFFFFF</color>
+    <color name="card_stroke">#E2E8F0</color>
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#64748B</color>
+    <color name="progress_track">#1A0A84FF</color>
+</resources>

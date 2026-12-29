@@ -76,13 +76,24 @@
   .landing-shell[data-mood="amber"]  { --mood-page: #0c0907; --mood-surface: #191410; --mood-block: #261f19; --mood-accent: #ff9f0a; --mood-accent-soft: #3a250a; --mood-blob-a: #382208; --mood-blob-b: #241538; }
 }
 
+html,
+body {
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
 html {
   scroll-behavior: smooth;
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
-  -webkit-tap-highlight-color: transparent;
   color: var(--ink);
   background: var(--bg);
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
 }
 
 .safe-pt {

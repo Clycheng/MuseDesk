@@ -1,10 +1,30 @@
+import { useEffect } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppUpdateBanner } from '@/components/AppUpdateBanner';
+import { installAndroidBridgeLifecycle } from '@/lib/androidBridge';
 import { LandingPage } from '@/pages/LandingPage';
 import { WorkspacePage } from '@/pages/WorkspacePage';
 import { DemoPage } from '@/pages/DemoPage';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 
 export function App() {
+  useEffect(() => {
+    return installAndroidBridgeLifecycle({
+      onResume: () => {
+        useWorkspaceStore.getState().reconnectActiveHost();
+      },
+      onOpenThread: (threadId) => {
+        const clean = threadId.trim();
+        if (!clean) return;
+        const state = useWorkspaceStore.getState();
+        const match = state.threads.find((t) => t.id === clean || t.rawId === clean);
+        if (match) {
+          state.selectThread(match.id);
+        }
+      },
+    });
+  }, []);
+
   return (
     <>
       <Routes>

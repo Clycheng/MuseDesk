@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createAndroidNativeSpeechRecognitionCtor, triggerAndroidHaptic } from '@/lib/androidBridge';
 
 export const WALKIE_CANCEL_DRAG_PX = 48;
 export const WALKIE_STOP_FLUSH_FALLBACK_MS = 250;
@@ -67,7 +68,7 @@ export function resolveSpeechRecognitionCtor(): SpeechRecognitionCtorLike | null
     SpeechRecognition?: SpeechRecognitionCtorLike;
     webkitSpeechRecognition?: SpeechRecognitionCtorLike;
   };
-  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+  return createAndroidNativeSpeechRecognitionCtor() ?? win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
 function mapRecognitionError(code: string): string | null {
@@ -144,6 +145,7 @@ export function createWalkieTalkieController(opts: WalkieTalkieControllerOptions
     dispatchedThisTurn = true;
     interimTranscript = '';
     if (text) {
+      triggerAndroidHaptic('confirm');
       opts.onSendVoice(text);
     }
   };
@@ -222,6 +224,7 @@ export function createWalkieTalkieController(opts: WalkieTalkieControllerOptions
     emit();
     try {
       rec.start();
+      triggerAndroidHaptic('tap');
       return true;
     } catch {
       error = '无法启动麦克风语音识别，请确认浏览器权限后重试。';
@@ -236,6 +239,7 @@ export function createWalkieTalkieController(opts: WalkieTalkieControllerOptions
     const nextCancel = startY - clientY >= WALKIE_CANCEL_DRAG_PX;
     if (nextCancel !== cancelling) {
       cancelling = nextCancel;
+      if (nextCancel) triggerAndroidHaptic('tick');
       emit();
     }
   };

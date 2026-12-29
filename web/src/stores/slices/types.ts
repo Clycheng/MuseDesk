@@ -152,6 +152,7 @@ export interface WorkspaceStore {
   setUser: (user: User | null) => void;
   logout: () => Promise<void>;
   selectHost: (hostId: string) => void;
+  reconnectActiveHost: () => void;
   selectThread: (threadId: string | null) => void;
   selectWorkspace: (wsId: string) => void;
   setNotifyLevel: (level: NotifyLevel) => void;

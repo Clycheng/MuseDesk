@@ -27,3 +27,13 @@ target/
 *.sqlite-shm
 *.sqlite-wal
 *.log
+
+# Android
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/dist/
+*.jks
+*.keystore
+keystore.properties
