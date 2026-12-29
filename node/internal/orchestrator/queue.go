@@ -263,7 +263,9 @@ func (o *Orchestrator) commitQueuedBatch(threadID string, batch []QueuedMessage,
 				ClientMsgID: item.ClientMsgID,
 				TS:          time.Now().UnixMilli(),
 			}
-			o.appendMessage(threadID, rec)
+			if id := o.appendMessage(threadID, rec); id > 0 {
+				rec.ID = id
+			}
 			committedRecords = append(committedRecords, rec)
 			item.Committed = true
 			o.markPendingQueueItemCommitted(threadID, wsID, item)

@@ -827,9 +827,8 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 	mentionNames = liveMentionNames
 
 	// Persist target message atomically while target thread is confirmed alive under lock.
-	liveTarget.Messages = append(liveTarget.Messages, targetMsg)
 	if o.store != nil {
-		_ = o.store.AppendMessage(storage.MessageRow{
+		if id, err := o.store.AppendMessageWithID(storage.MessageRow{
 			ThreadID:          targetThreadID,
 			From:              targetMsg.From,
 			Text:              targetMsg.Text,
@@ -838,8 +837,11 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 			RelayMetaJSON:     relayMetaJSON,
 			RelayReceiptsJSON: "[]",
 			TS:                targetMsg.TS,
-		})
+		}); err == nil && id > 0 {
+			targetMsg.ID = id
+		}
 	}
+	liveTarget.Messages = append(liveTarget.Messages, targetMsg)
 	jsonlPath := filepath.Join(o.dataDir, "threads", targetThreadID+".jsonl")
 	if f, err := os.OpenFile(jsonlPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		if b, err := json.Marshal(targetMsg); err == nil {
