@@ -126,11 +126,14 @@ export function validateClientCronMinInterval(expr: string, minGapMinutes = 5): 
   const mins = parseCronField(fields[0], 0, 59), hours = parseCronField(fields[1], 0, 23);
   const doms = parseCronField(fields[2], 1, 31), months = parseCronField(fields[3], 1, 12), dows = parseCronField(fields[4], 0, 7, true);
   if (!mins || !hours || !doms || !months || !dows) return { ok: false, error: 'Cron 字段取值超出合法范围，请检查分/时/日/月/星期' };
-  const cur = new Date(Date.UTC(2026, 0, 1, 0, 0, 0)), limitMs = cur.getTime() + 366 * 86_400_000;
+  const domWild = fields[2] === '*', dowWild = fields[4] === '*';
+  const cur = new Date(Date.UTC(2026, 0, 1, 0, 0, 0)), limitMs = cur.getTime() + 4 * 366 * 86_400_000;
   let prevMs = -1, found = 0;
   while (found < 12 && cur.getTime() <= limitMs) {
     if (!months.has(cur.getUTCMonth() + 1)) { cur.setUTCMonth(cur.getUTCMonth() + 1, 1); cur.setUTCHours(0, 0, 0, 0); continue; }
-    if (!doms.has(cur.getUTCDate()) || !dows.has(cur.getUTCDay())) { cur.setUTCDate(cur.getUTCDate() + 1); cur.setUTCHours(0, 0, 0, 0); continue; }
+    const domMatch = doms.has(cur.getUTCDate()), dowMatch = dows.has(cur.getUTCDay());
+    const dayOk = domWild && dowWild ? true : domWild ? dowMatch : dowWild ? domMatch : domMatch || dowMatch;
+    if (!dayOk) { cur.setUTCDate(cur.getUTCDate() + 1); cur.setUTCHours(0, 0, 0, 0); continue; }
     if (!hours.has(cur.getUTCHours())) { cur.setUTCHours(cur.getUTCHours() + 1, 0, 0, 0); continue; }
     if (!mins.has(cur.getUTCMinutes())) { cur.setUTCMinutes(cur.getUTCMinutes() + 1, 0, 0); continue; }
     const hitMs = cur.getTime();
@@ -139,5 +142,5 @@ export function validateClientCronMinInterval(expr: string, minGapMinutes = 5): 
     }
     prevMs = hitMs; found += 1; cur.setUTCMinutes(cur.getUTCMinutes() + 1, 0, 0);
   }
-  return found > 0 ? { ok: true } : { ok: false, error: 'Cron 表达式在未来 1 年内无触发时间，请检查日期组合' };
+  return found > 0 ? { ok: true } : { ok: false, error: 'Cron 表达式在未来 4 年内无触发时间，请检查日期组合' };
 }
