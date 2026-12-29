@@ -18,6 +18,7 @@ import {
 } from '@/components/WorkflowCards';
 import { AgentMessageRow } from '@/features/chat/AgentMessageRow';
 import { ChatFeedTrailingCards } from '@/features/chat/ChatFeedTrailingCards';
+import { CollabNoticeBanner, parseCollabSystemNotice } from '@/features/chat/CollabNoticeBanner';
 import { RelayIncomingMessageCard } from '@/features/chat/RelayMessageCard';
 import { renderHighlightedMentions, renderRefFileIcon } from '@/features/chat/chatHelpers';
 import { getMinDbId } from '@/stores/slices/wsDispatchMessagesPage';
@@ -210,8 +211,11 @@ export function ChatMessageFeed({
     vIdx++;
 
     if (m.from === 'system') {
+      const collabNotice = parseCollabSystemNotice(m.text || '');
       if (isHandoffDividerMessage(m.text)) {
         nodes.push(<HandoffDividerCard key={m.id} text={m.text} uiMode={uiMode} onOpenMemory={onOpenMemory} />);
+      } else if (collabNotice) {
+        nodes.push(<CollabNoticeBanner key={m.id} notice={collabNotice} />);
       } else if (/不支持工具调用|does not support tool calling/i.test(m.text || '')) {
         nodes.push(
           <div

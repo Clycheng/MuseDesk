@@ -297,16 +297,7 @@ func (o *Orchestrator) dispatchChain(ctx context.Context, threadID, prompt strin
 }
 
 func (o *Orchestrator) dispatchChainWithMeta(ctx context.Context, threadID, prompt string, agentIDs []string, hop int, attachments []driver.PromptAttachment, citedSessionIDs []string, meta a2aTurnMeta) {
-	queue := make([]relayStep, 0, len(agentIDs))
-	for _, aid := range agentIDs {
-		queue = append(queue, relayStep{
-			prompt:          prompt,
-			agentID:         aid,
-			hop:             hop,
-			attachments:     attachments,
-			citedSessionIDs: citedSessionIDs,
-		})
-	}
+	queue := o.prepareDispatchQueue(threadID, prompt, agentIDs, hop, attachments, citedSessionIDs, meta)
 	o.dispatchChainWithCheckpoint(ctx, threadID, queue, 0, -1, nil, meta)
 }
 
@@ -565,7 +556,7 @@ func (o *Orchestrator) registerActiveTurn(threadID, agentID string, engineID pro
 		visited = append(visited, threadID)
 	}
 	turnState := &activeTurnState{
-		TurnID: fmt.Sprintf("aturn_%d_%s", startedAt.UnixNano(), randomHexToken(4)),
+		TurnID:   fmt.Sprintf("aturn_%d_%s", startedAt.UnixNano(), randomHexToken(4)),
 		ThreadID: threadID, AgentID: agentID, HopCount: meta.HopCount, GroupRelayHop: meta.GroupRelayHop,
 		CorrelationID: meta.CorrelationID, TriggerMode: triggerMode, VoiceOrigin: meta.VoiceOrigin, VisitedThreads: visited,
 	}
