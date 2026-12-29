@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useScroll, useSpring, useTransform } from 'framer-motion';
-import { ArrowDown, Check, Copy, Github, Mail, Sparkles } from 'lucide-react';
+import { ArrowDown, Check, Copy, Download, Github, Mail, Sparkles } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
 import { CONTACT_EMAIL, copyTextWithFallback } from '@/lib/contact';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
@@ -316,6 +316,16 @@ export function LandingPage() {
                   >
                     {pick('免费连接本机使用', 'Connect My Computer Free')}
                   </Link>
+                  <a
+                    href="/downloads/MuseDesk-android.apk"
+                    download="MuseDesk-android.apk"
+                    data-testid="landing-android-apk-download"
+                    data-track="cta_hero_android_apk"
+                    className="tactile-pill inline-flex h-12 items-center gap-2 border border-[var(--sep)] bg-[var(--mood-surface)]/90 px-5 text-[14.5px] font-semibold text-[var(--ink)] shadow-[0_8px_24px_-14px_rgba(0,0,0,0.2)] backdrop-blur-xl transition hover:border-[var(--mood-accent)]"
+                  >
+                    <Download size={16} />
+                    <span>{pick('下载 Android App（APK）', 'Download Android APK')}</span>
+                  </a>
                 </motion.div>
 
                 <motion.div
