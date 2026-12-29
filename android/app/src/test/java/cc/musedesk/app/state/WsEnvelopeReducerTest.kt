@@ -223,4 +223,164 @@ class WsEnvelopeReducerTest {
         assertTrue(scopedIds.contains("a-dm"))
         assertFalse(scopedIds.contains("a-other"))
     }
+
+    @Test
+    fun syncsReadCursorsMonotonicallyAcrossHostStateAndBroadcasts() {
+        val base = MuseDeskUiState(
+            activeHostId = "h1",
+            readWatermarks = mapOf("t1" to 10L),
+            readTimestamps = mapOf("t1" to 1_000L)
+        )
+        // 1. host.state with readCursors clears t1 red dot, leaves t2 unread
+        val rState = WsEnvelopeReducer.reduce(
+            base,
+            JSONObject(
+                """
+                {
+                  "type": "host.state",
+                  "body": {
+                    "accessRole": "owner",
+                    "threads": [
+                      {"id": "t1", "type": "group", "name": "群1", "lastMessageId": 42, "lastMessageAt": 5000, "lastMessageFrom": "a1"},
+                      {"id": "t2", "type": "dm", "name": "员工2", "lastMessageId": 20, "lastMessageAt": 6000, "lastMessageFrom": "a2"}
+                    ],
+                    "readCursors": {
+                      "t1": {"threadId": "t1", "lastReadMsgId": 42, "lastReadTs": 5000, "countableCount": 4}
+                    }
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+        val t1 = rState.state.threads.first { it.id == "t1" }
+        val t2 = rState.state.threads.first { it.id == "t2" }
+        assertFalse(rState.state.isThreadUnread(t1))
+        assertTrue(rState.state.isThreadUnread(t2))
+        assertEquals(1, rState.state.totalUnreadCount())
+
+        // 2. thread.read.updated advances t2 and NEVER regresses t1 when stale cursor arrives
+        val rUpdated = WsEnvelopeReducer.reduce(
+            rState.state,
+            JSONObject(
+                """
+                {
+                  "type": "thread.read.updated",
+                  "body": {
+                    "cursors": [
+                      {"threadId": "t1", "lastReadMsgId": 12, "lastReadTs": 2000},
+                      {"threadId": "t2", "lastReadMsgId": 20, "lastReadTs": 6000}
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals(42L, rUpdated.state.readWatermarks["t1"])
+        assertEquals(5000L, rUpdated.state.readTimestamps["t1"])
+        assertEquals(20L, rUpdated.state.readWatermarks["t2"])
+        assertFalse(rUpdated.state.isThreadUnread(rUpdated.state.threads.first { it.id == "t2" }))
+        assertEquals(0, rUpdated.state.totalUnreadCount())
+
+        // 3. Switching hosts clears readWatermarks and readTimestamps to prevent cross-host leakage
+        val cleared = ReadSyncHelper.clearReadStateForHostSwitch(rUpdated.state)
+        assertTrue(cleared.readWatermarks.isEmpty())
+        assertTrue(cleared.readTimestamps.isEmpty())
+        assertNull(cleared.openThreadId)
+    }
+
+    @Test
+    fun enforcesSharedMemberNeverEmitsMarkReadAndOwnerDedups() {
+        val thread = ThreadSummary(
+            id = "grp-1", type = "group", name = "协作群",
+            lastMessageId = 55L, lastMessageAt = 9000L, lastMessageFrom = "a1"
+        )
+        val memberState = MuseDeskUiState(
+            activeHostId = "h-shared",
+            accessRole = "member",
+            hosts = listOf(HostSummary(id = "h-shared", name = "Team", accessRole = "member")),
+            threads = listOf(thread),
+            openThreadId = "grp-1"
+        )
+        assertTrue(memberState.isSharedMember)
+        assertNull(ReadSyncHelper.buildMarkReadCommand(memberState, "grp-1"))
+
+        val memberPage = WsEnvelopeReducer.reduce(
+            memberState,
+            JSONObject("""{"type":"thread.messages.page","threadId":"grp-1","body":{"threadId":"grp-1","mode":"initial","newestId":55,"messages":[{"id":55,"from":"a1","text":"done","ts":9000}]}}""")
+        )
+        assertNull(memberPage.markReadThreadId)
+
+        val memberHostState = WsEnvelopeReducer.reduce(
+            memberState,
+            JSONObject("""{"type":"host.state","body":{"accessRole":"member","threads":[{"id":"grp-1","type":"group","name":"协作群","lastMessageId":55,"lastMessageAt":9000}]}}""")
+        )
+        assertNull(memberHostState.markReadThreadId)
+
+        // Owner emits wire-exact `thread.mark_read` and dedups identical cursor
+        val ownerState = memberState.copy(
+            accessRole = "owner",
+            hosts = listOf(HostSummary(id = "h-own", name = "My Mac", accessRole = "owner")),
+            activeHostId = "h-own"
+        )
+        val tracker = ReadSyncTracker()
+        val cmd1 = ReadSyncHelper.buildMarkReadCommand(ownerState, "grp-1", tracker.snapshotLastSent())
+        assertNotNull(cmd1)
+        assertEquals("thread.mark_read", cmd1!!.type)
+        assertEquals(55L, cmd1.lastReadMsgId)
+        assertEquals(9000L, cmd1.lastReadTs)
+        assertEquals(1, cmd1.body.getJSONArray("cursors").length())
+        tracker.recordMarkReadSent(cmd1)
+
+        // Same cursor must be deduplicated
+        assertNull(ReadSyncHelper.buildMarkReadCommand(ownerState, "grp-1", tracker.snapshotLastSent()))
+    }
+
+    @Test
+    fun lightsUpNeedsUserOnTurnCompletedExtinguishesOnUserReplyAndCatchesUpOnReconnect() {
+        val base = MuseDeskUiState(
+            activeHostId = "h1",
+            accessRole = "owner",
+            openThreadId = "t1",
+            threads = listOf(
+                ThreadSummary(
+                    id = "t1",
+                    type = "dm",
+                    name = "产品经理",
+                    messages = listOf(
+                        ChatMessageItem(id = "t1_db_30", dbId = 30L, from = "a1", text = "初版", ts = 1000L),
+                        ChatMessageItem(id = "uc_opt_1", dbId = 0L, from = "user", text = "临时消息", ts = 1001L)
+                    ),
+                    lastMessageId = 30L,
+                    lastMessageAt = 1001L
+                )
+            )
+        )
+
+        // 1. turn.completed(needsUserAction=true) lights up needsUser and requests markRead for open owner thread
+        val rAwait = WsEnvelopeReducer.reduce(
+            base,
+            JSONObject("""{"type":"agent.event","threadId":"t1","agentId":"a1","ts":2000,"body":{"kind":"turn.completed","status":"completed","text":"请确认选方案 A 还是 B？","needsUserAction":true}}""")
+        )
+        assertTrue(rAwait.state.threads[0].needsUser)
+        assertEquals("t1", rAwait.markReadThreadId)
+
+        // 2. Reconnect host.state keeps needsUser lit and emits catchUpThreadId with mode="after" & afterId=30 (ignoring dbId=0)
+        val rReconnect = WsEnvelopeReducer.reduce(
+            rAwait.state,
+            JSONObject("""{"type":"host.state","body":{"accessRole":"owner","threads":[{"id":"t1","type":"dm","name":"产品经理","totalMessages":32,"lastMessageId":30,"lastMessageAt":2000,"lastMessageFrom":"a1"}]}}""")
+        )
+        assertTrue(rReconnect.state.threads[0].needsUser)
+        assertEquals("t1", rReconnect.catchUpThreadId)
+        val (afterId, fetchBody) = ReadSyncHelper.buildCatchUpFetchBody(rReconnect.state.threads[0])
+        assertEquals(30L, afterId)
+        assertEquals("after", fetchBody.getString("mode"))
+        assertEquals(30L, fetchBody.getLong("afterId"))
+
+        // 3. User reply extinguishes needsUser
+        val rReply = WsEnvelopeReducer.reduce(
+            rReconnect.state,
+            JSONObject("""{"type":"thread.userMessages.committed","threadId":"t1","body":{"threadId":"t1","messages":[{"id":33,"from":"user","text":"选方案 A","ts":3000}]}}""")
+        )
+        assertFalse(rReply.state.threads[0].needsUser)
+    }
 }

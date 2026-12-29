@@ -1,5 +1,6 @@
 package cc.musedesk.app.core
 
+import cc.musedesk.app.state.ReadSyncHelper
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -119,11 +120,14 @@ object ProtocolParser {
             threads = threads,
             workspaces = workspaces,
             pendingApprovals = approvals,
+            readCursors = ReadSyncHelper.parseReadCursors(body.opt("readCursors")),
             accessRole = body.optString("accessRole", "owner"),
             sharedScope = sharedScope,
             historyPaged = body.optBoolean("historyPaged", true)
         )
     }
+
+    fun parseReadCursors(raw: Any?): Map<String, ReadCursorItem> = ReadSyncHelper.parseReadCursors(raw)
 
     fun parseMessagesPage(body: JSONObject, fallbackThreadId: String): PagedMessagesResult {
         val tid = body.optString("threadId", fallbackThreadId).trim()
@@ -314,6 +318,7 @@ object ProtocolParser {
                     workflowStatus = wf?.optString("status", "").orEmpty(),
                     relayCheckpointPaused = cp?.optString("status", "") == "paused",
                     isPlatformSecretary = type == "dm" && adminAgentIds.contains(agentId),
+                    needsUser = t.optBoolean("needsUserAction", t.optBoolean("needsUser", false)),
                     messages = msgs
                 )
             )
@@ -338,22 +343,16 @@ object ProtocolParser {
             val ws = wsMap[wsId]
             val title = d.optString("title", "").ifBlank { d.optString("summary", "待确认团队草案") }.ifBlank { "待确认团队草案" }
             val kickoff = d.optString("kickoffPrompt", "").trim()
-            out.add(
-                ApprovalCardItem(
-                    id = draftId,
-                    kind = ApprovalKind.DRAFT,
-                    threadId = tid,
-                    threadName = threadNames[tid] ?: "平台秘书提案",
-                    agentName = d.optString("sourceAgentName", "全局秘书"),
-                    workspaceId = wsId,
-                    workspaceName = ws?.name ?: "通用空间",
-                    workspaceColor = ws?.accentColor ?: "#007AFF",
-                    title = title,
-                    summary = kickoff.ifBlank { "由 ${d.optString("sourceAgentName", "全局秘书")} 发起，确认后将立即生效。" },
-                    payloadHash = d.optString("payloadHash", "").trim(),
-                    createdAt = d.optLong("createdAt", 0L)
-                )
-            )
+            out.add(ApprovalCardItem(
+                id = draftId, kind = ApprovalKind.DRAFT, threadId = tid,
+                threadName = threadNames[tid] ?: "平台秘书提案",
+                agentName = d.optString("sourceAgentName", "全局秘书"),
+                workspaceId = wsId, workspaceName = ws?.name ?: "通用空间",
+                workspaceColor = ws?.accentColor ?: "#007AFF", title = title,
+                summary = kickoff.ifBlank { "由 ${d.optString("sourceAgentName", "全局秘书")} 发起，确认后将立即生效。" },
+                payloadHash = d.optString("payloadHash", "").trim(),
+                createdAt = d.optLong("createdAt", 0L)
+            ))
         }
     }
 
@@ -371,20 +370,15 @@ object ProtocolParser {
             val tid = p.optString("threadId", "")
             val aid = p.optString("agentId", "")
             val preview = p.optJSONObject("adminPlanPreview")
-            out.add(
-                ApprovalCardItem(
-                    id = reqId,
-                    kind = ApprovalKind.PERMISSION,
-                    threadId = tid,
-                    threadName = threadNames[tid] ?: "待确认操作",
-                    agentId = aid,
-                    agentName = agentNames[aid] ?: "AI 员工",
-                    title = preview?.optString("summary", "").orEmpty().ifBlank { p.optString("action", "高危操作待确认") },
-                    summary = p.optString("command", "").ifBlank { "需要主机 Owner 明确点击批准后才会执行。" },
-                    riskLevel = p.optString("riskLevel", "high"),
-                    createdAt = p.optLong("createdAt", System.currentTimeMillis())
-                )
-            )
+            out.add(ApprovalCardItem(
+                id = reqId, kind = ApprovalKind.PERMISSION, threadId = tid,
+                threadName = threadNames[tid] ?: "待确认操作", agentId = aid,
+                agentName = agentNames[aid] ?: "AI 员工",
+                title = preview?.optString("summary", "").orEmpty().ifBlank { p.optString("action", "高危操作待确认") },
+                summary = p.optString("command", "").ifBlank { "需要主机 Owner 明确点击批准后才会执行。" },
+                riskLevel = p.optString("riskLevel", "high"),
+                createdAt = p.optLong("createdAt", System.currentTimeMillis())
+            ))
         }
     }
 }

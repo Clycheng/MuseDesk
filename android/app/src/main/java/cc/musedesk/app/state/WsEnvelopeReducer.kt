@@ -11,7 +11,9 @@ data class EnvelopeReduction(
     val state: MuseDeskUiState,
     val completedAiMessage: Pair<String, ChatMessageItem>? = null,
     val notifyTitleBodyThread: Triple<String, String, String>? = null,
-    val needsHostSync: Boolean = false
+    val needsHostSync: Boolean = false,
+    val markReadThreadId: String? = null,
+    val catchUpThreadId: String? = null
 )
 
 /**
@@ -30,6 +32,7 @@ object WsEnvelopeReducer {
             "host.status" -> reduceHostStatus(state, env, body)
             "error" -> reduceGlobalError(state, body)
             "thread.messages.page" -> reduceMessagesPage(state, body, threadId)
+            "thread.read.updated" -> ReadSyncHelper.reduceThreadReadUpdated(state, body)
             "thread.userMessages.committed" -> reduceCommittedUserMessages(state, body, threadId)
             "agent.event" -> reduceAgentEvent(state, env, body, threadId)
             "message.body.result" -> reduceFullMessageBody(state, body, threadId)
@@ -47,6 +50,7 @@ object WsEnvelopeReducer {
         val mergedThreads = snap.threads.map { incoming ->
             val prev = existingById[incoming.id]
             incoming.copy(
+                needsUser = ReadSyncHelper.preserveNeedsUser(prev, incoming),
                 messages = if (incoming.messages.isNotEmpty()) incoming.messages else prev?.messages.orEmpty(),
                 typingAgentIds = prev?.typingAgentIds.orEmpty()
             )
@@ -56,6 +60,8 @@ object WsEnvelopeReducer {
             state.selectedWorkspaceId != ProtocolParser.GENERAL_WORKSPACE_ID &&
             snap.workspaces.none { it.id == state.selectedWorkspaceId }
         ) "all" else state.selectedWorkspaceId
+        val nextIsMember = snap.accessRole == "member" || state.activeHost?.isSharedMember == true
+        val readSync = ReadSyncHelper.reconcileHostStateReadSync(state, mergedThreads, snap.readCursors, nextIsMember)
         return EnvelopeReduction(
             state = state.copy(
                 agents = snap.agents,
@@ -64,8 +70,12 @@ object WsEnvelopeReducer {
                 approvals = snap.pendingApprovals,
                 accessRole = snap.accessRole,
                 sharedScope = snap.sharedScope,
-                selectedWorkspaceId = selectedWs
-            )
+                selectedWorkspaceId = selectedWs,
+                readWatermarks = readSync.readWatermarks,
+                readTimestamps = readSync.readTimestamps
+            ),
+            markReadThreadId = readSync.markReadThreadId,
+            catchUpThreadId = readSync.catchUpThreadId
         )
     }
 
@@ -112,26 +122,37 @@ object WsEnvelopeReducer {
                 lastMessagePreview = last?.text?.take(160) ?: th.lastMessagePreview
             )
         }
-        val nextRead = if (state.openThreadId == page.threadId && page.newestId > 0L) {
-            state.readWatermarks + (page.threadId to page.newestId)
-        } else state.readWatermarks
+        val target = updatedThreads.firstOrNull { it.id == page.threadId }
+        val isOpen = state.openThreadId == page.threadId
+        val (nextReadIds, nextReadTs) = if (isOpen && target != null) {
+            val maxId = maxOf(page.newestId, target.lastMessageId, target.messages.maxOfOrNull { it.dbId } ?: 0L)
+            val maxTs = maxOf(target.lastMessageAt, target.messages.maxOfOrNull { it.ts } ?: 0L)
+            ReadSyncHelper.advanceLocalReadState(state, page.threadId, maxId, maxTs)
+        } else {
+            state.readWatermarks to state.readTimestamps
+        }
+        val nextState = state.copy(
+            threads = updatedThreads,
+            loadingThreadIds = state.loadingThreadIds - page.threadId,
+            readWatermarks = nextReadIds,
+            readTimestamps = nextReadTs
+        )
         return EnvelopeReduction(
-            state.copy(
-                threads = updatedThreads,
-                loadingThreadIds = state.loadingThreadIds - page.threadId,
-                readWatermarks = nextRead
-            )
+            state = nextState,
+            markReadThreadId = if (isOpen && !nextState.isSharedMember) page.threadId else null
         )
     }
 
     private fun reduceCommittedUserMessages(state: MuseDeskUiState, body: JSONObject, threadId: String): EnvelopeReduction {
         val committed = ProtocolParser.parseMessages(body.optJSONArray("messages"), threadId)
         if (committed.isEmpty()) return EnvelopeReduction(state)
+        val hasUserReply = committed.any { it.from == "user" }
         val updated = patchThread(state.threads, threadId) { th ->
             val merged = mergeDedupMessages(th.messages, committed)
             val last = merged.lastOrNull()
             th.copy(
                 messages = merged,
+                needsUser = if (hasUserReply) false else th.needsUser,
                 lastMessageId = maxOf(th.lastMessageId, last?.dbId ?: 0L),
                 lastMessageAt = maxOf(th.lastMessageAt, last?.ts ?: 0L),
                 lastMessageFrom = last?.from ?: th.lastMessageFrom,
@@ -154,7 +175,7 @@ object WsEnvelopeReducer {
             "turn.started" -> {
                 val updated = patchThread(state.threads, threadId) { th ->
                     val typing = (th.typingAgentIds + agentId).filter { it.isNotBlank() }.distinct()
-                    th.copy(typingAgentIds = typing, runStatus = "running")
+                    th.copy(typingAgentIds = typing, runStatus = "running", needsUser = false)
                 }
                 EnvelopeReduction(state.copy(threads = updated))
             }
@@ -204,6 +225,14 @@ object WsEnvelopeReducer {
                 val finalText = body.optString("delta", "").ifBlank { body.optString("text", "") }
                 val errText = body.optString("message", "").ifBlank { body.optString("error", "") }
                 val failed = eventKind == "turn.failed" || status == "failed"
+                val interrupted = eventKind == "turn.cancelled" || status == "interrupted"
+                val needsUser = if (failed || interrupted) {
+                    false
+                } else if (body.has("needsUserAction")) {
+                    body.optBoolean("needsUserAction", false)
+                } else {
+                    body.optBoolean("needsUser", false)
+                }
                 val updated = patchThread(state.threads, threadId) { th ->
                     val msgs = th.messages.toMutableList()
                     val lastIdx = msgs.indexOfLast { it.streaming && (agentId.isEmpty() || it.from == agentId) }
@@ -233,17 +262,27 @@ object WsEnvelopeReducer {
                         messages = msgs,
                         typingAgentIds = remaining,
                         runStatus = if (remaining.isEmpty()) "idle" else th.runStatus,
+                        needsUser = needsUser,
                         lastMessageAt = maxOf(th.lastMessageAt, last?.ts ?: now),
                         lastMessageFrom = last?.from ?: th.lastMessageFrom,
                         lastMessagePreview = last?.text?.take(160) ?: th.lastMessagePreview
                     )
                 }
-                val threadName = updated.firstOrNull { it.id == threadId }?.name ?: "MuseDesk"
+                val targetTh = updated.firstOrNull { it.id == threadId }
+                val isOpen = state.openThreadId == threadId && threadId.isNotBlank()
+                val (nextIds, nextTs) = if (isOpen && targetTh != null) {
+                    ReadSyncHelper.advanceLocalReadState(state, threadId, targetTh.lastMessageId, targetTh.lastMessageAt)
+                } else {
+                    state.readWatermarks to state.readTimestamps
+                }
+                val nextState = state.copy(threads = updated, readWatermarks = nextIds, readTimestamps = nextTs)
+                val threadName = targetTh?.name ?: "MuseDesk"
                 val notif = finishedMsg?.let { Triple(threadName, it.text.take(160), threadId) }
                 EnvelopeReduction(
-                    state = state.copy(threads = updated),
+                    state = nextState,
                     completedAiMessage = if (!failed) finishedMsg?.let { threadId to it } else null,
-                    notifyTitleBodyThread = notif
+                    notifyTitleBodyThread = notif,
+                    markReadThreadId = if (isOpen && !nextState.isSharedMember) threadId else null
                 )
             }
 
