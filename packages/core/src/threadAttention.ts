@@ -18,6 +18,8 @@ export interface ThreadReadCursor {
   countableCount: number;
   /** Timestamp (ms) of the last countable message already read (0 if unknown). */
   lastTs: number;
+  /** Optional SQLite message ID watermark for cross-device paged_history_v1 sync. */
+  lastReadMsgId?: number;
   /** Local wall-clock timestamp when this cursor was written. */
   updatedAt: number;
 }
@@ -330,29 +332,37 @@ export function isCountableUnreadMessage(
  * Builds a reload-stable read cursor from the countable messages currently present in the thread.
  */
 export function buildReadCursor(
-  thread: Pick<Thread, 'type' | 'agentId' | 'messages' | 'historyPaged' | 'lastMessageAt'>,
+  thread: Pick<Thread, 'type' | 'agentId' | 'messages' | 'historyPaged' | 'lastMessageAt' | 'lastMessageId'>,
   now = Date.now(),
 ): ThreadReadCursor {
   if (thread.messages.length === 0 && thread.historyPaged) {
+    const lastReadMsgId =
+      typeof thread.lastMessageId === 'number' && thread.lastMessageId > 0 ? thread.lastMessageId : undefined;
     return {
       countableCount: 0,
       lastTs: typeof thread.lastMessageAt === 'number' && thread.lastMessageAt > 0 ? thread.lastMessageAt : 0,
+      ...(lastReadMsgId ? { lastReadMsgId } : {}),
       updatedAt: now,
     };
   }
   let countableCount = 0;
   let lastTs = 0;
+  let lastReadMsgId =
+    typeof thread.lastMessageId === 'number' && thread.lastMessageId > 0 ? thread.lastMessageId : 0;
   for (let i = 0; i < thread.messages.length; i += 1) {
     const m = thread.messages[i];
+    if (typeof m.dbId === 'number' && m.dbId > lastReadMsgId) lastReadMsgId = m.dbId;
     if (!isCountableUnreadMessage(thread, m, i)) continue;
     countableCount += 1;
-    if (typeof m.ts === 'number' && m.ts > lastTs) {
-      lastTs = m.ts;
-    }
+    if (typeof m.ts === 'number' && m.ts > lastTs) lastTs = m.ts;
+  }
+  if (typeof thread.lastMessageAt === 'number' && thread.lastMessageAt > lastTs) {
+    lastTs = thread.lastMessageAt;
   }
   return {
     countableCount,
     lastTs,
+    ...(lastReadMsgId > 0 ? { lastReadMsgId } : {}),
     updatedAt: now,
   };
 }
@@ -403,7 +413,7 @@ export function reconcileReadStateOnHostSync(
 export function computeUnreadForThread(
   thread: Pick<
     Thread,
-    'type' | 'agentId' | 'messages' | 'historyPaged' | 'totalMessages' | 'lastMessageAt' | 'lastMessageFrom'
+    'type' | 'agentId' | 'messages' | 'historyPaged' | 'totalMessages' | 'lastMessageAt' | 'lastMessageFrom' | 'lastMessageId'
   >,
   cursor?: ThreadReadCursor,
 ): {
@@ -416,6 +426,15 @@ export function computeUnreadForThread(
   }
 
   if (thread.historyPaged && thread.messages.length === 0 && (thread.totalMessages ?? 0) > 0) {
+    if (
+      typeof cursor.lastReadMsgId === 'number' &&
+      cursor.lastReadMsgId > 0 &&
+      typeof thread.lastMessageId === 'number' &&
+      thread.lastMessageId > 0 &&
+      thread.lastMessageId <= cursor.lastReadMsgId
+    ) {
+      return { unreadCount: 0, firstUnreadMessageIndex: -1, firstUnreadMessageId: null };
+    }
     if (
       cursor.lastTs > 0 &&
       typeof thread.lastMessageAt === 'number' &&
@@ -436,21 +455,33 @@ export function computeUnreadForThread(
     }
   }
 
-  const metadataOnlyCursor = Boolean(thread.historyPaged && cursor.countableCount === 0 && cursor.lastTs > 0);
+  const metadataOnlyCursor = Boolean(
+    cursor.countableCount === 0 && (cursor.lastTs > 0 || (cursor.lastReadMsgId ?? 0) > 0),
+  );
   if (!metadataOnlyCursor && countable.length > cursor.countableCount) {
     const startPos = Math.max(0, cursor.countableCount);
     const first = countable[startPos];
-    return {
-      unreadCount: countable.length - startPos,
-      firstUnreadMessageIndex: first.msgIndex,
-      firstUnreadMessageId: first.msg.id,
-    };
+    const coveredByRemoteWatermark =
+      (cursor.lastTs > 0 && typeof first.msg.ts === 'number' && first.msg.ts <= cursor.lastTs) ||
+      ((cursor.lastReadMsgId ?? 0) > 0 &&
+        typeof first.msg.dbId === 'number' &&
+        first.msg.dbId <= (cursor.lastReadMsgId ?? 0));
+    if (!coveredByRemoteWatermark) {
+      return {
+        unreadCount: countable.length - startPos,
+        firstUnreadMessageIndex: first.msgIndex,
+        firstUnreadMessageId: first.msg.id,
+      };
+    }
   }
 
-  if (cursor.lastTs > 0) {
-    const idx = countable.findIndex(
-      (item) => typeof item.msg.ts === 'number' && item.msg.ts > cursor.lastTs,
-    );
+  if (cursor.lastTs > 0 || (cursor.lastReadMsgId ?? 0) > 0) {
+    const idx = countable.findIndex((item) => {
+      if ((cursor.lastReadMsgId ?? 0) > 0 && typeof item.msg.dbId === 'number' && item.msg.dbId > 0) {
+        return item.msg.dbId > (cursor.lastReadMsgId ?? 0);
+      }
+      return cursor.lastTs > 0 && typeof item.msg.ts === 'number' && item.msg.ts > cursor.lastTs;
+    });
     if (idx >= 0) {
       return {
         unreadCount: countable.length - idx,

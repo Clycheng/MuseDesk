@@ -163,6 +163,13 @@ eventLoop:
 		bodyBytes, _ := json.Marshal(ev)
 		var bodyMap map[string]any
 		_ = json.Unmarshal(bodyBytes, &bodyMap)
+		if ev.Kind == "turn.completed" {
+			failed := strings.EqualFold(ev.Status, "failed")
+			interrupted := strings.EqualFold(ev.Status, "interrupted")
+			termKind, needsUser := ClassifyTurnTerminal(reply.String(), o.hasPendingApprovalForThread(threadID), failed, interrupted)
+			bodyMap["terminalKind"] = termKind
+			bodyMap["needsUserAction"] = needsUser
+		}
 		o.sendEnv("agent.event", threadID, agentID, bodyMap)
 		if ev.Kind == "turn.completed" {
 			if strings.EqualFold(ev.Status, "failed") {
@@ -180,7 +187,13 @@ eventLoop:
 		if res.canceledByCtx {
 			endStatus = "interrupted"
 		}
-		o.sendEnv("agent.event", threadID, agentID, map[string]any{"kind": "turn.completed", "status": endStatus})
+		termKind, needsUser := ClassifyTurnTerminal(reply.String(), o.hasPendingApprovalForThread(threadID), false, res.canceledByCtx)
+		o.sendEnv("agent.event", threadID, agentID, map[string]any{
+			"kind":            "turn.completed",
+			"status":          endStatus,
+			"terminalKind":    termKind,
+			"needsUserAction": needsUser,
+		})
 	}
 	res.reply = strings.TrimSpace(reply.String())
 	return res

@@ -24,12 +24,57 @@ type FeishuConfig struct {
 	Domain    string `json:"domain,omitempty"` // "feishu" (default) | "lark"
 }
 
+const (
+	DefaultUnreadFallbackSec = 180
+	MinUnreadFallbackSec     = 30
+	MaxUnreadFallbackSec     = 1800
+)
+
 type ChannelsConfig struct {
-	DefaultThreadID string                    `json:"defaultThreadId,omitempty"`
-	ChatBindings    map[string]string         `json:"chatBindings,omitempty"` // "weixin:<chatId>" -> threadID
-	LastTargets     map[string]OutboundTarget `json:"lastTargets,omitempty"`  // channel kind -> latest active chat for scheduled notifications
-	Weixin          WeixinConfig              `json:"weixin"`
-	Feishu          FeishuConfig              `json:"feishu"`
+	DefaultThreadID   string                    `json:"defaultThreadId,omitempty"`
+	UnreadFallbackSec *int                      `json:"unreadFallbackSec,omitempty"` // nil => default 180s; 0 => disabled; clamped to 30..1800
+	ChatBindings      map[string]string         `json:"chatBindings,omitempty"`      // "weixin:<chatId>" -> threadID
+	LastTargets       map[string]OutboundTarget `json:"lastTargets,omitempty"`       // channel kind -> latest active chat for scheduled notifications
+	Weixin            WeixinConfig              `json:"weixin"`
+	Feishu            FeishuConfig              `json:"feishu"`
+}
+
+// EffectiveUnreadFallbackSec returns the normalized timeout in seconds (0 disables fallback).
+func (c *ChannelsConfig) EffectiveUnreadFallbackSec() int {
+	if c == nil || c.UnreadFallbackSec == nil {
+		return DefaultUnreadFallbackSec
+	}
+	v := *c.UnreadFallbackSec
+	if v <= 0 {
+		return 0
+	}
+	if v < MinUnreadFallbackSec {
+		return MinUnreadFallbackSec
+	}
+	if v > MaxUnreadFallbackSec {
+		return MaxUnreadFallbackSec
+	}
+	return v
+}
+
+// SetUnreadFallbackSec configures the unread IM fallback delay (0 disables; otherwise clamped to 30..1800s).
+func (c *ChannelsConfig) SetUnreadFallbackSec(sec int) {
+	if c == nil {
+		return
+	}
+	if sec <= 0 {
+		v := 0
+		c.UnreadFallbackSec = &v
+		return
+	}
+	if sec < MinUnreadFallbackSec {
+		sec = MinUnreadFallbackSec
+	}
+	if sec > MaxUnreadFallbackSec {
+		sec = MaxUnreadFallbackSec
+	}
+	v := sec
+	c.UnreadFallbackSec = &v
 }
 
 type ConfigStore struct {

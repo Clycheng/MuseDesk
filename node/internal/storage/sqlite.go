@@ -311,9 +311,11 @@ CREATE INDEX IF NOT EXISTS idx_platform_admin_audit_ts ON platform_admin_audit_l
 
 	s := &Store{db: db}
 	s.initFTSTables()
-	if err := s.initExtraTables(); err != nil {
-		_ = db.Close()
-		return nil, err
+	for _, initFn := range []func() error{s.initExtraTables, s.initReadCursorsTable} {
+		if err := initFn(); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 	}
 	s.backfillFTSIfNeeded()
 	return s, nil
@@ -513,6 +515,7 @@ func (s *Store) DeleteThread(threadID string) error {
 		`DELETE FROM memory_items WHERE thread_id = ?`,
 		`DELETE FROM session_epochs WHERE thread_id = ?`,
 		`DELETE FROM thread_memory_config WHERE thread_id = ?`,
+		`DELETE FROM thread_read_cursors WHERE thread_id = ?`,
 	} {
 		if _, err := tx.Exec(q, threadID); err != nil {
 			return err

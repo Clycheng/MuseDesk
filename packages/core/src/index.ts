@@ -5,6 +5,7 @@ export * from './workflowTemplates';
 export * from './employeeShare';
 export * from './threadMessageSync';
 export * from './threadAttention';
+export * from './readCursors';
 export * from './ws';
 export * from './plugins';
 export * from './wireMappers';

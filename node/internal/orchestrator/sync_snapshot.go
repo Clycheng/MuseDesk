@@ -317,6 +317,9 @@ func (o *Orchestrator) handleSyncNowWithModeForClient(ctx context.Context, paged
 	if len(activeAdminPerms) > 0 {
 		body["activeAdminPermissions"] = activeAdminPerms
 	}
+	if readCursors := o.snapshotReadCursors(); len(readCursors) > 0 {
+		body["readCursors"] = readCursors
+	}
 	if pagedHistory {
 		body["historyPaged"] = true
 		body["protocolCapabilities"] = []string{capPagedHistoryV1}

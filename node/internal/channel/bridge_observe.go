@@ -43,6 +43,20 @@ func (b *Bridge) ObserveEnvelope(env protocol.Envelope) {
 			summary, _ := env.Body["summary"].(string)
 			b.handleGroupTerminalPushLocked(env.ThreadID, protocol.CodeGroupConcluded, summary)
 			return
+		case protocol.EventKindTurnCompleted:
+			if needsUser, _ := env.Body["needsUserAction"].(bool); needsUser {
+				b.scheduleUnreadFallbackLocked(env.ThreadID, env.TS, env.AgentID, false, "")
+			}
+			b.mu.Unlock()
+			return
+		case protocol.EventKindPermissionReq:
+			cmd, _ := env.Body["command"].(string)
+			if cmd == "" {
+				cmd, _ = env.Body["action"].(string)
+			}
+			b.scheduleUnreadFallbackLocked(env.ThreadID, env.TS, env.AgentID, true, cmd)
+			b.mu.Unlock()
+			return
 		}
 		b.mu.Unlock()
 		return
@@ -255,6 +269,7 @@ func (b *Bridge) handleAutoPausePushLocked(env protocol.Envelope, code string, p
 		}
 	}
 	b.lastPauseNotify[debounceKey] = now
+	b.recordProactivePushLocked(env.ThreadID, now)
 	b.mu.Unlock()
 
 	msg, _ := env.Body["message"].(string)
@@ -360,6 +375,7 @@ func (b *Bridge) handleGroupTerminalPushLocked(threadID, code, rawHint string) {
 		}
 	}
 	b.lastPauseNotify[debounceKey] = now
+	b.recordProactivePushLocked(threadID, now)
 	b.mu.Unlock()
 
 	go b.dispatchGroupTerminalPush(threadID, code, rawHint, targets)
