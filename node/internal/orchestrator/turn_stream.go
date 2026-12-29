@@ -272,6 +272,9 @@ func (o *Orchestrator) handleTurnToolEvent(
 	if ev.Kind == "tool.completed" && isSideEffectToolEvent(ev.Name, ev.Summary) {
 		o.recordSelfWriteFromToolEvent(wsPath, ev.Name, ev.Summary)
 	}
+	if ev.Kind == "tool.started" || (ev.Kind == "tool.completed" && (ev.OK == nil || *ev.OK)) {
+		o.trackToolFileWrite(threadID, wsID, wsPath, agentID, ev)
+	}
 	if isSideEffectToolEvent(ev.Name, ev.Summary) && !res.hasSideEffect {
 		res.hasSideEffect = true
 		if onSideEffect != nil {

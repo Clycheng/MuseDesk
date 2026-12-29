@@ -169,6 +169,7 @@ type Orchestrator struct {
 	customOrder      []protocol.EngineID
 	skills           *skillhub.Hub
 	leases           *workspace.LeaseManager
+	writeTracker     *workspaceWriteTracker
 	store            *storage.Store
 	harvester        *harvester.Harvester
 	accounts         *accountPool
@@ -247,6 +248,7 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 		customOrder:       []protocol.EngineID{},
 		skills:            skills,
 		leases:            workspace.NewLeaseManager(),
+		writeTracker:      newWorkspaceWriteTracker(),
 		store:             st,
 		harvester:         h,
 		accounts:          newAccountPool(dataDir),

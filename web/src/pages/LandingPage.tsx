@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useScroll, useSpring, useTransform } from 'framer-motion';
-import { ArrowDown, Check, Copy, Github, Mail, Sparkles } from 'lucide-react';
+import { ArrowDown, Check, Copy, Download, Github, Mail, Sparkles } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
 import { CONTACT_EMAIL, copyTextWithFallback } from '@/lib/contact';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
@@ -14,6 +14,7 @@ import { FeatureDeckScene } from '@/components/landing/FeatureDeckScene';
 import { LandingDeploySection, OssWaitlistFallbackModal } from '@/components/landing/LandingDeploySection';
 import { ScrollRulerRail, type RailStop } from '@/components/landing/ScrollRulerRail';
 import { LandingExtensionSlot } from '@/plugins/edition';
+import { InteractiveScenarioReplay } from '@/features/landing/InteractiveScenarioReplay';
 import { useT } from '@/lib/i18n';
 import '@/styles/landing-choreo.css';
 
@@ -22,6 +23,7 @@ type Mood = 'blue' | 'violet' | 'teal' | 'amber';
 const WORDMARK_LETTERS = [...'MuseDesk'];
 
 const RAIL_STOPS: RailStop[] = [
+  { id: 'replay', labelZh: '场景回放', labelEn: 'Replay' },
   { id: 'paths', labelZh: '上手方式', labelEn: 'Get Started' },
   { id: 'core', labelZh: '模型热切', labelEn: 'Hot Swap' },
   { id: 'memory', labelZh: '防失忆记忆', labelEn: 'Memory' },
@@ -314,6 +316,16 @@ export function LandingPage() {
                   >
                     {pick('免费连接本机使用', 'Connect My Computer Free')}
                   </Link>
+                  <a
+                    href="/downloads/MuseDesk-android.apk"
+                    download="MuseDesk-android.apk"
+                    data-testid="landing-android-apk-download"
+                    data-track="cta_hero_android_apk"
+                    className="tactile-pill inline-flex h-12 items-center gap-2 border border-[var(--sep)] bg-[var(--mood-surface)]/90 px-5 text-[14.5px] font-semibold text-[var(--ink)] shadow-[0_8px_24px_-14px_rgba(0,0,0,0.2)] backdrop-blur-xl transition hover:border-[var(--mood-accent)]"
+                  >
+                    <Download size={16} />
+                    <span>{pick('下载 Android App（APK）', 'Download Android APK')}</span>
+                  </a>
                 </motion.div>
 
                 <motion.div
@@ -365,7 +377,7 @@ export function LandingPage() {
 
             <div className="mt-10 flex flex-col items-center">
               <a
-                href="#paths"
+                href="#replay"
                 className="mb-3 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold text-[var(--ink-2)] transition hover:text-[var(--ink)]"
                 style={{ background: 'var(--mood-block)' }}
               >
@@ -386,6 +398,7 @@ export function LandingPage() {
           </div>
         </section>
 
+        <InteractiveScenarioReplay />
         <UserPathsSection onJumpToDeploy={jumpToDeploy} />
         <CoreFlowScene />
         <MemoryStackScene />

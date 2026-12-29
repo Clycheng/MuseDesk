@@ -199,6 +199,65 @@ func (w *WeixinAdapter) downloadAndDecryptMediaWithLimit(ctx context.Context, en
 // SendMedia encrypts a local image or file with AES-128-ECB, uploads it to Tencent's iLink CDN
 // via /ilink/bot/getuploadurl, and sends an image_item (type=2) or file_item (type=4) back to WeChat.
 func (w *WeixinAdapter) SendMedia(ctx context.Context, target OutboundTarget, filePath, name, mimeType string) error {
+	if name == "" {
+		name = filepath.Base(filePath)
+	}
+	isImg := isChannelImageExt(name, mimeType)
+	mediaType := 3 // 3 = file
+	if isImg {
+		mediaType = 1 // 1 = image
+	}
+	return w.uploadAndSendMediaItem(ctx, target, filePath, mediaType, maxChannelMediaBytes, func(mediaObj map[string]any, plainLen, encLen int) map[string]any {
+		if isImg {
+			return map[string]any{
+				"type": 2,
+				"image_item": map[string]any{
+					"media":    mediaObj,
+					"mid_size": encLen,
+				},
+			}
+		}
+		return map[string]any{
+			"type": 4,
+			"file_item": map[string]any{
+				"media":     mediaObj,
+				"file_name": name,
+				"len":       fmt.Sprintf("%d", plainLen),
+			},
+		}
+	})
+}
+
+// SendVoiceExperimental encrypts a local audio file and sends an experimental native
+// iLink voice_item (media_type=4, item type=3, encode_type=6). Callers should guard
+// this behind MUSEDESK_WEIXIN_VOICE_NATIVE_EXPERIMENTAL=1 and fall back to SendMedia.
+func (w *WeixinAdapter) SendVoiceExperimental(ctx context.Context, target OutboundTarget, filePath string, durationSec int) error {
+	if durationSec < 1 {
+		durationSec = 1
+	}
+	return w.uploadAndSendMediaItem(ctx, target, filePath, 4, maxTTSAudioBytes, func(mediaObj map[string]any, plainLen, _ int) map[string]any {
+		return map[string]any{
+			"type": 3,
+			"voice_item": map[string]any{
+				"media":           mediaObj,
+				"encode_type":     6,
+				"bits_per_sample": 16,
+				"sample_rate":     24000,
+				"playtime":        durationSec * 1000,
+				"voice_length":    plainLen,
+			},
+		}
+	})
+}
+
+func (w *WeixinAdapter) uploadAndSendMediaItem(
+	ctx context.Context,
+	target OutboundTarget,
+	filePath string,
+	mediaType int,
+	maxBytes int64,
+	buildItem func(mediaObj map[string]any, plainLen, encLen int) map[string]any,
+) error {
 	w.mu.RLock()
 	base := normalizedBaseURL(w.cfg.BaseURL)
 	token := w.cfg.BotToken
@@ -212,17 +271,13 @@ func (w *WeixinAdapter) SendMedia(ctx context.Context, target OutboundTarget, fi
 		return errors.New("weixin channel not configured or missing chat target")
 	}
 	info, err := os.Stat(filePath)
-	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxChannelMediaBytes {
-		return errors.New("media file missing or exceeds 12 MB limit")
+	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxBytes {
+		return fmt.Errorf("media file missing or exceeds %d byte limit", maxBytes)
 	}
 	plain, err := os.ReadFile(filePath)
 	if err != nil {
 		return err
 	}
-	if name == "" {
-		name = filepath.Base(filePath)
-	}
-	isImg := isChannelImageExt(name, mimeType)
 
 	var fileKeyBytes, aesKeyBytes [16]byte
 	_, _ = rand.Read(fileKeyBytes[:])
@@ -236,13 +291,7 @@ func (w *WeixinAdapter) SendMedia(ctx context.Context, target OutboundTarget, fi
 		return err
 	}
 
-	mediaType := 3 // 3 = file
-	if isImg {
-		mediaType = 1 // 1 = image
-	}
-
-	// Step 1: Request upload credentials from /ilink/bot/getuploadurl
-	upReqBody, _ := json.Marshal(map[string]any{
+	uploadParam, err := w.requestILinkUploadParam(ctx, base, token, map[string]any{
 		"base_info":     weixinBaseInfo(),
 		"filekey":       fileKeyHex,
 		"media_type":    mediaType,
@@ -253,89 +302,83 @@ func (w *WeixinAdapter) SendMedia(ctx context.Context, target OutboundTarget, fi
 		"no_need_thumb": true,
 		"aeskey":        aesKeyHex,
 	})
-	req1, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/ilink/bot/getuploadurl", bytes.NewReader(upReqBody))
 	if err != nil {
 		return err
 	}
-	w.setHeaders(req1, token)
-	resp1, err := w.httpClient.Do(req1)
+	encParam, err := w.uploadToWeixinCDN(ctx, uploadParam, fileKeyHex, encrypted)
 	if err != nil {
 		return err
 	}
-	raw1, _ := io.ReadAll(io.LimitReader(resp1.Body, 1<<20))
-	_ = resp1.Body.Close()
-	if resp1.StatusCode < 200 || resp1.StatusCode >= 300 {
-		return fmt.Errorf("ilink getuploadurl http %d: %s", resp1.StatusCode, strings.TrimSpace(string(raw1)))
+	mediaObj := map[string]any{
+		"encrypt_query_param": encParam,
+		"aes_key":             base64.StdEncoding.EncodeToString([]byte(aesKeyHex)),
+		"encrypt_type":        1,
+	}
+	return w.sendILinkMediaItem(ctx, base, token, target.ChatID, ctxTok, buildItem(mediaObj, len(plain), len(encrypted)))
+}
+
+func (w *WeixinAdapter) requestILinkUploadParam(ctx context.Context, base, token string, payload map[string]any) (string, error) {
+	upReqBody, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/ilink/bot/getuploadurl", bytes.NewReader(upReqBody))
+	if err != nil {
+		return "", err
+	}
+	w.setHeaders(req, token)
+	resp, err := w.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("ilink getuploadurl http %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var upResp struct {
 		Ret         int    `json:"ret"`
 		ErrMsg      string `json:"errmsg"`
 		UploadParam string `json:"upload_param"`
 	}
-	if err := json.Unmarshal(raw1, &upResp); err != nil {
-		return err
+	if err := json.Unmarshal(raw, &upResp); err != nil {
+		return "", err
 	}
 	if upResp.UploadParam == "" {
 		if upResp.ErrMsg != "" {
-			return errors.New(upResp.ErrMsg)
+			return "", errors.New(upResp.ErrMsg)
 		}
-		return errors.New("ilink getuploadurl returned empty upload_param")
+		return "", errors.New("ilink getuploadurl returned empty upload_param")
 	}
+	return upResp.UploadParam, nil
+}
 
-	// Step 2: Upload AES-encrypted bytes to WeChat CDN
+func (w *WeixinAdapter) uploadToWeixinCDN(ctx context.Context, uploadParam, fileKeyHex string, encrypted []byte) (string, error) {
 	cdnURL := fmt.Sprintf("%s/c2c/upload?encrypted_query_param=%s&filekey=%s",
-		w.cdnBaseURL(), url.QueryEscape(upResp.UploadParam), url.QueryEscape(fileKeyHex))
-	req2, err := http.NewRequestWithContext(ctx, http.MethodPost, cdnURL, bytes.NewReader(encrypted))
+		w.cdnBaseURL(), url.QueryEscape(uploadParam), url.QueryEscape(fileKeyHex))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cdnURL, bytes.NewReader(encrypted))
 	if err != nil {
-		return err
+		return "", err
 	}
-	req2.Header.Set("Content-Type", "application/octet-stream")
-	resp2, err := w.httpClient.Do(req2)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := w.httpClient.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp2.Body, 1<<20))
-	_ = resp2.Body.Close()
-	if resp2.StatusCode < 200 || resp2.StatusCode >= 300 {
-		return fmt.Errorf("weixin cdn upload http %d", resp2.StatusCode)
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("weixin cdn upload http %d", resp.StatusCode)
 	}
-	encParam := strings.TrimSpace(resp2.Header.Get("x-encrypted-param"))
-	if encParam == "" {
-		encParam = upResp.UploadParam
+	if encParam := strings.TrimSpace(resp.Header.Get("x-encrypted-param")); encParam != "" {
+		return encParam, nil
 	}
+	return uploadParam, nil
+}
 
-	// Step 3: Send image_item (type=2) or file_item (type=4) via /ilink/bot/sendmessage
-	aesKeyB64 := base64.StdEncoding.EncodeToString([]byte(aesKeyHex))
-	mediaObj := map[string]any{
-		"encrypt_query_param": encParam,
-		"aes_key":             aesKeyB64,
-		"encrypt_type":        1,
-	}
-	var item map[string]any
-	if isImg {
-		item = map[string]any{
-			"type": 2,
-			"image_item": map[string]any{
-				"media":    mediaObj,
-				"mid_size": len(encrypted),
-			},
-		}
-	} else {
-		item = map[string]any{
-			"type": 4,
-			"file_item": map[string]any{
-				"media":     mediaObj,
-				"file_name": name,
-				"len":       fmt.Sprintf("%d", len(plain)),
-			},
-		}
-	}
-
+func (w *WeixinAdapter) sendILinkMediaItem(ctx context.Context, base, token, toUserID, ctxTok string, item map[string]any) error {
 	sendBody, _ := json.Marshal(map[string]any{
 		"base_info": weixinBaseInfo(),
 		"msg": map[string]any{
 			"from_user_id":  "",
-			"to_user_id":    target.ChatID,
+			"to_user_id":    toUserID,
 			"client_id":     randomClientID(),
 			"message_type":  2,
 			"message_state": 2,
@@ -343,21 +386,21 @@ func (w *WeixinAdapter) SendMedia(ctx context.Context, target OutboundTarget, fi
 			"item_list":     []map[string]any{item},
 		},
 	})
-	req3, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/ilink/bot/sendmessage", bytes.NewReader(sendBody))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/ilink/bot/sendmessage", bytes.NewReader(sendBody))
 	if err != nil {
 		return err
 	}
-	w.setHeaders(req3, token)
-	resp3, err := w.httpClient.Do(req3)
+	w.setHeaders(req, token)
+	resp, err := w.httpClient.Do(req)
 	if err != nil {
 		return err
 	}
-	raw3, _ := io.ReadAll(io.LimitReader(resp3.Body, 1<<20))
-	_ = resp3.Body.Close()
-	if resp3.StatusCode < 200 || resp3.StatusCode >= 300 {
-		return fmt.Errorf("ilink sendmessage media http %d: %s", resp3.StatusCode, strings.TrimSpace(string(raw3)))
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("ilink sendmessage media http %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
-	if apiErr := checkILinkAPIResponse(raw3); apiErr != nil {
+	if apiErr := checkILinkAPIResponse(raw); apiErr != nil {
 		return fmt.Errorf("ilink sendmessage media failed: %w", apiErr)
 	}
 	return nil
