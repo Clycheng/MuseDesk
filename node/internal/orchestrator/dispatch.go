@@ -274,7 +274,7 @@ func (o *Orchestrator) HandleUserMessageWithOptions(ctx context.Context, threadI
 		cancel()
 		o.clearTurnCancelIfMatch(threadID, cancelGen)
 	}()
-	o.dispatchChain(turnCtx, threadID, displayText, recipients, 0, promptAtts, opts.CitedSessionIDs)
+	o.dispatchChainWithMeta(turnCtx, threadID, displayText, recipients, 0, promptAtts, opts.CitedSessionIDs, a2aTurnMeta{TriggerMode: "user", VoiceOrigin: opts.VoiceOrigin || hasVoiceSafetyPrefix(displayText)})
 }
 
 type relayStep struct {
@@ -567,7 +567,7 @@ func (o *Orchestrator) registerActiveTurn(threadID, agentID string, engineID pro
 	turnState := &activeTurnState{
 		TurnID: fmt.Sprintf("aturn_%d_%s", startedAt.UnixNano(), randomHexToken(4)),
 		ThreadID: threadID, AgentID: agentID, HopCount: meta.HopCount, GroupRelayHop: meta.GroupRelayHop,
-		CorrelationID: meta.CorrelationID, TriggerMode: triggerMode, VisitedThreads: visited,
+		CorrelationID: meta.CorrelationID, TriggerMode: triggerMode, VoiceOrigin: meta.VoiceOrigin, VisitedThreads: visited,
 	}
 	liveSnap := &liveTurnSnapshot{ThreadID: threadID, AgentID: agentID, Engine: engineID, StartedAt: startedAt.UnixMilli()}
 	sKey := sessionKey(threadID, agentID)
@@ -621,11 +621,7 @@ func (o *Orchestrator) runAgentTurnWithProgress(ctx context.Context, threadID, a
 		return "", false
 	}
 
-	var permOverride protocol.PermissionMode
-	if meta.ReadOnlyOverride {
-		permOverride = protocol.PermissionReadOnly
-		agentPerm = protocol.PermissionReadOnly
-	}
+	permOverride, agentPerm := resolveTurnPermissionOverride(agentPerm, meta)
 	if supportsTools && agentPerm != protocol.PermissionReadOnly && needsWorkspaceWriteLease(wsPath, prep.agentName, prep.agentRole) {
 		releaseLease, acquired := o.acquireWorkspaceWriteLease(ctx, threadID, agentID, wsPath)
 		if !acquired {
@@ -652,6 +648,7 @@ func (o *Orchestrator) runAgentTurnWithProgress(ctx context.Context, threadID, a
 	}()
 
 	finalPrompt, turnCitations := o.buildTurnPrompt(threadID, agentID, prep.threadType, prompt, freshWithBootstrap, prevSynced, priorCount, attachments, citedSessionIDs)
+	finalPrompt = applyVoiceTurnPromptGuard(finalPrompt, meta)
 	if len(turnCitations) > 0 {
 		o.sendEnv("agent.event", threadID, agentID, map[string]any{"kind": "memory.retrieved", "citations": turnCitations})
 	}

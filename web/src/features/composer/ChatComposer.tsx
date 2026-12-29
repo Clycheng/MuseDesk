@@ -17,6 +17,7 @@ import { ComposerAttachmentStrip } from '@/features/composer/ComposerAttachmentS
 import { ComposerPopovers } from '@/features/composer/ComposerPopovers';
 import { ComposerQueueBar } from '@/features/composer/ComposerQueueBar';
 import { ComposerToolbar } from '@/features/composer/ComposerToolbar';
+import { WalkieTalkieButton, useComposerWalkieTalkie } from '@/features/voice/WalkieTalkieButton';
 import type {
   Agent,
   ArchivedSession,
@@ -77,6 +78,7 @@ export interface ChatComposerProps {
   onSwitchAgentEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
   onOpenEnginesModal: () => void;
   onOpenLightbox: (url: string) => void;
+  onSendVoice?: (text: string) => void;
 }
 
 export function ChatComposer({
@@ -129,8 +131,10 @@ export function ChatComposer({
   onSwitchAgentEngine,
   onOpenEnginesModal,
   onOpenLightbox,
+  onSendVoice,
 }: ChatComposerProps) {
   const { t, pick } = useT();
+  const voice = useComposerWalkieTalkie(activeThread, onSendVoice);
   const isBusy = shouldShowComposerStop(activeThread);
   const isGroup = activeThread.type === 'group';
   const dmAgent = activeThread.type === 'dm' && activeThread.agentId ? agentById(activeThread.agentId) : undefined;
@@ -239,6 +243,26 @@ export function ChatComposer({
               : 'border-black/10 focus-within:border-[var(--accent)]/60 focus-within:ring-4 focus-within:ring-[var(--accent-soft)] dark:border-white/14'
           }`}
         >
+          <WalkieTalkieButton
+            modeActive={voice.modeActive}
+            supported={voice.walkie.supported}
+            recording={voice.walkie.recording}
+            cancelling={voice.walkie.cancelling}
+            interimTranscript={voice.walkie.interimTranscript}
+            error={voice.walkie.error}
+            ttsSupported={voice.tts.supported}
+            ttsSpeaking={voice.tts.speaking}
+            autoReadEnabled={voice.tts.autoReadEnabled}
+            onToggleAutoRead={() => voice.tts.setAutoReadEnabled(!voice.tts.autoReadEnabled)}
+            onStopTTS={voice.tts.stop}
+            onStartTalking={voice.walkie.startTalking}
+            onUpdatePointerY={voice.walkie.updatePointerY}
+            onStopTalking={voice.walkie.stopTalking}
+            onCancelTalking={voice.walkie.cancelTalking}
+            onToggleTalking={voice.walkie.toggleTalking}
+            onCloseMode={voice.closeMode}
+          />
+
           <ComposerAttachmentStrip
             isSimple={isSimple}
             referencedFiles={referencedFiles}
@@ -390,6 +414,10 @@ export function ChatComposer({
             onOpenEnginesModal={onOpenEnginesModal}
             onInterrupt={onInterrupt}
             onSend={onSend}
+            walkieModeActive={voice.modeActive}
+            walkieRecording={voice.walkie.recording}
+            ttsSpeaking={voice.tts.speaking}
+            onToggleWalkieMode={voice.toggleMode}
           />
         </div>
       </div>

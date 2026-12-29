@@ -511,6 +511,9 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 		"text":        outgoingText,
 		"clientMsgId": fmt.Sprintf("ch_%d_%d", time.Now().UnixMilli(), channelClientMsgSeq.Add(1)),
 	}
+	if msg.IsVoice {
+		sendBody["voiceOrigin"] = true
+	}
 	if len(msg.Attachments) > 0 {
 		sendBody["attachments"] = msg.Attachments
 	}

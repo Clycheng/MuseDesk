@@ -1,3 +1,4 @@
+import type { IntentWorkflowDraft } from '@musedesk/core';
 import { defaultCustomStepTitle, type WORKFLOW_TEMPLATES } from '@/lib/workflowTemplates';
 import type { Locale } from '@/lib/i18n';
 import type { CustomWorkflowStepDraft } from '@/features/group/modals/AutomatedWorkflowCustomTab';
@@ -116,4 +117,38 @@ export function moveCustomWorkflowStep(
   if (reviewStepIdx === idx) nextReviewStepIdx = target >= 1 ? target : null;
   else if (reviewStepIdx === target) nextReviewStepIdx = idx >= 1 ? idx : null;
   return { steps, nextReviewStepIdx };
+}
+
+export function buildCustomStepsFromIntentDraft(
+  draft: IntentWorkflowDraft,
+  maxSteps: number,
+): {
+  customSteps: CustomWorkflowStepDraft[];
+  reviewStepIdx: number | null;
+  matchedRawIds: string[];
+} {
+  const customSteps: CustomWorkflowStepDraft[] = [];
+  const seen = new Set<string>();
+  let reviewStepIdx: number | null = null;
+
+  for (const step of draft.steps) {
+    if (!step.matchedAgentId || seen.has(step.matchedAgentId)) continue;
+    if (customSteps.length >= maxSteps) break;
+    seen.add(step.matchedAgentId);
+    const idx = customSteps.length;
+    customSteps.push({
+      agentRawId: step.matchedAgentId,
+      title: step.title.slice(0, 20),
+      edited: true,
+    });
+    if (step.isReviewStep && idx >= 1) {
+      reviewStepIdx = idx;
+    }
+  }
+
+  return {
+    customSteps,
+    reviewStepIdx,
+    matchedRawIds: customSteps.map((s) => s.agentRawId),
+  };
 }

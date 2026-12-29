@@ -8,3 +8,4 @@ export * from './threadAttention';
 export * from './ws';
 export * from './plugins';
 export * from './wireMappers';
+export * from './intentWorkflow';

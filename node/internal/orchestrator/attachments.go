@@ -50,6 +50,7 @@ func parseSendOptions(body map[string]any) SendOptions {
 	if rawCID, ok := body["clientMsgId"].(string); ok {
 		opts.ClientMsgID = sanitizeClientMsgID(rawCID)
 	}
+	opts.VoiceOrigin = parseVoiceOriginFlag(body)
 	return opts
 }
 

@@ -87,6 +87,7 @@ func TestEmbeddedOfficial15ZeroScriptSkillsAndThreeLayerIsolation(t *testing.T) 
 		"doc-structuring",
 		"editorial-critique",
 		"interview-prep",
+		"market-pain-miner",
 		"market-research",
 		"meeting-minutes",
 		"plain-tone-polish",
@@ -403,5 +404,98 @@ func TestCloudSandboxHidesLocalOnlyShortVideoSkills(t *testing.T) {
 		if IsLocalOnlyOfficialSkill(sk.Name) {
 			t.Fatalf("cloud sandbox Hub.List() exposed local-only skill %q", sk.Name)
 		}
+	}
+}
+
+func TestOfficialMarketPainMinerZeroScriptAndRecommendation(t *testing.T) {
+	contains := func(list []string, target string) bool {
+		for _, item := range list {
+			if item == target {
+				return true
+			}
+		}
+		return false
+	}
+
+	home := t.TempDir()
+	h := &Hub{HomeDir: home}
+	if err := h.EnsureOfficialSkills(); err != nil {
+		t.Fatalf("EnsureOfficialSkills failed: %v", err)
+	}
+
+	// Must pass strict zero-script directory validation and NOT be restricted to local-only mode.
+	skillDir := filepath.Join(h.OfficialSkillsDir(), "market-pain-miner")
+	if err := ValidateZeroScriptDir(skillDir); err != nil {
+		t.Fatalf("market-pain-miner failed ValidateZeroScriptDir: %v", err)
+	}
+	if IsLocalOnlyOfficialSkill("market-pain-miner") {
+		t.Fatal("market-pain-miner must be a zero-script cross-mode official skill, not local-only")
+	}
+
+	var found *Skill
+	for _, sk := range h.List() {
+		if sk.Name == "market-pain-miner" && sk.Source == SourceOfficial {
+			copySk := sk
+			found = &copySk
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("expected market-pain-miner in Hub.List() as official skill")
+	}
+	if !found.Readonly || found.DisplayName == "" || found.DisplayNameEn == "" || found.Category == "" || found.Description == "" || found.DescriptionEn == "" {
+		t.Fatalf("market-pain-miner missing required official metadata: %+v", found)
+	}
+
+	md, _, extraFiles, err := h.ReadSkillContent("market-pain-miner")
+	if err != nil {
+		t.Fatalf("ReadSkillContent(market-pain-miner) failed: %v", err)
+	}
+	if len(extraFiles) != 0 {
+		t.Fatalf("zero-script market-pain-miner should not bundle extra script files, got: %v", extraFiles)
+	}
+	requiredSections := []string{
+		"CAPTCHA",
+		"严禁绕过",
+		"严禁编造",
+		"WTP",
+		"MVP",
+		"Kill Criteria",
+		"Reddit",
+	}
+	for _, tok := range requiredSections {
+		if !strings.Contains(md, tok) {
+			t.Fatalf("market-pain-miner SKILL.md missing required guardrail/SOP token %q", tok)
+		}
+	}
+
+	// Role recommendation across product/market/research/growth/strategy in both local and cloud modes.
+	roleCases := []struct {
+		role string
+		goal string
+	}{
+		{role: "产品经理", goal: "梳理下季度产品需求与立项机会"},
+		{role: "市场调研员", goal: "分析目标行业竞品和市场格局"},
+		{role: "Market Research Analyst", goal: "Identify competitor gaps and pain points"},
+		{role: "增长运营", goal: "提升获客转化并挖掘高付费意愿切入点"},
+		{role: "战略分析师", goal: "评估新业务方向可行性"},
+	}
+	for _, tc := range roleCases {
+		for _, cloud := range []bool{false, true} {
+			recs := RecommendOfficialSkillsForRole(tc.role, tc.goal, cloud)
+			if !contains(recs, "market-pain-miner") {
+				t.Fatalf("RecommendOfficialSkillsForRole(%q, %q, cloud=%v) = %v, want market-pain-miner", tc.role, tc.goal, cloud, recs)
+			}
+		}
+	}
+
+	// Must remain accessible in cloud sandbox mode.
+	t.Setenv("CLOUD_SANDBOX_MODE", "1")
+	cloudHub := &Hub{HomeDir: t.TempDir()}
+	if err := cloudHub.EnsureOfficialSkills(); err != nil {
+		t.Fatalf("cloud EnsureOfficialSkills failed: %v", err)
+	}
+	if _, _, _, err := cloudHub.ReadSkillContentForAgent("", "market-pain-miner"); err != nil {
+		t.Fatalf("market-pain-miner must remain readable in cloud sandbox mode: %v", err)
 	}
 }

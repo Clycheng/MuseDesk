@@ -1211,7 +1211,7 @@ func (o *Orchestrator) handleWorkflowUserMessage(ctx context.Context, threadID, 
 	}()
 
 	if launch != nil {
-		o.runWorkflowLoop(ctx, threadID, launch.runGen, launch.extraInstruction, launch.atts, launch.cited)
+		o.runWorkflowLoop(ctx, threadID, launch.runGen, launch.extraInstruction, launch.atts, launch.cited, opts.VoiceOrigin || hasVoiceSafetyPrefix(text))
 	}
 }
 
@@ -1231,6 +1231,7 @@ func (o *Orchestrator) runWorkflowLoop(
 	extraInstruction string,
 	initialAtts []driver.PromptAttachment,
 	initialCited []string,
+	voiceOrigin ...bool,
 ) {
 	atts := initialAtts
 	cited := initialCited
@@ -1298,7 +1299,7 @@ func (o *Orchestrator) runWorkflowLoop(
 			stepPrompt := buildWorkflowStepPrompt(wfSnap, stepIdx, agentNames, wsPath, pendingNote)
 			pendingNote = ""
 
-			replyText := o.runAgentTurnWithMeta(turnCtx, threadID, step.AgentID, stepPrompt, atts, cited, o.workflowTurnMeta(threadID))
+			replyText := o.runAgentTurnWithMeta(turnCtx, threadID, step.AgentID, stepPrompt, atts, cited, withVoiceOrigin(o.workflowTurnMeta(threadID), voiceOrigin...))
 			atts = nil
 			cited = nil
 

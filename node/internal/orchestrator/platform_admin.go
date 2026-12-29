@@ -1575,10 +1575,12 @@ func (o *Orchestrator) ExecuteAdminApplyPlan(ctx context.Context, rawJSON []byte
 		return o.finalizeAdminPlanAsDraft(aid, callerName, tid, callerScopeID, callerWSPath, req)
 	}
 	// Step 5C: Direct fast paths on active direct user turns (Option B free-delete / metadata-only updateAgents).
-	if isEligibleForAdminDirectUpdateAgents(req, nonUserTurn, prepAgentUpdates, delAgentIDs, delGroupIDs) {
+	// Voice-originated turns NEVER bypass click confirmation via silent fast paths.
+	voiceOriginTurn := turn != nil && turn.VoiceOrigin
+	if !voiceOriginTurn && isEligibleForAdminDirectUpdateAgents(req, nonUserTurn, prepAgentUpdates, delAgentIDs, delGroupIDs) {
 		return o.executeAdminDirectUpdateAgents(ctx, aid, callerName, tid, callerScopeID, turnKey, req.Summary, prepAgentUpdates, wsByID, wsByPath)
 	}
-	if isEligibleForAdminFreeDelete(req, nonUserTurn, prepDeletes) {
+	if !voiceOriginTurn && isEligibleForAdminFreeDelete(req, nonUserTurn, prepDeletes) {
 		return o.executeAdminFreeDelete(ctx, aid, callerName, tid, callerScopeID, turnKey, req.Summary, prepDeletes, wsByID, wsByPath)
 	}
 	// Step 6: Per-turn rate limit check & prompt slot reservation (not refunded on decline).

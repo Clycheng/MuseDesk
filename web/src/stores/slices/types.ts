@@ -169,6 +169,7 @@ export interface WorkspaceStore {
       attachments?: PendingAttachment[];
       citedSessionIds?: string[];
       referencedFiles?: ReferencedLocalFile[];
+      voiceOrigin?: boolean;
     },
   ) => void;
   removeQueuedMessage: (threadId: string, messageId: string) => void;

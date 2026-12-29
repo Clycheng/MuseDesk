@@ -11,6 +11,25 @@ export interface HostSocketConnectOptions {
   syncCapabilities?: string[];
 }
 
+export interface ThreadSendAttachmentPayload {
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+}
+
+/**
+ * Outbound payload for `thread.send` (and compatible `message.send` / `group.message.send` frames).
+ * When `voiceOrigin` is true, the host enforces the server-side Voice Security Red Line.
+ */
+export interface ThreadSendPayload {
+  threadId: string;
+  text: string;
+  clientMsgId?: string;
+  attachments?: ThreadSendAttachmentPayload[];
+  citedSessionIds?: string[];
+  voiceOrigin?: boolean;
+}
+
 function toWsBase(serverUrl?: string): string {
   if (serverUrl && serverUrl.trim()) {
     const clean = serverUrl.trim().replace(/\/+$/, '');
@@ -114,6 +133,18 @@ export class HostSocketClient {
       }),
     );
     return true;
+  }
+
+  sendThreadMessage(payload: ThreadSendPayload): boolean {
+    const body: Record<string, unknown> = {
+      threadId: payload.threadId,
+      text: payload.text,
+    };
+    if (payload.clientMsgId) body.clientMsgId = payload.clientMsgId;
+    if (payload.attachments && payload.attachments.length > 0) body.attachments = payload.attachments;
+    if (payload.citedSessionIds && payload.citedSessionIds.length > 0) body.citedSessionIds = payload.citedSessionIds;
+    if (payload.voiceOrigin) body.voiceOrigin = true;
+    return this.send('thread.send', payload.threadId, '', body);
   }
 
   currentHostId(): string {

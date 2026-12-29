@@ -73,6 +73,7 @@ func (o *Orchestrator) verifyAdminGenesisCaller(
 		}
 	}
 	turn := o.activeTurns[sessionKey(tid, aid)]
+	turnVoiceOrigin := turn != nil && turn.VoiceOrigin
 	o.mu.Unlock()
 
 	if !isAdmin && o.store != nil {
@@ -87,6 +88,10 @@ func (o *Orchestrator) verifyAdminGenesisCaller(
 		if turn == nil || turn.TriggerMode != "user" || turn.HopCount > 0 || turn.GroupRelayHop > 0 {
 			return callerName, "", "", http.StatusForbidden, "blocked_relayed_turn",
 				"batch genesis requires an active direct user turn (relayed/system turns are blocked)"
+		}
+		if turnVoiceOrigin {
+			return callerName, "", "", http.StatusForbidden, "blocked_voice_requires_confirmation",
+				"batch genesis is blocked on voice-originated turns; use musedesk_admin_apply_plan to request explicit click confirmation"
 		}
 		o.mu.Lock()
 		if curTurn := o.activeTurns[sessionKey(tid, aid)]; curTurn != nil && curTurn.AdminPlanApplied >= AdminMaxAppliedPerTurn {
