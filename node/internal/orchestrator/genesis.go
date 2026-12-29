@@ -224,6 +224,9 @@ func (o *Orchestrator) handleGenesisStart(body map[string]any) {
 				if o.activeGenesis == sess {
 					sess.lastEvent = &evCopy
 					sess.updatedAt = time.Now()
+					if evCopy.Draft != nil {
+						sess.draft = evCopy.Draft
+					}
 				}
 				o.genesisMu.Unlock()
 				o.emitGenesisEvent(ev)
