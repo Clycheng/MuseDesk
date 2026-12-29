@@ -39,6 +39,9 @@ var localOnlyOfficialSkills = map[string]bool{
 // permitted inside local-edition official skills. All other official skills remain
 // strictly zero-script (Markdown only).
 var allowedOfficialScriptFiles = map[string]map[string]bool{
+	"market-pain-miner": {
+		"scripts/mine_pain_points.py": true,
+	},
 	"short-video-fetch": {
 		"scripts/fetch_video.py": true,
 	},
@@ -51,6 +54,10 @@ var allowedOfficialScriptFiles = map[string]map[string]bool{
 // and must be omitted in shell-free cloud sandbox mode.
 func IsLocalOnlyOfficialSkill(skillID string) bool {
 	return localOnlyOfficialSkills[strings.ToLower(strings.TrimSpace(skillID))]
+}
+
+func hasAllowedOfficialScripts(skillID string) bool {
+	return len(allowedOfficialScriptFiles[strings.ToLower(strings.TrimSpace(skillID))]) > 0
 }
 
 func isAllowedOfficialExtraFile(skillID, relPath string) bool {

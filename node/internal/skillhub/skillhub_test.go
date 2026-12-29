@@ -336,11 +336,11 @@ func TestRecommendOfficialSkillsForRoleCloudVsLocal(t *testing.T) {
 	}
 
 	cases := []struct {
-		name       string
-		role       string
-		goal       string
-		wantLocal  []string
-		wantCloud  []string
+		name      string
+		role      string
+		goal      string
+		wantLocal []string
+		wantCloud []string
 	}{
 		{
 			name:      "short-video director",
@@ -423,13 +423,13 @@ func TestOfficialMarketPainMinerZeroScriptAndRecommendation(t *testing.T) {
 		t.Fatalf("EnsureOfficialSkills failed: %v", err)
 	}
 
-	// Must pass strict zero-script directory validation and NOT be restricted to local-only mode.
+	// Must pass strict allowlisted official skill validation and NOT be restricted to local-only mode.
 	skillDir := filepath.Join(h.OfficialSkillsDir(), "market-pain-miner")
-	if err := ValidateZeroScriptDir(skillDir); err != nil {
-		t.Fatalf("market-pain-miner failed ValidateZeroScriptDir: %v", err)
+	if err := ValidateOfficialSkillDir("market-pain-miner", skillDir); err != nil {
+		t.Fatalf("market-pain-miner failed ValidateOfficialSkillDir: %v", err)
 	}
 	if IsLocalOnlyOfficialSkill("market-pain-miner") {
-		t.Fatal("market-pain-miner must be a zero-script cross-mode official skill, not local-only")
+		t.Fatal("market-pain-miner must remain a cross-mode official skill, not local-only")
 	}
 
 	var found *Skill
@@ -451,8 +451,8 @@ func TestOfficialMarketPainMinerZeroScriptAndRecommendation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadSkillContent(market-pain-miner) failed: %v", err)
 	}
-	if len(extraFiles) != 0 {
-		t.Fatalf("zero-script market-pain-miner should not bundle extra script files, got: %v", extraFiles)
+	if len(extraFiles) != 1 || extraFiles[0] != "scripts/mine_pain_points.py" {
+		t.Fatalf("expected only allowlisted scripts/mine_pain_points.py in local mode, got: %v", extraFiles)
 	}
 	requiredSections := []string{
 		"CAPTCHA",
@@ -489,13 +489,17 @@ func TestOfficialMarketPainMinerZeroScriptAndRecommendation(t *testing.T) {
 		}
 	}
 
-	// Must remain accessible in cloud sandbox mode.
+	// Must remain accessible in cloud sandbox mode as pure zero-script Markdown (no .py extracted).
 	t.Setenv("CLOUD_SANDBOX_MODE", "1")
 	cloudHub := &Hub{HomeDir: t.TempDir()}
 	if err := cloudHub.EnsureOfficialSkills(); err != nil {
 		t.Fatalf("cloud EnsureOfficialSkills failed: %v", err)
 	}
-	if _, _, _, err := cloudHub.ReadSkillContentForAgent("", "market-pain-miner"); err != nil {
-		t.Fatalf("market-pain-miner must remain readable in cloud sandbox mode: %v", err)
+	cloudSkillDir := filepath.Join(cloudHub.OfficialSkillsDir(), "market-pain-miner")
+	if err := ValidateZeroScriptDir(cloudSkillDir); err != nil {
+		t.Fatalf("cloud sandbox market-pain-miner must remain zero-script: %v", err)
+	}
+	if _, _, cloudExtras, err := cloudHub.ReadSkillContentForAgent("", "market-pain-miner"); err != nil || len(cloudExtras) != 0 {
+		t.Fatalf("market-pain-miner must remain readable with 0 scripts in cloud sandbox mode: err=%v extras=%v", err, cloudExtras)
 	}
 }
