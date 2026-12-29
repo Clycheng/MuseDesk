@@ -139,11 +139,13 @@ func (b *Bridge) handleTurnCompletedLocked(env protocol.Envelope, p *pendingRepl
 		title = fmt.Sprintf("%s · %s", p.agentName, p.engine)
 	}
 	isGroup := p.isGroup
+	voiceOrigin := p.voiceOrigin
 	mediaItems := append([]outboundMediaItem(nil), p.media...)
 	mediaItems = append(mediaItems, extractFileLinksFromText(replyText)...)
 	if isGroup && time.Since(p.lastActiveAt) < 5*time.Minute {
 		p.buf.Reset()
 		p.media = nil
+		p.voiceOrigin = false
 		p.lastActiveAt = time.Now()
 	} else {
 		delete(b.pending, env.ThreadID)
@@ -156,6 +158,9 @@ func (b *Bridge) handleTurnCompletedLocked(env protocol.Envelope, p *pendingRepl
 	go func() {
 		if replyText != "" {
 			b.sendReply(target, title, b.prepareOutboundTextForThread(chatKey(target.Channel, target.ChatID), env.ThreadID, replyText))
+			if b.shouldSendVoiceReply(target, voiceOrigin) {
+				go b.sendVoiceSummaryReply(target, replyText)
+			}
 		}
 		if len(mediaItems) > 0 {
 			b.sendMediaItems(target, mediaItems)

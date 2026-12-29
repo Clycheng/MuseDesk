@@ -50,6 +50,7 @@ type pendingReply struct {
 	agentName    string
 	engine       string
 	isGroup      bool
+	voiceOrigin  bool
 	buf          strings.Builder
 	media        []outboundMediaItem
 	startedAt    time.Time
@@ -80,6 +81,8 @@ type Bridge struct {
 	cachedDetails      map[string]detailsCacheEntry // chatKey -> latest collapsed details (in-memory, bounded)
 	lastDetailThreadID map[string]string            // chatKey -> threadID of cachedDetails entry
 	lastPauseNotify    map[string]time.Time         // threadID:code -> last auto-pause push timestamp
+	voiceModes         map[string]string            // chatKey -> "auto" | "always" | "off"
+	voiceSynth         VoiceSynthesizer             // zero-cost local TTS synthesizer (injectable for tests)
 	nowFn              func() time.Time             // injectable clock for deterministic cooldown tests
 	onStatusPush       func(snapshot map[string]any)
 }
@@ -101,6 +104,8 @@ func NewBridge(baseDir string, backend HostBackend, onStatusPush func(map[string
 		cachedDetails:      map[string]detailsCacheEntry{},
 		lastDetailThreadID: map[string]string{},
 		lastPauseNotify:    map[string]time.Time{},
+		voiceModes:         map[string]string{},
+		voiceSynth:         NewDefaultLocalTTSSynthesizer(),
 		nowFn:              time.Now,
 		onStatusPush:       onStatusPush,
 	}
@@ -478,6 +483,9 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 			b.handleMoreCommand(target, key)
 			return
 		}
+		if b.handleVoiceReplyCommand(target, key, text) {
+			return
+		}
 	}
 
 	// 3. Normal prompt (with optional inbound images/files) -> dispatch to bound MuseDesk thread
@@ -498,6 +506,7 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 		agentName:    cur.Name,
 		engine:       cur.Engine,
 		isGroup:      cur.Type == "group",
+		voiceOrigin:  msg.IsVoice,
 		startedAt:    now,
 		lastActiveAt: now,
 	}
@@ -534,6 +543,7 @@ func (b *Bridge) handleSlashCommand(target OutboundTarget, key, text string) {
 			"- `/use claude | codex | antigravity` 热切换 AI 引擎",
 			"- `/quota` 查看各引擎实时剩余额度",
 			"- `/more` 或回复 `展开`/`详情` 展开最近一条回复的完整详情",
+			"- 回复 `语音回复开`/`语音回复关`/`语音回复自动` 切换微信本地语音摘要卡片",
 			"- `/stop` 立即中断当前生成",
 			"- 遇到审批卡片时，回复 `允许`（或 `y`）/ `拒绝`（或 `n`）",
 		}, "\n"))
