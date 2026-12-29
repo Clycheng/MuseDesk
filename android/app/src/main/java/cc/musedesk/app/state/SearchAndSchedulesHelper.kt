@@ -41,6 +41,26 @@ object SearchAndSchedulesHelper {
     fun buildScheduleRunNowBody(id: String): JSONObject =
         JSONObject().put("id", id.trim())
 
+    fun reduceAuxEnvelope(state: MuseDeskUiState, type: String, body: JSONObject): EnvelopeReduction? = when (type) {
+        "workspace.search.result" -> reduceWorkspaceSearchResult(state, body)
+        "schedules.state" -> reduceSchedulesState(state, body)
+        "schedules.action.result" -> reduceScheduleActionResult(state, body)
+        "team.bundle.import.result" -> reduceTeamBundleImportResult(state, body)
+        else -> null
+    }
+
+    fun reduceTeamBundleImportResult(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
+        val ok = body.optBoolean("ok", false)
+        if (!ok) {
+            val err = body.optString("error", "").trim().ifBlank { "班底导入失败，请稍后重试" }
+            return EnvelopeReduction(state.copy(hubImporting = false, hubImportFeedback = err, toastMessage = err))
+        }
+        val agentCount = body.optJSONArray("createdAgentIds")?.length() ?: 0
+        val groupCount = body.optJSONArray("createdGroupIds")?.length() ?: 0
+        val msg = "已导入 $agentCount 位员工、$groupCount 个群聊"
+        return EnvelopeReduction(state.copy(hubImporting = false, hubImportFeedback = msg, toastMessage = msg))
+    }
+
     fun reduceWorkspaceSearchResult(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
         val parsed = parseWorkspaceSearchResult(body)
         val cur = state.searchState

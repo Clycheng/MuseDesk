@@ -117,8 +117,29 @@ data class ThreadSummary(
     val relayCheckpointPaused: Boolean = false,
     val isPlatformSecretary: Boolean = false,
     val needsUser: Boolean = false,
+    val workflow: WorkflowOverview? = null,
     val messages: List<ChatMessageItem> = emptyList(),
     val typingAgentIds: List<String> = emptyList()
+)
+
+data class WorkflowStepSummary(
+    val stepId: String,
+    val title: String,
+    val agentId: String = "",
+    val status: String = "pending",
+    val isReviewStep: Boolean = false,
+    val bounceCount: Int = 0,
+    val lastRejectReason: String = ""
+)
+
+data class WorkflowOverview(
+    val status: String = "idle",
+    val gateMode: String = "checkpoint",
+    val goal: String = "",
+    val currentStepIndex: Int = 0,
+    val maxBounces: Int = 2,
+    val blockedReason: String = "",
+    val steps: List<WorkflowStepSummary> = emptyList()
 )
 
 data class ReadCursorItem(

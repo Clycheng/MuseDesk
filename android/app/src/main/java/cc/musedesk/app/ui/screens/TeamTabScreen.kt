@@ -43,17 +43,20 @@ import cc.musedesk.app.ui.components.InsetGroupedCard
 import cc.musedesk.app.ui.components.SheetHandleBar
 import cc.musedesk.app.ui.components.SquircleAvatar
 import cc.musedesk.app.ui.theme.LocalMuseDeskColors
+import org.json.JSONObject
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun TeamTabScreen(
     state: MuseDeskUiState,
     onOpenGroupThread: (String) -> Unit,
-    onStartAgentDm: (String) -> Unit
+    onStartAgentDm: (String) -> Unit,
+    onImportHubBundle: (JSONObject, String) -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
     var segment by remember { mutableIntStateOf(0) } // 0 = groups, 1 = agents
     var inspectingAgent by remember { mutableStateOf<AgentSummary?>(null) }
+    var showHubSheet by remember { mutableStateOf(false) }
 
     val groups = remember(state.threads, state.selectedWorkspaceId) { state.scopedGroupThreads() }
     val agents = remember(state.agents, state.workspaces, state.selectedWorkspaceId) { state.scopedAgents() }
@@ -79,6 +82,20 @@ fun TeamTabScreen(
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.weight(1f))
+            if (!state.isSharedMember) {
+                Text(
+                    text = "Hub 广场",
+                    color = colors.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.accent.copy(alpha = 0.12f))
+                        .clickable { showHubSheet = true }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+            }
             Text(
                 text = state.workspaceName(state.selectedWorkspaceId),
                 color = colors.inkSecondary,
@@ -305,6 +322,14 @@ fun TeamTabScreen(
                 Spacer(Modifier.height(18.dp))
             }
         }
+    }
+
+    if (showHubSheet && !state.isSharedMember) {
+        HubSheet(
+            state = state,
+            onImportBundle = onImportHubBundle,
+            onDismiss = { showHubSheet = false }
+        )
     }
 }
 

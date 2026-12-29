@@ -178,6 +178,9 @@ fun ChatScreen(
             }
             HairlineDivider()
             WsStatusSlimBar(state.wsState, state.wsNotice, onReconnect)
+            if (thread.type == "group" && thread.workflow != null) {
+                WorkflowProgressStrip(workflow = thread.workflow, agentNames = agentNames)
+            }
 
             // 34dp TTS Playing Banner
             if (voiceState.speaking) {

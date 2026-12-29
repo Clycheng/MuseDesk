@@ -167,7 +167,8 @@ fun MuseDeskRootApp(
                                     MainTab.TEAM -> TeamTabScreen(
                                         state = state,
                                         onOpenGroupThread = controller::openThread,
-                                        onStartAgentDm = controller::openOrStartDmWithAgent
+                                        onStartAgentDm = controller::openOrStartDmWithAgent,
+                                        onImportHubBundle = controller::importHubBundle
                                     )
                                     MainTab.APPROVALS -> ApprovalsTabScreen(
                                         state = state,
