@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,7 +72,7 @@ func TestScheduleUpsertAndRunNow(t *testing.T) {
 		events = append(events, env)
 		mu.Unlock()
 	})
-	defer orch.Close()
+	defer func() { _ = orch.Close() }()
 
 	a := orch.CreateAgent("值班巡检员", "运维", protocol.EngineAntigravity, ws)
 	if a == nil {
@@ -216,5 +217,91 @@ func TestScheduleGuardrailsWorkspaceIDMemberOriginAndRunNowDedup(t *testing.T) {
 	orch.handleScheduleRunNow(context.Background(), "sch_alpha_ok")
 	if ev, _ := cap.last("schedules.action.result"); ev.Body["ok"] != false || !strings.Contains(stringField(ev.Body, "error"), "正在执行中") {
 		t.Fatalf("expected running schedule runNow rejected, got %+v", ev.Body)
+	}
+}
+
+func TestHandleScheduleRunNowConcurrentDoubleClickClaim(t *testing.T) {
+	tmp := t.TempDir()
+	started := make(chan struct{}, 4)
+	release := make(chan struct{})
+	var runCount atomic.Int32
+
+	blockingDrv := &fakeDriver{
+		id: protocol.EngineClaude,
+		replyFn: func(_ string) string {
+			runCount.Add(1)
+			started <- struct{}{}
+			<-release
+			return "done"
+		},
+	}
+
+	var capMu sync.Mutex
+	var events []protocol.Envelope
+	orch := New("host-sch-race", filepath.Join(tmp, "data"), tmp, map[protocol.EngineID]driver.EngineDriver{
+		protocol.EngineClaude: blockingDrv,
+	}, nil, func(env protocol.Envelope) {
+		capMu.Lock()
+		events = append(events, env)
+		capMu.Unlock()
+	})
+	defer func() { _ = orch.Close() }()
+
+	ag := orch.CreateAgent("值班员", "值班", protocol.EngineClaude, tmp)
+	_ = orch.Store().UpsertSchedule(storage.ScheduleRow{
+		ID: "sch_double_click", Name: "防双击测试", ThreadID: "dm-" + ag.ID, Prompt: "check",
+		Kind: "cron", CronExpr: "*/10 * * * *", Enabled: true,
+	})
+
+	startCh := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-startCh
+			orch.handleScheduleRunNow(context.Background(), "sch_double_click")
+		}()
+	}
+	close(startCh)
+	wg.Wait()
+
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for single claimed schedule run to start")
+	}
+
+	capMu.Lock()
+	rejectCount := 0
+	for _, ev := range events {
+		if ev.Type == "schedules.action.result" && ev.Body["ok"] == false && strings.Contains(stringField(ev.Body, "error"), "正在执行中") {
+			rejectCount++
+		}
+	}
+	capMu.Unlock()
+	if rejectCount != 1 {
+		t.Fatalf("expected exactly 1 concurrent double-click rejection, got %d", rejectCount)
+	}
+
+	close(release)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		orch.mu.Lock()
+		stillClaimed := orch.runningSchedules["sch_double_click"]
+		orch.mu.Unlock()
+		if !stillClaimed {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := runCount.Load(); got != 1 {
+		t.Fatalf("expected schedule job executed strictly once, got %d", got)
+	}
+	orch.mu.Lock()
+	stillClaimed := orch.runningSchedules["sch_double_click"]
+	orch.mu.Unlock()
+	if stillClaimed {
+		t.Fatalf("expected runningSchedules claim released after job exit")
 	}
 }

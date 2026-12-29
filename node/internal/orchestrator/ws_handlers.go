@@ -660,6 +660,8 @@ func (o *Orchestrator) handleIncomingSyncAndMemory(ctx context.Context, env prot
 	case "memory.setAutoHandoff":
 		enabled, _ := env.Body["enabled"].(bool)
 		o.handleMemorySetAutoHandoff(resolveEnvelopeThreadID(env), enabled)
+	case "workspace.search":
+		go o.handleWorkspaceSearch(env)
 	default:
 		return false
 	}
