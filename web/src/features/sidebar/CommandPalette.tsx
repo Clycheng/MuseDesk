@@ -39,6 +39,10 @@ export interface CommandPaletteProps {
 
 const REMOTE_DEBOUNCE_MS = 200;
 
+export function shouldRenderPaletteContent(totalCount: number, remoteLoading: boolean, remoteError: string | null | undefined): boolean {
+  return totalCount > 0 || remoteLoading || Boolean(remoteError);
+}
+
 export function CommandPalette({
   open, onOpenChange, activeHost, hostAgents, hostThreads, workspaces,
   selectedWorkspaceId, activeThreadId, attentionByThreadId, onSelectThread,
@@ -162,7 +166,7 @@ export function CommandPalette({
   };
 
   const totalCount = items.length + remote.messages.length + remote.docs.length;
-  const hasAnyResults = totalCount > 0 || remote.loading;
+  const hasAnyResults = shouldRenderPaletteContent(totalCount, remote.loading, remote.error);
 
   return (
     <div
