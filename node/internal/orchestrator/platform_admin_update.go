@@ -341,8 +341,10 @@ func (o *Orchestrator) applySingleAdminUpdateGroup(u preparedUpdateGroup, resolv
 	}
 	th.Members = finalMembers
 	sysMsg := MessageRecord{From: "system", Text: "群成员与组长配置已由平台秘书更新（历史消息与自动化配置已完整保留）。", TS: o.adminNow().UnixMilli()}
+	if id, err := o.store.AppendMessageWithID(storage.MessageRow{ThreadID: th.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS}); err == nil && id > 0 {
+		sysMsg.ID = id
+	}
 	th.Messages = append(th.Messages, sysMsg)
-	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: th.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
 	o.persistThreadLocked(th)
 	out := AdminUpdatedGroupRef{ThreadID: th.ID, Name: th.Name, LeadAgentID: th.LeadAgentID, MemberCount: len(th.Members)}
 	o.mu.Unlock()

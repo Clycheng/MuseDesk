@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -31,6 +31,7 @@ interface WorkLogCardProps {
   thought?: string;
   streaming?: boolean;
   hasFinalText?: boolean;
+  defaultExpanded?: boolean;
   uiMode?: UIMode;
   onSwitchToGeek?: () => void;
 }
@@ -99,6 +100,7 @@ export function WorkLogCard({
   thought,
   streaming = false,
   hasFinalText = false,
+  defaultExpanded = false,
   uiMode = 'geek',
   onSwitchToGeek,
 }: WorkLogCardProps) {
@@ -106,15 +108,19 @@ export function WorkLogCard({
   const isSimple = uiMode === 'simple';
   const hasRunning = streaming || entries.some((e) => e.status === 'running');
   const failedCount = entries.filter((e) => e.status === 'failed').length;
-  const [expanded, setExpanded] = useState(isSimple ? false : hasRunning);
-  const [userToggled, setUserToggled] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded ? true : isSimple ? false : hasRunning);
+  const [userToggled, setUserToggled] = useState(Boolean(defaultExpanded));
   const [expandedStepIds, setExpandedStepIds] = useState<Record<string, boolean>>({});
+  const prevIsSimpleRef = useRef(isSimple);
 
-  // Collapse immediately when entering Simple mode so large raw logs never linger
+  // Collapse immediately when switching into Simple mode so large raw logs never linger
   useEffect(() => {
-    if (isSimple) {
-      setExpanded(false);
-      setUserToggled(false);
+    if (prevIsSimpleRef.current !== isSimple) {
+      prevIsSimpleRef.current = isSimple;
+      if (isSimple) {
+        setExpanded(false);
+        setUserToggled(false);
+      }
     }
   }, [isSimple]);
 

@@ -72,43 +72,52 @@ func sanitizeClientMsgID(raw string) string {
 }
 
 type MessageRecord struct {
-	From          string                       `json:"from"` // "user" | "relay" | agentID | "system"
-	Engine        protocol.EngineID            `json:"engine,omitempty"`
-	Text          string                       `json:"text"`
-	Steps         string                       `json:"steps,omitempty"`
-	Attachments   []protocol.Attachment        `json:"attachments,omitempty"`
-	Citations     []protocol.MemoryCitation    `json:"citations,omitempty"`
-	RelayMeta     *protocol.RelayMeta          `json:"relayMeta,omitempty"`
-	RelayReceipts []protocol.RelayReceipt      `json:"relayReceipts,omitempty"`
-	AdminReceipts []protocol.AdminReceipt      `json:"adminReceipts,omitempty"`
+	ID            int64                         `json:"id,omitempty"`
+	From          string                        `json:"from"` // "user" | "relay" | agentID | "system"
+	Engine        protocol.EngineID             `json:"engine,omitempty"`
+	Text          string                        `json:"text"`
+	Steps         string                        `json:"steps,omitempty"`
+	StepCount     int                           `json:"stepCount,omitempty"`
+	TextTruncated bool                          `json:"textTruncated,omitempty"`
+	Attachments   []protocol.Attachment         `json:"attachments,omitempty"`
+	Citations     []protocol.MemoryCitation     `json:"citations,omitempty"`
+	RelayMeta     *protocol.RelayMeta           `json:"relayMeta,omitempty"`
+	RelayReceipts []protocol.RelayReceipt       `json:"relayReceipts,omitempty"`
+	AdminReceipts []protocol.AdminReceipt       `json:"adminReceipts,omitempty"`
 	WorkflowMeta  *protocol.MessageWorkflowMeta `json:"workflowMeta,omitempty"`
-	ClientMsgID   string                       `json:"clientMsgId,omitempty"`
-	TS            int64                        `json:"ts"`
+	ClientMsgID   string                        `json:"clientMsgId,omitempty"`
+	TS            int64                         `json:"ts"`
 }
 
 type ThreadRecord struct {
-	ID              string                  `json:"id"`
-	Type            string                  `json:"type"` // "dm" | "group"
-	Name            string                  `json:"name,omitempty"`
-	AgentID         string                  `json:"agentId,omitempty"`
-	Members         []string                `json:"members,omitempty"`
-	LeadAgentID     string                  `json:"leadAgentId,omitempty"`
-	WorkspaceID     string                  `json:"workspaceId,omitempty"`
-	WorkspacePath   string                  `json:"workspacePath"`
-	IsGitRepo       *bool                   `json:"isGitRepo,omitempty"`
-	NativeRefs      map[string]string       `json:"nativeRefs,omitempty"`
-	SyncedCounts    map[string]int          `json:"syncedCounts,omitempty"`
-	SourceSessionID string                    `json:"sourceSessionId,omitempty"`
-	Workflow        *protocol.WorkflowState   `json:"workflow,omitempty"`
-	RelayMaxTurns    int                       `json:"relayMaxTurns,omitempty"`
-	RelayCheckpoint  *protocol.RelayCheckpoint `json:"relayCheckpoint"`
-	RunMode          string                    `json:"runMode,omitempty"`
-	RunStatus        string                    `json:"runStatus,omitempty"`
-	RunPausedReason  string                    `json:"runPausedReason,omitempty"`
-	RunHasSideEffect bool                      `json:"runHasSideEffect,omitempty"`
-	HistoryTruncated bool                      `json:"historyTruncated,omitempty"`
-	TotalMessages    int                       `json:"totalMessages,omitempty"`
-	Messages         []MessageRecord           `json:"messages"`
+	ID                 string                    `json:"id"`
+	Type               string                    `json:"type"` // "dm" | "group"
+	Name               string                    `json:"name,omitempty"`
+	AgentID            string                    `json:"agentId,omitempty"`
+	Members            []string                  `json:"members,omitempty"`
+	LeadAgentID        string                    `json:"leadAgentId,omitempty"`
+	WorkspaceID        string                    `json:"workspaceId,omitempty"`
+	WorkspacePath      string                    `json:"workspacePath"`
+	IsGitRepo          *bool                     `json:"isGitRepo,omitempty"`
+	NativeRefs         map[string]string         `json:"nativeRefs,omitempty"`
+	SyncedCounts       map[string]int            `json:"syncedCounts,omitempty"`
+	SourceSessionID    string                    `json:"sourceSessionId,omitempty"`
+	Workflow           *protocol.WorkflowState   `json:"workflow,omitempty"`
+	RelayMaxTurns      int                       `json:"relayMaxTurns,omitempty"`
+	RelayCheckpoint    *protocol.RelayCheckpoint `json:"relayCheckpoint"`
+	RunMode            string                    `json:"runMode,omitempty"`
+	RunStatus          string                    `json:"runStatus,omitempty"`
+	RunPausedReason    string                    `json:"runPausedReason,omitempty"`
+	RunHasSideEffect   bool                      `json:"runHasSideEffect,omitempty"`
+	HistoryTruncated   bool                      `json:"historyTruncated,omitempty"`
+	HistoryPaged       bool                      `json:"historyPaged,omitempty"`
+	TotalMessages      int                       `json:"totalMessages,omitempty"`
+	LastMessageID      int64                     `json:"lastMessageId,omitempty"`
+	LastMessageFrom    string                    `json:"lastMessageFrom,omitempty"`
+	LastMessagePreview string                    `json:"lastMessagePreview,omitempty"`
+	LastMessageAt      int64                     `json:"lastMessageAt,omitempty"`
+	HasMoreBefore      bool                      `json:"hasMoreBefore,omitempty"`
+	Messages           []MessageRecord           `json:"messages"`
 }
 
 type IncomingAttachment struct {
@@ -211,6 +220,7 @@ type Orchestrator struct {
 	recentErrors           *diagnostics.ErrorRing
 	reaperDone             chan struct{}
 	auto                   autonomousState
+	hostSync               hostSyncState
 	seq                    atomic.Uint64
 	emit                   func(protocol.Envelope)
 }
@@ -309,6 +319,7 @@ func (o *Orchestrator) Close() error {
 	adminPending := o.cancelAllAdminPendingPermsLocked()
 	reaperDone := o.reaperDone
 	o.mu.Unlock()
+	o.stopHostSyncTimer()
 	if cancel != nil {
 		cancel()
 	}
@@ -421,7 +432,7 @@ func (o *Orchestrator) restoreFromDB() {
 			}
 			wMeta := protocol.UnmarshalMessageWorkflowMeta(m.WorkflowMetaJSON)
 			rec.Messages = append(rec.Messages, MessageRecord{
-				From: m.From, Engine: protocol.EngineID(m.Engine), Text: m.Text, Steps: m.Steps,
+				ID: m.ID, From: m.From, Engine: protocol.EngineID(m.Engine), Text: m.Text, Steps: m.Steps,
 				Attachments: atts, Citations: cits, RelayMeta: rMeta, RelayReceipts: rReceipts, AdminReceipts: aReceipts,
 				WorkflowMeta: wMeta, TS: m.TS,
 			})
@@ -831,100 +842,19 @@ func (o *Orchestrator) AdoptSession(sessionID string, targetEngine protocol.Engi
 
 	o.persistAgentLocked(a)
 	o.persistThreadLocked(t)
-	for _, m := range records {
-		_ = o.store.AppendMessage(storage.MessageRow{
+	for i := range t.Messages {
+		m := &t.Messages[i]
+		if id, err := o.store.AppendMessageWithID(storage.MessageRow{
 			ThreadID: tid, From: m.From, Engine: string(m.Engine), Text: m.Text, Steps: m.Steps, TS: m.TS,
-		})
+		}); err == nil && id > 0 {
+			m.ID = id
+		}
 	}
 	_ = o.store.MarkSessionAdopted(sess.ID, tid)
 	o.mu.Unlock()
 	o.MarkSyncDirty()
 
 	return t, a, nil
-}
-
-func (o *Orchestrator) handleSync(ctx context.Context) {
-	o.mu.Lock()
-	agents := make([]*AgentRecord, 0, len(o.agents))
-	for _, a := range o.agents {
-		cp := *a
-		cp.Profile = protocol.CloneAgentProfile(a.Profile)
-		agents = append(agents, &cp)
-	}
-	threads := make([]*ThreadRecord, 0, len(o.threads))
-	for _, t := range o.threads {
-		cp := *t
-		cp.Workflow = protocol.CloneWorkflowState(t.Workflow)
-		cp.RelayCheckpoint = t.RelayCheckpoint.PublicView()
-		if t.Messages != nil {
-			cp.Messages = append([]MessageRecord(nil), t.Messages...)
-		}
-		ws := t.WorkspacePath
-		if ws == "" {
-			ws = o.defaultWorkspace
-		}
-		isGit := isGitRepoDir(ws)
-		cp.IsGitRepo = &isGit
-		threads = append(threads, &cp)
-	}
-	activeTurns := make([]liveTurnSnapshot, 0, len(o.liveTurns))
-	for _, lt := range o.liveTurns {
-		if lt != nil {
-			cp := *lt
-			if len(lt.Citations) > 0 {
-				cp.Citations = append([]protocol.MemoryCitation(nil), lt.Citations...)
-			}
-			if len(lt.RelayReceipts) > 0 {
-				cp.RelayReceipts = append([]protocol.RelayReceipt(nil), lt.RelayReceipts...)
-			}
-			if len(lt.AdminReceipts) > 0 {
-				cp.AdminReceipts = append([]protocol.AdminReceipt(nil), lt.AdminReceipts...)
-			}
-			activeTurns = append(activeTurns, cp)
-		}
-	}
-	activeAdminPerms := o.snapshotActiveAdminPermissionsLocked()
-	o.mu.Unlock()
-
-	compactStats := compactHostStateThreads(threads, hostStateSoftBudgetBytes)
-	logHostStateCompaction(compactStats)
-
-	var skills []skillhub.Skill
-	if o.skills != nil {
-		skills = o.skills.List()
-	}
-	workspaces, _ := o.store.ListRealWorkspaces()
-	stats, _ := o.store.ArchiveSummary()
-	docs, _ := o.store.ListSharedDocs("all", "")
-	pendingDrafts, _ := o.store.ListAllPendingDraftPlans(50)
-
-	body := map[string]any{
-		"workspace":      o.defaultWorkspace,
-		"agents":         agents,
-		"threads":        threads,
-		"activeTurns":    activeTurns,
-		"queuedMessages": o.snapshotAllQueues(),
-		"contextHealth":  o.snapshotAllContextHealth(),
-		"skills":         skills,
-		"workspaces":     workspaces,
-		"archiveStats":   stats,
-		"docs":           docs,
-		"pendingDrafts":  pendingDrafts,
-	}
-	if len(activeAdminPerms) > 0 {
-		body["activeAdminPermissions"] = activeAdminPerms
-	}
-	o.sendEnv("host.state", "", "", body)
-	o.emitCachedQuotas()
-	o.broadcastAccountsState()
-	o.mu.Lock()
-	lastAt := o.lastQuotaAt
-	o.mu.Unlock()
-	if lastAt.IsZero() {
-		go o.RefreshQuotas(ctx, true)
-	} else if time.Since(lastAt) > 2*time.Minute {
-		go o.RefreshQuotas(ctx, false)
-	}
 }
 
 func (o *Orchestrator) getThread(id string) *ThreadRecord {
@@ -1131,7 +1061,9 @@ func (o *Orchestrator) CreateAgentWithOptions(opts CreateAgentOptions) *AgentRec
 	o.threads[t.ID] = t
 	o.persistAgentLocked(a)
 	_ = o.store.SaveThread(storage.ThreadRow{ID: t.ID, Type: t.Type, Name: t.Name, AgentID: t.AgentID, WorkspaceID: t.WorkspaceID, WorkspacePath: t.WorkspacePath, NativeRefs: t.NativeRefs, SyncedCounts: t.SyncedCounts})
-	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: welcome.From, Engine: string(welcome.Engine), Text: welcome.Text, TS: welcome.TS})
+	if id, err := o.store.AppendMessageWithID(storage.MessageRow{ThreadID: t.ID, From: welcome.From, Engine: string(welcome.Engine), Text: welcome.Text, TS: welcome.TS}); err == nil && id > 0 {
+		t.Messages[0].ID = id
+	}
 	agentSnap := *a
 	agentSnap.Profile = protocol.CloneAgentProfile(a.Profile)
 	threadSnap := *t
@@ -1228,7 +1160,9 @@ func (o *Orchestrator) CreateGroupWithOptions(opts CreateGroupOptions) *ThreadRe
 	}
 	o.threads[id] = t
 	o.persistThreadLocked(t)
-	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
+	if id, err := o.store.AppendMessageWithID(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS}); err == nil && id > 0 {
+		t.Messages[0].ID = id
+	}
 	threadSnap := *t
 	threadSnap.Workflow = protocol.CloneWorkflowState(t.Workflow)
 	isGit := isGitRepoDir(t.WorkspacePath)
@@ -1262,8 +1196,10 @@ func (o *Orchestrator) UpdateGroup(threadID, action, agentID string) {
 			if !found {
 				t.Members = append(t.Members, agentID)
 				sysMsg := MessageRecord{From: "system", Text: fmt.Sprintf("%s 加入了群聊，已共享之前的上下文与项目文档。", a.Name), TS: time.Now().UnixMilli()}
+				if id, err := o.store.AppendMessageWithID(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS}); err == nil && id > 0 {
+					sysMsg.ID = id
+				}
 				t.Messages = append(t.Messages, sysMsg)
-				_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
 			}
 		}
 	case "remove":
@@ -1283,8 +1219,10 @@ func (o *Orchestrator) UpdateGroup(threadID, action, agentID string) {
 			}
 			if a, exists := o.agents[agentID]; exists {
 				sysMsg := MessageRecord{From: "system", Text: fmt.Sprintf("%s 已移出群聊。", a.Name), TS: time.Now().UnixMilli()}
+				if id, err := o.store.AppendMessageWithID(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS}); err == nil && id > 0 {
+					sysMsg.ID = id
+				}
 				t.Messages = append(t.Messages, sysMsg)
-				_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
 			}
 		}
 	case "setLead":
@@ -1293,8 +1231,10 @@ func (o *Orchestrator) UpdateGroup(threadID, action, agentID string) {
 				t.LeadAgentID = agentID
 				if a, exists := o.agents[agentID]; exists {
 					sysMsg := MessageRecord{From: "system", Text: fmt.Sprintf("%s 成为新组长。", a.Name), TS: time.Now().UnixMilli()}
+					if id, err := o.store.AppendMessageWithID(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS}); err == nil && id > 0 {
+						sysMsg.ID = id
+					}
 					t.Messages = append(t.Messages, sysMsg)
-					_ = o.store.AppendMessage(storage.MessageRow{ThreadID: t.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
 				}
 				break
 			}
@@ -1630,7 +1570,9 @@ func (o *Orchestrator) ClearThread(ctx context.Context, threadID string) error {
 		_ = o.store.SaveThreadMemoryConfig(cfg)
 	}
 	o.persistThreadLocked(th)
-	_ = o.store.AppendMessage(storage.MessageRow{ThreadID: th.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS})
+	if id, err := o.store.AppendMessageWithID(storage.MessageRow{ThreadID: th.ID, From: sysMsg.From, Text: sysMsg.Text, TS: sysMsg.TS}); err == nil && id > 0 {
+		th.Messages[0].ID = id
+	}
 	o.mu.Unlock()
 	for _, sess := range evictedSessions {
 		_ = sess.Close()
@@ -1828,7 +1770,7 @@ func (o *Orchestrator) AnswerPermissionWithOptions(ctx context.Context, requestI
 	return sess.AnswerPermission(ctx, requestID, allow)
 }
 
-func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
+func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) int64 {
 	attJSON := "[]"
 	if len(msg.Attachments) > 0 {
 		if b, err := json.Marshal(msg.Attachments); err == nil {
@@ -1863,18 +1805,22 @@ func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
 	var refSeq int
 	var wsID, wsPath string
 	o.mu.Lock()
+	if o.store != nil {
+		if id, err := o.store.AppendMessageWithID(storage.MessageRow{
+			ThreadID: threadID, From: msg.From, Engine: string(msg.Engine), Text: msg.Text, Steps: msg.Steps,
+			AttachmentsJSON: attJSON, CitationsJSON: citJSON,
+			RelayMetaJSON: relayMetaJSON, RelayReceiptsJSON: relayReceiptsJSON, AdminReceiptsJSON: adminReceiptsJSON,
+			WorkflowMetaJSON: workflowMetaJSON, TS: msg.TS,
+		}); err == nil && id > 0 {
+			msg.ID = id
+		}
+	}
 	if t, ok := o.threads[threadID]; ok {
 		t.Messages = append(t.Messages, msg)
 		refSeq = len(t.Messages)
 		wsID = t.WorkspaceID
 		wsPath = t.WorkspacePath
 	}
-	_ = o.store.AppendMessage(storage.MessageRow{
-		ThreadID: threadID, From: msg.From, Engine: string(msg.Engine), Text: msg.Text, Steps: msg.Steps,
-		AttachmentsJSON: attJSON, CitationsJSON: citJSON,
-		RelayMetaJSON: relayMetaJSON, RelayReceiptsJSON: relayReceiptsJSON, AdminReceiptsJSON: adminReceiptsJSON,
-		WorkflowMetaJSON: workflowMetaJSON, TS: msg.TS,
-	})
 	o.mu.Unlock()
 	o.MarkSyncDirty()
 	p := filepath.Join(o.dataDir, "threads", threadID+".jsonl")
@@ -1890,6 +1836,7 @@ func (o *Orchestrator) appendMessage(threadID string, msg MessageRecord) {
 			o.broadcastMemoryState(threadID)
 		}
 	}
+	return msg.ID
 }
 
 func engineDisplayCN(eng string) string {

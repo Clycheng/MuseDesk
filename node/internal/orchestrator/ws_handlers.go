@@ -41,7 +41,13 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 func (o *Orchestrator) handleIncomingCore(ctx context.Context, env protocol.Envelope) bool {
 	switch env.Type {
 	case "host.sync":
-		o.handleSync(ctx)
+		o.handleSyncWithCapabilities(ctx, parseSyncCapabilities(env.Body))
+	case "thread.messages.fetch":
+		o.spawnBG(func() { o.handleThreadMessagesFetch(env) })
+	case "message.steps.fetch":
+		o.spawnBG(func() { o.handleMessageStepsFetch(env) })
+	case "message.body.fetch":
+		o.spawnBG(func() { o.handleMessageBodyFetch(env) })
 	case "thread.send":
 		text, _ := env.Body["text"].(string)
 		tid := resolveEnvelopeThreadID(env)

@@ -1,4 +1,4 @@
-import { hostWS } from '@/lib/ws';
+import { hostWS, requestHostSyncDebounced } from '@/lib/ws';
 import {
   clearGenesisWatchdog,
   GENESIS_STAGE_STALL_TIMEOUT_MS,
@@ -169,7 +169,7 @@ export function handleGenesisEnvelope(
       ...(ok && rawTid ? { pendingSelectThreadId: `${hostId}:${rawTid}` } : {}),
     });
     if (ok) {
-      hostWS.send('host.sync', '', '', {});
+      requestHostSyncDebounced(800);
     }
     return true;
   }

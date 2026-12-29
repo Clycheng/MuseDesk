@@ -397,11 +397,19 @@ func (o *Orchestrator) finalizeTurnResult(
 	stepsJSON := marshalTurnSteps(res.turnSteps)
 	turnReceipts, turnAdminReceipts := o.snapshotTurnReceipts(turnState)
 	if res.reply != "" || len(res.turnAttachments) > 0 || len(turnReceipts) > 0 || len(turnAdminReceipts) > 0 {
-		o.appendMessage(threadID, MessageRecord{
+		msgTS := time.Now().UnixMilli()
+		msgID := o.appendMessage(threadID, MessageRecord{
 			From: agentID, Engine: engineID, Text: res.reply, Steps: stepsJSON,
 			Attachments: res.turnAttachments, Citations: res.turnCitations,
-			RelayReceipts: turnReceipts, AdminReceipts: turnAdminReceipts, TS: time.Now().UnixMilli(),
+			RelayReceipts: turnReceipts, AdminReceipts: turnAdminReceipts, TS: msgTS,
 		})
+		if msgID > 0 {
+			o.sendEnv("agent.event", threadID, agentID, map[string]any{
+				"kind":      "message.persisted",
+				"messageId": msgID,
+				"ts":        msgTS,
+			})
+		}
 		o.emitCachedQuotas()
 		o.broadcastAccountsState()
 	}

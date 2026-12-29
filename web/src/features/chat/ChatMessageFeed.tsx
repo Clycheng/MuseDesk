@@ -20,6 +20,8 @@ import { AgentMessageRow } from '@/features/chat/AgentMessageRow';
 import { ChatFeedTrailingCards } from '@/features/chat/ChatFeedTrailingCards';
 import { RelayIncomingMessageCard } from '@/features/chat/RelayMessageCard';
 import { renderHighlightedMentions, renderRefFileIcon } from '@/features/chat/chatHelpers';
+import { getMinDbId } from '@/stores/slices/wsDispatchMessagesPage';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Agent, ChatMessage, Host, Thread } from '@/types/musedesk';
 
 export interface ChatMessageFeedProps {
@@ -90,6 +92,9 @@ export function ChatMessageFeed({
   onRelayCheckpointAction,
 }: ChatMessageFeedProps) {
   const { pick, locale } = useT();
+  const loadingOlder = useWorkspaceStore((s) => Boolean(s.loadingOlderByThread[activeThread.id]));
+  const fetchThreadMessages = useWorkspaceStore((s) => s.fetchThreadMessages);
+  const oldestDbId = getMinDbId(activeThread.messages);
   const activeWf = activeThread.type === 'group' ? activeThread.workflow : undefined;
   const hostAgentNames = hostAgents.map((a) => a.name).filter(Boolean);
   const visibleMessages = activeThread.messages
@@ -375,6 +380,25 @@ export function ChatMessageFeed({
 
   return (
     <>
+      {activeThread.hasMoreBefore && visibleMessages.length > 0 && (
+        <div className="mb-2 flex justify-center">
+          <button
+            type="button"
+            data-testid="load-older-messages-btn"
+            disabled={loadingOlder}
+            onClick={() => {
+              if (oldestDbId > 0) {
+                fetchThreadMessages(activeThread.id, { beforeId: oldestDbId, limit: 30 });
+              } else {
+                fetchThreadMessages(activeThread.id, { limit: 30 });
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)]/85 px-3.5 py-1.5 text-xs font-medium text-[var(--ink-2)] shadow-2xs backdrop-blur-md transition hover:border-[var(--accent)]/40 hover:text-[var(--ink)] disabled:cursor-wait disabled:opacity-60"
+          >
+            {loadingOlder ? pick('加载中…', 'Loading…') : pick('加载更早消息', 'Load older messages')}
+          </button>
+        </div>
+      )}
       {nodes}
       <ChatFeedTrailingCards
         activeHost={activeHost}

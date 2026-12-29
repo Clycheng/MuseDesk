@@ -438,7 +438,7 @@ func TestHostStateIncludesAndClearsPendingDrafts(t *testing.T) {
 		mu.Lock()
 		envs = nil
 		mu.Unlock()
-		orch.handleSync(context.Background())
+		orch.handleSyncNow(context.Background())
 		mu.Lock()
 		defer mu.Unlock()
 		for i := len(envs) - 1; i >= 0; i-- {

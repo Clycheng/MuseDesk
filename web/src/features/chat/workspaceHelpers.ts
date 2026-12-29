@@ -13,6 +13,13 @@ export function isLegacyDefaultWelcomeText(text: string): boolean {
 export function isEmptyDmConversation(thread?: Thread | null): boolean {
   if (!thread || thread.type !== 'dm') return false;
   if (thread.typing.length > 0) return false;
+  if (
+    thread.messages.length === 0 &&
+    thread.historyPaged &&
+    ((thread.totalMessages ?? 0) > 0 || Boolean(thread.lastMessagePreview?.trim()))
+  ) {
+    return false;
+  }
   const nonSystemIndices: number[] = [];
   for (let i = 0; i < thread.messages.length; i += 1) {
     if (thread.messages[i].from !== 'system') {
@@ -36,6 +43,7 @@ export function isHiddenCompletedApproval(m: ChatMessage): boolean {
   if (m.text?.trim() || m.thought?.trim()) return false;
   if (m.workLog && m.workLog.length > 0) return false;
   if (parseLegacySteps(m.steps).length > 0) return false;
+  if ((m.stepCount ?? 0) > 0) return false;
   if (m.attachments && m.attachments.length > 0) return false;
   if (m.citations && m.citations.length > 0) return false;
   if (m.relayReceipts && m.relayReceipts.length > 0) return false;
@@ -44,12 +52,12 @@ export function isHiddenCompletedApproval(m: ChatMessage): boolean {
 }
 
 export function threadLastTs(t?: Thread): number {
-  if (!t || t.messages.length === 0) return 0;
+  if (!t) return 0;
   for (let i = t.messages.length - 1; i >= 0; i -= 1) {
     const ts = t.messages[i]?.ts;
     if (typeof ts === 'number' && ts > 0) return ts;
   }
-  return 0;
+  return typeof t.lastMessageAt === 'number' && t.lastMessageAt > 0 ? t.lastMessageAt : 0;
 }
 
 export function formatShortTime(ts: number, pick: (zh: string, en: string) => string): string {

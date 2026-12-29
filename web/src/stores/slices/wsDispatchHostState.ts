@@ -13,16 +13,16 @@ import {
 import { reconcileSelectedWorkspaceId } from '@/features/sidebar/workspaceScope';
 import {
   mapRelayCheckpointFromWire,
-  mapRelayMetaFromWire,
   mapRelayReceiptsFromWire,
+  mapWireMessage,
   mapWireSkill,
   mapWorkflowFromWire,
-  mapWorkflowMetaFromWire,
   mergeContextHealth,
   mergeSkills,
 } from '@/stores/slices/wireMappers';
 import { mapAdminPlanPreviewFromWire, mapAdminReceiptsFromWire } from '@/stores/slices/adminMappers';
 import { applyPendingDraftCounts, reconcilePendingDraftsForHost } from '@/stores/slices/wsDispatchDrafts';
+import { clearLoadingMapsForHost, getMaxDbId } from '@/stores/slices/wsDispatchMessagesPage';
 import { parseThreadRunStatus } from '@/stores/slices/wsDispatchRuntime';
 import type { QueuedMessageItem, StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
 import type {
@@ -32,7 +32,6 @@ import type {
   ChatMessage,
   ContextHealth,
   MemoryCitation,
-  MessageAttachment,
   RuntimeRecoveryCard,
   SharedDoc,
   Skill,
@@ -102,33 +101,33 @@ export function handleHostStateEnvelope(
     activeAdminPermsByThread.set(ptid, arr);
   }
 
+  const isEmergencyLightSync = b.syncMode === 'emergency_light';
   const newThreads: Thread[] = rawThreads.map((t) => {
-    const mapFrom = (f: string) => (f === 'user' || f === 'system' || f === 'relay' ? f : `${hostId}:${f}`);
     const rawTid = String(t.id);
     const fullTid = `${hostId}:${rawTid}`;
+    const prevThread = prevThreadsById.get(fullTid);
     const rawMsgs = (t.messages as Array<Record<string, unknown>>) || [];
-    const messages: ChatMessage[] = rawMsgs.map((m, idx) => {
-      const relayMeta = mapRelayMetaFromWire(hostId, m.relayMeta);
-      const relayReceipts = mapRelayReceiptsFromWire(hostId, m.relayReceipts);
-      const adminReceipts = mapAdminReceiptsFromWire(hostId, m.adminReceipts);
-      const workflowMeta = mapWorkflowMetaFromWire(m.workflowMeta);
-      return {
-        id: `${rawTid}_m_${idx}`,
-        from: mapFrom(String(m.from || 'system')),
-        engine: m.engine ? toUIEngineKey(String(m.engine)) : undefined,
-        text: String(m.text || ''),
-        steps: m.steps ? String(m.steps) : undefined,
-        attachments: Array.isArray(m.attachments) ? (m.attachments as MessageAttachment[]) : undefined,
-        citations: Array.isArray(m.citations) ? (m.citations as MemoryCitation[]) : undefined,
-        ...(relayMeta ? { relayMeta } : {}),
-        ...(relayReceipts ? { relayReceipts } : {}),
-        ...(adminReceipts ? { adminReceipts } : {}),
-        ...(workflowMeta ? { workflowMeta } : {}),
-        ...(typeof m.clientMsgId === 'string' && m.clientMsgId ? { clientMsgId: m.clientMsgId } : {}),
-        ...(typeof m.needsUserAction === 'boolean' ? { needsUserAction: m.needsUserAction } : {}),
-        ...(typeof m.ts === 'number' && m.ts > 0 ? { ts: m.ts } : {}),
-      };
-    });
+    const historyPaged = typeof t.historyPaged === 'boolean' ? t.historyPaged : undefined;
+    const totalMessages = typeof t.totalMessages === 'number' ? t.totalMessages : undefined;
+    const wireHasMoreBefore = typeof t.hasMoreBefore === 'boolean' ? t.hasMoreBefore : undefined;
+    const lastMessageId =
+      typeof t.lastMessageId === 'number' && t.lastMessageId > 0 ? Math.floor(t.lastMessageId) : undefined;
+    const lastMessageFrom =
+      typeof t.lastMessageFrom === 'string' && t.lastMessageFrom ? t.lastMessageFrom : undefined;
+    const lastMessagePreview =
+      typeof t.lastMessagePreview === 'string' ? t.lastMessagePreview : undefined;
+    const lastMessageAt =
+      typeof t.lastMessageAt === 'number' && t.lastMessageAt > 0 ? t.lastMessageAt : undefined;
+    const preserveCachedMessages =
+      rawMsgs.length === 0 &&
+      Boolean(prevThread && prevThread.messages.some((m) => !m.streaming)) &&
+      (isEmergencyLightSync || (historyPaged === true && totalMessages !== 0));
+    const messages: ChatMessage[] = preserveCachedMessages
+      ? (prevThread?.messages ?? []).filter((m) => !m.streaming)
+      : rawMsgs.map((m, idx) => mapWireMessage(hostId, rawTid, m, idx));
+    const hasMoreBefore = preserveCachedMessages
+      ? (prevThread?.hasMoreBefore ?? wireHasMoreBefore)
+      : wireHasMoreBefore;
 
     const typing: string[] = [];
     const liveTurn = activeByThread.get(rawTid);
@@ -217,6 +216,7 @@ export function handleHostStateEnvelope(
       }
       for (const pm of prevThreadForAdmin.messages) {
         if (pm.approval?.kind !== 'platform_admin_plan') continue;
+        if (messages.some((m) => m.id === pm.id)) continue;
         const reqId = pm.approval.reqId || '';
         if (reqId && messages.some((m) => m.approval?.reqId === reqId)) continue;
         if (pm.approval.done) {
@@ -279,6 +279,13 @@ export function handleHostStateEnvelope(
       ...(wireRunStatus ? { runStatus: wireRunStatus } : {}),
       ...(wireRunPausedReason !== undefined ? { runPausedReason: wireRunPausedReason } : {}),
       ...(wireRunHasSideEffect !== undefined ? { runHasSideEffect: wireRunHasSideEffect } : {}),
+      ...(historyPaged !== undefined ? { historyPaged } : {}),
+      ...(totalMessages !== undefined ? { totalMessages } : {}),
+      ...(hasMoreBefore !== undefined ? { hasMoreBefore } : {}),
+      ...(lastMessageId !== undefined ? { lastMessageId } : {}),
+      ...(lastMessageFrom !== undefined ? { lastMessageFrom } : {}),
+      ...(lastMessagePreview !== undefined ? { lastMessagePreview } : {}),
+      ...(lastMessageAt !== undefined ? { lastMessageAt } : {}),
       messages,
     };
   });
@@ -405,5 +412,25 @@ export function handleHostStateEnvelope(
   }
 
   set(patch);
+  clearLoadingMapsForHost(hostId, get, set);
+  const resolvedActiveTid = patch.activeThreadId as string | null;
+  if (resolvedActiveTid) {
+    const activeT = finalMergedThreads.find((t) => t.id === resolvedActiveTid && t.hostId === hostId);
+    if (activeT?.historyPaged === true) {
+      const nonStreaming = activeT.messages.filter((m) => !m.streaming);
+      const maxDbId = getMaxDbId(nonStreaming);
+      if (maxDbId > 0) {
+        get().fetchThreadMessages(activeT.id, { afterId: maxDbId, limit: 50 });
+      } else if (nonStreaming.length === 0 && (activeT.totalMessages === undefined || activeT.totalMessages > 0)) {
+        get().fetchThreadMessages(activeT.id, { limit: 30 });
+      } else if (nonStreaming.length > 0 && (activeT.totalMessages ?? 0) > 0) {
+        get().fetchThreadMessages(activeT.id, { limit: 30 });
+      }
+    }
+  }
+  if (b.syncMode === 'emergency_light') {
+    const notice = typeof b.syncNotice === 'string' && b.syncNotice.trim() ? b.syncNotice.trim() : '已进入轻量保活同步模式以防止断连';
+    get().flash(notice);
+  }
   hostWS.send('agent.genesis.status', '', '', {});
 }

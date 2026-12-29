@@ -1,9 +1,9 @@
 import { reconcileSelectedWorkspaceId } from '@/features/sidebar/workspaceScope';
 import { showDesktopNotification } from '@/lib/browserNotifications';
 import { resolveAvatarGradIndex } from '@/lib/avatarIdentity';
-import { normalizeAgentProfile } from '@/lib/constants';
+import { normalizeAgentProfile, toUIEngineKey } from '@/lib/constants';
 import { useI18nStore } from '@/lib/i18n';
-import { hostWS } from '@/lib/ws';
+import { requestHostSyncDebounced } from '@/lib/ws';
 import {
   buildDesensitizedNotification,
   extractRelayMaxTurnsFromWire,
@@ -38,21 +38,42 @@ export function handleEntityAndWorkspaceEnvelope(
   get: StoreGet,
 ): boolean {
   if (env.type === 'thread.cleared') {
-    set({ creatingAgent: false });
     const rawTid = String(b.threadId || env.threadId || '');
     if (rawTid) {
       const fullTid = scopedThreadKey(hostId, rawTid);
       const prevMem = get().threadMemories[fullTid];
-      set({ threadMemories: { ...get().threadMemories, [fullTid]: buildClearedThreadMemory(rawTid, prevMem) } });
+      set({
+        creatingAgent: false,
+        threads: get().threads.map((t) =>
+          t.id === fullTid
+            ? {
+                ...t,
+                typing: [],
+                runStatus: 'idle',
+                runPausedReason: '',
+                runHasSideEffect: false,
+                hasMoreBefore: false,
+                totalMessages: 0,
+                lastMessageId: undefined,
+                lastMessageFrom: undefined,
+                lastMessagePreview: undefined,
+                lastMessageAt: undefined,
+                messages: [{ id: `sys_${Date.now()}`, from: 'system', text: '对话记录已清空，开启全新话题。' }],
+              }
+            : t,
+        ),
+        threadMemories: { ...get().threadMemories, [fullTid]: buildClearedThreadMemory(rawTid, prevMem) },
+      });
       get().fetchThreadMemory(fullTid);
+    } else {
+      set({ creatingAgent: false });
     }
-    hostWS.send('host.sync', '', '', {});
     return true;
   }
 
   if (env.type === 'agent.created') {
     if (b.source === 'platform_admin') {
-      hostWS.send('host.sync', '', '', {});
+      requestHostSyncDebounced(800);
       return true;
     }
     const rawThread = b.thread as Record<string, unknown> | undefined;
@@ -62,7 +83,7 @@ export function handleEntityAndWorkspaceEnvelope(
       creatingAgent: false,
       ...(rawTid && !isCreatingGroup ? { pendingSelectThreadId: `${hostId}:${rawTid}` } : {}),
     });
-    hostWS.send('host.sync', '', '', {});
+    requestHostSyncDebounced(800);
     return true;
   }
 
@@ -75,14 +96,19 @@ export function handleEntityAndWorkspaceEnvelope(
         ? (a.trustedRelayTargets as unknown[]).map((tid) => String(tid || '').trim()).filter(Boolean).map((tid) => scopedThreadKey(hostId, tid))
         : undefined;
       const parsedProfile = a.profile !== undefined ? normalizeAgentProfile(a.profile as AgentProfile | undefined) : undefined;
+      const nextName = a.name ? String(a.name) : undefined;
+      const nextWorkspace = a.workspacePath ? String(a.workspacePath) : undefined;
+      const nextEngine = a.engine ? toUIEngineKey(String(a.engine)) : undefined;
       set({
         creatingAgent: false,
         agents: get().agents.map((x) =>
           x.id === fullAid
             ? {
                 ...x,
-                ...(a.name ? { name: String(a.name) } : {}),
+                ...(nextName ? { name: nextName } : {}),
                 ...(a.role ? { role: String(a.role) } : {}),
+                ...(nextEngine ? { engine: nextEngine } : {}),
+                ...(nextWorkspace ? { workspace: nextWorkspace } : {}),
                 ...(a.permissionMode === 'ask' || a.permissionMode === 'readonly' || a.permissionMode === 'auto'
                   ? { permissionMode: a.permissionMode }
                   : {}),
@@ -95,9 +121,21 @@ export function handleEntityAndWorkspaceEnvelope(
               }
             : x,
         ),
+        ...(nextName || nextWorkspace
+          ? {
+              threads: get().threads.map((t) =>
+                t.type === 'dm' && t.agentId === fullAid
+                  ? {
+                      ...t,
+                      ...(nextName ? { name: nextName } : {}),
+                      ...(nextWorkspace ? { workspace: nextWorkspace } : {}),
+                    }
+                  : t,
+              ),
+            }
+          : {}),
       });
     }
-    hostWS.send('host.sync', '', '', {});
     return true;
   }
 
@@ -240,7 +278,7 @@ export function handleEntityAndWorkspaceEnvelope(
   ) {
     if (env.type === 'group.created') {
       if (b.source === 'platform_admin') {
-        hostWS.send('host.sync', '', '', {});
+        requestHostSyncDebounced(800);
         return true;
       }
       clearCreateGroupTimer();
@@ -254,11 +292,27 @@ export function handleEntityAndWorkspaceEnvelope(
         createGroupError: null,
         ...(rawTid ? { pendingSelectThreadId: scopedThreadKey(hostId, rawTid) } : {}),
       });
-      hostWS.send('host.sync', '', '', {});
+      requestHostSyncDebounced(800);
       return true;
     }
+    if (env.type === 'group.deleted') {
+      const rawTid = String(b.threadId || env.threadId || '');
+      if (rawTid) {
+        const fullTid = scopedThreadKey(hostId, rawTid);
+        const remaining = get().threads.filter((t) => t.id !== fullTid);
+        set({
+          creatingAgent: false,
+          threads: remaining,
+          activeThreadId:
+            get().activeThreadId === fullTid
+              ? remaining.find((t) => t.hostId === hostId)?.id ?? null
+              : get().activeThreadId,
+        });
+        return true;
+      }
+    }
     set({ creatingAgent: false });
-    hostWS.send('host.sync', '', '', {});
+    requestHostSyncDebounced(800);
     return true;
   }
 

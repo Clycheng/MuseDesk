@@ -430,6 +430,12 @@ export interface WorkLogEntry {
   name: string;
   summary: string;
   status: 'running' | 'done' | 'failed';
+  /** Real SQLite autoincrement messages.id when synced via paged_history_v1 or newer nodes. */
+  dbId?: number;
+  /** Count of tool steps when full steps JSON is lazily omitted in paged responses. */
+  stepCount?: number;
+  /** True when >64 KiB body was truncated in list page and can be expanded on demand. */
+  textTruncated?: boolean;
   ts?: number;
 }
 
@@ -453,6 +459,12 @@ export interface ChatMessage {
   clientMsgId?: string;
   /** Optional node-provided structured signal indicating whether this reply explicitly expects user action. */
   needsUserAction?: boolean;
+  /** Real SQLite autoincrement messages.id when synced via paged_history_v1 or newer nodes. */
+  dbId?: number;
+  /** Count of tool steps when full steps JSON is lazily omitted in paged responses. */
+  stepCount?: number;
+  /** True when >64 KiB body was truncated in list page and can be expanded on demand. */
+  textTruncated?: boolean;
   ts?: number;
 }
 
@@ -568,6 +580,20 @@ export interface Thread {
   runPausedReason?: string;
   runHasSideEffect?: boolean;
   pendingDraftCount?: number;
+  /** True when host.state delivered metadata-only history (paged_history_v1). */
+  historyPaged?: boolean;
+  /** Total persisted messages in this thread on the host node. */
+  totalMessages?: number;
+  /** True when older messages exist before the oldest currently loaded dbId. */
+  hasMoreBefore?: boolean;
+  /** Real SQLite messages.id of the newest persisted message. */
+  lastMessageId?: number;
+  /** Sender identifier of the newest persisted message. */
+  lastMessageFrom?: string;
+  /** Truncated preview text of the newest persisted message. */
+  lastMessagePreview?: string;
+  /** Timestamp (ms) of the newest persisted message. */
+  lastMessageAt?: number;
   messages: ChatMessage[];
 }
 

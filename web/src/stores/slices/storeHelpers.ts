@@ -1,4 +1,5 @@
 import { useI18nStore } from '@/lib/i18n';
+import { clearDebouncedHostSync } from '@/lib/ws';
 import type { ReadStateMap } from '@musedesk/core';
 import type { Agent, Thread } from '@/types/musedesk';
 import type { UploadLocalFileResult } from '@/stores/slices/types';
@@ -94,6 +95,7 @@ export function clearCompletionTimer(tid: string) {
 }
 
 export function clearAllCompletionTimers() {
+  clearDebouncedHostSync();
   for (const timer of completionDebounceTimers.values()) {
     clearTimeout(timer);
   }

@@ -1,6 +1,6 @@
 import { mapEngineList, normalizeEngineCatalog } from '@/lib/constants';
 import { compareSemver, isUpgradeBusyPhase, type NodeUpgradeState } from '@/lib/nodeUpgrade';
-import { hostWS } from '@/lib/ws';
+import { hostWS, sendHostSync } from '@/lib/ws';
 import { reconcileCommittedUserMessages } from '@musedesk/core';
 import {
   clearGenesisWatchdog,
@@ -17,6 +17,7 @@ import {
 } from '@/stores/slices/wireMappers';
 import { handleGenesisEnvelope } from '@/stores/slices/wsDispatchGenesis';
 import { handleHostStateEnvelope } from '@/stores/slices/wsDispatchHostState';
+import { clearLoadingMapsForHost, handleMessagesPageEnvelope } from '@/stores/slices/wsDispatchMessagesPage';
 import { handleFsAndArchiveEnvelope } from '@/stores/slices/wsDispatchFs';
 import { handleEntityAndWorkspaceEnvelope } from '@/stores/slices/wsDispatchWorkspace';
 import { handleDraftEnvelope } from '@/stores/slices/wsDispatchDrafts';
@@ -33,7 +34,22 @@ import type {
 
 export type WsDispatchSlice = Pick<WorkspaceStore, 'handleEnvelope'>;
 
+function formatDisconnectDiagnostic(code: string, reason: string): string {
+  if (code === 'frame_too_large') {
+    return '主机因单条同步数据超过上限已断开保护，正在自动恢复轻量同步';
+  }
+  if (code === 'write_timeout') {
+    return '主机连接写入超时已断开，正在自动重连';
+  }
+  if (code === 'replaced_by_new_conn') {
+    return '主机连接已被新会话接管';
+  }
+  return `主机已断开（${reason || code}）`;
+}
+
 export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchSlice {
+  const lastDisconnectDiagByHost = new Map<string, string>();
+
   return {
     handleEnvelope: (env) => {
       const hostId = env.hostId || hostWS.currentHostId();
@@ -50,11 +66,23 @@ export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchS
         return;
       }
 
+      if (env.type === 'envelope.oversized') {
+        const sizeBytes = typeof b.sizeBytes === 'number' && b.sizeBytes > 0 ? b.sizeBytes : 0;
+        const sizeLabel = sizeBytes > 0 ? `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB` : '超限';
+        get().flash(`单条同步数据过大（${sizeLabel}），已触发防断连保护，请刷新或升级节点`);
+        return;
+      }
+
       if (env.type === 'host.status') {
         const online = Boolean(b.online);
+        const disconnectCode = typeof b.disconnectCode === 'string' ? b.disconnectCode.trim() : '';
+        const disconnectReason = typeof b.disconnectReason === 'string' ? b.disconnectReason.trim() : '';
         if (!online) {
           rejectAllPendingUploads('主机已离线，上传中断');
           clearGenesisWatchdog(hostId);
+          clearLoadingMapsForHost(hostId, get, set);
+        } else {
+          lastDisconnectDiagByHost.delete(hostId);
         }
         set({
           hosts: get().hosts.map((h) => (h.id === hostId ? { ...h, status: online ? 'online' : 'offline' } : h)),
@@ -63,7 +91,13 @@ export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchS
         if (online) {
           const h = get().hosts.find((x) => x.id === hostId);
           if (h) get().flash(`${h.name} 已在线`);
-          hostWS.send('host.sync', '', '', {});
+          sendHostSync();
+        } else if (disconnectCode || disconnectReason) {
+          const dedupKey = `${disconnectCode}|${disconnectReason}`;
+          if (lastDisconnectDiagByHost.get(hostId) !== dedupKey) {
+            lastDisconnectDiagByHost.set(hostId, dedupKey);
+            get().flash(formatDisconnectDiagnostic(disconnectCode, disconnectReason));
+          }
         }
         return;
       }
@@ -162,6 +196,8 @@ export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchS
         handleHostStateEnvelope(hostId, b, set, get);
         return;
       }
+
+      if (handleMessagesPageEnvelope(env, hostId, b, set, get)) return;
 
       if (env.type === 'memory.state') {
         const stateObj = (b.state && typeof b.state === 'object' ? b.state : b) as Record<string, unknown>;
