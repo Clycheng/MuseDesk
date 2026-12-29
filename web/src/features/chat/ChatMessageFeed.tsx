@@ -285,6 +285,8 @@ export function ChatMessageFeed({
         <motion.div
           key={m.id}
           data-testid="chat-user-message"
+          data-message-id={m.id}
+          data-message-db-id={m.dbId ?? undefined}
           data-sender-role={m.senderRole || undefined}
           data-client-msg-id={m.clientMsgId || undefined}
           initial={{ opacity: 0, y: 10 }}

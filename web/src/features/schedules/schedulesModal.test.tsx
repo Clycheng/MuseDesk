@@ -102,12 +102,18 @@ describe('US-03N4 workspace-isolated schedules, >=5m cron guard & member isolati
     expect(alphaThreads.map((t) => t.rawId)).toEqual(['dm-a1']);
   });
 
-  it('validates >= 5m cron interval in real time, disables Save on */2, and enables Save on */15', () => {
+  it('validates >= 5m cron interval in real time, aligns Vixie OR + 4y leap-day rules, disables Save on */2, and enables Save on */15', () => {
     expect(validateClientCronMinInterval('* * * * *').ok).toBe(false);
     expect(validateClientCronMinInterval('*/2 * * * *').ok).toBe(false);
+    expect(validateClientCronMinInterval('*/4 * * * *').ok).toBe(false);
     expect(validateClientCronMinInterval('0,59 * * * *').ok).toBe(false);
     expect(validateClientCronMinInterval('*/5 * * * *').ok).toBe(true);
     expect(validateClientCronMinInterval('*/15 * * * *').ok).toBe(true);
+    // Wave 6B P2-2: Vixie OR semantics (1st of month OR Monday) + 4-year leap-day window (Feb 29)
+    expect(validateClientCronMinInterval('0 9 1 * 1').ok).toBe(true);
+    expect(validateClientCronMinInterval('*/2 * 1 * 1').ok).toBe(false);
+    expect(validateClientCronMinInterval('0 9 29 2 *').ok).toBe(true);
+    expect(validateClientCronMinInterval('0 9 31 2 *').ok).toBe(false);
 
     const noop = () => {};
     const badHtml = renderToStaticMarkup(

@@ -105,6 +105,8 @@ export function AgentMessageRow({
   return (
     <motion.div
       data-testid="agent-message-item"
+      data-message-id={m.id}
+      data-message-db-id={m.dbId ?? undefined}
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       className={`flex w-full min-w-0 flex-col items-start gap-1.5 hover:z-10 ${cont ? '-mt-2' : ''}`}
