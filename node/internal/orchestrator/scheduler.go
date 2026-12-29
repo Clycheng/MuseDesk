@@ -376,26 +376,44 @@ func (o *Orchestrator) maybeFallbackEngineForQuota(threadID string) string {
 	return fmt.Sprintf("（原引擎 %s 额度已满，已自动切换至 %s 执行）", engineDisplayCN(string(curEng)), engineDisplayCN(string(candidate)))
 }
 
-func (o *Orchestrator) executeScheduleJob(ctx context.Context, scheduleID string, manual bool) {
-	if o.store == nil || scheduleID == "" {
-		return
-	}
+func (o *Orchestrator) tryClaimScheduleRun(scheduleID string) bool {
 	o.mu.Lock()
+	defer o.mu.Unlock()
 	if o.runningSchedules == nil {
 		o.runningSchedules = map[string]bool{}
 	}
 	if o.runningSchedules[scheduleID] {
-		o.mu.Unlock()
-		return
+		return false
 	}
 	o.runningSchedules[scheduleID] = true
-	o.mu.Unlock()
+	return true
+}
 
-	defer func() {
-		o.mu.Lock()
-		delete(o.runningSchedules, scheduleID)
-		o.mu.Unlock()
-	}()
+func (o *Orchestrator) executeScheduleJob(ctx context.Context, scheduleID string, manual bool) {
+	if o.store == nil || scheduleID == "" || !o.tryClaimScheduleRun(scheduleID) {
+		return
+	}
+	o.executeScheduleJobClaimed(ctx, scheduleID, manual)
+}
+
+func (o *Orchestrator) latestScheduleReply(threadID string, beforeLen int) string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	th, ok := o.threads[threadID]
+	if !ok || len(th.Messages) <= beforeLen {
+		return ""
+	}
+	for i := len(th.Messages) - 1; i >= beforeLen; i-- {
+		m := th.Messages[i]
+		if m.From != "user" && m.From != "system" && strings.TrimSpace(m.Text) != "" {
+			return strings.TrimSpace(m.Text)
+		}
+	}
+	return ""
+}
+
+func (o *Orchestrator) executeScheduleJobClaimed(ctx context.Context, scheduleID string, manual bool) {
+	defer func() { o.mu.Lock(); delete(o.runningSchedules, scheduleID); o.mu.Unlock() }()
 
 	job, err := o.store.GetSchedule(scheduleID)
 	if err != nil || job == nil {
@@ -450,19 +468,7 @@ func (o *Orchestrator) executeScheduleJob(ctx context.Context, scheduleID string
 		o.HandleUserMessageWithOptions(runCtx, job.ThreadID, fullPrompt, SendOptions{})
 	}
 
-	// Collect latest agent reply generated during this scheduled run
-	var latestReply string
-	o.mu.Lock()
-	if th, ok := o.threads[job.ThreadID]; ok && len(th.Messages) > beforeLen {
-		for i := len(th.Messages) - 1; i >= beforeLen; i-- {
-			m := th.Messages[i]
-			if m.From != "user" && m.From != "system" && strings.TrimSpace(m.Text) != "" {
-				latestReply = strings.TrimSpace(m.Text)
-				break
-			}
-		}
-	}
-	o.mu.Unlock()
+	latestReply := o.latestScheduleReply(job.ThreadID, beforeLen)
 
 	// Re-fetch in case user edited schedule while it was running
 	if fresh, ferr := o.store.GetSchedule(scheduleID); ferr == nil && fresh != nil {
@@ -677,14 +683,14 @@ func (o *Orchestrator) handleScheduleDelete(id string) {
 
 func (o *Orchestrator) handleScheduleRunNow(ctx context.Context, id string) {
 	id = strings.TrimSpace(id)
-	if id == "" {
+	if id == "" || o.store == nil {
 		return
 	}
-	if o.store != nil {
-		if job, err := o.store.GetSchedule(id); err == nil && job != nil && strings.EqualFold(strings.TrimSpace(job.LastStatus), "running") {
-			o.sendScheduleActionErr("该任务正在执行中，请勿重复试跑")
-			return
-		}
+	if job, err := o.store.GetSchedule(id); err != nil || job == nil {
+		return
+	} else if strings.EqualFold(strings.TrimSpace(job.LastStatus), "running") || !o.tryClaimScheduleRun(id) {
+		o.sendScheduleActionErr("该任务正在执行中，请勿重复试跑")
+		return
 	}
-	go o.executeScheduleJob(ctx, id, true)
+	go o.executeScheduleJobClaimed(ctx, id, true)
 }

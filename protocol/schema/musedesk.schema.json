@@ -1340,6 +1340,64 @@
           "items": { "$ref": "#/definitions/ThreadReadCursor" }
         }
       }
+    },
+    "WorkspaceSearchBody": {
+      "type": "object",
+      "required": ["requestId", "workspaceId", "query"],
+      "additionalProperties": false,
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1 },
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "query": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 30 }
+      }
+    },
+    "WorkspaceSearchMessageHit": {
+      "type": "object",
+      "required": ["messageId", "dbId", "threadId", "threadName", "threadType", "sender", "snippet", "ts"],
+      "additionalProperties": false,
+      "properties": {
+        "messageId": { "type": "string" },
+        "dbId": { "type": "integer", "minimum": 1 },
+        "threadId": { "type": "string" },
+        "threadName": { "type": "string" },
+        "threadType": { "type": "string", "enum": ["dm", "group"] },
+        "sender": { "type": "string" },
+        "snippet": { "type": "string", "maxLength": 140 },
+        "ts": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WorkspaceSearchDocHit": {
+      "type": "object",
+      "required": ["id", "title", "summary", "sourceEngine", "updatedAt"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "summary": { "type": "string", "maxLength": 200 },
+        "sourceEngine": { "type": "string" },
+        "updatedAt": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WorkspaceSearchResultBody": {
+      "type": "object",
+      "required": ["ok", "requestId", "workspaceId", "query", "messages", "docs"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "type": "boolean" },
+        "requestId": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "query": { "type": "string" },
+        "error": { "type": "string" },
+        "messages": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/WorkspaceSearchMessageHit" }
+        },
+        "docs": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/WorkspaceSearchDocHit" }
+        }
+      }
     }
   }
 }
