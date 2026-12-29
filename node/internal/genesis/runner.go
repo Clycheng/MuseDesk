@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -380,6 +381,14 @@ func runAct1Unified(ctx context.Context, req RunRequest, materialSummary string)
 			return unified, nil
 		}
 		lastParseErr = parseErr
+		slog.Warn("genesis act1 parse failed",
+			"genesisId", req.GenesisID,
+			"engine", string(req.Engine),
+			"attempt", attempt+1,
+			"err", parseErr,
+			"rawLen", len(raw),
+			"rawPreview", sanitizeLogPreview(raw, 400),
+		)
 	}
 	return unifiedRunResult{}, &FailureError{
 		Code:   ErrCodeAct1ParseFailed,
@@ -387,6 +396,20 @@ func runAct1Unified(ctx context.Context, req RunRequest, materialSummary string)
 		Detail: lastParseErr.Error(),
 		Cause:  lastParseErr,
 	}
+}
+
+func sanitizeLogPreview(raw string, maxRunes int) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == '\t' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, raw)
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	return truncateRunesClean(cleaned, maxRunes)
 }
 
 func parseUnifiedCreate(raw string, req RunRequest) (unifiedRunResult, error) {

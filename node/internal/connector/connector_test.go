@@ -410,7 +410,9 @@ func TestConnector_DrainsStaleSendQueueOnFreshConnect(t *testing.T) {
 	}
 
 	cancel()
-	<-done
+	if err := <-done; err != nil {
+		t.Logf("connectOnce exited after cancel: %v", err)
+	}
 }
 
 func TestConnector_AuthFailureClampsBackoff(t *testing.T) {

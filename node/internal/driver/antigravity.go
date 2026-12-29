@@ -284,19 +284,20 @@ type agySession struct {
 	watchdogCfg         TurnWatchdogConfig
 	watchdog            sessionWatchdogSlot
 	pendingResp         sync.Map // int64 -> chan json.RawMessage
-	pendingPerm       sync.Map // requestID string -> agyPendingPerm
-	done              chan struct{}
-	closed            sync.Once
+	pendingPerm         sync.Map // requestID string -> agyPendingPerm
+	isolatedTempDir     string
+	done                chan struct{}
+	closed              sync.Once
 }
 
-func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions) (EngineSession, error) {
-	bin := findAgyBinary()
-	if bin == "" {
-		return nil, fmt.Errorf("agy binary not found")
-	}
-	args := []string{"acp", "--disable-telemetry"}
+func buildAgyACPArgs(opts SessionOptions) []string {
+	var args []string
 	if opts.IsolatedServer {
-		args = append([]string{"--no-server"}, args...)
+		args = append(args, "--no-server")
+	}
+	args = append(args, "acp", "--disable-telemetry")
+	if opts.IsolatedServer {
+		args = append(args, "--include-default-customizations=false")
 	}
 	if opts.Permission == protocol.PermissionAuto {
 		args = append(args, "--dangerously-skip-permissions")
@@ -306,33 +307,61 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 			args = append(args, "--add-dir", dir)
 		}
 	}
+	return args
+}
+
+func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions) (EngineSession, error) {
+	bin := findAgyBinary()
+	if bin == "" {
+		return nil, fmt.Errorf("agy binary not found")
+	}
+	args := buildAgyACPArgs(opts)
+	workspaceDir := strings.TrimSpace(opts.WorkspacePath)
+	var isolatedTempDir string
+	if opts.IsolatedServer && workspaceDir == "" {
+		tmpDir, err := os.MkdirTemp("", "musedesk-agy-iso-*")
+		if err != nil {
+			return nil, fmt.Errorf("create isolated agy temp dir: %w", err)
+		}
+		isolatedTempDir = tmpDir
+		workspaceDir = tmpDir
+	}
+	cleanupTempDir := func() {
+		if isolatedTempDir != "" {
+			_ = os.RemoveAll(isolatedTempDir)
+		}
+	}
 	cmd := exec.Command(bin, args...)
 	cmd.Env = BuildEngineEnvWithOverrides(opts.EnvOverrides)
-	if opts.WorkspacePath != "" {
-		cmd.Dir = opts.WorkspacePath
+	if workspaceDir != "" {
+		cmd.Dir = workspaceDir
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		cleanupTempDir()
 		return nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		cleanupTempDir()
 		return nil, err
 	}
 	stderrBuf := newBoundedTailBuffer(4096)
 	s := &agySession{
-		driver:       d,
-		cmd:          cmd,
-		stdin:        stdin,
-		events:       make(chan protocol.AgentEvent, 1024),
-		done:         make(chan struct{}),
-		systemAppend: opts.SystemAppend,
-		bootstrap:    opts.BootstrapCtx,
-		stderrBuf:    stderrBuf,
-		watchdogCfg:  resolveWatchdogConfig(opts.TurnWatchdog),
+		driver:          d,
+		cmd:             cmd,
+		stdin:           stdin,
+		events:          make(chan protocol.AgentEvent, 1024),
+		isolatedTempDir: isolatedTempDir,
+		done:            make(chan struct{}),
+		systemAppend:    opts.SystemAppend,
+		bootstrap:       opts.BootstrapCtx,
+		stderrBuf:       stderrBuf,
+		watchdogCfg:     resolveWatchdogConfig(opts.TurnWatchdog),
 	}
 	cmd.Stderr = &heartbeatWriter{dst: stderrBuf, onBeat: s.watchdog.Beat}
 	if err := cmd.Start(); err != nil {
+		_ = s.Close()
 		return nil, err
 	}
 	go s.readLoop(stdout)
@@ -348,7 +377,7 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 	}
 
 	// 2. session/load if resuming an existing native session, else session/new
-	cwd := opts.WorkspacePath
+	cwd := workspaceDir
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
@@ -1026,6 +1055,9 @@ func (s *agySession) Close() error {
 		}
 		if s.cmd != nil && s.cmd.Process != nil {
 			_ = s.cmd.Process.Kill()
+		}
+		if s.isolatedTempDir != "" {
+			_ = os.RemoveAll(s.isolatedTempDir)
 		}
 	})
 	return nil
