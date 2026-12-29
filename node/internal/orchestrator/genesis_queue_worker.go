@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -222,6 +223,14 @@ func (o *Orchestrator) forgeGenesisBatchItem(
 	engineID := o.resolveGenesisEngine(reqEngine, invoker != nil)
 	if engineID == "" {
 		res.Status, res.Error = GenesisItemStatusFailed, "no ready local AI engine available"
+		slog.Warn("genesis batch item failed",
+			"jobId", st.job.JobID,
+			"itemIndex", idx,
+			"itemId", item.ItemID,
+			"engine", string(reqEngine),
+			"status", res.Status,
+			"err", res.Error,
+		)
 		return res
 	}
 	if invoker == nil {
@@ -246,6 +255,14 @@ func (o *Orchestrator) forgeGenesisBatchItem(
 			res.Status = GenesisItemStatusFailed
 		}
 		res.Error = err.Error()
+		slog.Warn("genesis batch item failed",
+			"jobId", st.job.JobID,
+			"itemIndex", idx,
+			"itemId", item.ItemID,
+			"engine", string(engineID),
+			"status", res.Status,
+			"err", err,
+		)
 		return res
 	}
 	if jobCtx.Err() != nil {
@@ -281,6 +298,14 @@ func (o *Orchestrator) forgeGenesisBatchItem(
 	mgr.commitMu.Unlock()
 	if agent == nil {
 		res.Status, res.Error = GenesisItemStatusFailed, "failed to persist forged agent"
+		slog.Warn("genesis batch item failed",
+			"jobId", st.job.JobID,
+			"itemIndex", idx,
+			"itemId", item.ItemID,
+			"engine", string(engineID),
+			"status", res.Status,
+			"err", res.Error,
+		)
 		return res
 	}
 
