@@ -332,7 +332,7 @@ def try_douyin_mobile_share(
         req = urllib.request.Request(target_url, headers={"User-Agent": DOUYIN_MOBILE_UA})
         with opener.open(req, timeout=20) as resp:
             final_url = resp.geturl()
-            html = resp.read().decode("utf-8", errors="ignore")
+            html = resp.read(5 * 1024 * 1024).decode("utf-8", errors="ignore")
     except Exception as exc:
         return {"ok": False, "via": "douyin_mobile_share", "error": str(exc)}
 
@@ -346,6 +346,7 @@ def try_douyin_mobile_share(
         return {"ok": True, "dryRun": True, "meta": meta}
 
     target_mp4 = out_dir / "ref.mp4"
+    part_mp4 = out_dir / "ref.mp4.part"
     last_err = ""
     for cand in candidates:
         try:
@@ -353,16 +354,21 @@ def try_douyin_mobile_share(
                 cand,
                 headers={"User-Agent": DOUYIN_MOBILE_UA, "Referer": "https://www.iesdouyin.com/"},
             )
-            with opener.open(dl_req, timeout=180) as r, target_mp4.open("wb") as fh:
+            with opener.open(dl_req, timeout=180) as r, part_mp4.open("wb") as fh:
                 shutil.copyfileobj(r, fh, length=256 * 1024)
-            if target_mp4.is_file() and target_mp4.stat().st_size > 1024:
+            if part_mp4.is_file() and part_mp4.stat().st_size > 1024:
+                part_mp4.replace(target_mp4)
                 meta["videoPath"] = str(target_mp4)
                 (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
                 return {"ok": True, "dryRun": False, "meta": meta}
+            part_mp4.unlink(missing_ok=True)
+            last_err = "downloaded stream too small"
         except Exception as exc:
+            part_mp4.unlink(missing_ok=True)
             last_err = str(exc)
             continue
 
+    part_mp4.unlink(missing_ok=True)
     return {"ok": False, "via": "douyin_mobile_share", "error": last_err or "failed to download video stream"}
 
 

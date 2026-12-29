@@ -567,3 +567,78 @@ func TestConnector_RapidKickAndClose1009Callbacks(t *testing.T) {
 		cancel()
 	})
 }
+
+func TestConnector_WriteFailureDoesNotBecomeZombieUnderActiveReads(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	stopServer := make(chan struct{})
+	defer close(stopServer)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = ws.Close() }()
+		// Keep sending text frames and unsolicited Pongs continuously so any broken
+		// read-deadline reset would trap the client in a write-dead/read-alive zombie state.
+		ticker := time.NewTicker(15 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopServer:
+				return
+			case <-ticker.C:
+				if err := ws.WriteControl(websocket.PongMessage, []byte("alive"), time.Now().Add(time.Second)); err != nil {
+					return
+				}
+				if err := ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"ping.tick"}`)); err != nil {
+					return
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+
+	var received atomic.Int32
+	c := New(&config.NodeConfig{
+		ServerURL:   srv.URL,
+		HostID:      "hst_zombie",
+		DeviceToken: "tok_test",
+	}, nil, func([]byte) {
+		received.Add(1)
+	})
+	c.pingInterval = 10 * time.Second
+	c.pongWait = 10 * time.Second
+	// Force deterministic WriteMessage timeout on first outgoing envelope.
+	c.writeWait = time.Nanosecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		_, _, err := c.connectOnceTracked(ctx)
+		done <- err
+	}()
+
+	// Trigger a write once connected while the server continuously streams frames & Pongs.
+	time.Sleep(40 * time.Millisecond)
+	c.SendEnvelope(protocol.Envelope{V: 1, ID: "trigger-write-fail", Type: "host.state"})
+
+	select {
+	case err := <-done:
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("expected non-nil error after write failure")
+		}
+		if elapsed > time.Second {
+			t.Fatalf("connector became zombie after write failure under active reads: took %s", elapsed)
+		}
+		if received.Load() == 0 {
+			t.Fatalf("expected server to have delivered active read frames during test")
+		}
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatalf("timed out (>1.5s): connector hung in write-dead/read-alive zombie state (received=%d)", received.Load())
+	}
+}

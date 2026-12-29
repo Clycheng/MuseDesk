@@ -390,6 +390,25 @@ func (c *Connector) connectOnceTracked(ctx context.Context) (bool, time.Duration
 	connDone := make(chan struct{})
 	writerDone := make(chan struct{})
 	writeErrCh := make(chan error, 1)
+	var readDeadlineMu sync.Mutex
+	var writeDrainDeadline time.Time
+
+	extendReadDeadline := func() error {
+		readDeadlineMu.Lock()
+		defer readDeadlineMu.Unlock()
+		if !writeDrainDeadline.IsZero() {
+			return conn.SetReadDeadline(writeDrainDeadline)
+		}
+		return conn.SetReadDeadline(time.Now().Add(pongWait))
+	}
+	armWriteFailureDrain := func() {
+		readDeadlineMu.Lock()
+		defer readDeadlineMu.Unlock()
+		if writeDrainDeadline.IsZero() {
+			writeDrainDeadline = time.Now().Add(200 * time.Millisecond)
+		}
+		_ = conn.SetReadDeadline(writeDrainDeadline)
+	}
 
 	defer func() {
 		close(connDone)
@@ -408,13 +427,13 @@ func (c *Connector) connectOnceTracked(ctx context.Context) (bool, time.Duration
 
 	go func() {
 		defer close(writerDone)
-		c.runWriterLoop(ctx, conn, connDone, writeErrCh, pingInterval, writeWait)
+		c.runWriterLoop(ctx, conn, connDone, writeErrCh, armWriteFailureDrain, pingInterval, writeWait)
 	}()
 
 	conn.SetReadLimit(maxReadMessageSize)
-	_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+	_ = extendReadDeadline()
 	conn.SetPongHandler(func(string) error {
-		return conn.SetReadDeadline(time.Now().Add(pongWait))
+		return extendReadDeadline()
 	})
 
 	for {
@@ -431,10 +450,22 @@ func (c *Connector) connectOnceTracked(ctx context.Context) (bool, time.Duration
 				return true, dur, err
 			}
 		}
-		_ = conn.SetReadDeadline(time.Now().Add(pongWait))
 		if c.onMessage != nil {
 			c.onMessage(msg)
 		}
+		readDeadlineMu.Lock()
+		drainAt := writeDrainDeadline
+		readDeadlineMu.Unlock()
+		if !drainAt.IsZero() && !time.Now().Before(drainAt) {
+			dur := time.Since(connectedAt)
+			select {
+			case werr := <-writeErrCh:
+				return true, dur, werr
+			default:
+				return true, dur, errors.New("writer failed during drain")
+			}
+		}
+		_ = extendReadDeadline()
 	}
 }
 
@@ -443,6 +474,7 @@ func (c *Connector) runWriterLoop(
 	conn *websocket.Conn,
 	connDone <-chan struct{},
 	writeErrCh chan<- error,
+	armWriteFailureDrain func(),
 	pingInterval time.Duration,
 	writeWait time.Duration,
 ) {
@@ -456,7 +488,7 @@ func (c *Connector) runWriterLoop(
 		// Give the reader loop a brief bounded window to drain any peer Close control frame
 		// (e.g. RFC 6455 1009 CloseMessageTooBig) already in the TCP receive buffer instead
 		// of aborting ReadMessage immediately with "use of closed network connection".
-		_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		armWriteFailureDrain()
 	}
 	for {
 		select {

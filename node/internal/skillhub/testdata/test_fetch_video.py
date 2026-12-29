@@ -199,7 +199,29 @@ class FetchVideoTests(unittest.TestCase):
             self.assertTrue(res_dl["ok"])
             self.assertFalse(res_dl["dryRun"])
             self.assertTrue((out_dir / "ref.mp4").is_file())
+            self.assertFalse((out_dir / "ref.mp4.part").exists())
             self.assertTrue((out_dir / "meta.json").is_file())
+
+        # Truncated/tiny download must not leave ref.mp4 or ref.mp4.part behind
+        with tempfile.TemporaryDirectory() as tmp_fail:
+            fail_dir = Path(tmp_fail)
+            opener_tiny = FakeOpener(
+                {
+                    share_url: FakeResponse(html_bytes, share_url),
+                    nwm_url: FakeResponse(b"tiny", nwm_url),
+                    "https://cdn.example.com/aweme/v1/playwm/?v=1": FakeResponse(b"tiny", nwm_url),
+                }
+            )
+            res_tiny = self.mod.try_douyin_mobile_share(
+                "https://www.douyin.com/video/123456",
+                fail_dir,
+                dry_run=False,
+                use_proxy=False,
+                opener=opener_tiny,
+            )
+            self.assertFalse(res_tiny["ok"])
+            self.assertFalse((fail_dir / "ref.mp4").exists())
+            self.assertFalse((fail_dir / "ref.mp4.part").exists())
 
     def test_cli_check_deps_and_invalid_dry_run_input(self) -> None:
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
