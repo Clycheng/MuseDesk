@@ -302,6 +302,7 @@ export function useComposerWalkieTalkie(activeThread: Thread, onSendVoiceOverrid
       activeThread.messages.length > 0 && activeThread.messages[activeThread.messages.length - 1].streaming,
     ),
     count: activeThread.messages.length,
+    enteredAtMs: Date.now(),
   });
   const lastSpokenMsgIdRef = useRef<string | null>(null);
 

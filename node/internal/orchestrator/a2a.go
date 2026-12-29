@@ -579,6 +579,7 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 
 	callerAgentName := callerAgent.Name
 	callerWS := callerAgent.WorkspacePath
+	turnVoiceOrigin := turn.VoiceOrigin
 	policyDec := o.evaluateA2AHandoffPolicyLocked(callerScope, callerThreadID, callerAgentID, callerAgent, turn, targetThread, mode)
 	senderReadonly := policyDec.SenderReadonly
 	fromSystem := policyDec.FromSystem
@@ -916,6 +917,7 @@ func (o *Orchestrator) ExecuteA2ASend(ctx context.Context, req A2ASendRequest) A
 		CorrelationID:  corrID,
 		TriggerMode:    string(mode),
 		VisitedThreads: nextVisited,
+		VoiceOrigin:    turnVoiceOrigin,
 	}
 	o.mu.Lock()
 	if !o.closed {

@@ -138,6 +138,7 @@ export interface ThreadTailSnapshot {
   tailId: string | null;
   tailStreaming: boolean;
   count: number;
+  enteredAtMs?: number;
 }
 
 export function isAgentReplyMessage(msg: ChatMessage | undefined): msg is ChatMessage {
@@ -149,21 +150,24 @@ export function isAgentReplyMessage(msg: ChatMessage | undefined): msg is ChatMe
 
 /**
  * Pure detector that returns the newly completed agent message for the active thread,
- * returning null on initial mount, thread switch (historical replay), pagination prepends,
- * or duplicate message IDs.
+ * returning null on initial mount, thread switch (historical replay), initial paged_history_v1
+ * hydration, pagination prepends, or duplicate message IDs.
  */
 export function detectNewlyCompletedAgentMessage(
   prev: ThreadTailSnapshot,
   threadId: string,
   messages: ChatMessage[],
   lastSpokenMsgId: string | null,
+  nowMs: number = Date.now(),
 ): { message: ChatMessage | null; nextSnapshot: ThreadTailSnapshot } {
   const tail = messages.length > 0 ? messages[messages.length - 1] : undefined;
+  const enteredAtMs = prev.threadId !== threadId ? nowMs : (prev.enteredAtMs ?? nowMs);
   const nextSnapshot: ThreadTailSnapshot = {
     threadId,
     tailId: tail?.id ?? null,
     tailStreaming: Boolean(tail?.streaming),
     count: messages.length,
+    enteredAtMs,
   };
 
   if (prev.threadId !== threadId || !tail || !isAgentReplyMessage(tail) || tail.streaming) {
@@ -175,10 +179,22 @@ export function detectNewlyCompletedAgentMessage(
   }
 
   const finishedStreaming = prev.tailId === tail.id && prev.tailStreaming && !tail.streaming;
-  const newTailAppended = tail.id !== prev.tailId && messages.length > prev.count;
-
-  if (finishedStreaming || newTailAppended) {
+  if (finishedStreaming) {
     return { message: tail, nextSnapshot };
   }
-  return { message: null, nextSnapshot };
+
+  const newTailAppended = tail.id !== prev.tailId && messages.length > prev.count;
+  if (!newTailAppended) {
+    return { message: null, nextSnapshot };
+  }
+
+  // Guard against paged_history_v1 initial page hydration (0 -> N historical messages after thread switch).
+  const isInitialHistoryHydration =
+    prev.count === 0 &&
+    (messages.length > 1 || (typeof tail.ts === 'number' && tail.ts > 0 && tail.ts < enteredAtMs - 1000));
+  if (isInitialHistoryHydration) {
+    return { message: null, nextSnapshot };
+  }
+
+  return { message: tail, nextSnapshot };
 }

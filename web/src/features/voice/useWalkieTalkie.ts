@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const WALKIE_CANCEL_DRAG_PX = 48;
+export const WALKIE_STOP_FLUSH_FALLBACK_MS = 250;
 
 export const VOICE_UNSUPPORTED_HINT =
   '当前浏览器暂不支持语音对讲（SpeechRecognition），请改用文字输入或升级 Chrome / Safari。';
@@ -115,6 +116,14 @@ export function createWalkieTalkieController(opts: WalkieTalkieControllerOptions
   let pendingCommit = false;
   let cancelledThisTurn = false;
   let dispatchedThisTurn = false;
+  let stopFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearStopFlushTimer = () => {
+    if (stopFlushTimer !== null) {
+      clearTimeout(stopFlushTimer);
+      stopFlushTimer = null;
+    }
+  };
 
   const snapshot = (): WalkieTalkieSnapshot => ({
     supported: Boolean(ctor),
@@ -129,6 +138,7 @@ export function createWalkieTalkieController(opts: WalkieTalkieControllerOptions
   };
 
   const flushCommit = () => {
+    clearStopFlushTimer();
     if (cancelledThisTurn || dispatchedThisTurn) return;
     const text = interimTranscript.trim();
     dispatchedThisTurn = true;
@@ -139,6 +149,7 @@ export function createWalkieTalkieController(opts: WalkieTalkieControllerOptions
   };
 
   const resetSession = () => {
+    clearStopFlushTimer();
     activeRec = null;
     recording = false;
     cancelling = false;
@@ -263,45 +274,35 @@ export function createWalkieTalkieController(opts: WalkieTalkieControllerOptions
         // Fallback if stop throws synchronously
       }
     }
-    // If stop() synchronously ended the recognition, onend already flushed.
-    // Otherwise flush right away if we already captured transcript so UX feels snappy.
-    if (!dispatchedThisTurn && interimTranscript.trim()) {
-      flushCommit();
+    // Wait briefly for browser final onresult + onend so trailing words aren't clipped.
+    if (!dispatchedThisTurn && pendingCommit) {
+      clearStopFlushTimer();
+      stopFlushTimer = setTimeout(() => {
+        stopFlushTimer = null;
+        if (pendingCommit && !cancelledThisTurn && !dispatchedThisTurn) {
+          resetSession();
+          flushCommit();
+          emit();
+        }
+      }, WALKIE_STOP_FLUSH_FALLBACK_MS);
     }
     emit();
   };
 
-  const toggleTalking = () => {
-    if (recording) {
-      stopTalking();
-    } else {
-      startTalking();
-    }
-  };
+  const toggleTalking = () => (recording ? stopTalking() : startTalking());
 
   const clearError = () => {
-    if (error !== null) {
-      error = null;
-      emit();
-    }
+    if (error === null) return;
+    error = null;
+    emit();
   };
 
   const dispose = () => {
-    if (activeRec || recording) {
-      cancelTalking();
-    }
+    clearStopFlushTimer();
+    if (activeRec || recording) cancelTalking();
   };
 
-  return {
-    getSnapshot: snapshot,
-    startTalking,
-    updatePointerY,
-    stopTalking,
-    cancelTalking,
-    toggleTalking,
-    clearError,
-    dispose,
-  };
+  return { getSnapshot: snapshot, startTalking, updatePointerY, stopTalking, cancelTalking, toggleTalking, clearError, dispose };
 }
 
 export interface UseWalkieTalkieOptions {
@@ -320,12 +321,7 @@ export interface UseWalkieTalkieResult extends WalkieTalkieSnapshot {
   clearError: () => void;
 }
 
-export function useWalkieTalkie({
-  threadId,
-  lang = 'zh-CN',
-  onSendVoice,
-  onInterruptTTS,
-}: UseWalkieTalkieOptions): UseWalkieTalkieResult {
+export function useWalkieTalkie({ threadId, lang = 'zh-CN', onSendVoice, onInterruptTTS }: UseWalkieTalkieOptions): UseWalkieTalkieResult {
   const onSendRef = useRef(onSendVoice);
   onSendRef.current = onSendVoice;
   const onInterruptRef = useRef(onInterruptTTS);
@@ -334,13 +330,7 @@ export function useWalkieTalkie({
   const controllerRef = useRef<WalkieTalkieController | null>(null);
   const [snap, setSnap] = useState<WalkieTalkieSnapshot>(() => {
     const supported = Boolean(resolveSpeechRecognitionCtor());
-    return {
-      supported,
-      recording: false,
-      cancelling: false,
-      interimTranscript: '',
-      error: supported ? null : VOICE_UNSUPPORTED_HINT,
-    };
+    return { supported, recording: false, cancelling: false, interimTranscript: '', error: supported ? null : VOICE_UNSUPPORTED_HINT };
   });
 
   if (!controllerRef.current) {
@@ -352,7 +342,6 @@ export function useWalkieTalkie({
     });
   }
 
-  // Cancel active capture on thread switch or unmount.
   const prevThreadRef = useRef<string | undefined>(threadId);
   useEffect(() => {
     if (prevThreadRef.current !== threadId) {
@@ -361,13 +350,8 @@ export function useWalkieTalkie({
     }
   }, [threadId]);
 
-  useEffect(() => {
-    return () => {
-      controllerRef.current?.dispose();
-    };
-  }, []);
+  useEffect(() => () => { controllerRef.current?.dispose(); }, []);
 
-  // Cancel active recording on Escape key.
   useEffect(() => {
     if (!snap.recording || typeof window === 'undefined') return;
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -387,13 +371,5 @@ export function useWalkieTalkie({
   const toggleTalking = useCallback(() => controllerRef.current?.toggleTalking(), []);
   const clearError = useCallback(() => controllerRef.current?.clearError(), []);
 
-  return {
-    ...snap,
-    startTalking,
-    updatePointerY,
-    stopTalking,
-    cancelTalking,
-    toggleTalking,
-    clearError,
-  };
+  return { ...snap, startTalking, updatePointerY, stopTalking, cancelTalking, toggleTalking, clearError };
 }

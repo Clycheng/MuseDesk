@@ -6,14 +6,28 @@ import {
   type IntentWorkflowDraft,
 } from '@musedesk/core';
 import { ArrowRight, Check, ChevronDown, ChevronUp, Sparkles, UserCheck, UserPlus } from 'lucide-react';
+import { filterWorkspaceAgents } from '@/features/sidebar/workspaceScope';
 import { useT } from '@/lib/i18n';
-import type { Agent } from '@/types/musedesk';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
+import type { Agent, Thread, WorkspaceInfo } from '@/types/musedesk';
 
 export interface IntentWorkflowPanelProps {
   agents: Agent[];
   onApply: (draft: IntentWorkflowDraft) => void;
   initialIntent?: string;
   defaultExpanded?: boolean;
+  selectedWorkspaceId?: string;
+  workspaces?: WorkspaceInfo[];
+  threads?: Thread[];
+}
+
+export function resolveScopedIntentAgents(
+  agents: Agent[],
+  threads: Thread[],
+  selectedWorkspaceId: string,
+  workspaces: WorkspaceInfo[],
+): Agent[] {
+  return filterWorkspaceAgents(agents, threads, selectedWorkspaceId, workspaces, '');
 }
 
 export function IntentWorkflowPanel({
@@ -21,13 +35,29 @@ export function IntentWorkflowPanel({
   onApply,
   initialIntent = '',
   defaultExpanded = true,
+  selectedWorkspaceId: selectedWorkspaceIdProp,
+  workspaces: workspacesProp,
+  threads: threadsProp,
 }: IntentWorkflowPanelProps) {
   const { pick } = useT();
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [intent, setIntent] = useState(initialIntent);
   const [appliedIntent, setAppliedIntent] = useState<string | null>(null);
 
-  const candidates = useMemo(() => toIntentAgentCandidates(agents), [agents]);
+  const storeSelectedWorkspaceId = useWorkspaceStore((s) => s.selectedWorkspaceId);
+  const storeWorkspaces = useWorkspaceStore((s) => s.workspaces);
+  const storeThreads = useWorkspaceStore((s) => s.threads);
+
+  const selectedWorkspaceId = selectedWorkspaceIdProp ?? storeSelectedWorkspaceId;
+  const workspaces = workspacesProp ?? storeWorkspaces;
+  const threads = threadsProp ?? storeThreads;
+
+  // Enforce N-workspace hard isolation even when parent modal passes host-wide agents.
+  const scopedAgents = useMemo(
+    () => resolveScopedIntentAgents(agents, threads, selectedWorkspaceId, workspaces),
+    [agents, threads, selectedWorkspaceId, workspaces],
+  );
+  const candidates = useMemo(() => toIntentAgentCandidates(scopedAgents), [scopedAgents]);
 
   const draft = useMemo(() => {
     const trimmed = intent.trim();

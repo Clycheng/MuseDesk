@@ -6,10 +6,11 @@ import {
 } from '@musedesk/core';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { IntentWorkflowPanel } from '@/components/IntentWorkflowPanel';
+import { IntentWorkflowPanel, resolveScopedIntentAgents } from '@/components/IntentWorkflowPanel';
 import { buildCustomStepsFromIntentDraft } from '@/features/group/modals/groupWorkflowHelpers';
 import { useI18nStore } from '@/lib/i18n';
-import type { Agent } from '@/types/musedesk';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
+import type { Agent, WorkspaceInfo } from '@/types/musedesk';
 
 function makeAgent(overrides: Partial<Agent> & { rawId: string; name: string; role: string }): Agent {
   return {
@@ -25,9 +26,15 @@ function makeAgent(overrides: Partial<Agent> & { rawId: string; name: string; ro
 
 describe('IntentWorkflowPanel (US-03J1)', () => {
   const initialLocale = useI18nStore.getState().locale;
+  const initialWsState = useWorkspaceStore.getState();
 
   afterEach(() => {
     useI18nStore.setState({ locale: initialLocale });
+    useWorkspaceStore.setState({
+      selectedWorkspaceId: initialWsState.selectedWorkspaceId,
+      workspaces: initialWsState.workspaces,
+      threads: initialWsState.threads,
+    });
   });
 
   const marketAgents: Agent[] = [
@@ -152,5 +159,68 @@ describe('IntentWorkflowPanel (US-03J1)', () => {
     const capped = buildCustomStepsFromIntentDraft(draft, 2);
     expect(capped.customSteps).toHaveLength(2);
     expect(capped.matchedRawIds).toEqual(['a_pm', 'a_dev']);
+  });
+
+  it('strictly isolates candidates to selectedWorkspaceId when parent passes host-wide agents (N-workspace red line)', () => {
+    useI18nStore.setState({ locale: 'zh-CN' });
+    const workspaces: WorkspaceInfo[] = [
+      { id: 'ws_a', name: '空间A', rootPath: '/tmp/ws-a', sessionCount: 1, docCount: 0, lastActiveAt: 100 },
+      { id: 'ws_b', name: '空间B', rootPath: '/tmp/ws-b', sessionCount: 1, docCount: 0, lastActiveAt: 200 },
+    ];
+    useWorkspaceStore.setState({
+      selectedWorkspaceId: 'ws_a',
+      workspaces,
+      threads: [],
+    });
+
+    const hostWideAgents: Agent[] = [
+      makeAgent({
+        rawId: 'a_ws_a_miner',
+        name: '空间A调研员',
+        role: '市场痛点调研员',
+        workspace: '/tmp/ws-a',
+        profile: { boundSkills: ['market-pain-miner'] },
+      }),
+      makeAgent({
+        rawId: 'a_ws_b_biz',
+        name: '空间B商业分析',
+        role: '竞品与商业分析师',
+        workspace: '/tmp/ws-b',
+        profile: { boundSkills: ['market-research'] },
+      }),
+      makeAgent({
+        rawId: 'a_ws_b_pm',
+        name: '空间B产品经理',
+        role: '产品规划与评审',
+        workspace: '/tmp/ws-b',
+        profile: { boundSkills: ['prd-spec-writer'] },
+      }),
+    ];
+
+    // Verify live store-backed scoping helper directly (SSR renderToStaticMarkup reads Zustand getInitialState)
+    const liveState = useWorkspaceStore.getState();
+    const scopedFromStore = resolveScopedIntentAgents(
+      hostWideAgents,
+      liveState.threads,
+      liveState.selectedWorkspaceId,
+      liveState.workspaces,
+    );
+    expect(scopedFromStore.map((a) => a.rawId)).toEqual(['a_ws_a_miner']);
+
+    const html = renderToStaticMarkup(
+      <IntentWorkflowPanel
+        agents={hostWideAgents}
+        selectedWorkspaceId={liveState.selectedWorkspaceId}
+        workspaces={liveState.workspaces}
+        threads={liveState.threads}
+        initialIntent="挖掘市场用户痛点与竞品机会"
+        onApply={() => {}}
+      />,
+    );
+
+    expect(html).toContain('空间A调研员');
+    expect(html).not.toContain('空间B商业分析');
+    expect(html).not.toContain('空间B产品经理');
+    expect(html).toContain('data-testid="intent-unmatched-tip"');
   });
 });

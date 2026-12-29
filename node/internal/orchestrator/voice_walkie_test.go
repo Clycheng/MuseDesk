@@ -1,8 +1,11 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -269,5 +272,108 @@ func TestVoiceOriginClampsA2AChainMinPermWatermark(t *testing.T) {
 	}
 	if normalWatermark != protocol.PermissionAuto {
 		t.Fatalf("expected normal turn ChainMinPerm to stay PermissionAuto, got %q", normalWatermark)
+	}
+}
+
+func TestVoiceOriginBlocksAdminGenesisBatchWith403AndAudit(t *testing.T) {
+	wsDir := t.TempDir()
+	orch := New("hst_voice_gb", t.TempDir(), wsDir, nil, nil, nil)
+	defer func() { _ = orch.Close() }()
+
+	admin := orch.CreateAgent("平台秘书", "平台管理", protocol.EngineClaude)
+	orch.mu.Lock()
+	admin.IsPlatformAdmin = true
+	dmID := "dm-" + admin.ID
+	orch.activeTurns[sessionKey(dmID, admin.ID)] = &activeTurnState{
+		TriggerMode: "user",
+		VoiceOrigin: true,
+	}
+	orch.mu.Unlock()
+
+	body, err := json.Marshal(map[string]any{
+		"callerThreadId": dmID,
+		"callerAgentId":  admin.ID,
+		"payload": map[string]any{
+			"items": []map[string]any{
+				{"itemId": "i1", "name": "临时研究员", "role": "调研", "prompt": "调研市场"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/ipc/admin/genesis-batch", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	orch.handleIPCAdminGenesisBatch(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected HTTP 403 for voice-origin genesis batch, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp["status"] != "blocked_voice_requires_confirmation" {
+		t.Fatalf("expected status=blocked_voice_requires_confirmation, got %#v", resp["status"])
+	}
+	if !strings.Contains(rec.Body.String(), "musedesk_admin_apply_plan") {
+		t.Fatalf("expected guidance to use musedesk_admin_apply_plan, got %s", rec.Body.String())
+	}
+}
+
+func TestVoiceOriginPropagatesThroughSameWorkspaceA2ANotify(t *testing.T) {
+	wsDir := t.TempDir()
+	drv := &voiceCaptureDriver{
+		id:    protocol.EngineClaude,
+		reply: "收到并已核查。",
+		done:  make(chan struct{}, 16),
+	}
+	orch := New("hst_voice_a2a", t.TempDir(), wsDir, map[protocol.EngineID]driver.EngineDriver{protocol.EngineClaude: drv}, nil, nil)
+	defer func() { _ = orch.Close() }()
+
+	agA := orch.CreateAgent("员工A", "统筹", protocol.EngineClaude)
+	agB := orch.CreateAgent("员工B", "执行", protocol.EngineClaude)
+	dmA := "dm-" + agA.ID
+	dmB := "dm-" + agB.ID
+
+	// Warm up agent B with a normal turn so a PermissionAuto session is cached first.
+	normalB, _ := json.Marshal(protocol.Envelope{
+		V:        1,
+		Type:     "thread.send",
+		ThreadID: dmB,
+		Body:     map[string]any{"threadId": dmB, "text": "热身测试"},
+	})
+	orch.HandleIncoming(context.Background(), normalB)
+	warmTurn := drv.waitTurn(t, 1)
+	if warmTurn.perm != protocol.PermissionAuto {
+		t.Fatalf("expected normal warm-up turn on B to use PermissionAuto, got %q", warmTurn.perm)
+	}
+
+	// Simulate active voice-origin user turn on agent A calling same-workspace notify -> agent B.
+	orch.mu.Lock()
+	orch.activeTurns[sessionKey(dmA, agA.ID)] = &activeTurnState{
+		TriggerMode:  "user",
+		VoiceOrigin:  true,
+		ChainMinPerm: protocol.PermissionAsk,
+	}
+	orch.mu.Unlock()
+
+	res := orch.ExecuteA2ASend(context.Background(), A2ASendRequest{
+		CallerThreadID: dmA,
+		CallerAgentID:  agA.ID,
+		TargetThreadID: dmB,
+		Mode:           "notify",
+		Content:        "请同步一下最新部署状态",
+	})
+	if !res.OK || res.Status != "delivered" {
+		t.Fatalf("expected same-workspace notify delivered, got %+v", res)
+	}
+
+	relayedTurn := drv.waitTurn(t, 2)
+	if relayedTurn.perm != protocol.PermissionAsk {
+		t.Fatalf("expected relayed turn on PermissionAuto target B from voice origin to downgrade to PermissionAsk (never reuse PermissionAuto cache), got %q", relayedTurn.perm)
+	}
+	if !strings.Contains(relayedTurn.prompt, protocol.VoiceWalkieSafetyNote) {
+		t.Fatalf("expected VoiceWalkieSafetyNote propagated to target B, got %q", relayedTurn.prompt)
 	}
 }

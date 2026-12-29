@@ -25,6 +25,7 @@ import {
   type SpeechRecognitionInstanceLike,
   VOICE_UNSUPPORTED_HINT,
   WALKIE_CANCEL_DRAG_PX,
+  WALKIE_STOP_FLUSH_FALLBACK_MS,
 } from '@/features/voice/useWalkieTalkie';
 import {
   detectNewlyCompletedAgentMessage,
@@ -195,6 +196,47 @@ describe('US-03W2 voiceSummary & newly completed agent message detection', () =>
       'm2',
     );
     expect(dup.message).toBeNull();
+
+    // paged_history_v1 initial page hydration (0 -> N old messages after thread switch) -> must NOT auto-speak
+    const switchEmpty = detectNewlyCompletedAgentMessage(
+      { threadId: 't_old', tailId: 'm0', tailStreaming: false, count: 1, enteredAtMs: 10_000 },
+      't_paged',
+      [],
+      null,
+      20_000,
+    );
+    expect(switchEmpty.message).toBeNull();
+    const initialMultiPage = detectNewlyCompletedAgentMessage(
+      switchEmpty.nextSnapshot,
+      't_paged',
+      [
+        { id: 'h1', from: 'user', text: '旧问题', ts: 5_000 },
+        { id: 'h2', from: 'ag1', text: '旧历史答复', ts: 5_100 },
+      ],
+      null,
+      20_050,
+    );
+    expect(initialMultiPage.message).toBeNull();
+
+    // Single historical message loaded from paged_history_v1 with old timestamp -> must NOT auto-speak
+    const initialSingleOld = detectNewlyCompletedAgentMessage(
+      switchEmpty.nextSnapshot,
+      't_paged',
+      [{ id: 'h_single', from: 'ag1', text: '单条旧历史答复', ts: 15_000 }],
+      null,
+      20_050,
+    );
+    expect(initialSingleOld.message).toBeNull();
+
+    // Brand new live reply arriving in previously empty thread (ts >= enteredAtMs) -> DOES trigger
+    const liveReplyInEmpty = detectNewlyCompletedAgentMessage(
+      switchEmpty.nextSnapshot,
+      't_paged',
+      [{ id: 'm_live', from: 'ag1', text: '刚刚生成的新回复', ts: 20_500 }],
+      null,
+      20_500,
+    );
+    expect(liveReplyInEmpty.message?.id).toBe('m_live');
   });
 });
 
@@ -401,5 +443,50 @@ describe('US-03W2 half-duplex walkie-talkie controller, voiceOrigin dispatch, ca
     );
     expect(toolbarBtnHtml).toContain('data-testid="walkie-mode-toggle"');
     expect(toolbarBtnHtml).toContain('min-h-[40px]');
+  });
+
+  it('preserves trailing words emitted between stop() and async onend, and falls back after timeout', () => {
+    vi.useFakeTimers();
+    try {
+      class AsyncStopRecognition extends MockSpeechRecognition {
+        override stop() {
+          this.stopped = true;
+          // Do NOT call onend synchronously (matches real Chrome/Safari behavior).
+        }
+      }
+
+      MockSpeechRecognition.instances = [];
+      const onSendVoice = vi.fn();
+      const walkie = createWalkieTalkieController({
+        recognitionCtor: AsyncStopRecognition,
+        onSendVoice,
+      });
+
+      walkie.startTalking(300);
+      const rec1 = MockSpeechRecognition.instances[0];
+      rec1.emitTranscript('帮我看下', false);
+      walkie.stopTalking();
+
+      // Not dispatched prematurely while waiting for trailing final onresult + onend
+      expect(onSendVoice).not.toHaveBeenCalled();
+
+      // Browser delivers trailing words 80ms later, then fires onend
+      rec1.emitTranscript('帮我看下今天进度', true);
+      rec1.onend?.();
+      expect(onSendVoice).toHaveBeenCalledTimes(1);
+      expect(onSendVoice).toHaveBeenCalledWith('帮我看下今天进度');
+
+      // Fallback timer commits if browser never fires onend
+      walkie.startTalking(300);
+      const rec2 = MockSpeechRecognition.instances[1];
+      rec2.emitTranscript('兜底提交测试', false);
+      walkie.stopTalking();
+      expect(onSendVoice).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(WALKIE_STOP_FLUSH_FALLBACK_MS + 10);
+      expect(onSendVoice).toHaveBeenCalledTimes(2);
+      expect(onSendVoice).toHaveBeenLastCalledWith('兜底提交测试');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
