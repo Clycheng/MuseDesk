@@ -942,20 +942,24 @@ var roleSkillRules = []roleSkillRule{
 		skills:   []string{"social-copywriting", "plain-tone-polish", "editorial-critique"},
 	},
 	{
-		keywords: []string{"调研", "竞品", "行业分析", "市场分析", "市场研究", "market research", "research", "analyst"},
-		skills:   []string{"market-research", "spreadsheet-insights"},
+		keywords: []string{"痛点", "选品", "用户需求", "需求挖掘", "付费意愿", "市场痛点", "pain", "wtp", "market-pain-miner"},
+		skills:   []string{"market-pain-miner", "market-research"},
 	},
 	{
-		keywords: []string{"数据", "报表", "增长", "roi", "excel", "csv", "spreadsheet", "analytics"},
-		skills:   []string{"spreadsheet-insights"},
+		keywords: []string{"调研", "竞品", "行业分析", "市场分析", "市场研究", "市场", "战略", "market research", "market", "research", "analyst", "strategy"},
+		skills:   []string{"market-pain-miner", "market-research", "spreadsheet-insights"},
+	},
+	{
+		keywords: []string{"数据", "报表", "增长", "获客", "roi", "excel", "csv", "spreadsheet", "analytics", "growth"},
+		skills:   []string{"spreadsheet-insights", "market-pain-miner"},
 	},
 	{
 		keywords: []string{"代码", "开发", "研发", "工程", "架构", "审查", "review", "engineer", "developer"},
 		skills:   []string{"code-review-guard"},
 	},
 	{
-		keywords: []string{"产品", "prd", "需求", "pm", "方案", "评审", "product manager"},
-		skills:   []string{"prd-spec-writer", "decision-memo", "proposal-audit"},
+		keywords: []string{"产品", "prd", "需求", "pm", "方案", "评审", "product manager", "product"},
+		skills:   []string{"prd-spec-writer", "market-pain-miner", "decision-memo", "proposal-audit"},
 	},
 	{
 		keywords: []string{"合同", "法务", "合规", "条款", "contract", "legal"},
