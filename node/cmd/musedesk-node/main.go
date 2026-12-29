@@ -36,7 +36,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const version = "0.6.19"
+const version = "0.6.20"
 
 const defaultUpgradeServerURL = "https://musedesk.cc"
 
