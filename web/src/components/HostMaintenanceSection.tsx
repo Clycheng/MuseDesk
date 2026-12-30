@@ -82,6 +82,7 @@ export function HostMaintenanceSection({
   const highlightTimerRef = useRef<number | null>(null);
   const sectionRef = useRef<HTMLDivElement | null>(null);
   const requestedHostRef = useRef('');
+  const focusedOpenRef = useRef(false);
 
   const clearCopyTimer = useCallback(() => {
     if (timerRef.current !== null) { window.clearTimeout(timerRef.current); timerRef.current = null; }
@@ -93,18 +94,21 @@ export function HostMaintenanceSection({
   useEffect(() => {
     setDismissedLowDisk(isLowDiskAlertDismissed(host.id));
     requestedHostRef.current = '';
+    focusedOpenRef.current = false;
   }, [host.id]);
 
   useEffect(() => {
     if (!open) {
       requestedHostRef.current = '';
+      focusedOpenRef.current = false;
       clearCopyTimer();
       clearHighlightTimer();
       setCopiedCmd(''); setCopyFallback(false); setCliExpanded(false); setHighlighted(false);
       return;
     }
     if (isNonOwner) return;
-    if (focusMaintenance) {
+    if (focusMaintenance && !focusedOpenRef.current) {
+      focusedOpenRef.current = true;
       sectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
       setHighlighted(true);
       clearHighlightTimer();
