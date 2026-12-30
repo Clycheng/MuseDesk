@@ -21,7 +21,5 @@
     "(^|/)constants\\.ts$",
     "(^|/)curatedEmployees\\.ts$"
   ],
-  "baselines": {
-    "node/internal/orchestrator/orchestrator.go": 1960
-  }
+  "baselines": {}
 }
