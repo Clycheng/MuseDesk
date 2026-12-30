@@ -70,6 +70,7 @@ data class MuseDeskUiState(
     val nodeUpgradeState: NodeUpgradeUiState = NodeUpgradeUiState(),
     val teamCreateState: TeamCreateUiState = TeamCreateUiState(),
     val threadMemory: ThreadMemoryUiState = ThreadMemoryUiState(),
+    val availableEngines: List<EngineOption> = emptyList(),
     val workspaceCreating: Boolean = false,
     val workspaceCreateError: String = "",
     val pendingWorkspaceCreateReqId: String = "",

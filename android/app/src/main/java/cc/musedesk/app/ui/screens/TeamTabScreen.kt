@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.AgentSummary
+import cc.musedesk.app.state.AgentControlActions
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.InsetGroupedCard
@@ -57,6 +58,7 @@ fun TeamTabScreen(
     onClearTeamCreateError: () -> Unit,
     onUpdateAgent: (String, String, String) -> Unit,
     onDeleteAgent: (String) -> Unit,
+    agentControl: AgentControlActions,
     onRenameGroup: (String, String) -> Unit,
     onUpdateGroupMember: (String, String, String) -> Unit,
     onDeleteGroup: (String) -> Unit
@@ -320,7 +322,12 @@ fun TeamTabScreen(
     }
     val editAgent = editingAgentId?.let { id -> state.agents.firstOrNull { it.id == id } }
     if (editAgent != null && !state.isSharedMember) {
-        EditAgentSheet(state = state, agent = editAgent, onUpdate = onUpdateAgent, onDelete = onDeleteAgent, onDismiss = { editingAgentId = null })
+        EditAgentSheet(
+            state = state, agent = editAgent, onLoadEngines = { agentControl.loadEngines() }, onUpdate = onUpdateAgent,
+            onSwitchEngine = { aid, eng -> agentControl.switchAgentEngine(aid, eng) },
+            onSetPermission = { aid, mode -> agentControl.setAgentPermission(aid, mode) },
+            onDelete = onDeleteAgent, onDismiss = { editingAgentId = null }
+        )
     }
     val manageGroup = managingGroupId?.let { id -> state.threads.firstOrNull { it.id == id } }
     if (manageGroup != null && !state.isSharedMember) {

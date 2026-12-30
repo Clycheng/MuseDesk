@@ -193,7 +193,8 @@ object ProtocolParser {
             status = a.optString("status", "idle"),
             workspacePath = a.optString("workspacePath", ""),
             summary = prof?.optString("summary", "").orEmpty(),
-            isPlatformAdmin = a.optBoolean("isPlatformAdmin", false)
+            isPlatformAdmin = a.optBoolean("isPlatformAdmin", false),
+            permissionMode = a.optString("permissionMode", "auto").trim().ifEmpty { "auto" }
         )
     }
 

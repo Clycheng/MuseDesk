@@ -76,6 +76,8 @@ fun ChatScreen(
     onTogglePin: () -> Unit,
     onToggleAutoTts: (Boolean) -> Unit,
     onOpenMemory: () -> Unit,
+    onInterrupt: () -> Unit,
+    onClearThread: () -> Unit,
     onSpeakMessage: (String, String) -> Unit,
     onStopSpeak: () -> Unit,
     onVoicePressDown: () -> Unit,
@@ -259,6 +261,27 @@ fun ChatScreen(
                 }
             }
 
+            if (!state.isSharedMember && (thread.typingAgentIds.isNotEmpty() || thread.runStatus == "running")) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(colors.bgSurface).padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("AI 正在生成回复…", color = colors.inkSecondary, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.clip(RoundedCornerShape(14.dp))
+                            .background(colors.danger.copy(alpha = 0.14f))
+                            .clickable(onClick = onInterrupt)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.StopCircle, contentDescription = "停止生成", tint = colors.danger, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("停止", color = colors.danger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
             ChatInputBar(
                 text = draftText,
                 onTextChange = { draftText = it },
@@ -322,6 +345,7 @@ fun ChatScreen(
             state = state,
             thread = thread,
             onOpenMemory = onOpenMemory,
+            onClearThread = onClearThread,
             onTogglePin = onTogglePin,
             onToggleAutoTts = onToggleAutoTts,
             onDismiss = { showMenuSheet = false }

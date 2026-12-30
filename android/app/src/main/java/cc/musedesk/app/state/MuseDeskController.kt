@@ -71,6 +71,7 @@ class MuseDeskController(
     private val nodeUpgradeActions = NodeUpgradeActions(scope, wsClient::send, _uiState)
     private val teamCreateActions = TeamCreateActions(scope, wsClient::send, _uiState)
     val memoryActions = ThreadMemoryActions(scope, wsClient::send, _uiState)
+    val agentControl = AgentControlActions(wsClient::send, _uiState)
     private var wsCreateTimeoutJob: Job? = null
 
     init {

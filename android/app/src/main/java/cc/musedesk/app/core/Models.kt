@@ -80,7 +80,8 @@ data class AgentSummary(
     val status: String = "idle",
     val workspacePath: String = "",
     val summary: String = "",
-    val isPlatformAdmin: Boolean = false
+    val isPlatformAdmin: Boolean = false,
+    val permissionMode: String = "auto"
 )
 
 data class MessageAttachmentItem(

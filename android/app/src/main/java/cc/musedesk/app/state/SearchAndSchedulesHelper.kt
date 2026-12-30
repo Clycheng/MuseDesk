@@ -58,6 +58,7 @@ object SearchAndSchedulesHelper {
         "agent.created", "group.created", "group.create.failed" -> TeamCreateHelper.reduceTeamCreateEnvelope(state, type, body)
         "agent.updated", "agent.deleted", "group.updated", "group.deleted" -> TeamCreateHelper.reduceTeamManageEnvelope(state, type, body)
         "memory.state", "memory.handoff.result" -> ThreadMemoryHelper.reduceMemoryEnvelope(state, type, body)
+        "thread.cleared", "engines.list.result", "host.capabilities" -> AgentControlHelper.reduceControlEnvelope(state, type, body)
         else -> null
     }
 
