@@ -171,10 +171,10 @@ fun HostPickerSheet(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(h.name, color = colors.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            val sub = if (h.isSharedMember) {
-                                "受邀协作 · ${h.sharedScope?.scopeName.orEmpty().ifBlank { h.ownerName }}"
-                            } else {
-                                if (h.isOnline) "我的主机 · 在线" else "我的主机 · 离线"
+                            val sub = when {
+                                h.isIsolatedTenant -> "独立零知情隔离区 · ${h.ownerName.ifBlank { "团队主机" }}"
+                                h.isSharedMember -> "受邀协作 · ${h.sharedScope?.scopeName.orEmpty().ifBlank { h.ownerName }}"
+                                else -> if (h.isOnline) "我的主机 · 在线" else "我的主机 · 离线"
                             }
                             Text(sub, color = colors.inkSecondary, fontSize = 12.sp)
                         }

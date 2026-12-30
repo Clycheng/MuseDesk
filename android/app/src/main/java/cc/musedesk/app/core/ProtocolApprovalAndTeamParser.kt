@@ -59,7 +59,8 @@ internal object ProtocolApprovalAndTeamParser {
                     id = o.optString("id", ""), scopeType = o.optString("scopeType", "workspace"),
                     scopeId = o.optString("scopeId", ""), scopeName = o.optString("scopeName", o.optString("scopeId", "")),
                     maxUses = o.optInt("maxUses", 1), usedCount = o.optInt("usedCount", 0),
-                    expiresAt = o.optString("expiresAt", ""), status = status
+                    expiresAt = o.optString("expiresAt", ""), status = status,
+                    accessMode = TeamManagementHelper.normalizeAccessMode(o.optString("accessMode", ""))
                 ))
             }
         }
@@ -73,7 +74,9 @@ internal object ProtocolApprovalAndTeamParser {
                     id = o.optString("id", ""), memberUserId = o.optString("memberUserId", ""),
                     memberName = o.optString("memberDisplayName", o.optString("memberName", o.optString("memberEmail", "协作成员"))),
                     scopeType = o.optString("scopeType", "workspace"), scopeId = o.optString("scopeId", ""),
-                    scopeName = o.optString("scopeName", o.optString("scopeId", "")), status = o.optString("status", "active")
+                    scopeName = o.optString("scopeName", o.optString("scopeId", "")), status = o.optString("status", "active"),
+                    accessMode = TeamManagementHelper.normalizeAccessMode(o.optString("accessMode", "")),
+                    tenantId = o.optString("tenantId", "").trim()
                 ))
             }
         }

@@ -144,7 +144,7 @@ class MuseDeskRestActions(
 
     fun loadTeamAccess() {
         val s = uiState.value
-        if (s.activeHostId.isBlank() || s.authToken.isBlank() || s.isSharedMember) return
+        if (s.activeHostId.isBlank() || s.authToken.isBlank() || s.isNonOwner) return
         scope.launch {
             uiState.update { it.copy(teamLoading = true) }
             val res = api.listTeamAccess(s.serverUrl, s.authToken, s.activeHostId)
@@ -159,12 +159,17 @@ class MuseDeskRestActions(
         }
     }
 
-    fun createTeamInvite(scopeType: String, scopeId: String, scopeName: String) {
+    fun createTeamInvite(
+        scopeType: String,
+        scopeId: String,
+        scopeName: String,
+        accessMode: String = cc.musedesk.app.core.TEAM_ACCESS_MODE_SHARED_SCOPE
+    ) {
         val s = uiState.value
-        if (s.activeHostId.isBlank() || s.authToken.isBlank() || s.isSharedMember) return
+        if (s.activeHostId.isBlank() || s.authToken.isBlank() || s.isNonOwner) return
         scope.launch {
             uiState.update { it.copy(teamLoading = true, lastCreatedInviteUrl = "") }
-            val res = api.createTeamInvite(s.serverUrl, s.authToken, s.activeHostId, scopeType, scopeId, scopeName)
+            val res = api.createTeamInvite(s.serverUrl, s.authToken, s.activeHostId, scopeType, scopeId, scopeName, accessMode = accessMode)
             if (res.ok && res.data != null) {
                 uiState.update { it.copy(lastCreatedInviteUrl = res.data.inviteUrl, teamLoading = false, toastMessage = "已生成邀请链接") }
                 loadTeamAccess()
@@ -176,7 +181,7 @@ class MuseDeskRestActions(
 
     fun revokeTeamInvite(inviteId: String) {
         val s = uiState.value
-        if (s.authToken.isBlank() || s.isSharedMember) return
+        if (s.authToken.isBlank() || s.isNonOwner) return
         scope.launch {
             val res = api.revokeTeamInvite(s.serverUrl, s.authToken, inviteId)
             if (res.ok) {
@@ -188,13 +193,13 @@ class MuseDeskRestActions(
         }
     }
 
-    fun removeTeamMember(memberId: String) {
+    fun removeTeamMember(memberId: String, wipeTenantData: Boolean = false) {
         val s = uiState.value
-        if (s.authToken.isBlank() || s.isSharedMember) return
+        if (s.authToken.isBlank() || s.isNonOwner) return
         scope.launch {
-            val res = api.removeTeamMember(s.serverUrl, s.authToken, memberId)
+            val res = api.removeTeamMember(s.serverUrl, s.authToken, memberId, wipeTenantData)
             if (res.ok) {
-                onToast("已移出成员并即时断开连接")
+                onToast(if (wipeTenantData) "已移出成员并触发清空其隔离区数据" else "已移出成员并即时断开连接")
                 loadTeamAccess()
             } else {
                 onToast(res.error)
@@ -210,7 +215,7 @@ class MuseDeskRestActions(
         onResult: (ok: Boolean, error: String) -> Unit = { _, _ -> }
     ) {
         val s = uiState.value
-        if (s.isSharedMember) {
+        if (s.isNonOwner) {
             val err = "仅主机所有者可调整成员授权范围"
             onToast(err)
             onResult(false, err)

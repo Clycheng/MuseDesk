@@ -33,9 +33,16 @@ internal object ControllerActionHelpers {
         val user = ProtocolParser.parseUser(prefs.getCachedUserJson())
         val hosts = prefs.getCachedHostsJson()?.let { ProtocolParser.parseHostsList(it) }.orEmpty()
         val activeHostId = prefs.getActiveHostId().ifBlank { hosts.firstOrNull()?.id.orEmpty() }
+        val activeHost = hosts.firstOrNull { it.id == activeHostId } ?: hosts.firstOrNull()
         val snap = prefs.getCachedHostStateJson(activeHostId)?.let { ProtocolParser.parseHostState(it) }
         val (savedIds, savedTs) = prefs.getReadCursors(activeHostId)
         val (mergedIds, mergedTs) = ReadSyncHelper.mergeReadCursors(savedIds, savedTs, snap?.readCursors.orEmpty())
+        val hydratedRole = if (snap?.accessRole == "member" || activeHost?.isNonOwner == true) "member" else "owner"
+        val hydratedMode = if (snap?.accessMode == cc.musedesk.app.core.TEAM_ACCESS_MODE_ISOLATED_TENANT || activeHost?.isIsolatedTenant == true) {
+            cc.musedesk.app.core.TEAM_ACCESS_MODE_ISOLATED_TENANT
+        } else {
+            cc.musedesk.app.core.TEAM_ACCESS_MODE_SHARED_SCOPE
+        }
         return MuseDeskUiState(
             serverUrl = server,
             authToken = token,
@@ -47,8 +54,10 @@ internal object ControllerActionHelpers {
             agents = snap?.agents.orEmpty(),
             threads = snap?.threads.orEmpty(),
             approvals = snap?.pendingApprovals.orEmpty(),
-            accessRole = snap?.accessRole ?: "owner",
-            sharedScope = snap?.sharedScope,
+            accessRole = hydratedRole,
+            accessMode = hydratedMode,
+            tenantId = snap?.tenantId?.ifBlank { activeHost?.tenantId.orEmpty() } ?: activeHost?.tenantId.orEmpty(),
+            sharedScope = snap?.sharedScope ?: activeHost?.sharedScope,
             pinnedThreadIds = prefs.getPinnedThreadIds(),
             readWatermarks = mergedIds,
             readTimestamps = mergedTs,
@@ -75,6 +84,8 @@ internal object ControllerActionHelpers {
         readWatermarks = hostReadIds,
         readTimestamps = hostReadTs,
         accessRole = host.accessRole,
+        accessMode = host.accessMode,
+        tenantId = host.tenantId,
         sharedScope = host.sharedScope,
         searchQuery = "",
         searchState = WorkspaceSearchState(),

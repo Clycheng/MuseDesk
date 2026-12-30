@@ -60,19 +60,16 @@ object WsEnvelopeReducer {
             state.selectedWorkspaceId != ProtocolParser.GENERAL_WORKSPACE_ID &&
             snap.workspaces.none { it.id == state.selectedWorkspaceId }
         ) "all" else state.selectedWorkspaceId
-        val nextIsMember = snap.accessRole == "member" || state.activeHost?.isSharedMember == true
-        val readSync = ReadSyncHelper.reconcileHostStateReadSync(state, mergedThreads, snap.readCursors, nextIsMember)
+        val nextIsNonOwner = snap.accessRole == "member" || state.activeHost?.isNonOwner == true
+        val nextMode = if (snap.accessMode == cc.musedesk.app.core.TEAM_ACCESS_MODE_ISOLATED_TENANT || state.activeHost?.isIsolatedTenant == true) cc.musedesk.app.core.TEAM_ACCESS_MODE_ISOLATED_TENANT else cc.musedesk.app.core.TEAM_ACCESS_MODE_SHARED_SCOPE
+        val nextIsSharedScope = nextIsNonOwner && nextMode != cc.musedesk.app.core.TEAM_ACCESS_MODE_ISOLATED_TENANT
+        val readSync = ReadSyncHelper.reconcileHostStateReadSync(state, mergedThreads, snap.readCursors, nextIsSharedScope)
         return EnvelopeReduction(
             state = state.copy(
-                agents = snap.agents,
-                threads = mergedThreads,
-                workspaces = snap.workspaces,
-                approvals = snap.pendingApprovals,
-                accessRole = snap.accessRole,
-                sharedScope = snap.sharedScope,
-                selectedWorkspaceId = selectedWs,
-                readWatermarks = readSync.readWatermarks,
-                readTimestamps = readSync.readTimestamps
+                agents = snap.agents, threads = mergedThreads, workspaces = snap.workspaces, approvals = snap.pendingApprovals,
+                accessRole = if (nextIsNonOwner) "member" else snap.accessRole, accessMode = nextMode,
+                tenantId = snap.tenantId.ifBlank { state.activeHost?.tenantId.orEmpty() }, sharedScope = snap.sharedScope,
+                selectedWorkspaceId = selectedWs, readWatermarks = readSync.readWatermarks, readTimestamps = readSync.readTimestamps
             ),
             markReadThreadId = readSync.markReadThreadId,
             catchUpThreadId = readSync.catchUpThreadId
@@ -97,7 +94,8 @@ object WsEnvelopeReducer {
     }
 
     private fun reduceGlobalError(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
-        val msg = body.optString("message", "").ifBlank { body.optString("error", "操作被服务器拒绝") }
+        val rawMsg = body.optString("message", "").ifBlank { body.optString("error", "") }
+        val msg = cc.musedesk.app.core.TeamManagementHelper.formatTenantWsError(body.optString("code", ""), rawMsg)
         return EnvelopeReduction(state.copy(toastMessage = msg, loadingThreadIds = emptySet()))
     }
 

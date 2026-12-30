@@ -177,6 +177,9 @@ class AppPreferences(context: Context) {
             put("workspaces", body.optJSONArray("workspaces") ?: JSONArray())
             put("pendingDrafts", body.optJSONArray("pendingDrafts") ?: JSONArray())
             put("accessRole", body.optString("accessRole", "owner"))
+            put("accessMode", body.optString("accessMode", "shared_scope"))
+            if (body.optBoolean("isIsolatedTenant", false)) put("isIsolatedTenant", true)
+            body.optString("tenantId", "").trim().takeIf { it.isNotEmpty() }?.let { put("tenantId", it) }
             body.optJSONObject("sharedScope")?.let { put("sharedScope", it) }
             body.optJSONObject("readCursors")?.let { put("readCursors", it) }
             put("historyPaged", true)

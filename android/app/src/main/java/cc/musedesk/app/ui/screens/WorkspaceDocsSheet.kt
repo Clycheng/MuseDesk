@@ -75,10 +75,10 @@ fun WorkspaceDocsSheet(
 
     LaunchedEffect(state.activeHostId, state.selectedWorkspaceId) { onLoadDocs("") }
 
-    val scopeLabel = if (state.isSharedMember) {
-        "已授权 · ${state.sharedScope?.scopeName.orEmpty().ifBlank { "团队协作" }}"
-    } else {
-        state.workspaceName(state.selectedWorkspaceId)
+    val scopeLabel = when {
+        state.isIsolatedTenant -> "独立隔离区 · ${state.workspaceName(state.selectedWorkspaceId)}"
+        state.isSharedMember -> "已授权 · ${state.sharedScope?.scopeName.orEmpty().ifBlank { "团队协作" }}"
+        else -> state.workspaceName(state.selectedWorkspaceId)
     }
 
     ModalBottomSheet(
