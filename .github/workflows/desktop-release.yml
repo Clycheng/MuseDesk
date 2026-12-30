@@ -1,0 +1,200 @@
+name: Desktop Build & Release
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-release.yml'
+  push:
+    tags:
+      - 'desktop-v*'
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Optional version label for artifact filenames (defaults to package version)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/desktop-v') }}
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS arm64 (.dmg)
+            os: macos-14
+            target: aarch64-apple-darwin
+            bundles: dmg
+            artifact_id: macos-arm64
+            run_checks: true
+          - label: macOS x64 (.dmg)
+            os: macos-14
+            target: x86_64-apple-darwin
+            bundles: dmg
+            artifact_id: macos-x64
+            run_checks: false
+          - label: Windows x64 (.exe + .msi)
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+            artifact_id: windows-x64
+            run_checks: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache-dependency-path: node/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'desktop/src-tauri -> target'
+
+      - name: Install desktop frontend dependencies
+        working-directory: desktop
+        run: npm ci --no-audit --no-fund
+
+      - name: Build musedesk-node sidecar (${{ matrix.target }})
+        working-directory: desktop
+        run: node scripts/build-sidecar.mjs --target ${{ matrix.target }}
+
+      - name: Run frontend typecheck & Vitest
+        if: matrix.run_checks
+        working-directory: desktop
+        run: npm run typecheck && npm run test
+
+      - name: Run Rust clippy & unit tests (${{ matrix.target }})
+        if: matrix.run_checks
+        working-directory: desktop/src-tauri
+        run: |
+          cargo clippy --all-targets --target ${{ matrix.target }} -- -D warnings
+          cargo test --target ${{ matrix.target }}
+
+      - name: Build Tauri 2 installer bundles (${{ matrix.target }})
+        working-directory: desktop
+        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Stage macOS installer artifact
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.release_version }}
+          TARGET_TRIPLE: ${{ matrix.target }}
+          ARTIFACT_ID: ${{ matrix.artifact_id }}
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_VERSION}"
+          if [ -z "${VERSION}" ]; then
+            if [[ "${GITHUB_REF}" == refs/tags/desktop-v* ]]; then
+              VERSION="${GITHUB_REF#refs/tags/desktop-v}"
+            else
+              VERSION="$(node -p "require('./desktop/package.json').version")"
+            fi
+          fi
+          mkdir -p staged-artifacts
+          DMG_PATH="$(find "desktop/src-tauri/target/${TARGET_TRIPLE}/release/bundle/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)"
+          if [ -z "${DMG_PATH}" ]; then
+            echo "No .dmg found for ${TARGET_TRIPLE}" >&2
+            exit 1
+          fi
+          cp "${DMG_PATH}" "staged-artifacts/MuseDesk-${VERSION}-${ARTIFACT_ID}.dmg"
+          ls -lh staged-artifacts
+
+      - name: Stage Windows installer artifacts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.release_version }}
+          TARGET_TRIPLE: ${{ matrix.target }}
+          ARTIFACT_ID: ${{ matrix.artifact_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:INPUT_VERSION
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            if ($env:GITHUB_REF -like 'refs/tags/desktop-v*') {
+              $version = $env:GITHUB_REF.Substring('refs/tags/desktop-v'.Length)
+            } else {
+              $version = (Get-Content -Raw 'desktop/package.json' | ConvertFrom-Json).version
+            }
+          }
+          New-Item -ItemType Directory -Force -Path 'staged-artifacts' | Out-Null
+
+          $exe = Get-ChildItem "desktop/src-tauri/target/$($env:TARGET_TRIPLE)/release/bundle/nsis" -Filter '*.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'No NSIS .exe installer found' }
+          Copy-Item $exe.FullName "staged-artifacts/MuseDesk-$version-$($env:ARTIFACT_ID)-setup.exe"
+
+          $msi = Get-ChildItem "desktop/src-tauri/target/$($env:TARGET_TRIPLE)/release/bundle/msi" -Filter '*.msi' | Select-Object -First 1
+          if (-not $msi) { throw 'No WiX .msi installer found' }
+          Copy-Item $msi.FullName "staged-artifacts/MuseDesk-$version-$($env:ARTIFACT_ID).msi"
+
+          Get-ChildItem 'staged-artifacts'
+
+      - name: Upload target installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.artifact_id }}
+          path: staged-artifacts/*
+          if-no-files-found: error
+          retention-days: 14
+
+  checksums-and-release:
+    name: Generate SHA256SUMS & Draft Release
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-desktop
+          pattern: desktop-*
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist-desktop
+        run: |
+          set -euo pipefail
+          ls -lh
+          sha256sum MuseDesk-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload consolidated desktop installers + SHA256SUMS
+        uses: actions/upload-artifact@v4
+        with:
+          name: musedesk-desktop-installers
+          path: dist-desktop/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish Draft Prerelease for desktop-v* tags
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: true
+          generate_release_notes: true
+          files: dist-desktop/*
