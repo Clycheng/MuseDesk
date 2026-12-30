@@ -111,3 +111,22 @@ fn reads_node_binding_only_when_complete() {
     assert_eq!(info.host_id, "h1");
     assert_eq!(info.host_name, "Mac");
 }
+
+#[test]
+fn defaults_and_persists_notifications_enabled_flag() {
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("desktop.json"),
+        r#"{"serverUrl":"https://musedesk.cc","autoOpenWorkbench":true}"#,
+    )
+    .unwrap();
+    let legacy = load_desktop_config(dir.path());
+    assert!(legacy.notifications_enabled);
+
+    let updated = update_desktop_config(dir.path(), |cfg| {
+        cfg.notifications_enabled = false;
+    })
+    .unwrap();
+    assert!(!updated.notifications_enabled);
+    assert!(!load_desktop_config(dir.path()).notifications_enabled);
+}

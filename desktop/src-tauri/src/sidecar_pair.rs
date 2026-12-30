@@ -33,7 +33,7 @@ impl SidecarManager {
         let already_paired = config::read_node_binding(&self.musedesk_home).is_some();
         if already_paired && !force {
             return Err(
-                "当前设备已完成配对。如需同账号原地重新绑定，请勾选确认「同账号重新配对」；如需切换其他账号，请先在终端执行 musedesk-node unbind 解绑后再配对"
+                "当前设备已完成配对。如需同账号原地重新绑定，请勾选确认「同账号重新配对」；如需切换其他账号，请先使用下方「解绑本机节点」功能解绑后再配对"
                     .to_string(),
             );
         }

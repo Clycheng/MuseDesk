@@ -23,6 +23,8 @@ pub struct DesktopConfig {
     pub last_low_disk_notice_at: i64,
     #[serde(default)]
     pub last_update_check_at: i64,
+    #[serde(default = "default_true")]
+    pub notifications_enabled: bool,
 }
 
 fn default_true() -> bool {
@@ -36,6 +38,7 @@ impl Default for DesktopConfig {
             auto_open_workbench: true,
             last_low_disk_notice_at: 0,
             last_update_check_at: 0,
+            notifications_enabled: true,
         }
     }
 }
@@ -308,6 +311,7 @@ fn save_desktop_config_unlocked(
         auto_open_workbench: cfg.auto_open_workbench,
         last_low_disk_notice_at: cfg.last_low_disk_notice_at,
         last_update_check_at: cfg.last_update_check_at,
+        notifications_enabled: cfg.notifications_enabled,
     };
     fs::create_dir_all(musedesk_home).map_err(|e| format!("创建配置目录失败: {e}"))?;
     let target = musedesk_home.join(DESKTOP_CONFIG_FILE);

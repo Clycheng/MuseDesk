@@ -1,8 +1,11 @@
 mod commands;
 mod commands_d3;
+mod commands_d4;
 mod config;
 #[cfg(test)]
 mod config_tests;
+mod diagnostics;
+mod diagnostics_redact;
 mod engines;
 mod engines_store;
 #[cfg(test)]
@@ -22,9 +25,13 @@ mod sidecar_state;
 mod sidecar_supervisor;
 #[cfg(all(test, unix))]
 mod sidecar_tests;
+mod sidecar_unbind;
 mod tenants;
 mod tray;
 mod updater;
+mod updater_download;
+#[cfg(test)]
+mod updater_download_tests;
 
 use crate::sidecar::{SidecarListener, SidecarManager};
 use crate::sidecar_state::{LogEntry, NodeStatusKind, NodeStatusSnapshot};
@@ -39,6 +46,7 @@ use tauri_plugin_opener::OpenerExt;
 pub struct AppState {
     pub sidecar: Arc<SidecarManager>,
     pub server_url: Arc<RwLock<String>>,
+    pub d4: Arc<commands_d4::WaveD4State>,
     quitting: AtomicBool,
     _isolated_lock: Option<process::DesktopInstanceLock>,
 }
@@ -69,6 +77,7 @@ impl SidecarListener for TauriSidecarBridge {
         if let Some(ctrl) = self.app.try_state::<TrayController<tauri::Wry>>() {
             ctrl.update_status(snapshot);
         }
+        commands_d4::maybe_notify_circuit_breaker(&self.app, snapshot);
         let _ = self.app.emit_to("control", "sidecar://status", snapshot);
     }
 
@@ -209,22 +218,21 @@ pub fn run() {
     let app_state = AppState {
         sidecar: Arc::clone(&sidecar),
         server_url: Arc::new(RwLock::new(desktop_cfg.server_url)),
+        d4: Arc::new(commands_d4::WaveD4State::new()),
         quitting: AtomicBool::new(false),
         _isolated_lock: isolated_lock,
     };
 
     let mut builder = tauri::Builder::default();
     if !runtime_home.is_isolated_override {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
             focus_primary_window(app);
         }));
     }
 
     let app = builder
-        .plugin(tauri_plugin_autostart::init(
-            MacosLauncher::LaunchAgent,
-            Some(vec![]),
-        ))
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![])))
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(app_state)
         .on_window_event(|window, event| {
@@ -263,6 +271,12 @@ pub fn run() {
             commands_d3::maintenance_set_auto,
             commands_d3::dismiss_low_disk_notice,
             commands_d3::check_for_updates,
+            commands_d4::download_update,
+            commands_d4::cancel_update_download,
+            commands_d4::open_downloaded_file,
+            commands_d4::unbind_node,
+            commands_d4::export_diagnostics,
+            commands_d4::set_notifications_enabled,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -320,25 +334,16 @@ pub fn run() {
             )?;
             app.manage(tray_ctrl);
 
-            let start_snap = match state.sidecar.start() {
-                Ok(snap) => snap,
-                Err(err) => {
-                    state.sidecar.push_system_log(err);
-                    state.sidecar.snapshot()
-                }
-            };
-
+            let start_snap = state.sidecar.start().unwrap_or_else(|err| {
+                state.sidecar.push_system_log(err);
+                state.sidecar.snapshot()
+            });
             match start_snap.status {
-                NodeStatusKind::NotPaired
-                | NodeStatusKind::ExternalRunning
-                | NodeStatusKind::Crashed => {
+                NodeStatusKind::NotPaired | NodeStatusKind::ExternalRunning | NodeStatusKind::Crashed => {
                     show_control_window(&handle);
                 }
-                _ => {
-                    if open_workbench_window(&handle, &state).is_err() {
-                        show_control_window(&handle);
-                    }
-                }
+                _ if open_workbench_window(&handle, &state).is_err() => show_control_window(&handle),
+                _ => {}
             }
 
             Ok(())
@@ -348,11 +353,11 @@ pub fn run() {
 
     app.run(|app_handle, event| match event {
         RunEvent::ExitRequested { api, .. } => {
-            let quitting = app_handle
+            if !app_handle
                 .try_state::<AppState>()
                 .map(|s| s.is_quitting())
-                .unwrap_or(false);
-            if !quitting {
+                .unwrap_or(false)
+            {
                 api.prevent_exit();
             }
         }
@@ -362,10 +367,7 @@ pub fn run() {
             }
         }
         #[cfg(target_os = "macos")]
-        RunEvent::Reopen {
-            has_visible_windows,
-            ..
-        } if !has_visible_windows => {
+        RunEvent::Reopen { has_visible_windows, .. } if !has_visible_windows => {
             focus_primary_window(app_handle);
         }
         _ => {}

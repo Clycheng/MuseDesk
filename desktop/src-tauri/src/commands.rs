@@ -18,6 +18,7 @@ pub struct DesktopSettings {
     pub server_url: String,
     pub musedesk_home: String,
     pub autostart: bool,
+    pub notifications_enabled: bool,
     pub app_version: String,
     pub platform: String,
 }
@@ -141,10 +142,12 @@ pub fn get_settings(
     ensure_control_window(&window)?;
     let server_url = state.current_server_url();
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+    let desktop_cfg = config::load_desktop_config(state.sidecar.musedesk_home());
     Ok(DesktopSettings {
         server_url,
         musedesk_home: state.sidecar.musedesk_home().display().to_string(),
         autostart,
+        notifications_enabled: desktop_cfg.notifications_enabled,
         app_version: app.package_info().version.to_string(),
         platform: std::env::consts::OS.to_string(),
     })

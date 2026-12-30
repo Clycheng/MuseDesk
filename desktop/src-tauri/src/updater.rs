@@ -141,7 +141,7 @@ pub fn validate_manifest_url(raw: &str) -> Result<String, String> {
     Ok(parsed.to_string())
 }
 
-fn validate_official_download_url(raw: &str) -> Option<String> {
+pub(crate) fn validate_official_download_url(raw: &str) -> Option<String> {
     let parsed = parse_official_github_url(raw)?;
     if parsed.query().is_some() || parsed.fragment().is_some() {
         return None;
