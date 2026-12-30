@@ -95,7 +95,8 @@ internal object ControllerActionHelpers {
         hubImporting = false,
         hubImportFeedback = "",
         docsState = WorkspaceDocsState(),
-        maintenanceState = HostMaintenanceUiState()
+        maintenanceState = HostMaintenanceUiState(),
+        nodeUpgradeState = NodeUpgradeUiState()
     )
 
     fun applyWsStateChange(current: MuseDeskUiState, conn: WsConnState, notice: String?): MuseDeskUiState {
@@ -110,6 +111,7 @@ internal object ControllerActionHelpers {
             hubImporting = if (clearTransient) false else current.hubImporting,
             docsState = if (clearTransient) WorkspaceDocsReducer.clearDocsOnDisconnect(current) else current.docsState,
             maintenanceState = if (clearTransient) HostMaintenanceHelper.clearPendingOnDisconnect(current) else current.maintenanceState,
+            nodeUpgradeState = if (clearTransient) NodeUpgradeHelper.handleDisconnectPreservingRestart(current) else current.nodeUpgradeState,
             toastMessage = if (conn == WsConnState.REVOKED && !notice.isNullOrBlank()) notice else current.toastMessage
         )
     }

@@ -44,6 +44,7 @@ import cc.musedesk.app.core.ThemeMode
 import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.state.HostMaintenanceHelper
 import cc.musedesk.app.state.MuseDeskUiState
+import cc.musedesk.app.state.NodeUpgradeHelper
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.InsetGroupedCard
 import cc.musedesk.app.ui.components.SheetHandleBar
@@ -59,7 +60,7 @@ fun ProfileTabScreen(
     onReconnect: () -> Unit,
     onToggleAutoTts: (Boolean) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
-    onCheckVersion: () -> Unit,
+    onCheckVersion: (Boolean) -> Unit,
     onLoadTeamAccess: () -> Unit,
     onCreateInvite: (scopeType: String, scopeId: String, scopeName: String, accessMode: String) -> Unit,
     onRevokeInvite: (String) -> Unit,
@@ -70,6 +71,8 @@ fun ProfileTabScreen(
     onRunMaintenanceDryRun: () -> Unit,
     onRunMaintenanceClean: () -> Unit,
     onToggleMaintenanceAuto: (Boolean) -> Unit,
+    onTriggerNodeUpgrade: () -> Unit,
+    onResetNodeUpgrade: () -> Unit,
     onShowToast: (String) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -78,8 +81,10 @@ fun ProfileTabScreen(
     var showTeamSheet by remember { mutableStateOf(false) }
     var showThemeSheet by remember { mutableStateOf(false) }
     var showMaintenanceSheet by remember { mutableStateOf(false) }
+    var showNodeUpgradeSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.activeHostId, state.wsState, state.isNonOwner) {
+        if (!state.isNonOwner && state.latestVersion.isBlank()) onCheckVersion(true)
         if (!state.isNonOwner && state.wsState == WsConnState.CONNECTED && state.maintenanceState.status == "idle") {
             onRequestMaintenanceStatus()
         }
@@ -223,6 +228,14 @@ fun ProfileTabScreen(
             item {
                 InsetGroupedCard {
                     if (!state.isNonOwner) {
+                        val hasNodeUpdate = NodeUpgradeHelper.hasNewerNodeVersion(state.activeHost, state.latestVersion)
+                        SettingRow(
+                            title = "宿主机节点远程热升级",
+                            trailing = NodeUpgradeHelper.formatEntryTrailing(state.activeHost, state.latestVersion, state.nodeUpgradeState),
+                            trailingColor = if (hasNodeUpdate || state.nodeUpgradeState.isInProgress) colors.accent else colors.inkSecondary,
+                            onClick = { showNodeUpgradeSheet = true }
+                        )
+                        HairlineDivider(startIndent = 16.dp)
                         val maintReport = state.maintenanceState.report
                         SettingRow(
                             title = "存储与自维护管家",
@@ -264,7 +277,7 @@ fun ProfileTabScreen(
                     SettingRow(
                         title = "原生版检查更新",
                         trailing = "v${BuildConfig.VERSION_NAME} ›",
-                        onClick = onCheckVersion
+                        onClick = { onCheckVersion(false) }
                     )
                     HairlineDivider(startIndent = 16.dp)
                     Row(
@@ -325,6 +338,16 @@ fun ProfileTabScreen(
             onRunDryRun = onRunMaintenanceDryRun,
             onRunClean = onRunMaintenanceClean,
             onToggleAuto = onToggleMaintenanceAuto,
+            onShowToast = onShowToast
+        )
+    }
+
+    if (showNodeUpgradeSheet && !state.isNonOwner) {
+        NodeUpgradeSheet(
+            state = state,
+            onDismiss = { showNodeUpgradeSheet = false },
+            onTriggerUpgrade = onTriggerNodeUpgrade,
+            onResetUpgrade = onResetNodeUpgrade,
             onShowToast = onShowToast
         )
     }
