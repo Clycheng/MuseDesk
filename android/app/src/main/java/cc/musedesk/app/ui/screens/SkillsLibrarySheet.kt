@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -123,7 +124,7 @@ fun SkillsLibrarySheet(
                     }
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 14.dp)) {
-                        items(filtered, key = { it.name }) { item ->
+                        itemsIndexed(filtered, key = { idx, item -> "${item.uniqueKey}:$idx" }) { _, item ->
                             val busy = sk.pendingSkillNames.contains(item.name)
                             SkillLibraryCard(
                                 skill = item,

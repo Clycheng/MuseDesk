@@ -150,4 +150,25 @@ class SkillsLibraryTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `same name official and private skills have distinct unique keys and remove preserves official`() {
+        val dupArr = JSONArray()
+            .put(JSONObject().put("name", "market-research").put("source", "official").put("readonly", true).put("enabled", true))
+            .put(JSONObject().put("name", "market-research").put("source", "private").put("readonly", false).put("enabled", true))
+        val init = MuseDeskUiState(wsState = WsConnState.CONNECTED, accessRole = "owner")
+        val loaded = SearchAndSchedulesHelper.reduceAuxEnvelope(init, "skills.updated", JSONObject().put("skills", dupArr))!!.state
+        assertEquals(2, loaded.skillsState.skills.size)
+        val keys = loaded.skillsState.skills.map { it.uniqueKey }.toSet()
+        assertEquals(2, keys.size)
+
+        val afterRemove = SearchAndSchedulesHelper.reduceAuxEnvelope(
+            loaded,
+            "skill.sync.result",
+            JSONObject().put("ok", true).put("action", "remove").put("name", "market-research")
+        )!!.state
+        assertEquals(1, afterRemove.skillsState.skills.size)
+        assertTrue(afterRemove.skillsState.skills.single().isReadonly)
+        assertEquals("official", afterRemove.skillsState.skills.single().source)
+    }
 }

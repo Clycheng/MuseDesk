@@ -72,7 +72,7 @@ object SkillsReducer {
             "toggle" -> if (res.name.isNotEmpty() && res.enabled != null) {
                 cur.skills.map { if (it.name == res.name) it.copy(enabled = res.enabled) else it }
             } else cur.skills
-            "remove", "delete" -> if (res.name.isNotEmpty()) cur.skills.filterNot { it.name == res.name } else cur.skills
+            "remove", "delete" -> if (res.name.isNotEmpty()) cur.skills.filterNot { it.name == res.name && !it.isReadonly } else cur.skills
             else -> cur.skills
         }
         val toast = when (res.action) {

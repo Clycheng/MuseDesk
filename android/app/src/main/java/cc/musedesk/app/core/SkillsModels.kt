@@ -15,11 +15,13 @@ data class SkillItem(
     val source: String = "private",
     val version: String = "",
     val readonly: Boolean = false,
+    val agentId: String = "",
     val enabled: Boolean = true,
     val mountedEngines: List<String> = emptyList()
 ) {
     val isReadonly: Boolean get() = readonly || source.equals("official", ignoreCase = true)
     val title: String get() = displayName.ifBlank { name }
+    val uniqueKey: String get() = "$source:$agentId:$name"
 }
 
 data class SkillsLibraryState(
@@ -70,6 +72,7 @@ fun parseSkillsArray(arr: JSONArray?): List<SkillItem> {
                     source = o.optString("source", "private").trim().lowercase().ifEmpty { "private" },
                     version = o.optString("version", "").trim(),
                     readonly = o.optBoolean("readonly", false),
+                    agentId = o.optString("agentId", "").trim(),
                     enabled = o.optBoolean("enabled", true),
                     mountedEngines = engines
                 )
