@@ -4,6 +4,7 @@ import { createAgentsSlice } from '@/stores/slices/agents';
 import { createGenesisActionsSlice } from '@/stores/slices/genesisActions';
 import { createHostLifecycleActionsSlice } from '@/stores/slices/hostLifecycleActions';
 import { createLocalFsAndArchiveActionsSlice } from '@/stores/slices/localFsAndArchiveActions';
+import { createMaintenanceSlice } from '@/stores/slices/maintenance';
 import { createMemoryAndUpgradeActionsSlice } from '@/stores/slices/memoryAndUpgradeActions';
 import { createMessagesSlice } from '@/stores/slices/messages';
 import { NOTIFY_LEVEL_STORAGE_KEY, safeGetLocalStorage } from '@/stores/slices/storeHelpers';
@@ -80,6 +81,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   notifyLevel: parseNotifyLevel(safeGetLocalStorage(NOTIFY_LEVEL_STORAGE_KEY)),
   pendingJump: null,
   hostDiagnosticsByHostId: {},
+  hostMaintenanceByHostId: {},
   pendingDraftsByHost: {},
   draftActionBusyById: {},
 
@@ -93,5 +95,6 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   ...createWsDispatchSlice(set, get),
   ...createLocalFsAndArchiveActionsSlice(set, get),
   ...createMemoryAndUpgradeActionsSlice(set, get),
+  ...createMaintenanceSlice(set, get),
   ...createGenesisActionsSlice(set, get),
 }));

@@ -34,10 +34,11 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
     probingEngines, creatingAgent, creatingGroup, createGroupError, workspaces, selectedWorkspaceId,
     archiveStats, archiveSessions, archiveLoading, archivePreview, adoptingSessionId, sharedDocs,
     docReader, localFS, localImageCache, localImageLoading, localImageViewer, localFileViewer,
-    hostDiagnosticsByHostId, syncServer, setUser, logout, selectThread, flash, createAgent,
+    hostDiagnosticsByHostId, hostMaintenanceByHostId, syncServer, setUser, logout, selectThread, flash, createAgent,
     switchAgentEngine, setAgentPermission, setAgentWorkspace, setAgentPlatformAdmin,
     updateAgentProfile, deleteAgent, createGroup, clearCreateGroupError, setGroupRelayLimit,
-    requestHostDiagnostics, updateGroup, deleteGroup, clearThread, commitWorkspace, refreshQuotas,
+    requestHostDiagnostics, requestMaintenanceStatus, runMaintenanceDryRun, runMaintenanceClean,
+    updateMaintenanceConfig, updateGroup, deleteGroup, clearThread, commitWorkspace, refreshQuotas,
     scanArchive, listArchive, previewSession, adoptSession, readDoc, clearDocReader, pinDoc,
     saveDoc, listLocalDir, uploadLocalFile, openLocalImage, closeLocalImage, openLocalFile,
     closeLocalFile, clearLocalImageCache, fetchThreadMemory, upsertMemoryItem, deleteMemoryItem,
@@ -202,8 +203,13 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
         upgradeTarget={nav.activeUpgradeTarget}
         upgradeState={nav.activeUpgradeState}
         diagnosticsState={activeHost ? hostDiagnosticsByHostId[activeHost.id] : undefined}
+        maintenanceState={activeHost ? hostMaintenanceByHostId[activeHost.id] : undefined}
         onTriggerUpgrade={activeHost ? () => triggerNodeUpgrade(activeHost.id) : undefined}
         onRequestDiagnostics={activeHost ? () => requestHostDiagnostics(activeHost.id) : undefined}
+        onRequestMaintenanceStatus={activeHost ? () => requestMaintenanceStatus(activeHost.id) : undefined}
+        onRunMaintenanceDryRun={activeHost ? (inc) => runMaintenanceDryRun(activeHost.id, inc) : undefined}
+        onRunMaintenanceClean={activeHost ? () => runMaintenanceClean(activeHost.id) : undefined}
+        onUpdateMaintenanceConfig={activeHost ? (p) => updateMaintenanceConfig(activeHost.id, p) : undefined}
         onAddHost={() => nav.setWizardModal(true)}
         onOpenEngines={() => nav.setEnginesModal(true)}
         onRemoveHost={deleteHost}
