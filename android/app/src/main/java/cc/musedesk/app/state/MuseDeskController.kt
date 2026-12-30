@@ -75,6 +75,8 @@ class MuseDeskController(
     fun createTeamInvite(scopeType: String, scopeId: String, scopeName: String) = rest.createTeamInvite(scopeType, scopeId, scopeName)
     fun revokeTeamInvite(inviteId: String) = rest.revokeTeamInvite(inviteId)
     fun removeTeamMember(memberId: String) = rest.removeTeamMember(memberId)
+    fun updateTeamMemberScope(memberId: String, scopeType: String, scopeId: String, scopeName: String) =
+        rest.updateTeamMemberScope(memberId, scopeType, scopeId, scopeName)
     fun checkVersionUpdate() = rest.checkVersionUpdate()
 
     fun selectHost(hostId: String) {

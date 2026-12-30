@@ -38,6 +38,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.ProtocolParser
+import cc.musedesk.app.core.TeamManagementHelper
+import cc.musedesk.app.core.TeamMemberItem
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.InsetGroupedCard
@@ -53,8 +55,10 @@ fun TeamInviteSheet(
     onCreateInvite: (scopeType: String, scopeId: String, scopeName: String) -> Unit,
     onRevokeInvite: (String) -> Unit,
     onRemoveMember: (String) -> Unit,
+    onUpdateMemberScope: (memberId: String, scopeType: String, scopeId: String, scopeName: String) -> Unit,
     onCopiedToast: (String) -> Unit
 ) {
+    if (state.isSharedMember) return
     val colors = LocalMuseDeskColors.current
     val clipboard = LocalClipboardManager.current
     var scopeType by remember { mutableStateOf("workspace") }
@@ -64,23 +68,15 @@ fun TeamInviteSheet(
             else state.selectedWorkspaceId
         )
     }
+    var editingMember by remember { mutableStateOf<TeamMemberItem?>(null) }
+    var removingMember by remember { mutableStateOf<TeamMemberItem?>(null) }
 
-    LaunchedEffect(state.activeHostId) {
-        onLoadAccess()
-    }
+    LaunchedEffect(state.activeHostId) { onLoadAccess() }
 
-    val workspaceChoices = remember(state.workspaces) {
-        val base = listOf(ProtocolParser.GENERAL_WORKSPACE_ID to "通用空间")
-        val extra = state.workspaces
-            .filter { it.id != ProtocolParser.GENERAL_WORKSPACE_ID }
-            .map { it.id to it.name }
-        base + extra
-    }
-    val groupChoices = remember(state.threads) {
-        state.threads.filter { it.type == "group" }.map { it.id to it.name }
-    }
+    val workspaceChoices = remember(state.workspaces) { TeamManagementHelper.buildWorkspaceScopeOptions(state.workspaces) }
+    val groupChoices = remember(state.threads) { TeamManagementHelper.buildGroupScopeOptions(state.threads) }
     val activeChoices = if (scopeType == "group" && groupChoices.isNotEmpty()) groupChoices else workspaceChoices
-    val resolvedChoice = activeChoices.firstOrNull { it.first == selectedScopeId } ?: activeChoices.first()
+    val resolvedChoice = activeChoices.firstOrNull { it.id == selectedScopeId } ?: activeChoices.first()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -95,13 +91,20 @@ fun TeamInviteSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "邀请成员与同群协作",
-                color = colors.inkPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("团队管理中心", color = colors.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "${state.teamMembers.size} / ${state.teamMaxMembers} 席",
+                    color = colors.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(colors.accent.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
             Text(
                 text = "成员默认按工作区隔离加入，仅可查看与对话，无法修改你的主机或审批高危操作。",
                 color = colors.inkSecondary,
@@ -123,7 +126,7 @@ fun TeamInviteSheet(
                     modifier = Modifier.weight(1f),
                     onClick = {
                         scopeType = "workspace"
-                        selectedScopeId = workspaceChoices.first().first
+                        selectedScopeId = workspaceChoices.first().id
                     }
                 )
                 ScopeTabButton(
@@ -133,7 +136,7 @@ fun TeamInviteSheet(
                     onClick = {
                         if (groupChoices.isNotEmpty()) {
                             scopeType = "group"
-                            selectedScopeId = groupChoices.first().first
+                            selectedScopeId = groupChoices.first().id
                         }
                     }
                 )
@@ -141,31 +144,24 @@ fun TeamInviteSheet(
 
             // Target list
             InsetGroupedCard {
-                activeChoices.forEachIndexed { idx, (id, name) ->
-                    val chosen = id == resolvedChoice.first
+                activeChoices.forEachIndexed { idx, opt ->
+                    val chosen = opt.id == resolvedChoice.id
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { selectedScopeId = id }
+                            .clickable { selectedScopeId = opt.id }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = name,
-                            color = colors.inkPrimary,
-                            fontSize = 15.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (chosen) {
-                            Text("已选", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                        Text(opt.name, color = colors.inkPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        if (chosen) Text("已选", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     if (idx < activeChoices.lastIndex) HairlineDivider(startIndent = 14.dp)
                 }
             }
 
             Button(
-                onClick = { onCreateInvite(scopeType, resolvedChoice.first, resolvedChoice.second) },
+                onClick = { onCreateInvite(scopeType, resolvedChoice.id, resolvedChoice.name) },
                 enabled = !state.teamLoading,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
@@ -177,7 +173,7 @@ fun TeamInviteSheet(
                     CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                 } else {
                     Text(
-                        text = "生成「${resolvedChoice.second}」邀请链接",
+                        text = "生成「${resolvedChoice.name}」邀请链接",
                         color = Color.White,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold
@@ -247,12 +243,21 @@ fun TeamInviteSheet(
                                 )
                             }
                             Text(
+                                text = "改范围",
+                                color = colors.accent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clickable { editingMember = m }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                            Text(
                                 text = "移出",
                                 color = colors.danger,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier
-                                    .clickable { onRemoveMember(m.id) }
+                                    .clickable { removingMember = m }
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -298,6 +303,32 @@ fun TeamInviteSheet(
                 }
             }
         }
+    }
+
+    editingMember?.let { target ->
+        EditTeamMemberScopeDialog(
+            member = target,
+            workspaceOptions = workspaceChoices,
+            groupOptions = groupChoices,
+            loading = state.teamLoading,
+            onConfirm = { stype, sid, sname ->
+                editingMember = null
+                onUpdateMemberScope(target.id, stype, sid, sname)
+            },
+            onDismiss = { editingMember = null }
+        )
+    }
+
+    removingMember?.let { target ->
+        ConfirmRemoveMemberDialog(
+            member = target,
+            loading = state.teamLoading,
+            onConfirm = {
+                removingMember = null
+                onRemoveMember(target.id)
+            },
+            onDismiss = { removingMember = null }
+        )
     }
 }
 

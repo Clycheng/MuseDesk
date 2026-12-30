@@ -62,6 +62,7 @@ fun ProfileTabScreen(
     onCreateInvite: (scopeType: String, scopeId: String, scopeName: String) -> Unit,
     onRevokeInvite: (String) -> Unit,
     onRemoveMember: (String) -> Unit,
+    onUpdateMemberScope: (memberId: String, scopeType: String, scopeId: String, scopeName: String) -> Unit,
     onShowToast: (String) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -208,8 +209,8 @@ fun ProfileTabScreen(
                 InsetGroupedCard {
                     if (!state.isSharedMember) {
                         SettingRow(
-                            title = "邀请成员与同群协作",
-                            trailing = "管理 ›",
+                            title = "团队管理中心",
+                            trailing = if (state.teamMembers.isNotEmpty()) "${state.teamMembers.size} 人 ›" else "管理 ›",
                             onClick = { showTeamSheet = true }
                         )
                         HairlineDivider(startIndent = 16.dp)
@@ -279,7 +280,7 @@ fun ProfileTabScreen(
         )
     }
 
-    if (showTeamSheet) {
+    if (showTeamSheet && !state.isSharedMember) {
         TeamInviteSheet(
             state = state,
             onDismiss = { showTeamSheet = false },
@@ -287,6 +288,7 @@ fun ProfileTabScreen(
             onCreateInvite = onCreateInvite,
             onRevokeInvite = onRevokeInvite,
             onRemoveMember = onRemoveMember,
+            onUpdateMemberScope = onUpdateMemberScope,
             onCopiedToast = onShowToast
         )
     }

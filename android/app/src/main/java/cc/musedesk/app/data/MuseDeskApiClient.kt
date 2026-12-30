@@ -4,6 +4,7 @@ import cc.musedesk.app.ServerUrlValidator
 import cc.musedesk.app.core.HostSummary
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.TeamInviteItem
+import cc.musedesk.app.core.TeamManagementHelper
 import cc.musedesk.app.core.TeamMemberItem
 import cc.musedesk.app.core.UserIdentity
 import kotlinx.coroutines.Dispatchers
@@ -142,6 +143,22 @@ class MuseDeskApiClient(
         return ApiCallResult(res.ok, res.statusCode, res.ok, res.rawJson, res.error)
     }
 
+    suspend fun updateTeamMemberScope(
+        serverUrl: String,
+        token: String,
+        memberId: String,
+        scopeType: String,
+        scopeId: String,
+        scopeName: String
+    ): ApiCallResult<Boolean> {
+        val payload = TeamManagementHelper.buildUpdateMemberScopePayload(scopeType, scopeId, scopeName)
+            ?: return ApiCallResult(false, 400, false, error = TeamManagementHelper.validateScopeTarget(scopeType, scopeId) ?: "参数不合法")
+        val enc = URLEncoder.encode(memberId, Charsets.UTF_8.name())
+        val res = executeJson(serverUrl, "/api/team/members/$enc", "PATCH", token, payload)
+        val err = if (res.ok) "" else TeamManagementHelper.formatUpdateScopeError(res.statusCode, res.error)
+        return ApiCallResult(res.ok, res.statusCode, res.ok, res.rawJson, err)
+    }
+
     private suspend fun executeJson(
         serverUrl: String,
         path: String,
@@ -159,6 +176,7 @@ class MuseDeskApiClient(
         }
         when (method) {
             "POST" -> builder.post((body?.toString() ?: "{}").toRequestBody(jsonMediaType))
+            "PATCH" -> builder.patch((body?.toString() ?: "{}").toRequestBody(jsonMediaType))
             "DELETE" -> builder.delete()
             else -> builder.get()
         }
