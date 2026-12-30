@@ -15,7 +15,7 @@ function summarizeSafeReclaimable(report: MaintenanceReport): number {
   const safeSum = report.categories
     .filter((cat) => cat.layer !== 'L4')
     .reduce((acc, cat) => acc + cat.reclaimableBytes, 0);
-  return safeSum > 0 ? safeSum : report.totalReclaimableBytes;
+  return report.categories.length > 0 ? safeSum : report.totalReclaimableBytes;
 }
 
 export function MaintenancePanel({

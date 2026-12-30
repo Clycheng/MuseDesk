@@ -158,9 +158,9 @@ pub fn update_server_url(
     server_url: String,
 ) -> Result<DesktopSettings, String> {
     ensure_control_window(&window)?;
-    let mut cfg = config::load_desktop_config(state.sidecar.musedesk_home());
-    cfg.server_url = server_url;
-    let saved = config::save_desktop_config(state.sidecar.musedesk_home(), &cfg)?;
+    let saved = config::update_desktop_config(state.sidecar.musedesk_home(), |cfg| {
+        cfg.server_url = server_url;
+    })?;
 
     if let Ok(mut guard) = state.server_url.write() {
         *guard = saved.server_url.clone();

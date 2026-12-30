@@ -110,10 +110,10 @@ pub async fn dismiss_low_disk_notice(
     let home = state.sidecar.musedesk_home().to_path_buf();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let mut cfg = config::load_desktop_config(&home);
         let now = updater::now_epoch_ms();
-        cfg.last_low_disk_notice_at = now;
-        config::save_desktop_config(&home, &cfg)?;
+        config::update_desktop_config(&home, |cfg| {
+            cfg.last_low_disk_notice_at = now;
+        })?;
         Ok(now)
     })
     .await
@@ -134,13 +134,15 @@ pub async fn check_for_updates(
 
     tauri::async_runtime::spawn_blocking(move || {
         let now = updater::now_epoch_ms();
-        let mut cfg = config::load_desktop_config(&home);
+        let cfg = config::load_desktop_config(&home);
         if !is_forced && updater::is_auto_check_throttled(cfg.last_update_check_at, now) {
             return Ok(None);
         }
         let result = updater::check_for_updates(&current_version)?;
-        cfg.last_update_check_at = result.checked_at_ms;
-        let _ = config::save_desktop_config(&home, &cfg);
+        let checked_at = result.checked_at_ms;
+        let _ = config::update_desktop_config(&home, |c| {
+            c.last_update_check_at = checked_at;
+        });
         Ok(Some(result))
     })
     .await

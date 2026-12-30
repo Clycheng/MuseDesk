@@ -4,12 +4,14 @@ use std::io::Write;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use url::{Host, Url};
 
 pub const DEFAULT_SERVER_URL: &str = "https://musedesk.cc";
 const DESKTOP_CONFIG_FILE: &str = "desktop.json";
 const NODE_CONFIG_FILE: &str = "node.json";
 static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
+static DESKTOP_CONFIG_IO_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -272,8 +274,34 @@ pub fn load_desktop_config(musedesk_home: &Path) -> DesktopConfig {
     DesktopConfig::default()
 }
 
+/// Serializes read-modify-write updates on `<musedesk_home>/desktop.json`.
+pub fn update_desktop_config(
+    musedesk_home: &Path,
+    mutate: impl FnOnce(&mut DesktopConfig),
+) -> Result<DesktopConfig, String> {
+    let _guard = DESKTOP_CONFIG_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cfg = load_desktop_config(musedesk_home);
+    mutate(&mut cfg);
+    save_desktop_config_unlocked(musedesk_home, &cfg)
+}
+
 /// Persists `<musedesk_home>/desktop.json` atomically.
-pub fn save_desktop_config(musedesk_home: &Path, cfg: &DesktopConfig) -> Result<DesktopConfig, String> {
+pub fn save_desktop_config(
+    musedesk_home: &Path,
+    cfg: &DesktopConfig,
+) -> Result<DesktopConfig, String> {
+    let _guard = DESKTOP_CONFIG_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    save_desktop_config_unlocked(musedesk_home, cfg)
+}
+
+fn save_desktop_config_unlocked(
+    musedesk_home: &Path,
+    cfg: &DesktopConfig,
+) -> Result<DesktopConfig, String> {
     let canonical_url = validate_server_url(&cfg.server_url)?;
     let sanitized = DesktopConfig {
         server_url: canonical_url,

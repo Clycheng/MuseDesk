@@ -242,8 +242,6 @@ fn spawn_bytes_reader<R: Read + Send + 'static>(reader: R) -> thread::JoinHandle
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use tempfile::tempdir;
 
     fn sample_report(low_disk: bool) -> MaintenanceReport {
         MaintenanceReport {
@@ -326,7 +324,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn invokes_whitelisted_cli_args_and_handles_timeout() {
+        use std::fs;
         use std::os::unix::fs::PermissionsExt;
+        use tempfile::tempdir;
 
         let dir = tempdir().unwrap();
         let args_log = dir.path().join("args.log");
