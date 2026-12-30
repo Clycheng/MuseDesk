@@ -45,7 +45,8 @@ data class AccountPoolSheetActions(
     val onSetActive: (engine: String, accountId: String) -> Unit,
     val onSetAutoRotate: (Boolean) -> Unit,
     val onOpenArchive: () -> Unit = {},
-    val onOpenChannels: () -> Unit = {}
+    val onOpenChannels: () -> Unit = {},
+    val skillsActions: SkillsSheetActions = SkillsSheetActions()
 )
 
 data class AccountPoolStatePayload(

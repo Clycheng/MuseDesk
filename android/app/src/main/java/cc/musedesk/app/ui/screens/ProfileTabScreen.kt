@@ -75,6 +75,7 @@ fun ProfileTabScreen(
     var showMaintenanceSheet by remember { mutableStateOf(false) }
     var showNodeUpgradeSheet by remember { mutableStateOf(false) }
     var showAccountPoolSheet by remember { mutableStateOf(false) }
+    var showSkillsSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.activeHostId, state.wsState, state.isNonOwner) {
         if (!state.isNonOwner && state.latestVersion.isBlank()) onCheckVersion(true)
@@ -227,6 +228,7 @@ fun ProfileTabScreen(
                         onOpenAccountPool = { showAccountPoolSheet = true },
                         onOpenArchive = accountPoolActions.onOpenArchive,
                         onOpenChannels = accountPoolActions.onOpenChannels,
+                        onOpenSkills = { showSkillsSheet = true },
                         onOpenTeam = { showTeamSheet = true }
                     )
                     SettingRow("重新连接当前主机", if (state.wsState == WsConnState.CONNECTED) "在线" else "重连", onClick = onReconnect)
@@ -315,6 +317,9 @@ fun ProfileTabScreen(
     }
     if (showAccountPoolSheet && !state.isNonOwner) {
         AccountPoolSheet(state = state, actions = accountPoolActions, onShowToast = onShowToast, onDismiss = { showAccountPoolSheet = false })
+    }
+    if (showSkillsSheet && !state.isNonOwner) {
+        SkillsLibrarySheet(state = state, actions = accountPoolActions.skillsActions, onDismiss = { showSkillsSheet = false })
     }
 }
 

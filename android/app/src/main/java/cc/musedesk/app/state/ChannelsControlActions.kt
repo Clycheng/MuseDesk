@@ -66,7 +66,7 @@ class ChannelsControlActions(
         val nextSeq = st.channelsState.saveSeq + 1
         saveTimeoutJob?.cancel()
         uiState.update { it.copy(channelsState = it.channelsState.copy(saving = true, saveSeq = nextSeq, error = "")) }
-        saveTimeoutJob = scope.launch { delay(10_000L); uiState.update { ChannelsControlReducer.applySaveTimeout(it, nextSeq) } }
+        saveTimeoutJob = scope.launch { delay(10_000L); uiState.update { ChannelsControlReducer.applySaveTimeout(it, nextSeq, isFeishu = false) } }
         return true
     }
 
@@ -84,7 +84,7 @@ class ChannelsControlActions(
         val nextSeq = st.channelsState.saveSeq + 1
         saveTimeoutJob?.cancel()
         uiState.update { it.copy(channelsState = it.channelsState.copy(saving = true, saveSeq = nextSeq, error = "")) }
-        saveTimeoutJob = scope.launch { delay(10_000L); uiState.update { ChannelsControlReducer.applySaveTimeout(it, nextSeq) } }
+        saveTimeoutJob = scope.launch { delay(10_000L); uiState.update { ChannelsControlReducer.applySaveTimeout(it, nextSeq, isFeishu = false) } }
         return true
     }
 
@@ -112,7 +112,7 @@ class ChannelsControlActions(
         val nextSeq = st.channelsState.saveSeq + 1
         saveTimeoutJob?.cancel()
         uiState.update { it.copy(channelsState = it.channelsState.copy(saving = true, saveSeq = nextSeq, feishuError = "")) }
-        saveTimeoutJob = scope.launch { delay(10_000L); uiState.update { ChannelsControlReducer.applySaveTimeout(it, nextSeq) } }
+        saveTimeoutJob = scope.launch { delay(10_000L); uiState.update { ChannelsControlReducer.applySaveTimeout(it, nextSeq, isFeishu = true) } }
         return true
     }
 

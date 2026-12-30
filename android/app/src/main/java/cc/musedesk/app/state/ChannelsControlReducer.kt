@@ -91,11 +91,12 @@ object ChannelsControlReducer {
         return state.copy(channelsState = cur.copy(loading = false, error = "获取通道状态超时，请检查主机连接后重试"))
     }
 
-    fun applySaveTimeout(state: MuseDeskUiState, expectedSeq: Int): MuseDeskUiState {
+    fun applySaveTimeout(state: MuseDeskUiState, expectedSeq: Int, isFeishu: Boolean = false): MuseDeskUiState {
         val cur = state.channelsState
         if (cur.saveSeq != expectedSeq || !cur.saving) return state
-        val msg = "保存通道操作超时，请检查主机连接后重试"
-        return state.copy(channelsState = cur.copy(saving = false, feishuError = msg), toastMessage = msg)
+        val msg = if (isFeishu) "保存飞书配置超时，请检查主机连接后重试" else "通道操作超时，请检查主机连接后重试"
+        val next = if (isFeishu) cur.copy(saving = false, feishuError = msg) else cur.copy(saving = false, error = msg)
+        return state.copy(channelsState = next, toastMessage = msg)
     }
 
     fun clearOnDisconnect(state: MuseDeskUiState): ChannelsControlState {

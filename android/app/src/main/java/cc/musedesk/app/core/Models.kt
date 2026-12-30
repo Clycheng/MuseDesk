@@ -236,7 +236,8 @@ data class HostStateSnapshot(
     val accessMode: String = TEAM_ACCESS_MODE_SHARED_SCOPE,
     val tenantId: String = "",
     val sharedScope: SharedHostScope? = null,
-    val historyPaged: Boolean = true
+    val historyPaged: Boolean = true,
+    val skills: List<SkillItem> = emptyList()
 )
 
 data class PagedMessagesResult(

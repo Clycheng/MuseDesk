@@ -69,7 +69,7 @@ object WsEnvelopeReducer {
                 agents = snap.agents, threads = mergedThreads, workspaces = snap.workspaces, approvals = snap.pendingApprovals,
                 accessRole = if (nextIsNonOwner) "member" else snap.accessRole, accessMode = nextMode,
                 tenantId = snap.tenantId.ifBlank { state.activeHost?.tenantId.orEmpty() }, sharedScope = snap.sharedScope,
-                selectedWorkspaceId = selectedWs, readWatermarks = readSync.readWatermarks, readTimestamps = readSync.readTimestamps
+                selectedWorkspaceId = selectedWs, readWatermarks = readSync.readWatermarks, readTimestamps = readSync.readTimestamps, skillsState = SkillsReducer.reduceHostStateSkills(state.skillsState, snap.skills, nextIsNonOwner)
             ),
             markReadThreadId = readSync.markReadThreadId,
             catchUpThreadId = readSync.catchUpThreadId
