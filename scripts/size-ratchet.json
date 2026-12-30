@@ -22,7 +22,6 @@
     "(^|/)curatedEmployees\\.ts$"
   ],
   "baselines": {
-    "web/src/pages/WorkspacePage.tsx": 2028,
     "node/internal/orchestrator/orchestrator.go": 1960,
     "node/internal/orchestrator/memory_engine.go": 2094,
     "node/internal/orchestrator/platform_admin.go": 2045,
