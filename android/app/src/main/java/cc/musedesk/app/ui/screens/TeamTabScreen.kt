@@ -51,12 +51,17 @@ fun TeamTabScreen(
     state: MuseDeskUiState,
     onOpenGroupThread: (String) -> Unit,
     onStartAgentDm: (String) -> Unit,
-    onImportHubBundle: (JSONObject, String) -> Unit
+    onImportHubBundle: (JSONObject, String) -> Unit,
+    onCreateAgent: (String, String) -> Unit,
+    onCreateGroup: (String, List<String>) -> Unit,
+    onClearTeamCreateError: () -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
     var segment by remember { mutableIntStateOf(0) } // 0 = groups, 1 = agents
     var inspectingAgent by remember { mutableStateOf<AgentSummary?>(null) }
     var showHubSheet by remember { mutableStateOf(false) }
+    var showCreateAgentSheet by remember { mutableStateOf(false) }
+    var showCreateGroupSheet by remember { mutableStateOf(false) }
 
     val groups = remember(state.threads, state.selectedWorkspaceId) { state.scopedGroupThreads() }
     val agents = remember(state.agents, state.workspaces, state.selectedWorkspaceId) { state.scopedAgents() }
@@ -84,17 +89,24 @@ fun TeamTabScreen(
             Spacer(Modifier.weight(1f))
             if (!state.isSharedMember) {
                 Text(
-                    text = "Hub 广场",
+                    text = if (segment == 0) "+ 拉群" else "+ 雇员工",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(colors.accent)
+                        .clickable { if (segment == 0) showCreateGroupSheet = true else showCreateAgentSheet = true }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Hub",
                     color = colors.accent,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.accent.copy(alpha = 0.12f))
-                        .clickable { showHubSheet = true }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(colors.accent.copy(alpha = 0.12f))
+                        .clickable { showHubSheet = true }.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
             }
             Text(
                 text = state.workspaceName(state.selectedWorkspaceId),
@@ -262,62 +274,28 @@ fun TeamTabScreen(
 
     val agentSheet = inspectingAgent
     if (agentSheet != null) {
-        ModalBottomSheet(
-            onDismissRequest = { inspectingAgent = null },
-            containerColor = colors.bgElevated,
-            dragHandle = { SheetHandleBar() }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-            ) {
+        ModalBottomSheet(onDismissRequest = { inspectingAgent = null }, containerColor = colors.bgElevated, dragHandle = { SheetHandleBar() }) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SquircleAvatar(
-                        label = agentSheet.name,
-                        seed = agentSheet.id,
-                        size = 48.dp,
-                        isSecretary = agentSheet.isPlatformAdmin
-                    )
+                    SquircleAvatar(label = agentSheet.name, seed = agentSheet.id, size = 48.dp, isSecretary = agentSheet.isPlatformAdmin)
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text(agentSheet.name, color = colors.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = listOf(agentSheet.role, agentSheet.engine).filter { it.isNotBlank() }.joinToString(" · "),
-                            color = colors.inkSecondary,
-                            fontSize = 13.sp
-                        )
+                        Text(listOf(agentSheet.role, agentSheet.engine).filter { it.isNotBlank() }.joinToString(" · "), color = colors.inkSecondary, fontSize = 13.sp)
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                Text(
-                    text = agentSheet.summary.ifBlank { "已接入当前工作区的专属 AI 员工，点击下方按钮立即发起私聊。" },
-                    color = colors.inkPrimary,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp
-                )
+                Text(agentSheet.summary.ifBlank { "已接入当前工作区的专属 AI 员工，点击下方按钮立即发起私聊。" }, color = colors.inkPrimary, fontSize = 14.sp, lineHeight = 20.sp)
                 Spacer(Modifier.height(20.dp))
                 if (state.isSharedMember) {
-                    Text(
-                        text = "当前为受邀协作模式，不支持直接私聊；请在已授权的项目群聊中 @${agentSheet.name} 协同工作。",
-                        color = colors.inkSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp
-                    )
+                    Text("当前为受邀协作模式，不支持直接私聊；请在已授权的项目群聊中 @${agentSheet.name} 协同工作。", color = colors.inkSecondary, fontSize = 13.sp, lineHeight = 19.sp)
                 } else {
                     Button(
-                        onClick = {
-                            inspectingAgent = null
-                            onStartAgentDm(agentSheet.id)
-                        },
+                        onClick = { inspectingAgent = null; onStartAgentDm(agentSheet.id) },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                    ) {
-                        Text("直接发起私聊", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                    ) { Text("直接发起私聊", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
                 }
                 Spacer(Modifier.height(18.dp))
             }
@@ -325,49 +303,45 @@ fun TeamTabScreen(
     }
 
     if (showHubSheet && !state.isSharedMember) {
-        HubSheet(
+        HubSheet(state = state, onImportBundle = onImportHubBundle, onDismiss = { showHubSheet = false })
+    }
+    if (showCreateAgentSheet && !state.isSharedMember) {
+        CreateAgentSheet(
             state = state,
-            onImportBundle = onImportHubBundle,
-            onDismiss = { showHubSheet = false }
+            onSubmit = onCreateAgent,
+            onClearError = onClearTeamCreateError,
+            onCreatedOpenThread = onOpenGroupThread,
+            onDismiss = { showCreateAgentSheet = false }
+        )
+    }
+    if (showCreateGroupSheet && !state.isSharedMember) {
+        CreateGroupSheet(
+            state = state,
+            agents = agents,
+            onSubmit = onCreateGroup,
+            onClearError = onClearTeamCreateError,
+            onCreatedOpenThread = onOpenGroupThread,
+            onDismiss = { showCreateGroupSheet = false }
         )
     }
 }
 
 @Composable
-private fun SegmentPill(
-    title: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
+private fun SegmentPill(title: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = LocalMuseDeskColors.current
     Box(
-        modifier = modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) colors.bgSurface else Color.Transparent)
-            .clickable(onClick = onClick),
+        modifier = modifier.height(34.dp).clip(RoundedCornerShape(8.dp))
+            .background(if (selected) colors.bgSurface else Color.Transparent).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = title,
-            color = if (selected) colors.inkPrimary else colors.inkSecondary,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1
-        )
+        Text(text = title, color = if (selected) colors.inkPrimary else colors.inkSecondary, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
     }
 }
 
 @Composable
 private fun EmptyTeamHint(text: String) {
     val colors = LocalMuseDeskColors.current
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 48.dp),
-        contentAlignment = Alignment.Center
-    ) {
+    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
         Text(text, color = colors.inkSecondary, fontSize = 14.sp)
     }
 }

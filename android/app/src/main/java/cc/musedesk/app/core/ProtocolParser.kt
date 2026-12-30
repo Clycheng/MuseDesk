@@ -180,24 +180,28 @@ object ProtocolParser {
     fun parseTeamAccess(root: JSONObject): Triple<List<TeamInviteItem>, List<TeamMemberItem>, Int> =
         ProtocolApprovalAndTeamParser.parseTeamAccess(root)
 
+    internal fun parseSingleAgent(a: JSONObject?): AgentSummary? {
+        if (a == null) return null
+        val id = a.optString("id", "").trim()
+        if (id.isEmpty()) return null
+        val prof = a.optJSONObject("profile")
+        return AgentSummary(
+            id = id,
+            name = a.optString("name", "AI 员工"),
+            role = a.optString("role", ""),
+            engine = a.optString("engine", ""),
+            status = a.optString("status", "idle"),
+            workspacePath = a.optString("workspacePath", ""),
+            summary = prof?.optString("summary", "").orEmpty(),
+            isPlatformAdmin = a.optBoolean("isPlatformAdmin", false)
+        )
+    }
+
     private fun parseAgents(arr: JSONArray?): List<AgentSummary> {
         if (arr == null) return emptyList()
         val out = ArrayList<AgentSummary>(arr.length())
         for (i in 0 until arr.length()) {
-            val a = arr.optJSONObject(i) ?: continue
-            val prof = a.optJSONObject("profile")
-            out.add(
-                AgentSummary(
-                    id = a.optString("id", ""),
-                    name = a.optString("name", "AI 员工"),
-                    role = a.optString("role", ""),
-                    engine = a.optString("engine", ""),
-                    status = a.optString("status", "idle"),
-                    workspacePath = a.optString("workspacePath", ""),
-                    summary = prof?.optString("summary", "").orEmpty(),
-                    isPlatformAdmin = a.optBoolean("isPlatformAdmin", false)
-                )
-            )
+            parseSingleAgent(arr.optJSONObject(i))?.let { out.add(it) }
         }
         return out
     }
@@ -223,53 +227,55 @@ object ProtocolParser {
         return out
     }
 
+    internal fun parseSingleThread(t: JSONObject?, adminAgentIds: Set<String> = emptySet()): ThreadSummary? {
+        if (t == null) return null
+        val id = t.optString("id", "").trim()
+        if (id.isEmpty()) return null
+        val type = t.optString("type", "dm")
+        val agentId = t.optString("agentId", "")
+        val membersArr = t.optJSONArray("members")
+        val members = mutableListOf<String>()
+        if (membersArr != null) {
+            for (j in 0 until membersArr.length()) {
+                val m = membersArr.optString(j, "").trim()
+                if (m.isNotEmpty()) members.add(m)
+            }
+        }
+        val msgs = parseMessages(t.optJSONArray("messages"), id)
+        val lastMsg = msgs.lastOrNull()
+        val wf = t.optJSONObject("workflow")
+        val wfOverview = WorkflowParser.parseWorkflowOverview(wf)
+        val cp = t.optJSONObject("relayCheckpoint")
+        val wsId = t.optString("workspaceId", "").trim().ifEmpty { GENERAL_WORKSPACE_ID }
+        return ThreadSummary(
+            id = id,
+            type = type,
+            name = t.optString("name", id).trim().ifEmpty { id },
+            agentId = agentId,
+            members = members,
+            workspaceId = wsId,
+            workspacePath = t.optString("workspacePath", ""),
+            totalMessages = t.optInt("totalMessages", msgs.size),
+            hasMoreBefore = t.optBoolean("hasMoreBefore", false),
+            lastMessageId = t.optLong("lastMessageId", lastMsg?.dbId ?: 0L),
+            lastMessageFrom = t.optString("lastMessageFrom", lastMsg?.from.orEmpty()),
+            lastMessagePreview = t.optString("lastMessagePreview", lastMsg?.text.orEmpty()),
+            lastMessageAt = t.optLong("lastMessageAt", lastMsg?.ts ?: 0L),
+            runStatus = t.optString("runStatus", ""),
+            workflowStatus = wfOverview?.status ?: wf?.optString("status", "").orEmpty(),
+            relayCheckpointPaused = cp?.optString("status", "") == "paused",
+            isPlatformSecretary = type == "dm" && adminAgentIds.contains(agentId),
+            needsUser = t.optBoolean("needsUserAction", t.optBoolean("needsUser", false)),
+            workflow = wfOverview,
+            messages = msgs
+        )
+    }
+
     private fun parseThreads(arr: JSONArray?, adminAgentIds: Set<String>): List<ThreadSummary> {
         if (arr == null) return emptyList()
         val out = ArrayList<ThreadSummary>(arr.length())
         for (i in 0 until arr.length()) {
-            val t = arr.optJSONObject(i) ?: continue
-            val id = t.optString("id", "").trim()
-            if (id.isEmpty()) continue
-            val type = t.optString("type", "dm")
-            val agentId = t.optString("agentId", "")
-            val membersArr = t.optJSONArray("members")
-            val members = mutableListOf<String>()
-            if (membersArr != null) {
-                for (j in 0 until membersArr.length()) {
-                    val m = membersArr.optString(j, "").trim()
-                    if (m.isNotEmpty()) members.add(m)
-                }
-            }
-            val msgs = parseMessages(t.optJSONArray("messages"), id)
-            val lastMsg = msgs.lastOrNull()
-            val wf = t.optJSONObject("workflow")
-            val wfOverview = WorkflowParser.parseWorkflowOverview(wf)
-            val cp = t.optJSONObject("relayCheckpoint")
-            val wsId = t.optString("workspaceId", "").trim().ifEmpty { GENERAL_WORKSPACE_ID }
-            out.add(
-                ThreadSummary(
-                    id = id,
-                    type = type,
-                    name = t.optString("name", id).trim().ifEmpty { id },
-                    agentId = agentId,
-                    members = members,
-                    workspaceId = wsId,
-                    workspacePath = t.optString("workspacePath", ""),
-                    totalMessages = t.optInt("totalMessages", msgs.size),
-                    hasMoreBefore = t.optBoolean("hasMoreBefore", false),
-                    lastMessageId = t.optLong("lastMessageId", lastMsg?.dbId ?: 0L),
-                    lastMessageFrom = t.optString("lastMessageFrom", lastMsg?.from.orEmpty()),
-                    lastMessagePreview = t.optString("lastMessagePreview", lastMsg?.text.orEmpty()),
-                    lastMessageAt = t.optLong("lastMessageAt", lastMsg?.ts ?: 0L),
-                    runStatus = t.optString("runStatus", ""),
-                    workflowStatus = wfOverview?.status ?: wf?.optString("status", "").orEmpty(),
-                    relayCheckpointPaused = cp?.optString("status", "") == "paused",
-                    isPlatformSecretary = type == "dm" && adminAgentIds.contains(agentId),
-                    needsUser = t.optBoolean("needsUserAction", t.optBoolean("needsUser", false)),
-                    workflow = wfOverview,
-                    messages = msgs
-                )
-            )
+            parseSingleThread(arr.optJSONObject(i), adminAgentIds)?.let { out.add(it) }
         }
         return out
     }
