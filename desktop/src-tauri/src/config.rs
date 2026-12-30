@@ -17,6 +17,10 @@ pub struct DesktopConfig {
     pub server_url: String,
     #[serde(default = "default_true")]
     pub auto_open_workbench: bool,
+    #[serde(default)]
+    pub last_low_disk_notice_at: i64,
+    #[serde(default)]
+    pub last_update_check_at: i64,
 }
 
 fn default_true() -> bool {
@@ -28,6 +32,8 @@ impl Default for DesktopConfig {
         Self {
             server_url: DEFAULT_SERVER_URL.to_string(),
             auto_open_workbench: true,
+            last_low_disk_notice_at: 0,
+            last_update_check_at: 0,
         }
     }
 }
@@ -272,6 +278,8 @@ pub fn save_desktop_config(musedesk_home: &Path, cfg: &DesktopConfig) -> Result<
     let sanitized = DesktopConfig {
         server_url: canonical_url,
         auto_open_workbench: cfg.auto_open_workbench,
+        last_low_disk_notice_at: cfg.last_low_disk_notice_at,
+        last_update_check_at: cfg.last_update_check_at,
     };
     fs::create_dir_all(musedesk_home).map_err(|e| format!("创建配置目录失败: {e}"))?;
     let target = musedesk_home.join(DESKTOP_CONFIG_FILE);

@@ -31,7 +31,7 @@ pub struct EngineMutationResult {
 }
 
 /// Defense-in-depth window check complementing `capabilities/control.json`.
-fn ensure_control_window(window: &WebviewWindow) -> Result<(), String> {
+pub(crate) fn ensure_control_window(window: &WebviewWindow) -> Result<(), String> {
     if window.label() != "control" {
         return Err("forbidden: IPC is strictly restricted to the local control window".to_string());
     }

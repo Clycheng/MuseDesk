@@ -109,6 +109,75 @@ export interface LocalTenantsSummary {
   tenants: LocalTenantMeta[];
 }
 
+export interface MaintenanceConfig {
+  autoEnabled: boolean;
+  intervalHours: number;
+  idleSessionTTLMinutes: number;
+  worktreeTTLDays: number;
+  artifactTTLDays: number;
+  optInDevCaches: boolean;
+}
+
+export interface DiskPartitionStatus {
+  path: string;
+  totalBytes: number;
+  freeBytes: number;
+  freePercent: number;
+  lowDiskAlert: boolean;
+}
+
+export interface MaintenanceItem {
+  path: string;
+  sizeBytes: number;
+  action: 'reclaimable' | 'freed' | 'skipped' | string;
+  reason?: string;
+}
+
+export interface MaintenanceCategoryReport {
+  layer: 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | string;
+  id: string;
+  label: string;
+  safeAuto: boolean;
+  itemCount: number;
+  reclaimableBytes: number;
+  freedBytes: number;
+  skippedCount: number;
+  items: MaintenanceItem[];
+}
+
+export interface MaintenanceReport {
+  mode: 'status' | 'dry_run' | 'clean' | string;
+  generatedAt: number;
+  managedBytes: number;
+  totalReclaimableBytes: number;
+  totalFreedBytes: number;
+  disk: DiskPartitionStatus;
+  config: MaintenanceConfig;
+  categories: MaintenanceCategoryReport[];
+  lastRunAt: number;
+  lastAuditSummary?: string;
+}
+
+export interface MaintenanceStatusPayload {
+  report: MaintenanceReport;
+  shouldShowLowDiskNotice: boolean;
+  lastLowDiskNoticeAt: number;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  signed: boolean;
+  notes: string;
+  pubDate: string;
+  platform: string;
+  downloadUrl: string | null;
+  sha256: string | null;
+  releaseUrl: string;
+  checkedAtMs: number;
+}
+
 export const desktopApi = {
   getStatus: () => invoke<NodeStatusSnapshot>('get_status'),
   getLogs: () => invoke<LogEntry[]>('get_logs'),
@@ -134,6 +203,15 @@ export const desktopApi = {
     invoke<EngineMutationResult>('upsert_api_engine', { input }),
   deleteApiEngine: (id: string) => invoke<EngineMutationResult>('delete_api_engine', { id }),
   listLocalTenants: () => invoke<LocalTenantsSummary>('list_local_tenants'),
+  maintenanceStatus: () => invoke<MaintenanceStatusPayload>('maintenance_status'),
+  maintenanceDryRun: (includeDevCaches = false) =>
+    invoke<MaintenanceReport>('maintenance_dry_run', { includeDevCaches }),
+  maintenanceClean: () => invoke<MaintenanceReport>('maintenance_clean'),
+  maintenanceSetAuto: (enabled: boolean) =>
+    invoke<MaintenanceConfig>('maintenance_set_auto', { enabled }),
+  dismissLowDiskNotice: () => invoke<number>('dismiss_low_disk_notice'),
+  checkForUpdates: (force = false) =>
+    invoke<UpdateCheckResult | null>('check_for_updates', { force }),
   onStatusChange: (cb: (snapshot: NodeStatusSnapshot) => void): Promise<UnlistenFn> =>
     listen<NodeStatusSnapshot>('sidecar://status', (event) => cb(event.payload)),
   onLogEntry: (cb: (entry: LogEntry) => void): Promise<UnlistenFn> =>
