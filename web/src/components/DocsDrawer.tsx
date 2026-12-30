@@ -7,20 +7,14 @@ import { DocumentPreviewFrame } from '@/components/DocumentPreviewFrame';
 import type { DocReaderState, SharedDoc, WorkspaceInfo } from '@/types/musedesk';
 
 function sourceLabel(src: string): string {
-  switch (src) {
-    case 'antigravity':
-      return 'Antigravity';
-    case 'claude':
-      return 'Claude';
-    case 'codex':
-      return 'Codex';
-    case 'musedesk':
-      return 'MuseDesk';
-    case 'workspace':
-      return '仓库文档';
-    default:
-      return src;
-  }
+  const labels: Record<string, string> = {
+    antigravity: 'Antigravity',
+    claude: 'Claude',
+    codex: 'Codex',
+    musedesk: 'MuseDesk',
+    workspace: '仓库文档',
+  };
+  return labels[src] ?? src;
 }
 
 export function DocsDrawer({
@@ -30,6 +24,7 @@ export function DocsDrawer({
   activeWorkspaceId,
   docs,
   reader,
+  isNonOwner = false,
   onRead,
   onClearReader,
   onPin,
@@ -42,6 +37,7 @@ export function DocsDrawer({
   activeWorkspaceId: string;
   docs: SharedDoc[];
   reader: DocReaderState;
+  isNonOwner?: boolean;
   onRead: (docId: string) => void;
   onClearReader: () => void;
   onPin: (docId: string, pinned: boolean) => void;
@@ -74,6 +70,7 @@ export function DocsDrawer({
       return;
     }
     setWsId(resolveDefaultWsId(activeWorkspaceId));
+    if (typeof document === 'undefined') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -169,7 +166,9 @@ export function DocsDrawer({
               {creating ? (
                 <div className="space-y-3.5">
                   <p className="text-xs leading-relaxed text-[var(--ink-2)]">
-                    文档会保存在本机 <code className="font-mono">~/.musedesk/data/workspaces/</code>（不污染你的 Git 仓库），Claude、Codex 与Antigravity三个引擎都能直接读取。
+                    {isNonOwner
+                      ? '文档会保存在当前工作空间的专属共享文档库中，空间内 AI 员工都能直接读取。'
+                      : (<>文档会保存在本机 <code className="font-mono">~/.musedesk/data/workspaces/</code>（不污染你的 Git 仓库），Claude、Codex 与Antigravity三个引擎都能直接读取。</>)}
                   </p>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[var(--ink-2)]">标题</label>
@@ -249,20 +248,18 @@ export function DocsDrawer({
                             来源：{sourceLabel(reader.doc.sourceEngine)}
                             {reader.doc.workspaceName ? ` · ${reader.doc.workspaceName}` : ''}
                           </div>
-                          <div className="truncate font-mono text-[11px] text-[var(--ink-3)]">
-                            {reader.doc.mirrorPath || reader.doc.sourcePath}
-                          </div>
+                          {!isNonOwner && (
+                            <div data-testid="doc-reader-physical-path" className="truncate font-mono text-[11px] text-[var(--ink-3)]">
+                              {reader.doc.mirrorPath || reader.doc.sourcePath}
+                            </div>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5">
                           <div className="inline-flex rounded-full bg-[var(--fill)] p-0.5">
                             <button
                               type="button"
                               onClick={() => setRawView(false)}
-                              className={`inline-flex h-6.5 items-center gap-1 rounded-full px-2 text-[11px] font-semibold transition ${
-                                !rawView
-                                  ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-2xs'
-                                  : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
-                              }`}
+                              className={`inline-flex h-6.5 items-center gap-1 rounded-full px-2 text-[11px] font-semibold transition ${!rawView ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-2xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'}`}
                             >
                               <Eye size={11} />
                               预览
@@ -270,29 +267,28 @@ export function DocsDrawer({
                             <button
                               type="button"
                               onClick={() => setRawView(true)}
-                              className={`inline-flex h-6.5 items-center gap-1 rounded-full px-2 text-[11px] font-semibold transition ${
-                                rawView
-                                  ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-2xs'
-                                  : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
-                              }`}
+                              className={`inline-flex h-6.5 items-center gap-1 rounded-full px-2 text-[11px] font-semibold transition ${rawView ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-2xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'}`}
                             >
                               <Code2 size={11} />
                               源码
                             </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const p = reader.doc?.mirrorPath || reader.doc?.sourcePath || '';
-                              navigator.clipboard?.writeText(p).catch(() => {});
-                              setCopiedPath(true);
-                              window.setTimeout(() => setCopiedPath(false), 1500);
-                            }}
-                            className="inline-flex h-7.5 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 text-[11px] font-semibold"
-                          >
-                            {copiedPath ? <Check size={12} /> : <Copy size={12} />}
-                            {copiedPath ? '已复制路径' : '复制路径'}
-                          </button>
+                          {!isNonOwner && (
+                            <button
+                              type="button"
+                              data-testid="doc-copy-path-btn"
+                              onClick={() => {
+                                const p = reader.doc?.mirrorPath || reader.doc?.sourcePath || '';
+                                navigator.clipboard?.writeText(p).catch(() => {});
+                                setCopiedPath(true);
+                                window.setTimeout(() => setCopiedPath(false), 1500);
+                              }}
+                              className="inline-flex h-7.5 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 text-[11px] font-semibold"
+                            >
+                              {copiedPath ? <Check size={12} /> : <Copy size={12} />}
+                              {copiedPath ? '已复制路径' : '复制路径'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onPin(reader.doc!.id, !reader.doc!.pinned)}
@@ -315,9 +311,9 @@ export function DocsDrawer({
                     ) : (
                       <DocumentPreviewFrame
                         content={reader.content}
-                        currentFilePath={reader.doc?.sourcePath || reader.doc?.mirrorPath}
-                        workspaceRoot={readerWorkspaceRoot}
-                        onOpenLocalFile={onOpenLocalFile}
+                        currentFilePath={isNonOwner ? undefined : reader.doc?.sourcePath || reader.doc?.mirrorPath}
+                        workspaceRoot={isNonOwner ? undefined : readerWorkspaceRoot}
+                        onOpenLocalFile={isNonOwner ? undefined : onOpenLocalFile}
                         wide={wideMode}
                         onWideChange={setWideMode}
                       />
@@ -355,9 +351,11 @@ export function DocsDrawer({
                                 <FileText size={14} className="shrink-0 text-[var(--accent)]" />
                                 <span className="truncate text-[13.5px] font-semibold">{d.title}</span>
                               </div>
-                              <div className="mt-1 line-clamp-2 text-xs text-[var(--ink-2)]">
-                                {d.summary || d.sourcePath}
-                              </div>
+                              {(isNonOwner ? d.summary : d.summary || d.sourcePath) && (
+                                <div data-testid={`doc-list-subtitle-${d.id}`} className="mt-1 line-clamp-2 text-xs text-[var(--ink-2)]">
+                                  {isNonOwner ? d.summary : d.summary || d.sourcePath}
+                                </div>
+                              )}
                               <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-3)]">
                                 <span className="rounded-full bg-[var(--surface-solid)] px-2 py-0.5 font-medium">
                                   {sourceLabel(d.sourceEngine)}

@@ -217,7 +217,7 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
         </button>
       )}
 
-      {showGitDiffEntry && !isSharedMember && activeThread && (
+      {showGitDiffEntry && !isNonOwner && activeThread && (
         <button
           type="button"
           data-testid="topbar-diff-btn"
@@ -243,6 +243,7 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
           activeThread={activeThread}
           isSimple={isSimple}
           isSharedMember={isSharedMember}
+          isNonOwner={isNonOwner}
           uiMode={uiMode}
           visibleDocsCount={visibleDocsCount}
           showGitDiffEntry={showGitDiffEntry}

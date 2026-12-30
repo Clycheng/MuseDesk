@@ -65,9 +65,13 @@ vi.mock('@/lib/i18n', () => ({
   }),
 }));
 
+import { DocsDrawer } from '@/components/DocsDrawer';
+import { DocumentPreviewFrame } from '@/components/DocumentPreviewFrame';
 import { CreateAgentEngineSection } from '@/features/agents/modals/CreateAgentEngineSection';
+import { CreateAgentModal } from '@/features/agents/modals/CreateAgentModal';
 import { canOpenHubForHost } from '@/features/hub/HubModal';
 import { SidebarBottomDock } from '@/features/sidebar/SidebarBottomDock';
+import { TalentPrereqBanner } from '@/features/talent/TalentStatusBanners';
 import { WorkspaceIsolationModal } from '@/features/workspace/WorkspaceIsolationModal';
 import { hostWS } from '@/lib/ws';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
@@ -502,5 +506,183 @@ describe('Wave 6R-2 US-03T3 Web isolated-tenant UX, predicates & safety guardrai
     expect(syncedHost?.accessMode).toBe('isolated_tenant');
     expect(syncedHost?.tenantId).toBe('ten_synced');
     expect(wsSendSpy).not.toHaveBeenCalledWith('agent.genesis.status', expect.anything(), expect.anything(), expect.anything());
+    expect(wsSendSpy).toHaveBeenCalledWith('engines.list', '', '', {});
+  });
+
+  it('P0-1 E2E: isolated_tenant host without engines triggers engines.list, hydrates Node customEngines (id field, zero builtin), and unlocks CreateAgentModal', () => {
+    const wsSendSpy = vi.spyOn(hostWS, 'send').mockReturnValue(true);
+    const bareIsoHost: Host = {
+      ...ISOLATED_HOST,
+      id: 'h_bare_iso',
+      name: 'Owner Mac (Isolated)',
+      tenantId: 'ten_e2e_1',
+      engines: {
+        Claude: { logged: false, installed: false, account: '' },
+        Codex: { logged: false, installed: false, account: '' },
+        Antigravity: { logged: false, installed: false, account: '' },
+      },
+      engineCatalog: [],
+    };
+    useWorkspaceStore.setState({ hosts: [bareIsoHost], activeHostId: bareIsoHost.id, probingEngines: true });
+
+    // Before hydration: CreateAgentModal submit button is disabled and triggers engines.list refresh
+    resetHooks();
+    const onCreateSpy = vi.fn();
+    const modalBefore = renderHooked(() =>
+      CreateAgentModal({
+        open: true,
+        onClose: () => {},
+        host: bareIsoHost,
+        existingCount: 0,
+        wsStatus: 'connected',
+        probingEngines: false,
+        onCreate: onCreateSpy,
+      }),
+    );
+    expect(findByTestId(modalBefore, 'create-agent-submit-btn')?.props.disabled).toBe(true);
+    expect(wsSendSpy).toHaveBeenCalledWith('engines.list', '', '', {});
+
+    // host.state also requests engines.list (and never agent.genesis.status)
+    wsSendSpy.mockClear();
+    useWorkspaceStore.getState().handleEnvelope({
+      v: 1,
+      type: 'host.state',
+      hostId: bareIsoHost.id,
+      body: { accessRole: 'member', accessMode: 'isolated_tenant', tenantId: 'ten_e2e_1', agents: [], threads: [], workspaces: [] },
+    });
+    expect(wsSendSpy).toHaveBeenCalledWith('engines.list', '', '', {});
+    expect(wsSendSpy).not.toHaveBeenCalledWith('agent.genesis.status', expect.anything(), expect.anything(), expect.anything());
+
+    // Consume real Node engines.list.result (note `id` field instead of `engine`, plus ignored `builtinEngines`)
+    useWorkspaceStore.getState().handleEnvelope({
+      v: 1,
+      type: 'engines.list.result',
+      hostId: bareIsoHost.id,
+      body: {
+        ok: true,
+        configPath: '',
+        builtinEngines: [{ engine: 'claude', loggedIn: true, installed: true, kind: 'builtin_cli' }],
+        customEngines: [
+          {
+            id: 'api-kimi',
+            displayName: 'Kimi K2',
+            kind: 'api_openai',
+            provider: 'moonshot',
+            model: 'kimi-k2',
+            enabled: true,
+            loggedIn: true,
+            source: 'host_proxy',
+          },
+        ],
+      },
+    });
+
+    const hydratedHost = useWorkspaceStore.getState().hosts.find((h) => h.id === bareIsoHost.id)!;
+    expect(useWorkspaceStore.getState().probingEngines).toBe(false);
+    expect(hydratedHost.engineCatalog?.filter((e) => e.loggedIn).map((e) => e.engine)).toEqual(['api-kimi']);
+    expect(hydratedHost.engines['api-kimi']?.logged).toBe(true);
+    expect(hydratedHost.engines.Claude?.logged).toBe(false);
+
+    // After hydration: CreateAgentModal unlocks and submits with api-kimi
+    resetHooks();
+    const modalAfter = renderHooked(() =>
+      CreateAgentModal({
+        open: true,
+        onClose: () => {},
+        host: hydratedHost,
+        existingCount: 0,
+        wsStatus: 'connected',
+        probingEngines: false,
+        onCreate: onCreateSpy,
+      }),
+    );
+    const submitBtn = findByTestId(modalAfter, 'create-agent-submit-btn');
+    expect(submitBtn?.props.disabled).toBe(false);
+    (submitBtn?.props.onClick as () => void)();
+    expect(onCreateSpy).toHaveBeenCalledWith(expect.any(String), expect.any(String), 'api-kimi', undefined, expect.anything());
+  });
+
+  it('P1-1 & P2: DocsDrawer redacts host physical paths for non-owners and TalentPrereqBanner hides host engine button', () => {
+    const secretPath = '/Users/owner_secret/.musedesk/tenants/ten_1/workspaces/ws_1/spec.md';
+    const doc = {
+      id: 'doc_1',
+      workspaceId: 'ws_1',
+      workspaceName: '空间 1',
+      title: '团队计划',
+      summary: '',
+      sourceEngine: 'musedesk' as const,
+      sourcePath: secretPath,
+      mirrorPath: secretPath,
+      pinned: true,
+      updatedAt: 1735550000,
+    };
+
+    // 1. Non-owner list view: never falls back to sourcePath
+    resetHooks();
+    const listTree = renderHooked(() =>
+      DocsDrawer({
+        open: true,
+        onClose: () => {},
+        workspaces: [WS_ALPHA],
+        activeWorkspaceId: 'all',
+        docs: [doc],
+        reader: { docId: '', doc: null, loading: false, content: '' },
+        isNonOwner: true,
+        onRead: () => {},
+        onClearReader: () => {},
+        onPin: () => {},
+        onSave: () => true,
+      }),
+    );
+    expect(findByTestId(listTree, 'doc-list-subtitle-doc_1')).toBeNull();
+
+    // 2. Non-owner reader view: hides physical path, copy-path button, and strips paths passed to DocumentPreviewFrame
+    resetHooks();
+    const readerTree = renderHooked(() =>
+      DocsDrawer({
+        open: true,
+        onClose: () => {},
+        workspaces: [WS_ALPHA],
+        activeWorkspaceId: 'all',
+        docs: [doc],
+        reader: { docId: 'doc_1', loading: false, content: '# Plan', doc },
+        isNonOwner: true,
+        onRead: () => {},
+        onClearReader: () => {},
+        onPin: () => {},
+        onSave: () => true,
+        onOpenLocalFile: () => {},
+      }),
+    );
+    expect(findByTestId(readerTree, 'doc-reader-physical-path')).toBeNull();
+    expect(findByTestId(readerTree, 'doc-copy-path-btn')).toBeNull();
+    const previewEl = findByType<{ currentFilePath?: string; workspaceRoot?: string; onOpenLocalFile?: unknown }>(
+      readerTree,
+      DocumentPreviewFrame,
+    );
+    expect(previewEl?.props.currentFilePath).toBeUndefined();
+    expect(previewEl?.props.workspaceRoot).toBeUndefined();
+    expect(previewEl?.props.onOpenLocalFile).toBeUndefined();
+
+    // 3. P2: TalentPrereqBanner hides configure-engine button for non-owner
+    const bannerTree = TalentPrereqBanner({
+      prereqReady: false,
+      hostOnline: true,
+      isNonOwner: true,
+      variant: 'modal',
+      onClose: () => {},
+      onOpenWizard: () => {},
+      onOpenEngines: () => {},
+    });
+    const collectButtonCount = (node: ReactNode): number => {
+      if (!node || typeof node !== 'object') return 0;
+      if (Array.isArray(node)) return node.reduce((n, item) => n + collectButtonCount(item), 0);
+      if (isValidElement(node)) {
+        const self = node.type === 'button' ? 1 : 0;
+        return self + collectButtonCount((node.props as { children?: ReactNode }).children);
+      }
+      return 0;
+    };
+    expect(collectButtonCount(bannerTree)).toBe(0);
   });
 });

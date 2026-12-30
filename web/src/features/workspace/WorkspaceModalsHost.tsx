@@ -147,6 +147,7 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
         activeWorkspaceId={nav.activeDocsWorkspaceId}
         docs={sharedDocs}
         reader={docReader}
+        isNonOwner={isNonOwner}
         onRead={readDoc}
         onClearReader={clearDocReader}
         onPin={pinDoc}

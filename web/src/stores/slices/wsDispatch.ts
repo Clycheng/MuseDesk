@@ -1,4 +1,5 @@
 import { mapEngineList, normalizeEngineCatalog } from '@/lib/constants';
+import { isIsolatedTenantHost } from '@/features/team/teamApi';
 import { compareSemver, isUpgradeBusyPhase, type NodeUpgradeState } from '@/lib/nodeUpgrade';
 import { hostWS, sendHostSync } from '@/lib/ws';
 import {
@@ -201,6 +202,39 @@ export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchS
           nodeUpgrades: nextUpgrades,
           ...(hasEngines ? { probingEngines: false } : {}),
         });
+        return;
+      }
+
+      if (env.type === 'engines.list.result') {
+        const targetHost = get().hosts.find((h) => h.id === hostId);
+        if (targetHost && isIsolatedTenantHost(targetHost) && b.ok !== false && Array.isArray(b.customEngines)) {
+          const rawEngines: EngineInfo[] = [];
+          for (const item of b.customEngines as Array<Record<string, unknown>>) {
+            if (!item || typeof item !== 'object') continue;
+            const engineId = String(item.id || item.engine || '').trim();
+            if (!engineId) continue;
+            rawEngines.push({
+              engine: engineId,
+              installed: true,
+              loggedIn: item.loggedIn !== false && item.enabled !== false,
+              displayName: typeof item.displayName === 'string' ? item.displayName : undefined,
+              kind: (typeof item.kind === 'string' && item.kind ? item.kind : 'api_openai') as EngineInfo['kind'],
+              provider: typeof item.provider === 'string' ? item.provider : undefined,
+              model: typeof item.model === 'string' ? item.model : undefined,
+              accentColor: typeof item.accentColor === 'string' ? item.accentColor : undefined,
+              contextWindow: typeof item.contextWindow === 'number' ? item.contextWindow : undefined,
+              enabled: item.enabled !== false,
+              capabilities: item.capabilities && typeof item.capabilities === 'object' ? (item.capabilities as EngineInfo['capabilities']) : undefined,
+              source: typeof item.source === 'string' ? item.source : 'host_proxy',
+            });
+          }
+          const mapped = mapEngineList(rawEngines);
+          const catalog = normalizeEngineCatalog(rawEngines);
+          set({
+            hosts: get().hosts.map((h) => (h.id === hostId ? { ...h, engines: mapped, engineCatalog: catalog } : h)),
+            probingEngines: false,
+          });
+        }
         return;
       }
 

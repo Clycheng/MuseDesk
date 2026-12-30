@@ -13,7 +13,7 @@ import {
 import { isIsolatedTenantHost } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
-import type { WsConnectionStatus } from '@/lib/ws';
+import { hostWS, type WsConnectionStatus } from '@/lib/ws';
 import { AgentAvatar } from '@/components/Avatar';
 import { ModalShell } from '@/components/ModalShell';
 import { CreateAgentEngineSection } from '@/features/agents/modals/CreateAgentEngineSection';
@@ -144,6 +144,15 @@ export function CreateAgentModal({
     }
   }, [open, host, engine, engineTouched, isIsolatedTenant]);
 
+  const hostId = host?.id;
+  const hostOnline = Boolean(host && host.status === 'online' && wsStatus === 'connected');
+  useEffect(() => {
+    if (open && isIsolatedTenant && hostOnline && getCustomApiEngines(host).length === 0) {
+      hostWS.send('engines.list', '', '', {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, isIsolatedTenant, hostOnline, hostId]);
+
   const handleSelectPreset = (nextKey: string) => {
     const nextPreset = getRolePreset(nextKey);
     if (!nextPreset) return;
@@ -164,7 +173,6 @@ export function CreateAgentModal({
     : isEngineReady(host, resolvedEngine);
   const selectedIsBuiltin = isBuiltinEngine(resolvedEngine);
   const isConnecting = wsStatus === 'connecting' || wsStatus === 'reconnecting';
-  const hostOnline = Boolean(host && host.status === 'online' && wsStatus === 'connected');
   const canCreate = hostOnline && !probingEngines && logged && !creating;
 
   const buttonLabel = creating
@@ -365,6 +373,7 @@ export function CreateAgentModal({
         </button>
         <button
           type="button"
+          data-testid="create-agent-submit-btn"
           disabled={!canCreate}
           onClick={() => {
             const finalRole = langKey === 'en' ? activePreset.labelEn : activePreset.labelZh;

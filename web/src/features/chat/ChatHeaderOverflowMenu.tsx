@@ -10,6 +10,7 @@ export function ChatHeaderOverflowMenu({
   activeThread,
   isSimple,
   isSharedMember = false,
+  isNonOwner = false,
   uiMode,
   visibleDocsCount,
   showGitDiffEntry,
@@ -28,6 +29,7 @@ export function ChatHeaderOverflowMenu({
   activeThread: Thread | null;
   isSimple: boolean;
   isSharedMember?: boolean;
+  isNonOwner?: boolean;
   uiMode: UIMode;
   visibleDocsCount: number;
   showGitDiffEntry: boolean;
@@ -128,7 +130,7 @@ export function ChatHeaderOverflowMenu({
               </button>
             )}
 
-            {showGitDiffEntry && !isSharedMember && activeThread && (
+            {showGitDiffEntry && !isNonOwner && activeThread && (
               <button
                 type="button"
                 data-testid="mobile-more-diff-btn"

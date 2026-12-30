@@ -17,6 +17,7 @@ import {
   viewerState,
 } from '@/stores/slices/storeHelpers';
 import { reconcileSelectedWorkspaceId } from '@/features/sidebar/workspaceScope';
+import { isIsolatedTenantHost } from '@/features/team/teamApi';
 import {
   mapRelayCheckpointFromWire,
   mapRelayReceiptsFromWire,
@@ -466,5 +467,7 @@ export function handleHostStateEnvelope(
   const isMemberView = b.accessRole === 'member' || activeHost?.accessRole === 'member';
   if (!isMemberView) {
     hostWS.send('agent.genesis.status', '', '', {});
+  } else if (isIsolatedTenantHost(activeHost)) {
+    hostWS.send('engines.list', '', '', {});
   }
 }

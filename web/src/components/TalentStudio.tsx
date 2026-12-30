@@ -8,6 +8,7 @@ import { TalentImportView } from '@/features/talent/TalentImportView';
 import { TalentPresetDetailView } from '@/features/talent/TalentPresetDetailView';
 import { TalentRevealView } from '@/features/talent/TalentRevealView';
 import { TalentPrereqBanner, TalentQuickOnboardingCard, TalentRecoveryBanner } from '@/features/talent/TalentStatusBanners';
+import { isNonOwnerHost } from '@/features/team/teamApi';
 import type { TalentStudioProps } from '@/features/talent/talentStudioTypes';
 import { useTalentStudioState } from '@/features/talent/useTalentStudioState';
 
@@ -25,6 +26,7 @@ export function TalentStudio(props: TalentStudioProps) {
     <TalentPrereqBanner
       prereqReady={st.prereqReady}
       hostOnline={st.hostOnline}
+      isNonOwner={isNonOwnerHost(host)}
       variant={variant}
       onClose={onClose}
       onOpenWizard={onOpenWizard}

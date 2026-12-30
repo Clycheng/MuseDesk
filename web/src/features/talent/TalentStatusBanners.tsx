@@ -8,6 +8,7 @@ import type { QuickHireInfo } from './talentStudioTypes';
 export function TalentPrereqBanner({
   prereqReady,
   hostOnline,
+  isNonOwner = false,
   variant,
   onClose,
   onOpenWizard,
@@ -15,6 +16,7 @@ export function TalentPrereqBanner({
 }: {
   prereqReady: boolean;
   hostOnline: boolean;
+  isNonOwner?: boolean;
   variant: 'embedded' | 'modal';
   onClose: () => void;
   onOpenWizard: () => void;
@@ -32,20 +34,24 @@ export function TalentPrereqBanner({
         <span className="font-medium leading-relaxed">
           {!hostOnline
             ? pick('你的电脑当前未在线，暂时无法发起创生或雇佣。', 'Your computer is offline. Connect it to hire or create an AI employee.')
-            : pick('还没有就绪的 AI 模型引擎，配置好即可现场创生 AI 员工。', 'No AI model engine is ready yet. Configure one to create AI employees locally.')}
+            : isNonOwner
+              ? pick('当前独立隔离区尚未分配可用的代理 API 引擎，请联系主机拥有者开启兼容 API 引擎。', 'No proxy API engine is enabled for this isolated workspace yet. Contact the host owner.')
+              : pick('还没有就绪的 AI 模型引擎，配置好即可现场创生 AI 员工。', 'No AI model engine is ready yet. Configure one to create AI employees locally.')}
         </span>
       </div>
-      <button
-        type="button"
-        onClick={() => {
-          if (variant === 'modal') onClose();
-          if (!hostOnline) onOpenWizard();
-          else onOpenEngines();
-        }}
-        className="inline-flex h-8 shrink-0 items-center rounded-full bg-amber-900/12 px-3.5 text-xs font-semibold text-[#92400e] transition hover:bg-amber-900/20 dark:bg-amber-300/15 dark:text-[#fcd34d]"
-      >
-        {!hostOnline ? pick('连接电脑', 'Connect Computer') : pick('去配置引擎', 'Configure Engine')}
-      </button>
+      {!isNonOwner && (
+        <button
+          type="button"
+          onClick={() => {
+            if (variant === 'modal') onClose();
+            if (!hostOnline) onOpenWizard();
+            else onOpenEngines();
+          }}
+          className="inline-flex h-8 shrink-0 items-center rounded-full bg-amber-900/12 px-3.5 text-xs font-semibold text-[#92400e] transition hover:bg-amber-900/20 dark:bg-amber-300/15 dark:text-[#fcd34d]"
+        >
+          {!hostOnline ? pick('连接电脑', 'Connect Computer') : pick('去配置引擎', 'Configure Engine')}
+        </button>
+      )}
     </div>
   );
 }
