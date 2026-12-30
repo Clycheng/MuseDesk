@@ -130,8 +130,14 @@ func TestL2LogCopyTruncatePreservesInodeAndWALCheckpoint(t *testing.T) {
 	if _, err := writer.WriteString(strings.Repeat("A", 4096)); err != nil {
 		t.Fatal(err)
 	}
-	// Seed an excess .4 backup that must be pruned.
-	if err := os.WriteFile(logPath+".4", []byte("stale-backup-4"), 0o600); err != nil {
+	// Seed existing .2/.3 (so .2->.3 evicts .3) and an excess .4 backup that must be pruned.
+	if err := os.WriteFile(logPath+".2", []byte(strings.Repeat("B", 1024)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath+".3", []byte(strings.Repeat("C", 2048)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath+".4", []byte(strings.Repeat("D", 512)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -159,8 +165,9 @@ func TestL2LogCopyTruncatePreservesInodeAndWALCheckpoint(t *testing.T) {
 		t.Fatalf("RunSafeClean failed: %v", err)
 	}
 	l2 := findCategory(t, rep, "L2")
-	if l2.FreedBytes < 4096 {
-		t.Fatalf("expected >=4096 freed bytes in L2, got %d", l2.FreedBytes)
+	// Net freed bytes from logs = evicted .3 (2048) + pruned .4 (512) = 2560 (plus any WAL bytes).
+	if l2.FreedBytes < 2560 {
+		t.Fatalf("expected >=2560 net freed bytes in L2, got %d", l2.FreedBytes)
 	}
 	if _, err := os.Stat(logPath + ".1"); err != nil {
 		t.Fatalf("expected rotated backup .1: %v", err)

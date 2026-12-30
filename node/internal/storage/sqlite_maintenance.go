@@ -52,6 +52,36 @@ func (s *Store) CheckpointWAL() (beforeBytes, afterBytes int64, busy bool, err e
 	return beforeBytes, afterBytes, busyFlag != 0, nil
 }
 
+// ListRegisteredCWDs returns distinct non-empty workspace_path values referenced by
+// registered agents or threads so offline L1 worktree GC honors Gate 4 protection.
+func (s *Store) ListRegisteredCWDs() ([]string, error) {
+	if s == nil || s.db == nil {
+		return nil, os.ErrInvalid
+	}
+	rows, err := s.db.Query(`
+SELECT DISTINCT workspace_path FROM agents WHERE TRIM(workspace_path) != ''
+UNION
+SELECT DISTINCT workspace_path FROM threads WHERE TRIM(workspace_path) != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var cwds []string
+	for rows.Next() {
+		var p string
+		if scanErr := rows.Scan(&p); scanErr != nil {
+			return nil, scanErr
+		}
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			cwds = append(cwds, trimmed)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return cwds, nil
+}
+
 // ListReferencedAttachmentNames collects every attachment filename/path/id referenced by
 // existing messages (attachments_json, text, and steps) so L3 orphan cleanup NEVER deletes live attachments.
 func (s *Store) ListReferencedAttachmentNames() (map[string]bool, error) {

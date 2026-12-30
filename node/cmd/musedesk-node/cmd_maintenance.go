@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +16,8 @@ import (
 	"github.com/musedesk/musedesk/node/internal/storage"
 	"github.com/spf13/cobra"
 )
+
+var errAttachmentStoreUnavailable = errors.New("attachment store unavailable")
 
 func newMaintenanceCmd() *cobra.Command {
 	var dataDir string
@@ -53,25 +56,30 @@ func openOfflineMaintenance(dataDirOverride string) (*maintenance.Scheduler, fun
 		return nil, func() {}, err
 	}
 	var st *storage.Store
+	var openErr error
 	if _, statErr := os.Stat(filepath.Join(dataDir, "node.db")); statErr == nil {
-		if opened, openErr := storage.Open(dataDir); openErr == nil {
-			st = opened
-		}
+		st, openErr = storage.Open(dataDir)
 	}
 	cleanup := func() {
 		if st != nil {
 			_ = st.Close()
 		}
 	}
+	var cachedCWDs []string
+	var cwdsErr error
+	if st != nil {
+		cachedCWDs, cwdsErr = st.ListRegisteredCWDs()
+	}
 	sched := maintenance.NewScheduler(maintenance.Hooks{
-		BaseDir: baseDir,
-		DataDir: dataDir,
+		BaseDir:    baseDir,
+		DataDir:    dataDir,
+		ActiveCWDs: func() []string { return cachedCWDs },
 		ListWorkspaceRoots: func() []string {
-			if st == nil {
+			if st == nil || cwdsErr != nil {
 				return nil
 			}
-			wss, err := st.ListWorkspaces()
-			if err != nil {
+			wss, listErr := st.ListWorkspaces()
+			if listErr != nil {
 				return nil
 			}
 			roots := make([]string, 0, len(wss))
@@ -84,13 +92,16 @@ func openOfflineMaintenance(dataDirOverride string) (*maintenance.Scheduler, fun
 		},
 		ReferencedAttachments: func() (map[string]bool, error) {
 			if st == nil {
-				return map[string]bool{}, nil
+				if openErr != nil {
+					return nil, openErr
+				}
+				return nil, errAttachmentStoreUnavailable
 			}
 			return st.ListReferencedAttachmentNames()
 		},
 		CheckpointWAL: func() (int64, int64, bool, error) {
 			if st == nil {
-				return 0, 0, false, nil
+				return 0, 0, openErr != nil, nil
 			}
 			return st.CheckpointWAL()
 		},
@@ -151,7 +162,9 @@ func newMaintenanceConfigCmd(dataDir *string) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return encodePrettyJSON(cmd.OutOrStdout(), cfg)
+				enc := json.NewEncoder(cmd.OutOrStdout())
+				enc.SetIndent("", "  ")
+				return enc.Encode(cfg)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "autoEnabled=%v intervalHours=%d idleSessionTTLMinutes=%d\n",
 				cfg.AutoEnabled, cfg.IntervalHours, cfg.IdleSessionTTLMinutes)
@@ -165,16 +178,12 @@ func newMaintenanceConfigCmd(dataDir *string) *cobra.Command {
 
 func writeMaintenanceOutput(w io.Writer, report protocol.MaintenanceReport, asJSON bool) error {
 	if asJSON {
-		return encodePrettyJSON(w, report)
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(report)
 	}
 	_, err := fmt.Fprintf(w, "mode=%s managed=%dB reclaimable=%dB freed=%dB diskFree=%dB(%.1f%%) lowDisk=%v\n",
 		report.Mode, report.ManagedBytes, report.TotalReclaimableBytes, report.TotalFreedBytes,
 		report.Disk.FreeBytes, report.Disk.FreePercent, report.Disk.LowDiskAlert)
 	return err
-}
-
-func encodePrettyJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
 }

@@ -30,22 +30,23 @@ func (s *Scheduler) runLogsAndWAL(apply bool) protocol.MaintenanceCategoryReport
 			continue
 		}
 		if info.Size() > maxLogBytes {
+			evicted := rotationEvictedBytes(logPath, DefaultMaxLogBackups)
 			if !apply {
 				cat.ItemCount++
-				cat.ReclaimableBytes += info.Size()
+				cat.ReclaimableBytes += evicted
 				cat.Items = append(cat.Items, protocol.MaintenanceItem{
-					Path: logPath, SizeBytes: info.Size(), Action: "reclaimable", Reason: "log_exceeds_limit",
+					Path: logPath, SizeBytes: evicted, Action: "reclaimable", Reason: "log_exceeds_limit",
 				})
-			} else if err := copyAndTruncateLog(logPath, DefaultMaxLogBackups); err != nil {
+			} else if freedByRotate, err := copyAndTruncateLog(logPath, DefaultMaxLogBackups); err != nil {
 				cat.SkippedCount++
 				cat.Items = append(cat.Items, protocol.MaintenanceItem{
 					Path: logPath, SizeBytes: info.Size(), Action: "skipped", Reason: "log_rotate_failed",
 				})
 			} else {
 				cat.ItemCount++
-				cat.FreedBytes += info.Size()
+				cat.FreedBytes += freedByRotate
 				cat.Items = append(cat.Items, protocol.MaintenanceItem{
-					Path: logPath, SizeBytes: info.Size(), Action: "freed", Reason: "copy_and_truncate_rotated",
+					Path: logPath, SizeBytes: freedByRotate, Action: "freed", Reason: "copy_and_truncate_rotated",
 				})
 			}
 		}
@@ -86,9 +87,28 @@ func (s *Scheduler) discoverManagedLogFiles() []string {
 	return files
 }
 
+func rotationEvictedBytes(logPath string, maxBackups int) int64 {
+	if maxBackups < 2 {
+		return backupFileSize(logPath, 1)
+	}
+	if _, err := os.Stat(logPath + "." + strconv.Itoa(maxBackups-1)); err != nil {
+		return 0
+	}
+	return backupFileSize(logPath, maxBackups)
+}
+
+func backupFileSize(logPath string, idx int) int64 {
+	if info, err := os.Stat(logPath + "." + strconv.Itoa(idx)); err == nil && !info.IsDir() {
+		return info.Size()
+	}
+	return 0
+}
+
 // copyAndTruncateLog copies active log contents to .1 (shifting .1->.2->.3) and truncates
 // the original file in-place so open daemon/launchd file descriptors keep writing safely.
-func copyAndTruncateLog(logPath string, maxBackups int) error {
+// Net disk space is freed only when an existing .maxBackups archive is overwritten/evicted.
+func copyAndTruncateLog(logPath string, maxBackups int) (int64, error) {
+	evictedBytes := rotationEvictedBytes(logPath, maxBackups)
 	for i := maxBackups; i >= 2; i-- {
 		src := logPath + "." + strconv.Itoa(i-1)
 		dst := logPath + "." + strconv.Itoa(i)
@@ -98,9 +118,12 @@ func copyAndTruncateLog(logPath string, maxBackups int) error {
 	}
 	dst1 := logPath + ".1"
 	if err := copyFileContents(logPath, dst1); err != nil {
-		return err
+		return 0, err
 	}
-	return os.Truncate(logPath, 0)
+	if err := os.Truncate(logPath, 0); err != nil {
+		return 0, err
+	}
+	return evictedBytes, nil
 }
 
 func copyFileContents(src, dst string) error {

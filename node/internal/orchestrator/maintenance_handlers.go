@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"time"
@@ -82,7 +83,7 @@ func (o *Orchestrator) collectMaintenanceWorkspaceRoots() []string {
 
 func (o *Orchestrator) collectMaintenanceReferencedAttachments() (map[string]bool, error) {
 	if o.store == nil {
-		return map[string]bool{}, nil
+		return nil, errors.New("store_unavailable")
 	}
 	return o.store.ListReferencedAttachmentNames()
 }
