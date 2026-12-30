@@ -55,7 +55,7 @@ fun TeamInviteSheet(
     onCreateInvite: (scopeType: String, scopeId: String, scopeName: String) -> Unit,
     onRevokeInvite: (String) -> Unit,
     onRemoveMember: (String) -> Unit,
-    onUpdateMemberScope: (memberId: String, scopeType: String, scopeId: String, scopeName: String) -> Unit,
+    onUpdateMemberScope: (memberId: String, scopeType: String, scopeId: String, scopeName: String, onResult: (Boolean, String) -> Unit) -> Unit,
     onCopiedToast: (String) -> Unit
 ) {
     if (state.isSharedMember) return
@@ -69,6 +69,8 @@ fun TeamInviteSheet(
         )
     }
     var editingMember by remember { mutableStateOf<TeamMemberItem?>(null) }
+    var editSubmitting by remember { mutableStateOf(false) }
+    var editError by remember { mutableStateOf("") }
     var removingMember by remember { mutableStateOf<TeamMemberItem?>(null) }
 
     LaunchedEffect(state.activeHostId) { onLoadAccess() }
@@ -248,7 +250,7 @@ fun TeamInviteSheet(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier
-                                    .clickable { editingMember = m }
+                                    .clickable { editSubmitting = false; editError = ""; editingMember = m }
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                             Text(
@@ -310,12 +312,22 @@ fun TeamInviteSheet(
             member = target,
             workspaceOptions = workspaceChoices,
             groupOptions = groupChoices,
-            loading = state.teamLoading,
+            loading = editSubmitting || state.teamLoading,
+            errorText = editError,
             onConfirm = { stype, sid, sname ->
-                editingMember = null
-                onUpdateMemberScope(target.id, stype, sid, sname)
+                editSubmitting = true
+                editError = ""
+                onUpdateMemberScope(target.id, stype, sid, sname) { ok, err ->
+                    editSubmitting = false
+                    if (ok) {
+                        editingMember = null
+                        editError = ""
+                    } else {
+                        editError = err.ifBlank { "更新授权范围失败，请稍后重试" }
+                    }
+                }
             },
-            onDismiss = { editingMember = null }
+            onDismiss = { if (!editSubmitting) { editingMember = null; editError = "" } }
         )
     }
 

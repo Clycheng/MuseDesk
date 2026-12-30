@@ -39,6 +39,7 @@ fun EditTeamMemberScopeDialog(
     workspaceOptions: List<TeamScopeOption>,
     groupOptions: List<TeamScopeOption>,
     loading: Boolean,
+    errorText: String = "",
     onConfirm: (scopeType: String, scopeId: String, scopeName: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -61,11 +62,11 @@ fun EditTeamMemberScopeDialog(
                 Row(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.bgSecondaryFill).padding(3.dp)
                 ) {
-                    DialogScopePill("工作区", scopeType == "workspace", Modifier.weight(1f)) {
+                    DialogScopePill("工作区", scopeType == "workspace", !loading, Modifier.weight(1f)) {
                         scopeType = "workspace"
                         selectedId = workspaceOptions.firstOrNull()?.id.orEmpty()
                     }
-                    DialogScopePill("单群", scopeType == "group", Modifier.weight(1f)) {
+                    DialogScopePill("单群", scopeType == "group", !loading && groupOptions.isNotEmpty(), Modifier.weight(1f)) {
                         if (groupOptions.isNotEmpty()) {
                             scopeType = "group"
                             selectedId = groupOptions.first().id
@@ -81,7 +82,7 @@ fun EditTeamMemberScopeDialog(
                         activeOptions.forEachIndexed { idx, opt ->
                             val picked = resolved?.id == opt.id
                             Row(
-                                modifier = Modifier.fillMaxWidth().clickable { selectedId = opt.id }.padding(horizontal = 12.dp, vertical = 11.dp),
+                                modifier = Modifier.fillMaxWidth().clickable(enabled = !loading) { selectedId = opt.id }.padding(horizontal = 12.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(opt.name, color = colors.inkPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
@@ -90,6 +91,15 @@ fun EditTeamMemberScopeDialog(
                             if (idx < activeOptions.lastIndex) HairlineDivider(startIndent = 12.dp)
                         }
                     }
+                }
+                if (errorText.isNotBlank()) {
+                    Text(
+                        text = errorText,
+                        color = colors.danger,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(colors.danger.copy(alpha = 0.1f)).padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
                 }
             }
         },
@@ -133,10 +143,10 @@ fun ConfirmRemoveMemberDialog(
 }
 
 @Composable
-private fun DialogScopePill(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun DialogScopePill(label: String, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = LocalMuseDeskColors.current
     Box(
-        modifier = modifier.height(32.dp).clip(RoundedCornerShape(8.dp)).background(if (selected) colors.bgSurface else Color.Transparent).clickable(onClick = onClick),
+        modifier = modifier.height(32.dp).clip(RoundedCornerShape(8.dp)).background(if (selected) colors.bgSurface else Color.Transparent).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(label, color = if (selected) colors.inkPrimary else colors.inkSecondary, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)

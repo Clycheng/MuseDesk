@@ -46,6 +46,8 @@ object SearchAndSchedulesHelper {
         "schedules.state" -> reduceSchedulesState(state, body)
         "schedules.action.result" -> reduceScheduleActionResult(state, body)
         "team.bundle.import.result" -> reduceTeamBundleImportResult(state, body)
+        "doc.list.result" -> WorkspaceDocsReducer.reduceDocListResult(state, body)
+        "doc.read.result" -> WorkspaceDocsReducer.reduceDocReadResult(state, body)
         else -> null
     }
 

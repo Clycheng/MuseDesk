@@ -6,6 +6,7 @@ import cc.musedesk.app.core.HostStateSnapshot
 import cc.musedesk.app.core.HostSummary
 import cc.musedesk.app.core.MessageDetailsParser
 import cc.musedesk.app.core.ProtocolParser
+import cc.musedesk.app.core.WorkspaceDocsState
 import cc.musedesk.app.core.WorkspaceSearchState
 import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.core.buildHubBundleImportBody
@@ -81,7 +82,8 @@ internal object ControllerActionHelpers {
         schedulesLoading = false,
         pendingScheduleIds = emptySet(),
         hubImporting = false,
-        hubImportFeedback = ""
+        hubImportFeedback = "",
+        docsState = WorkspaceDocsState()
     )
 
     fun applyWsStateChange(current: MuseDeskUiState, conn: WsConnState, notice: String?): MuseDeskUiState {
@@ -94,6 +96,7 @@ internal object ControllerActionHelpers {
             schedulesLoading = if (clearTransient) false else current.schedulesLoading,
             pendingScheduleIds = if (clearTransient) emptySet() else current.pendingScheduleIds,
             hubImporting = if (clearTransient) false else current.hubImporting,
+            docsState = if (clearTransient) WorkspaceDocsReducer.clearDocsOnDisconnect(current) else current.docsState,
             toastMessage = if (conn == WsConnState.REVOKED && !notice.isNullOrBlank()) notice else current.toastMessage
         )
     }

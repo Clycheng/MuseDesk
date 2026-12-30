@@ -62,7 +62,7 @@ fun ProfileTabScreen(
     onCreateInvite: (scopeType: String, scopeId: String, scopeName: String) -> Unit,
     onRevokeInvite: (String) -> Unit,
     onRemoveMember: (String) -> Unit,
-    onUpdateMemberScope: (memberId: String, scopeType: String, scopeId: String, scopeName: String) -> Unit,
+    onUpdateMemberScope: (memberId: String, scopeType: String, scopeId: String, scopeName: String, onResult: (Boolean, String) -> Unit) -> Unit,
     onShowToast: (String) -> Unit,
     onLogout: () -> Unit
 ) {

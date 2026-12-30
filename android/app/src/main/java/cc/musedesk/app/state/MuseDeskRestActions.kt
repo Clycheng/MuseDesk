@@ -202,16 +202,28 @@ class MuseDeskRestActions(
         }
     }
 
-    fun updateTeamMemberScope(memberId: String, scopeType: String, scopeId: String, scopeName: String) {
+    fun updateTeamMemberScope(
+        memberId: String,
+        scopeType: String,
+        scopeId: String,
+        scopeName: String,
+        onResult: (ok: Boolean, error: String) -> Unit = { _, _ -> }
+    ) {
         val s = uiState.value
         if (s.isSharedMember) {
-            onToast("仅主机所有者可调整成员授权范围")
+            val err = "仅主机所有者可调整成员授权范围"
+            onToast(err)
+            onResult(false, err)
             return
         }
-        if (s.authToken.isBlank() || memberId.isBlank()) return
+        if (s.authToken.isBlank() || memberId.isBlank()) {
+            onResult(false, "当前会话无效，请重新登录后重试")
+            return
+        }
         val validationErr = TeamManagementHelper.validateScopeTarget(scopeType, scopeId)
         if (validationErr != null) {
             onToast(validationErr)
+            onResult(false, validationErr)
             return
         }
         scope.launch {
@@ -219,9 +231,12 @@ class MuseDeskRestActions(
             val res = api.updateTeamMemberScope(s.serverUrl, s.authToken, memberId, scopeType, scopeId, scopeName)
             if (res.ok) {
                 onToast("已更新授权范围，对方将自动重连生效")
+                onResult(true, "")
                 loadTeamAccess()
             } else {
-                uiState.update { it.copy(teamLoading = false, toastMessage = res.error) }
+                val err = res.error.ifBlank { "更新授权范围失败，请稍后重试" }
+                uiState.update { it.copy(teamLoading = false, toastMessage = err) }
+                onResult(false, err)
             }
         }
     }

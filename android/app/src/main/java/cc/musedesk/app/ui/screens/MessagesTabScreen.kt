@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
@@ -63,6 +64,9 @@ fun MessagesTabScreen(
     onLoadSchedules: () -> Unit,
     onToggleSchedule: (String, Boolean) -> Unit,
     onRunScheduleNow: (String) -> Unit,
+    onLoadWorkspaceDocs: (String) -> Unit,
+    onReadWorkspaceDoc: (String) -> Unit,
+    onCloseWorkspaceDoc: () -> Unit,
     onOpenThread: (String) -> Unit,
     onTogglePin: (String) -> Unit,
     onMarkRead: (String) -> Unit,
@@ -72,6 +76,7 @@ fun MessagesTabScreen(
 ) {
     val colors = LocalMuseDeskColors.current
     var showSearchSheet by remember { mutableStateOf(false) }
+    var showDocsSheet by remember { mutableStateOf(false) }
     var showSchedulesSheet by remember { mutableStateOf(false) }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
     val threads = remember(state.threads, state.selectedWorkspaceId, state.searchQuery, state.pinnedThreadIds) {
@@ -126,27 +131,18 @@ fun MessagesTabScreen(
             }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = { showSearchSheet = true }) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "空间搜索",
-                    tint = colors.inkPrimary
-                )
+                Icon(Icons.Rounded.Search, contentDescription = "空间搜索", tint = colors.inkPrimary)
+            }
+            IconButton(onClick = { showDocsSheet = true }) {
+                Icon(Icons.Rounded.Description, contentDescription = "共享文档", tint = colors.inkPrimary)
             }
             if (!state.isSharedMember) {
                 IconButton(onClick = { showSchedulesSheet = true }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Schedule,
-                        contentDescription = "定时任务",
-                        tint = colors.inkPrimary
-                    )
+                    Icon(Icons.Rounded.Schedule, contentDescription = "定时任务", tint = colors.inkPrimary)
                 }
             }
             IconButton(onClick = onOpenTeamTab) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "找 AI 员工或群聊",
-                    tint = colors.inkPrimary
-                )
+                Icon(Icons.Rounded.Add, contentDescription = "找 AI 员工或群聊", tint = colors.inkPrimary)
             }
         }
         HairlineDivider()
@@ -204,6 +200,16 @@ fun MessagesTabScreen(
                 showSearchSheet = false
                 onClearSearch()
             }
+        )
+    }
+    if (showDocsSheet) {
+        WorkspaceDocsSheet(
+            state = state,
+            onLoadDocs = onLoadWorkspaceDocs,
+            onReadDoc = onReadWorkspaceDoc,
+            onCloseDoc = onCloseWorkspaceDoc,
+            onShowToast = onShowToast,
+            onDismiss = { showDocsSheet = false }
         )
     }
     if (showSchedulesSheet && !state.isSharedMember) {
