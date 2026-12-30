@@ -140,6 +140,8 @@ fun MuseDeskRootApp(
                             onTogglePin = { controller.togglePinThread(thread.id) },
                             onToggleAutoTts = controller::setAutoTtsEnabled,
                             onOpenMemory = { if (!state.isSharedMember) showMemorySheet = true },
+                            onInterrupt = { controller.agentControl.interruptThread(thread.id) },
+                            onClearThread = { controller.agentControl.clearThread(thread.id) },
                             onSpeakMessage = voiceController::speakSummary,
                             onStopSpeak = voiceController::stopSpeaking,
                             onVoicePressDown = voiceController::startListening,
@@ -197,6 +199,7 @@ fun MuseDeskRootApp(
                                         onClearTeamCreateError = controller::clearTeamCreateError,
                                         onUpdateAgent = controller::updateAgent,
                                         onDeleteAgent = controller::deleteAgent,
+                                        agentControl = controller.agentControl,
                                         onRenameGroup = controller::renameGroup,
                                         onUpdateGroupMember = controller::updateGroupMember,
                                         onDeleteGroup = controller::deleteGroup

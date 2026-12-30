@@ -102,7 +102,8 @@ internal object ControllerActionHelpers {
         maintenanceState = HostMaintenanceUiState(),
         nodeUpgradeState = NodeUpgradeUiState(),
         teamCreateState = TeamCreateUiState(),
-        threadMemory = ThreadMemoryHelper.clearAll()
+        threadMemory = ThreadMemoryHelper.clearAll(),
+        availableEngines = emptyList()
     )
 
     fun applyWsStateChange(current: MuseDeskUiState, conn: WsConnState, notice: String?): MuseDeskUiState {
