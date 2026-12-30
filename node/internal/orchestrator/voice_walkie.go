@@ -1,10 +1,19 @@
 package orchestrator
 
 import (
+	"os"
 	"strings"
 
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
+
+// voiceForceAskEnabled reports whether strict legacy voice ask-mode downgrade is explicitly enabled
+// via MUSEDESK_VOICE_FORCE_ASK=1|true. Default is false so Owner voice turns follow the agent's
+// configured PermissionMode without popping approval cards on read-only or normal tools.
+func voiceForceAskEnabled() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("MUSEDESK_VOICE_FORCE_ASK")))
+	return v == "1" || v == "true" || v == "yes" || v == "on"
+}
 
 // parseVoiceOriginFlag extracts the optional voiceOrigin boolean from an inbound WS body.
 func parseVoiceOriginFlag(body map[string]any) bool {
@@ -16,7 +25,7 @@ func parseVoiceOriginFlag(body map[string]any) bool {
 }
 
 // hasVoiceSafetyPrefix reports whether text already carries a voice security guard header
-// (for example, forwarded from the WeChat voice channel bridge).
+// (for example, forwarded from a legacy voice bridge).
 func hasVoiceSafetyPrefix(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
@@ -37,18 +46,10 @@ func batchHasVoiceOrigin(batch []QueuedMessage) bool {
 	return false
 }
 
-// EffectiveVoicePermission enforces the server-side Voice Security Red Line:
-// voice-originated turns MUST NEVER run with PermissionAuto.
-// - PermissionAuto (or empty default) -> downgraded to PermissionAsk
-// - PermissionAsk -> preserved as PermissionAsk
-// - PermissionReadOnly -> preserved as PermissionReadOnly (never escalated)
-// - Unknown values -> fail closed to PermissionReadOnly
-func EffectiveVoicePermission(agentPerm protocol.PermissionMode, voiceOrigin bool) protocol.PermissionMode {
-	norm := normalizeAgentPerm(agentPerm)
-	if !voiceOrigin {
-		return norm
-	}
-	switch norm {
+// EffectiveMemberPermission enforces the server-side Member Security Red Line:
+// invited member turns MUST NEVER run with PermissionAuto.
+func EffectiveMemberPermission(agentPerm protocol.PermissionMode) protocol.PermissionMode {
+	switch normalizeAgentPerm(agentPerm) {
 	case protocol.PermissionReadOnly:
 		return protocol.PermissionReadOnly
 	case protocol.PermissionAsk, protocol.PermissionAuto:
@@ -58,14 +59,30 @@ func EffectiveVoicePermission(agentPerm protocol.PermissionMode, voiceOrigin boo
 	}
 }
 
+// EffectiveVoicePermission computes the effective permission for an Owner voice-originated turn.
+// By default it respects the agent's configured PermissionMode (never escalating ReadOnly/Ask,
+// and keeping Auto so read-only/normal tools do not spam approval cards). When
+// MUSEDESK_VOICE_FORCE_ASK=1 is set, PermissionAuto is strictly downgraded to PermissionAsk.
+func EffectiveVoicePermission(agentPerm protocol.PermissionMode, voiceOrigin bool) protocol.PermissionMode {
+	norm := normalizeAgentPerm(agentPerm)
+	if !voiceOrigin || !voiceForceAskEnabled() {
+		return norm
+	}
+	return EffectiveMemberPermission(norm)
+}
+
 // resolveTurnPermissionOverride determines the session-level permission override and effective
-// agent permission for a turn. Voice-originated turns always return a non-empty permOverride
-// (PermissionAsk or PermissionReadOnly) so getOrOpenSession never reuses a cached PermissionAuto session.
+// agent permission for a turn. Member turns always enforce EffectiveMemberPermission; Owner voice
+// turns only force a PermissionAsk override when MUSEDESK_VOICE_FORCE_ASK=1 is explicitly enabled.
 func resolveTurnPermissionOverride(agentPerm protocol.PermissionMode, meta a2aTurnMeta) (protocol.PermissionMode, protocol.PermissionMode) {
 	if meta.ReadOnlyOverride {
 		return protocol.PermissionReadOnly, protocol.PermissionReadOnly
 	}
-	if meta.VoiceOrigin || meta.MemberOrigin {
+	if meta.MemberOrigin {
+		eff := EffectiveMemberPermission(agentPerm)
+		return eff, eff
+	}
+	if meta.VoiceOrigin && voiceForceAskEnabled() {
 		eff := EffectiveVoicePermission(agentPerm, true)
 		return eff, eff
 	}

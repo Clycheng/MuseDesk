@@ -338,7 +338,7 @@ func TestBridgeVoiceSafetyRedLineBlocksApprovalAndInjectsPrefix(t *testing.T) {
 	bridge.adapters[KindWeixin] = capAdp
 	bridge.mu.Unlock()
 
-	// 1. Voice prompt injects VoiceSafetyGuardPrefix when forwarding to orchestrator.
+	// 1. Voice prompt forwards clean text with voiceOrigin=true (no legacy ask-mode VoiceSafetyGuardPrefix).
 	bridge.handleInbound(InboundMessage{
 		Channel: KindWeixin,
 		ChatID:  "wx_boss",
@@ -351,9 +351,10 @@ func TestBridgeVoiceSafetyRedLineBlocksApprovalAndInjectsPrefix(t *testing.T) {
 	}
 	body0, _ := backend.dispatched[0]["body"].(map[string]any)
 	text0, _ := body0["text"].(string)
+	voiceFlag0, _ := body0["voiceOrigin"].(bool)
 	backend.mu.Unlock()
-	if !strings.HasPrefix(text0, VoiceSafetyGuardPrefix) || !strings.HasSuffix(text0, "帮我查下目前几个空间的进度") {
-		t.Fatalf("expected VoiceSafetyGuardPrefix prepended, got: %q", text0)
+	if text0 != "帮我查下目前几个空间的进度" || !voiceFlag0 {
+		t.Fatalf("expected clean text + voiceOrigin=true, got text=%q voiceOrigin=%v", text0, voiceFlag0)
 	}
 
 	// 2. Simulate pending permission approval card for this chat.

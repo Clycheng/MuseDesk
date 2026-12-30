@@ -523,12 +523,8 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 	}
 	b.mu.Unlock()
 
-	outgoingText := text
-	if msg.IsVoice {
-		outgoingText = VoiceSafetyGuardPrefix + text
-	}
 	sendBody := map[string]any{
-		"text":        outgoingText,
+		"text":        text,
 		"clientMsgId": fmt.Sprintf("ch_%d_%d", time.Now().UnixMilli(), channelClientMsgSeq.Add(1)),
 	}
 	if msg.IsVoice {
