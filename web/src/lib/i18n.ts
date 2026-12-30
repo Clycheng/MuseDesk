@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { create } from 'zustand';
 
 export type Locale = 'en' | 'zh-CN' | 'ja' | 'ko';
@@ -392,21 +393,27 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
 export function useT() {
   const locale = useI18nStore((s) => s.locale);
   const setLocale = useI18nStore((s) => s.setLocale);
-  const dict = MESSAGES[locale] || MESSAGES.en;
-  const t = (key: string, vars?: Record<string, string>) => {
-    let out = dict[key] ?? MESSAGES.en[key] ?? key;
-    if (vars) {
-      for (const [k, v] of Object.entries(vars)) {
-        out = out.replace(`{${k}}`, v);
+  const t = useCallback(
+    (key: string, vars?: Record<string, string>) => {
+      const dict = MESSAGES[locale] || MESSAGES.en;
+      let out = dict[key] ?? MESSAGES.en[key] ?? key;
+      if (vars) {
+        for (const [k, v] of Object.entries(vars)) {
+          out = out.replace(`{${k}}`, v);
+        }
       }
-    }
-    return out;
-  };
-  const pick = (zh: string, en: string, ja?: string, ko?: string) => {
-    if (locale === 'zh-CN') return zh;
-    if (locale === 'ja') return ja ?? en;
-    if (locale === 'ko') return ko ?? en;
-    return en;
-  };
+      return out;
+    },
+    [locale],
+  );
+  const pick = useCallback(
+    (zh: string, en: string, ja?: string, ko?: string) => {
+      if (locale === 'zh-CN') return zh;
+      if (locale === 'ja') return ja ?? en;
+      if (locale === 'ko') return ko ?? en;
+      return en;
+    },
+    [locale],
+  );
   return { t, pick, locale, setLocale };
 }

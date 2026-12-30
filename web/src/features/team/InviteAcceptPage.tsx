@@ -29,49 +29,62 @@ export function InviteAcceptPage() {
 
   useEffect(() => {
     let active = true;
+    const isZhLocale = locale !== 'en';
+    const msg = (zh: string, en: string) => (isZhLocale ? zh : en);
     const load = async () => {
       setLoading(true);
       setError(null);
-      const [invRes, session] = await Promise.all([
-        teamApi.previewInvite(token),
-        api.checkSession().catch(() => null),
-      ]);
-      if (!active) return;
-      setIdentity(session);
-      if (!invRes.ok) {
-        setError(invRes.data?.error || invRes.data?.message || pick('邀请链接无效、已撤销或已过期', 'Invite link is invalid or expired'));
-        setPreview(null);
-      } else {
-        const parsed = normalizeInvitePreview(invRes.data);
-        if (!parsed || parsed.valid === false) {
-          const reasonByStatus =
-            parsed?.status === 'revoked'
-              ? pick('该邀请链接已被主机拥有者撤销', 'This invite link was revoked by the host owner')
-              : parsed?.status === 'expired'
-                ? pick('该邀请链接已过期', 'This invite link has expired')
-                : parsed?.status === 'exhausted'
-                  ? pick('该邀请链接名额已用完', 'This invite link has reached its usage limit')
-                  : pick('该邀请已失效', 'This invite is no longer valid');
+      try {
+        const [invRes, session] = await Promise.all([
+          teamApi.previewInvite(token),
+          api.checkSession().catch(() => null),
+        ]);
+        if (!active) return;
+        setIdentity(session);
+        if (!invRes.ok) {
           setError(
-            (typeof invRes.data?.error === 'string' && invRes.data.error) || reasonByStatus,
+            invRes.data?.error ||
+              invRes.data?.message ||
+              msg('邀请链接无效、已撤销或已过期', 'Invite link is invalid or expired'),
           );
           setPreview(null);
         } else {
-          setPreview(parsed);
+          const parsed = normalizeInvitePreview(invRes.data);
+          if (!parsed || parsed.valid === false) {
+            const reasonByStatus =
+              parsed?.status === 'revoked'
+                ? msg('该邀请链接已被主机拥有者撤销', 'This invite link was revoked by the host owner')
+                : parsed?.status === 'expired'
+                  ? msg('该邀请链接已过期', 'This invite link has expired')
+                  : parsed?.status === 'exhausted'
+                    ? msg('该邀请链接名额已用完', 'This invite link has reached its usage limit')
+                    : msg('该邀请已失效', 'This invite is no longer valid');
+            setError(
+              (typeof invRes.data?.error === 'string' && invRes.data.error) || reasonByStatus,
+            );
+            setPreview(null);
+          } else {
+            setPreview(parsed);
+          }
         }
+      } catch {
+        if (!active) return;
+        setPreview(null);
+        setError(msg('网络异常，无法核验邀请链接，请刷新重试', 'Network error while verifying invite link. Please retry.'));
+      } finally {
+        if (active) setLoading(false);
       }
-      setLoading(false);
     };
     if (token.trim()) {
       void load();
     } else {
       setLoading(false);
-      setError(pick('缺少邀请令牌', 'Missing invite token'));
+      setError(msg('缺少邀请令牌', 'Missing invite token'));
     }
     return () => {
       active = false;
     };
-  }, [token, pick]);
+  }, [token, locale]);
 
   const handleAccept = useCallback(async () => {
     if (!token.trim()) return;
