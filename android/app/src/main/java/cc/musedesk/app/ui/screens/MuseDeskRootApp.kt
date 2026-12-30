@@ -190,6 +190,7 @@ fun MuseDeskRootApp(
                                         onCreateInvite = controller::createTeamInvite,
                                         onRevokeInvite = controller::revokeTeamInvite,
                                         onRemoveMember = controller::removeTeamMember,
+                                        onUpdateMemberScope = controller::updateTeamMemberScope,
                                         onShowToast = controller::showToast,
                                         onLogout = controller::logout
                                     )

@@ -1,6 +1,7 @@
 package cc.musedesk.app.state
 
 import cc.musedesk.app.ServerUrlValidator
+import cc.musedesk.app.core.TeamManagementHelper
 import cc.musedesk.app.core.UserIdentity
 import cc.musedesk.app.data.AppPreferences
 import cc.musedesk.app.data.MuseDeskApiClient
@@ -160,7 +161,7 @@ class MuseDeskRestActions(
 
     fun createTeamInvite(scopeType: String, scopeId: String, scopeName: String) {
         val s = uiState.value
-        if (s.activeHostId.isBlank() || s.authToken.isBlank()) return
+        if (s.activeHostId.isBlank() || s.authToken.isBlank() || s.isSharedMember) return
         scope.launch {
             uiState.update { it.copy(teamLoading = true, lastCreatedInviteUrl = "") }
             val res = api.createTeamInvite(s.serverUrl, s.authToken, s.activeHostId, scopeType, scopeId, scopeName)
@@ -175,6 +176,7 @@ class MuseDeskRestActions(
 
     fun revokeTeamInvite(inviteId: String) {
         val s = uiState.value
+        if (s.authToken.isBlank() || s.isSharedMember) return
         scope.launch {
             val res = api.revokeTeamInvite(s.serverUrl, s.authToken, inviteId)
             if (res.ok) {
@@ -188,6 +190,7 @@ class MuseDeskRestActions(
 
     fun removeTeamMember(memberId: String) {
         val s = uiState.value
+        if (s.authToken.isBlank() || s.isSharedMember) return
         scope.launch {
             val res = api.removeTeamMember(s.serverUrl, s.authToken, memberId)
             if (res.ok) {
@@ -195,6 +198,30 @@ class MuseDeskRestActions(
                 loadTeamAccess()
             } else {
                 onToast(res.error)
+            }
+        }
+    }
+
+    fun updateTeamMemberScope(memberId: String, scopeType: String, scopeId: String, scopeName: String) {
+        val s = uiState.value
+        if (s.isSharedMember) {
+            onToast("仅主机所有者可调整成员授权范围")
+            return
+        }
+        if (s.authToken.isBlank() || memberId.isBlank()) return
+        val validationErr = TeamManagementHelper.validateScopeTarget(scopeType, scopeId)
+        if (validationErr != null) {
+            onToast(validationErr)
+            return
+        }
+        scope.launch {
+            uiState.update { it.copy(teamLoading = true) }
+            val res = api.updateTeamMemberScope(s.serverUrl, s.authToken, memberId, scopeType, scopeId, scopeName)
+            if (res.ok) {
+                onToast("已更新授权范围，对方将自动重连生效")
+                loadTeamAccess()
+            } else {
+                uiState.update { it.copy(teamLoading = false, toastMessage = res.error) }
             }
         }
     }
