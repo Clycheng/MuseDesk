@@ -40,6 +40,75 @@ export interface DesktopSettings {
   platform: string;
 }
 
+export type PureApiEngineKind = 'api_openai' | 'api_anthropic';
+
+export interface PublicApiEngine {
+  id: string;
+  displayName: string;
+  kind: PureApiEngineKind | string;
+  provider: string;
+  baseUrl: string;
+  model: string;
+  contextWindow: number;
+  accentColor: string;
+  enabled: boolean;
+  enableTools: boolean;
+  hasApiKey: boolean;
+  apiKeyPreview: string;
+  envVarMissing: boolean;
+  readyForTenants: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ApiEnginesSummary {
+  engines: PublicApiEngine[];
+  readyCount: number;
+  otherEngineCount: number;
+}
+
+export interface UpsertApiEngineInput {
+  id: string;
+  displayName: string;
+  kind: PureApiEngineKind;
+  provider: string;
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  contextWindow?: number;
+  accentColor?: string;
+  enabled?: boolean;
+  enableTools?: boolean;
+}
+
+export type EngineReloadAction =
+  | 'restarted'
+  | 'external_restart_required'
+  | 'not_running'
+  | 'restart_failed';
+
+export interface EngineMutationResult {
+  summary: ApiEnginesSummary;
+  reloadAction: EngineReloadAction | string;
+  reloadMessage: string;
+}
+
+export interface LocalTenantMeta {
+  tenantId: string;
+  sizeBytes: number;
+  fileCount: number;
+  lastModifiedMs: number;
+  hasDatabase: boolean;
+}
+
+export interface LocalTenantsSummary {
+  tenantsDir: string;
+  totalCount: number;
+  totalBytes: number;
+  tenants: LocalTenantMeta[];
+}
+
 export const desktopApi = {
   getStatus: () => invoke<NodeStatusSnapshot>('get_status'),
   getLogs: () => invoke<LogEntry[]>('get_logs'),
@@ -60,6 +129,11 @@ export const desktopApi = {
   setAutostart: (enabled: boolean) => invoke<boolean>('set_autostart', { enabled }),
   openWorkbench: () => invoke<void>('open_workbench'),
   openExternalUrl: (url: string) => invoke<void>('open_external_url', { url }),
+  listApiEngines: () => invoke<ApiEnginesSummary>('list_api_engines'),
+  upsertApiEngine: (input: UpsertApiEngineInput) =>
+    invoke<EngineMutationResult>('upsert_api_engine', { input }),
+  deleteApiEngine: (id: string) => invoke<EngineMutationResult>('delete_api_engine', { id }),
+  listLocalTenants: () => invoke<LocalTenantsSummary>('list_local_tenants'),
   onStatusChange: (cb: (snapshot: NodeStatusSnapshot) => void): Promise<UnlistenFn> =>
     listen<NodeStatusSnapshot>('sidecar://status', (event) => cb(event.payload)),
   onLogEntry: (cb: (entry: LogEntry) => void): Promise<UnlistenFn> =>
