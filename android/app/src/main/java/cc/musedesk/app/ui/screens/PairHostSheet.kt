@@ -96,6 +96,9 @@ fun PairHostSheet(
             }
 
             when {
+                st.pairedHostName.isNotBlank() -> {
+                    Text("已成功接入「${st.pairedHostName}」，正在切入工作台…", color = colors.success, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
+                }
                 st.pairLoading -> {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),

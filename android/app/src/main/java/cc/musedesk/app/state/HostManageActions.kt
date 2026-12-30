@@ -88,9 +88,9 @@ class HostManageActions(
                     val added = HostManageHelpers.findNewlyPairedOwnerHost(beforeIds, latest)
                     if (added != null) {
                         pairPollJob = null
-                        _manageState.update { it.copy(pairedHostName = added.name) }
                         onToast("已成功接入新电脑「${added.name}」")
                         onSelectHost(added.id)
+                        _manageState.update { it.copy(pairedHostName = added.name) }
                         return@launch
                     }
                 }

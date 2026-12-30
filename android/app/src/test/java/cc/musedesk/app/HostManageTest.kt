@@ -61,7 +61,8 @@ class HostManageTest {
             val selected = mutableListOf<String>()
             val toasts = mutableListOf<String>()
             var fakeNow = 10_000L
-            val actions = HostManageActions(
+            lateinit var actions: HostManageActions
+            actions = HostManageActions(
                 scope = scope,
                 uiState = flow,
                 createPairCodeCall = { _, _ ->
@@ -76,7 +77,7 @@ class HostManageTest {
                 saveCachedHosts = {},
                 clearHostCache = {},
                 setActiveHostId = {},
-                onSelectHost = { selected.add(it) },
+                onSelectHost = { selected.add(it); actions.cancelPairPolling() },
                 onClearActiveHost = {},
                 onToast = { toasts.add(it) },
                 nowMs = { fakeNow },
