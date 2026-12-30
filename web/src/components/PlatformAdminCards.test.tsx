@@ -1,13 +1,141 @@
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it } from 'vitest';
-import { PlatformAdminPlanCard, type PlatformAdminPlanApproval } from '@/components/PlatformAdminCards';
-import { mapAdminPlanPreviewFromWire } from '@/stores/slices/adminMappers';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AdminReceipt, Thread } from '@/types/musedesk';
+
+interface HookCell {
+  value: unknown;
+  deps?: unknown[];
+  cleanup?: () => void;
+}
+
+const hookState = {
+  active: false,
+  cells: [] as HookCell[],
+  cursor: 0,
+  pendingEffects: [] as Array<{ idx: number; fn: () => undefined | (() => void); deps?: unknown[] }>,
+};
+
+function depsChanged(prev?: unknown[], next?: unknown[]): boolean {
+  if (!prev || !next || prev.length !== next.length) return true;
+  for (let i = 0; i < prev.length; i += 1) {
+    if (!Object.is(prev[i], next[i])) return true;
+  }
+  return false;
+}
+
+vi.mock('react', async () => {
+  const actual = await vi.importActual<typeof import('react')>('react');
+  return {
+    ...actual,
+    useState: (initial: unknown) => {
+      if (!hookState.active) return actual.useState(initial);
+      const idx = hookState.cursor++;
+      if (!hookState.cells[idx]) {
+        hookState.cells[idx] = { value: typeof initial === 'function' ? (initial as () => unknown)() : initial };
+      }
+      const setState = (next: unknown) => {
+        hookState.cells[idx].value =
+          typeof next === 'function' ? (next as (prev: unknown) => unknown)(hookState.cells[idx].value) : next;
+      };
+      return [hookState.cells[idx].value, setState];
+    },
+    useEffect: (fn: () => undefined | (() => void), deps?: unknown[]) => {
+      if (!hookState.active) return actual.useEffect(fn, deps);
+      const idx = hookState.cursor++;
+      if (!hookState.cells[idx]) hookState.cells[idx] = { value: null };
+      if (depsChanged(hookState.cells[idx].deps, deps)) hookState.pendingEffects.push({ idx, fn, deps });
+    },
+  };
+});
+
+vi.mock('@/lib/i18n', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/i18n')>('@/lib/i18n');
+  return {
+    ...actual,
+    useT: () => {
+      if (!hookState.active) return actual.useT();
+      const locale = actual.useI18nStore.getState().locale;
+      return {
+        locale,
+        setLocale: actual.useI18nStore.getState().setLocale,
+        t: (k: string) => k,
+        pick: (zh: string, en: string) => (locale === 'zh-CN' ? zh : en),
+      };
+    },
+  };
+});
+
+import {
+  PlatformAdminPlanCard,
+  type PlatformAdminPlanApproval,
+  PlatformAdminReceiptCard,
+} from '@/components/PlatformAdminCards';
 import { useI18nStore } from '@/lib/i18n';
+import { mapAdminPlanPreviewFromWire } from '@/stores/slices/adminMappers';
+
+type AnyEl = ReactElement<Record<string, unknown>>;
+
+function resetInteractiveHooks() {
+  for (const c of hookState.cells) c?.cleanup?.();
+  hookState.cells = [];
+  hookState.cursor = 0;
+  hookState.pendingEffects = [];
+  hookState.active = false;
+}
+
+function renderInteractive<T>(fn: () => T): T {
+  hookState.active = true;
+  hookState.cursor = 0;
+  hookState.pendingEffects = [];
+  const out = fn();
+  for (const eff of hookState.pendingEffects) {
+    hookState.cells[eff.idx]?.cleanup?.();
+    const cleanup = eff.fn();
+    hookState.cells[eff.idx] = {
+      value: null,
+      deps: eff.deps,
+      cleanup: typeof cleanup === 'function' ? cleanup : undefined,
+    };
+  }
+  return out;
+}
+
+function findAllByTestId(node: ReactNode, testId: string, out: AnyEl[] = []): AnyEl[] {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const item of node) findAllByTestId(item, testId, out);
+    return out;
+  }
+  if (isValidElement(node)) {
+    const props = node.props as Record<string, unknown>;
+    if (props['data-testid'] === testId) out.push(node as AnyEl);
+    findAllByTestId(props.children as ReactNode, testId, out);
+  }
+  return out;
+}
+
+function findElementsWithProp(node: ReactNode, propName: string, out: AnyEl[] = []): AnyEl[] {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const item of node) findElementsWithProp(item, propName, out);
+    return out;
+  }
+  if (isValidElement(node)) {
+    const props = node.props as Record<string, unknown>;
+    if (propName in props) out.push(node as AnyEl);
+    findElementsWithProp(props.children as ReactNode, propName, out);
+  }
+  return out;
+}
 
 describe('PlatformAdminPlanCard (US-03L4 Track A)', () => {
   const initialLocale = useI18nStore.getState().locale;
 
   afterEach(() => {
+    resetInteractiveHooks();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
     useI18nStore.setState({ locale: initialLocale });
   });
 
@@ -208,5 +336,120 @@ describe('PlatformAdminPlanCard (US-03L4 Track A)', () => {
     expect(html).toContain('data-testid="admin-plan-update-agents"');
     expect(html).toContain('周衡 4 2 → 周明');
     expect(html).toContain('旧岗 → 短视频总编导');
+  });
+
+  it('renders PlatformAdminReceiptCard for applied and partial_failed receipts and fires jump callbacks', () => {
+    useI18nStore.setState({ locale: 'zh-CN' });
+    const existingThread: Thread = {
+      id: 'h1:g_new',
+      rawId: 'g_new',
+      hostId: 'h1',
+      type: 'group',
+      name: '增长交付群',
+      agentId: '',
+      members: [],
+      lead: '',
+      workspace: '/code/app',
+      workspaceId: 'ws_app',
+      changes: 0,
+      writer: null,
+      typing: [],
+      messages: [],
+    };
+    const appliedReceipt: AdminReceipt = {
+      id: 'rcpt_1',
+      auditId: 'aud_1',
+      createdAt: 1700000000000,
+      status: 'applied',
+      summary: '创建 1 位员工和 1 个群',
+      createdGroups: [{ threadId: 'h1:g_new', name: '增长交付群', memberCount: 3, hasWorkflow: true }],
+      createdAgents: [{ agentId: 'a_new', threadId: 'h1:t_missing', name: '林夏', role: '前端工程师' }],
+    };
+
+    const appliedHtml = renderToStaticMarkup(
+      <PlatformAdminReceiptCard receipt={appliedReceipt} threads={[existingThread]} onJumpToThread={() => {}} />,
+    );
+    expect(appliedHtml).toContain('data-testid="admin-receipt-card"');
+    expect(appliedHtml).toContain('data-receipt-status="applied"');
+    expect(appliedHtml).toMatch(/已完成组建 · 新建 1 位员工、1 个群|Created · 1 employee, 1 group/);
+    expect(appliedHtml).toMatch(/进入群聊|Open group/);
+    expect(appliedHtml).toMatch(/会话已不存在|Thread removed/);
+
+    // Interactive jump callback verification
+    const onJumpToThread = vi.fn();
+    const tree = renderInteractive(() =>
+      PlatformAdminReceiptCard({ receipt: appliedReceipt, threads: [existingThread], onJumpToThread }),
+    );
+    const jumpComponents = findElementsWithProp(tree, 'targetType');
+    expect(jumpComponents).toHaveLength(2);
+    expect(jumpComponents[0].props.exists).toBe(true);
+    expect(jumpComponents[1].props.exists).toBe(false);
+    (jumpComponents[0].props.onClick as () => void)();
+    expect(onJumpToThread).toHaveBeenCalledTimes(1);
+    expect(onJumpToThread).toHaveBeenCalledWith('h1:g_new');
+    resetInteractiveHooks();
+
+    // Partial failure with English CJK error fallback
+    useI18nStore.setState({ locale: 'en' });
+    const partialReceipt: AdminReceipt = {
+      id: 'rcpt_2',
+      auditId: 'aud_2',
+      createdAt: 1700000001000,
+      status: 'partial_failed',
+      summary: '部分失败',
+      errorMessage: '第 2 位员工创建失败：模型不可用',
+    };
+    const partialHtml = renderToStaticMarkup(
+      <PlatformAdminReceiptCard receipt={partialReceipt} threads={[]} onJumpToThread={() => {}} />,
+    );
+    expect(partialHtml).toContain('data-receipt-status="partial_failed"');
+    expect(partialHtml).toContain('Partially completed');
+    expect(partialHtml).toContain('Some items could not be created; completed items remain ready below.');
+  });
+
+  it('guards PlatformAdminPlanCard against double-submit and fires approve/reject callbacks cleanly', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    });
+    useI18nStore.setState({ locale: 'zh-CN' });
+
+    const onAnswer = vi.fn();
+    const approval: PlatformAdminPlanApproval = {
+      reqId: 'req-click',
+      kind: 'platform_admin_plan',
+      cmd: '创建员工',
+      done: false,
+      adminPlanPreview: { summary: '创建 1 位研发员工', createAgents: [{ name: '阿明', role: '后端', workspaceName: 'MuseDesk' }] },
+    };
+
+    let tree = renderInteractive(() => PlatformAdminPlanCard({ approval, uiMode: 'geek', onAnswer }));
+    const approveBtn = findAllByTestId(tree, 'admin-plan-approve-btn')[0];
+    const rejectBtn = findAllByTestId(tree, 'admin-plan-reject-btn')[0];
+    expect(approveBtn.props.disabled).toBe(false);
+    expect(rejectBtn.props.disabled).toBe(false);
+
+    // Click approve -> locks both buttons and ignores immediate duplicate click
+    (approveBtn.props.onClick as () => void)();
+    tree = renderInteractive(() => PlatformAdminPlanCard({ approval, uiMode: 'geek', onAnswer }));
+    const lockedApprove = findAllByTestId(tree, 'admin-plan-approve-btn')[0];
+    const lockedReject = findAllByTestId(tree, 'admin-plan-reject-btn')[0];
+    expect(lockedApprove.props.disabled).toBe(true);
+    expect(lockedApprove.props['data-submitting']).toBe('true');
+    expect(lockedReject.props.disabled).toBe(true);
+    (lockedApprove.props.onClick as () => void)();
+    (lockedReject.props.onClick as () => void)();
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith(true);
+
+    // Releases lock after 10s fallback timeout, allowing reject trigger
+    vi.advanceTimersByTime(10000);
+    tree = renderInteractive(() => PlatformAdminPlanCard({ approval, uiMode: 'geek', onAnswer }));
+    const unlockedReject = findAllByTestId(tree, 'admin-plan-reject-btn')[0];
+    expect(unlockedReject.props.disabled).toBe(false);
+    (unlockedReject.props.onClick as () => void)();
+    expect(onAnswer).toHaveBeenCalledTimes(2);
+    expect(onAnswer).toHaveBeenLastCalledWith(false);
   });
 });
