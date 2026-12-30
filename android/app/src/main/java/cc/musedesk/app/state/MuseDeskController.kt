@@ -8,6 +8,7 @@ import cc.musedesk.app.core.MainTab
 import cc.musedesk.app.core.OutgoingImageAttachment
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.ThemeMode
+import cc.musedesk.app.core.WorkspaceDocsState
 import cc.musedesk.app.core.WorkspaceSearchState
 import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.data.AppPreferences
@@ -62,6 +63,7 @@ class MuseDeskController(
         onToast = ::showToast
     )
     private val searchSchedules = SearchAndSchedulesActions(scope, wsClient::send, _uiState, ::showToast)
+    private val docsActions = WorkspaceDocsActions(scope, wsClient::send, _uiState)
 
     init {
         if (_uiState.value.isLoggedIn) rest.bootstrapSession()
@@ -75,8 +77,13 @@ class MuseDeskController(
     fun createTeamInvite(scopeType: String, scopeId: String, scopeName: String) = rest.createTeamInvite(scopeType, scopeId, scopeName)
     fun revokeTeamInvite(inviteId: String) = rest.revokeTeamInvite(inviteId)
     fun removeTeamMember(memberId: String) = rest.removeTeamMember(memberId)
-    fun updateTeamMemberScope(memberId: String, scopeType: String, scopeId: String, scopeName: String) =
-        rest.updateTeamMemberScope(memberId, scopeType, scopeId, scopeName)
+    fun updateTeamMemberScope(
+        memberId: String,
+        scopeType: String,
+        scopeId: String,
+        scopeName: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) = rest.updateTeamMemberScope(memberId, scopeType, scopeId, scopeName, onResult)
     fun checkVersionUpdate() = rest.checkVersionUpdate()
 
     fun selectHost(hostId: String) {
@@ -84,7 +91,7 @@ class MuseDeskController(
         val host = s.hosts.firstOrNull { it.id == hostId } ?: return
         prefs.setActiveHostId(host.id)
         prefs.setSelectedWorkspaceId("all")
-        searchSchedules.cancelAllJobs()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs()
         readSyncTracker.reset()
         val cachedSnap = prefs.getCachedHostStateJson(host.id)?.let { ProtocolParser.parseHostState(it) }
         val (hostReadIds, hostReadTs) = ReadSyncHelper.mergeReadCursors(emptyMap(), emptyMap(), cachedSnap?.readCursors.orEmpty())
@@ -120,10 +127,13 @@ class MuseDeskController(
     fun showToast(msg: String) = _uiState.update { it.copy(toastMessage = msg) }
 
     fun selectWorkspace(wsId: String) {
-        searchSchedules.cancelSearchJobs()
+        searchSchedules.cancelSearchJobs(); docsActions.cancelAllJobs()
         prefs.setSelectedWorkspaceId(wsId)
-        _uiState.update { it.copy(selectedWorkspaceId = wsId, searchQuery = "", searchState = WorkspaceSearchState()) }
+        _uiState.update { it.copy(selectedWorkspaceId = wsId, searchQuery = "", searchState = WorkspaceSearchState(), docsState = WorkspaceDocsState()) }
     }
+    fun loadWorkspaceDocs(query: String = "") = docsActions.loadWorkspaceDocs(query)
+    fun readWorkspaceDoc(docId: String) = docsActions.readWorkspaceDoc(docId)
+    fun closeWorkspaceDoc() = docsActions.closeWorkspaceDoc()
     fun updateWorkspaceSearch(query: String) = searchSchedules.updateWorkspaceSearch(query)
     fun clearWorkspaceSearch() = searchSchedules.clearWorkspaceSearch()
     fun loadSchedules() = searchSchedules.loadSchedules()
@@ -257,7 +267,7 @@ class MuseDeskController(
     }
 
     fun logout() {
-        searchSchedules.cancelAllJobs()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs()
         wsClient.disconnect(emitIdle = true)
         readSyncTracker.reset()
         prefs.clearSession()
@@ -269,7 +279,7 @@ class MuseDeskController(
     }
 
     fun destroy() {
-        searchSchedules.cancelAllJobs()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs()
         wsClient.disconnect(emitIdle = false)
         scope.cancel()
     }
@@ -293,7 +303,7 @@ class MuseDeskController(
     }
 
     private fun handleWsState(conn: WsConnState, notice: String?) {
-        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else searchSchedules.cancelAllJobs()
+        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else { searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs() }
         _uiState.update { st -> ControllerActionHelpers.applyWsStateChange(st, conn, notice) }
     }
 
@@ -306,6 +316,8 @@ class MuseDeskController(
         _uiState.value = reduction.state
         if (envType == "workspace.search.result") searchSchedules.onSearchEnvelopeSettled(reduction.state.searchState.loading)
         if (envType == "team.bundle.import.result") searchSchedules.onHubImportSettled()
+        if (envType == "doc.list.result") docsActions.onDocListSettled()
+        if (envType == "doc.read.result") docsActions.onDocReadSettled(reduction.state.docsState.reading)
         if (envType == "host.state" || envType == "thread.read.updated" || reduction.markReadThreadId != null) {
             prefs.setReadCursors(reduction.state.activeHostId, reduction.state.readWatermarks, reduction.state.readTimestamps)
         }

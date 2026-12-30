@@ -13,6 +13,7 @@ import cc.musedesk.app.core.TeamMemberItem
 import cc.musedesk.app.core.ThemeMode
 import cc.musedesk.app.core.ThreadSummary
 import cc.musedesk.app.core.UserIdentity
+import cc.musedesk.app.core.WorkspaceDocsState
 import cc.musedesk.app.core.WorkspaceSearchState
 import cc.musedesk.app.core.WorkspaceSummary
 import cc.musedesk.app.core.WsConnState
@@ -55,7 +56,8 @@ data class MuseDeskUiState(
     val schedulesLoading: Boolean = false,
     val pendingScheduleIds: Set<String> = emptySet(),
     val hubImporting: Boolean = false,
-    val hubImportFeedback: String = ""
+    val hubImportFeedback: String = "",
+    val docsState: WorkspaceDocsState = WorkspaceDocsState()
 ) {
     val isLoggedIn: Boolean get() = authToken.isNotBlank() || user != null
 
