@@ -194,6 +194,7 @@ fun MuseDeskRootApp(
                                         docsActions = controller.workspaceDocsSheetActions(),
                                         rulesActions = controller.rulesActions.asSheetActions(),
                                         filesActions = controller.filesActions.asSheetActions(),
+                                        workspaceConfigActions = controller.workspaceConfigActions.asSheetActions(),
                                         onOpenThread = controller::openThread,
                                         onTogglePin = controller::togglePinThread,
                                         onMarkRead = controller::markThreadRead,

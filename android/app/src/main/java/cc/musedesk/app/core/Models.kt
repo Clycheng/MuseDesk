@@ -69,7 +69,11 @@ data class WorkspaceSummary(
     val id: String,
     val name: String,
     val rootPath: String = "",
-    val accentColor: String = "#007AFF"
+    val accentColor: String = "#007AFF",
+    val allowedRoots: List<String> = emptyList(),
+    val defaultEngine: String = "",
+    val gitAuthorName: String = "",
+    val gitAuthorEmail: String = ""
 )
 
 data class AgentSummary(

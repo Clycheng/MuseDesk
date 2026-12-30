@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +47,7 @@ fun WorkspacePickerSheet(
     workspaceCreateError: String = "",
     lastCreatedWorkspaceReqId: String = "",
     onCreateWorkspace: ((String, Boolean) -> String?)? = null,
+    onEditWorkspace: ((WorkspaceSummary) -> Unit)? = null,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -96,6 +99,7 @@ fun WorkspacePickerSheet(
                     subtitle = ws.rootPath.ifBlank { "独立硬隔离空间" },
                     dotColor = parseHexColor(ws.accentColor, colors.accent),
                     selected = selectedWorkspaceId == ws.id,
+                    onEdit = if (!isSharedMember && onEditWorkspace != null) { { onEditWorkspace(ws) } } else null,
                     onClick = { onSelect(ws.id); onDismiss() }
                 )
             }
@@ -109,6 +113,7 @@ private fun WorkspaceOptionRow(
     subtitle: String,
     dotColor: Color,
     selected: Boolean,
+    onEdit: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
@@ -124,6 +129,11 @@ private fun WorkspaceOptionRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(title, color = colors.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             Text(subtitle, color = colors.inkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (onEdit != null) {
+            IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Rounded.Edit, contentDescription = "编辑工作区配置", tint = colors.inkSecondary, modifier = Modifier.size(17.dp))
+            }
         }
         if (selected) Icon(Icons.Rounded.Check, contentDescription = "已选中", tint = colors.accent)
     }

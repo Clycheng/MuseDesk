@@ -51,6 +51,7 @@ object SearchAndSchedulesHelper {
         "doc.save.result" -> WorkspaceDocsReducer.reduceDocSaveResult(state, body)
         "workspaces.updated" -> WorkspaceCreateHelper.reduceWorkspacesUpdated(state, body)
         "workspace.create.result" -> WorkspaceCreateHelper.reduceWorkspaceCreateResult(state, body)
+        "workspace.updateConfig.result" -> WorkspaceConfigReducer.reduceUpdateConfigResult(state, body)
         "maintenance.state",
         "maintenance.dry_run.result",
         "maintenance.run.result",

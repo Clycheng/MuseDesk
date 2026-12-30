@@ -107,6 +107,7 @@ internal object ControllerActionHelpers {
         accountPool = AccountPoolReducer.clearAll(),
         rulesState = WorkspaceRulesReducer.clearAll(),
         filesState = WorkspaceFilesReducer.clearAll(),
+        workspaceConfigState = WorkspaceConfigReducer.clearAll(),
         availableEngines = emptyList()
     )
 
@@ -131,6 +132,7 @@ internal object ControllerActionHelpers {
             accountPool = if (clearTransient) AccountPoolReducer.clearOnDisconnect(current) else current.accountPool,
             rulesState = if (clearTransient) WorkspaceRulesReducer.clearOnDisconnect(current) else current.rulesState,
             filesState = if (clearTransient) WorkspaceFilesReducer.clearOnDisconnect(current) else current.filesState,
+            workspaceConfigState = if (clearTransient) WorkspaceConfigReducer.clearOnDisconnect(current) else current.workspaceConfigState,
             toastMessage = if (conn == WsConnState.REVOKED && !notice.isNullOrBlank()) notice else current.toastMessage
         )
     }
