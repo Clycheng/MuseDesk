@@ -4,6 +4,7 @@ import cc.musedesk.app.ServerUrlValidator
 import cc.musedesk.app.core.AccountPoolUiState
 import cc.musedesk.app.core.ArchiveSessionsState
 import cc.musedesk.app.core.ChannelsControlState
+import cc.musedesk.app.core.SkillsLibraryState
 import cc.musedesk.app.core.AgentSummary
 import cc.musedesk.app.core.ApprovalCardItem
 import cc.musedesk.app.core.HostSummary
@@ -80,6 +81,7 @@ data class MuseDeskUiState(
     val accountPool: AccountPoolUiState = AccountPoolUiState(),
     val archiveState: ArchiveSessionsState = ArchiveSessionsState(),
     val channelsState: ChannelsControlState = ChannelsControlState(),
+    val skillsState: SkillsLibraryState = SkillsLibraryState(),
     val rulesState: WorkspaceRulesState = WorkspaceRulesState(),
     val filesState: WorkspaceFilesState = WorkspaceFilesState(),
     val workspaceConfigState: WorkspaceConfigEditState = WorkspaceConfigEditState(),

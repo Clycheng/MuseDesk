@@ -110,7 +110,8 @@ object ProtocolParser {
             accessMode = accessMode,
             tenantId = tenantId,
             sharedScope = sharedScope,
-            historyPaged = body.optBoolean("historyPaged", true)
+            historyPaged = body.optBoolean("historyPaged", true),
+            skills = parseSkillsArray(body.optJSONArray("skills"))
         )
     }
 

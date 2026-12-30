@@ -83,6 +83,15 @@ class ChannelsControlTest {
             assertTrue(actions.setDefaultThread("th_group_1"))
             assertEquals("channels.setDefaultThread", sent.last().first)
             assertEquals("th_group_1", sent.last().second.optString("threadId"))
+
+            // 6. Wave 7J P2-1: applySaveTimeout routes Feishu timeout to feishuError and non-Feishu to error
+            val pending = flow.value.copy(channelsState = flow.value.channelsState.copy(saving = true, saveSeq = 7, error = "", feishuError = ""))
+            val nonFsTimeout = ChannelsControlReducer.applySaveTimeout(pending, 7, isFeishu = false)
+            assertTrue(nonFsTimeout.channelsState.error.isNotBlank())
+            assertEquals("", nonFsTimeout.channelsState.feishuError)
+            val fsTimeout = ChannelsControlReducer.applySaveTimeout(pending, 7, isFeishu = true)
+            assertTrue(fsTimeout.channelsState.feishuError.isNotBlank())
+            assertEquals("", fsTimeout.channelsState.error)
             actions.cancelAllJobs()
         } finally {
             scope.cancel()

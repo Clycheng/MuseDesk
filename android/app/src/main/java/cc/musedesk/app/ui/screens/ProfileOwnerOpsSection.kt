@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.formatAccountPoolEntryTrailing
 import cc.musedesk.app.core.formatArchiveEntryTrailing
 import cc.musedesk.app.core.formatChannelsEntryTrailing
+import cc.musedesk.app.core.formatSkillsEntryTrailing
 import cc.musedesk.app.state.HostMaintenanceHelper
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.state.NodeUpgradeHelper
@@ -33,6 +34,7 @@ fun ProfileOwnerOpsSection(
     onOpenAccountPool: () -> Unit,
     onOpenArchive: () -> Unit,
     onOpenChannels: () -> Unit,
+    onOpenSkills: () -> Unit,
     onOpenTeam: () -> Unit
 ) {
     if (state.isNonOwner) return
@@ -63,6 +65,8 @@ fun ProfileOwnerOpsSection(
     ProfileOpsRow("历史 CLI 会话档案馆", formatArchiveEntryTrailing(state.archiveState), colors.inkSecondary, onOpenArchive)
     HairlineDivider(startIndent = 16.dp)
     ProfileOpsRow("飞书 / 微信通道", formatChannelsEntryTrailing(state.channelsState), colors.inkSecondary, onOpenChannels)
+    HairlineDivider(startIndent = 16.dp)
+    ProfileOpsRow("本机 Skill 技能库", formatSkillsEntryTrailing(state.skillsState), colors.inkSecondary, onOpenSkills)
     HairlineDivider(startIndent = 16.dp)
     ProfileOpsRow("团队管理中心", if (state.teamMembers.isNotEmpty()) "${state.teamMembers.size} 人 ›" else "管理 ›", colors.inkSecondary, onOpenTeam)
     HairlineDivider(startIndent = 16.dp)

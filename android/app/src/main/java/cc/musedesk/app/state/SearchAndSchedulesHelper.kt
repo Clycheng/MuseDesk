@@ -68,6 +68,8 @@ object SearchAndSchedulesHelper {
             ArchiveSessionsReducer.reduceArchiveEnvelope(state, type, body)
         "channels.status.result", "channels.status.push", "channels.feishu.result" ->
             ChannelsControlReducer.reduceChannelsEnvelope(state, type, body)
+        "skills.updated", "skill.sync.result" ->
+            SkillsReducer.reduceSkillsEnvelope(state, type, body)
         "workspace.rules.list.result", "workspace.rules.upsert.result",
         "workspace.rules.setStatus.result", "workspace.rules.delete.result" ->
             WorkspaceRulesReducer.reduceRulesEnvelope(state, type, body)

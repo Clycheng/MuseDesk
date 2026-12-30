@@ -22,11 +22,12 @@ class AccountPoolActions(
     private var switchTimeoutJob: Job? = null
     val archive: ArchiveSessionsActions = ArchiveSessionsActions(scope, sendWs, uiState)
     val channels: ChannelsControlActions = ChannelsControlActions(scope, sendWs, uiState)
+    val skills: SkillsActions = SkillsActions(scope, sendWs, uiState)
 
     fun cancelAllJobs() {
         probeTimeoutJob?.cancel(); probeTimeoutJob = null
         switchTimeoutJob?.cancel(); switchTimeoutJob = null
-        archive.cancelAllJobs(); channels.cancelAllJobs()
+        archive.cancelAllJobs(); channels.cancelAllJobs(); skills.cancelAllJobs()
     }
 
     fun onAccountsStateSettled() {
@@ -131,6 +132,7 @@ class AccountPoolActions(
         onSetActive = { eng, aid -> setActiveAccount(eng, aid) },
         onSetAutoRotate = { en -> setAutoRotate(en) },
         onOpenArchive = onOpenArchive,
-        onOpenChannels = onOpenChannels
+        onOpenChannels = onOpenChannels,
+        skillsActions = skills.asSheetActions()
     )
 }
