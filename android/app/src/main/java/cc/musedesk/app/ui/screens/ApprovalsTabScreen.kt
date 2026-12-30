@@ -38,8 +38,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.ApprovalCardItem
 import cc.musedesk.app.core.ApprovalKind
+import cc.musedesk.app.core.UiPolishHelpers
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.ui.components.HairlineDivider
+import cc.musedesk.app.ui.components.formatRelativeTime
 import cc.musedesk.app.ui.components.parseHexColor
 import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 
@@ -67,7 +69,7 @@ fun ApprovalsTabScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (state.approvals.isEmpty()) "待办" else "待办 (${state.approvals.size})",
+                text = UiPolishHelpers.formatApprovalsHeaderTitle(state.approvals.size),
                 color = colors.inkPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold
@@ -93,14 +95,7 @@ fun ApprovalsTabScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "当前无待办事项",
-                        color = colors.inkPrimary,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "所有 AI 团队都在正常推进中",
+                        text = UiPolishHelpers.APPROVALS_EMPTY_TEXT,
                         color = colors.inkSecondary,
                         fontSize = 14.sp
                     )
@@ -175,6 +170,15 @@ private fun ApprovalDecisionCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (card.createdAt > 0L) {
+                    Text(
+                        text = formatRelativeTime(card.createdAt),
+                        color = colors.inkTertiary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
+                }
                 if (card.threadId.isNotBlank()) {
                     Text(
                         text = "进群沟通 →",

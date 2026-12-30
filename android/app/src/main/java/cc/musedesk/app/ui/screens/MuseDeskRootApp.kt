@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.MainTab
 import cc.musedesk.app.core.OutgoingImageAttachment
+import cc.musedesk.app.core.UiPolishHelpers
 import cc.musedesk.app.media.NativeVoiceController
 import cc.musedesk.app.state.MuseDeskController
 import cc.musedesk.app.ui.components.HairlineDivider
@@ -267,7 +268,7 @@ private fun AppleBottomTabBar(
                 onClick = { onSelectTab(MainTab.TEAM) }
             )
             TabBarItem(
-                label = "待办",
+                label = UiPolishHelpers.TAB_APPROVALS_LABEL,
                 icon = if (activeTab == MainTab.APPROVALS) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle,
                 selected = activeTab == MainTab.APPROVALS,
                 badgeCount = approvalCount,
@@ -275,7 +276,7 @@ private fun AppleBottomTabBar(
                 onClick = { onSelectTab(MainTab.APPROVALS) }
             )
             TabBarItem(
-                label = "我的",
+                label = UiPolishHelpers.TAB_PROFILE_LABEL,
                 icon = if (activeTab == MainTab.PROFILE) Icons.Rounded.Person else Icons.Outlined.PersonOutline,
                 selected = activeTab == MainTab.PROFILE,
                 badgeCount = 0,
