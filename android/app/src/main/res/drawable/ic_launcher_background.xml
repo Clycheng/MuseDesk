@@ -1,68 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Deep obsidian-indigo base -->
-    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:endX="92"
-                android:endY="104"
-                android:startX="16"
-                android:startY="4"
-                android:type="linear">
-                <item android:color="#FF19254A" android:offset="0.0" />
-                <item android:color="#FF0C1226" android:offset="0.52" />
-                <item android:color="#FF060812" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Soft ambient cyan aurora (top-left) -->
-    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:centerX="20"
-                android:centerY="18"
-                android:gradientRadius="74"
-                android:type="radial">
-                <item android:color="#5238BDF8" android:offset="0.0" />
-                <item android:color="#140A84FF" android:offset="0.65" />
-                <item android:color="#000A84FF" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Soft ambient violet aurora (bottom-right) -->
-    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:centerX="90"
-                android:centerY="90"
-                android:gradientRadius="78"
-                android:type="radial">
-                <item android:color="#5C8B5CF6" android:offset="0.0" />
-                <item android:color="#145E5CE6" android:offset="0.65" />
-                <item android:color="#005E5CE6" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Subtle warm Muse spark glow (top-center) -->
-    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:centerX="54"
-                android:centerY="22"
-                android:gradientRadius="42"
-                android:type="radial">
-                <item android:color="#42FFB340" android:offset="0.0" />
-                <item android:color="#00FFB340" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
+    <path
+        android:fillColor="@color/ic_launcher_background"
+        android:pathData="M0,0 L108,0 L108,108 L0,108 Z" />
 </vector>
