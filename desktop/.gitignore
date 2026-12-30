@@ -1,0 +1,15 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+coverage/
+
+# Tauri Rust build artifacts & auto-generated schemas
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Compiled musedesk-node sidecar binaries (built by scripts/build-sidecar.mjs)
+src-tauri/binaries/musedesk-node*
+
+# OS / editor noise
+.DS_Store
+*.log
