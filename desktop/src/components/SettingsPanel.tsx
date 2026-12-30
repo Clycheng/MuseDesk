@@ -4,12 +4,16 @@ import { DEFAULT_SERVER_URL, extractErrorMessage, validateServerUrl } from '../v
 
 interface SettingsPanelProps {
   settings: DesktopSettings;
+  checkingUpdate: boolean;
+  onCheckUpdates: () => void;
   onUpdateServerUrl: (serverUrl: string) => Promise<void>;
   onToggleAutostart: (enabled: boolean) => Promise<void>;
 }
 
 export function SettingsPanel({
   settings,
+  checkingUpdate,
+  onCheckUpdates,
   onUpdateServerUrl,
   onToggleAutostart,
 }: SettingsPanelProps) {
@@ -143,6 +147,23 @@ export function SettingsPanel({
         </div>
         <button type="button" className="btn btn-sm" onClick={() => void handleCopyPath()}>
           {copiedPath ? '已复制' : '复制路径'}
+        </button>
+      </div>
+
+      <div className="setting-row">
+        <div>
+          <div className="setting-label">版本与更新</div>
+          <div className="setting-hint">
+            当前版本 v{settings.appVersion}，通过官方 desktop-channel 通道检测新版本
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={checkingUpdate}
+          onClick={onCheckUpdates}
+        >
+          {checkingUpdate ? '检查中…' : '检查更新'}
         </button>
       </div>
 

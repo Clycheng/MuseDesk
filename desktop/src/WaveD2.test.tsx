@@ -47,7 +47,7 @@ function makeSettings(overrides: Partial<DesktopSettings> = {}): DesktopSettings
     serverUrl: 'https://musedesk.cc',
     musedeskHome: '/tmp/musedesk-desktop-d2-test',
     autostart: false,
-    appVersion: '0.6.41',
+    appVersion: '0.6.51',
     platform: 'macos',
     ...overrides,
   };
