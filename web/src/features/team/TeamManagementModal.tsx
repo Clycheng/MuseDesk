@@ -5,7 +5,7 @@ import { useT } from '@/lib/i18n';
 import type { Agent, Host, Thread, WorkspaceInfo } from '@/types/musedesk';
 import {
   formatTeamApiError,
-  isSharedMemberHost,
+  isNonOwnerHost,
   isTeamAccessUnsupported,
   teamApi,
   type TeamInviteDTO,
@@ -51,7 +51,7 @@ export function TeamManagementModal({
 }: TeamManagementModalProps) {
   const { pick, locale } = useT();
   const isZh = locale !== 'en';
-  const isMember = isSharedMemberHost(host);
+  const isMember = isNonOwnerHost(host);
 
   const [tab, setTab] = useState<TeamCenterTab>(initialTab);
   const [loading, setLoading] = useState(false);

@@ -4,12 +4,14 @@ import { resolveWorkspaceAccentColor } from '@/components/WorkspaceIsolationBar'
 import { GENERAL_WORKSPACE_ID, isRealNamedWorkspace } from '@/features/sidebar/workspaceScope';
 import { useT } from '@/lib/i18n';
 import type { CreateWorkspaceInput, CreateWorkspaceResult } from '@/stores/slices/types';
-import type { Host, TeamScopeType, Thread, WorkspaceInfo } from '@/types/musedesk';
+import type { Host, TeamAccessMode, TeamScopeType, Thread, WorkspaceInfo } from '@/types/musedesk';
 import { InlineQuickWorkspaceCreator } from './InlineQuickWorkspaceCreator';
+import { TeamInviteModeToggle } from './TeamInviteModeToggle';
 import {
   buildInviteShareUrl,
   filterActiveTeamInvites,
   formatTeamApiError,
+  normalizeTeamAccessMode,
   teamApi,
   type TeamInviteDTO,
 } from './teamApi';
@@ -56,6 +58,7 @@ export function TeamInvitePanel({
 }: TeamInvitePanelProps) {
   const { pick, locale } = useT();
   const isZh = locale !== 'en';
+  const [accessMode, setAccessMode] = useState<TeamAccessMode>('isolated_tenant');
   const [scopeType, setScopeType] = useState<TeamScopeType>('workspace');
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState(workspaceId);
   const [createdWorkspaces, setCreatedWorkspaces] = useState<WorkspaceInfo[]>([]);
@@ -104,22 +107,20 @@ export function TeamInvitePanel({
     (activeGroup?.type === 'group' ? activeGroup : undefined);
 
   const handleCreateInvite = async () => {
+    const isIsolated = accessMode === 'isolated_tenant';
     const targetScopeId = scopeType === 'group' ? chosenGroup?.rawId || chosenGroup?.id || '' : chosenWorkspace?.id || workspaceId;
     const targetScopeName = scopeType === 'group' ? chosenGroup?.name || targetScopeId : chosenWorkspace?.name || workspaceName;
-    if (!targetScopeId) {
+    if (!isIsolated && !targetScopeId) {
       onError(pick('当前工作区暂无可分享的群聊，请切回按工作区邀请或先建群。', 'No group available in this workspace.'));
       return;
     }
     setCreating(true);
     onError(null);
-    const res = await teamApi.createInvite({
-      hostId: host.id,
-      scopeType,
-      scopeId: targetScopeId,
-      scopeName: targetScopeName,
-      expiresInHours,
-      maxUses,
-    });
+    const res = await teamApi.createInvite(
+      isIsolated
+        ? { hostId: host.id, accessMode: 'isolated_tenant', expiresInHours, maxUses }
+        : { hostId: host.id, accessMode: 'shared_scope', scopeType, scopeId: targetScopeId, scopeName: targetScopeName, expiresInHours, maxUses },
+    );
     setCreating(false);
     if (!res.ok) {
       onError(formatTeamApiError(res, isZh));
@@ -165,86 +166,100 @@ export function TeamInvitePanel({
       <div className="rounded-2xl border border-[var(--sep)] bg-[var(--fill-2)]/60 p-3.5">
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[var(--ink)]">
-            {pick('生成邀请链接（按目标空间物理隔离）', 'Create Invite Link (Workspace-isolated)')}
+            {accessMode === 'isolated_tenant'
+              ? pick('生成独立零知情隔离区邀请链接', 'Create Zero-Knowledge Isolated Invite')
+              : pick('生成邀请链接（按目标空间物理隔离）', 'Create Invite Link (Workspace-isolated)')}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-2)]">
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: chosenWorkspace?.color || workspaceColor }} />
-            {chosenWorkspace?.name || workspaceName}
-          </span>
+          {accessMode === 'isolated_tenant' ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
+              {pick('独立隔离区', 'Isolated')}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-2)]">
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: chosenWorkspace?.color || workspaceColor }} />
+              {chosenWorkspace?.name || workspaceName}
+            </span>
+          )}
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            data-testid="invite-scope-workspace"
-            onClick={() => setScopeType('workspace')}
-            className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
-              scopeType === 'workspace'
-                ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
-                : 'border-[var(--sep)] bg-[var(--surface-solid)] text-[var(--ink-2)]'
-            }`}
-          >
-            {pick('按工作区邀请', 'By Workspace')}
-          </button>
-          <button
-            type="button"
-            data-testid="invite-scope-group"
-            onClick={() => setScopeType('group')}
-            className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
-              scopeType === 'group'
-                ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
-                : 'border-[var(--sep)] bg-[var(--surface-solid)] text-[var(--ink-2)]'
-            }`}
-          >
-            {pick('按单个群聊邀请', 'Single Group Only')}
-          </button>
-        </div>
+        <TeamInviteModeToggle value={accessMode} onChange={setAccessMode} />
 
-        {scopeType === 'workspace' && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <select
-              aria-label={pick('目标空间', 'Target workspace')}
-              data-testid="invite-workspace-select"
-              value={chosenWorkspace?.id || ''}
-              onChange={(e) => setSelectedWorkspaceId(e.target.value)}
-              className="h-8.5 min-w-[160px] flex-1 rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-            >
-              {workspaceOptions.map((ws) => (
-                <option key={ws.id} value={ws.id}>{ws.name}</option>
-              ))}
-            </select>
-            <InlineQuickWorkspaceCreator
-              disabled={creating}
-              onCreateWorkspace={onCreateWorkspace}
-              onCreated={(ws) => {
-                setCreatedWorkspaces((prev) => (prev.some((x) => x.id === ws.id) ? prev : [...prev, ws]));
-                setSelectedWorkspaceId(ws.id);
-                setScopeType('workspace');
-                onError(null);
-              }}
-            />
-          </div>
-        )}
-
-        {scopeType === 'group' && (
-          <div className="mt-2.5">
-            {scopedGroups.length > 0 ? (
-              <select
-                value={selectedGroupId}
-                onChange={(e) => setSelectedGroupId(e.target.value)}
-                className="h-8.5 w-full rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+        {accessMode === 'shared_scope' && (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="invite-scope-workspace"
+                onClick={() => setScopeType('workspace')}
+                className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+                  scopeType === 'workspace'
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                    : 'border-[var(--sep)] bg-[var(--surface-solid)] text-[var(--ink-2)]'
+                }`}
               >
-                {scopedGroups.map((g) => {
-                  const gid = g.rawId || g.id;
-                  return <option key={gid} value={gid}>{g.name}</option>;
-                })}
-              </select>
-            ) : (
-              <p className="text-xs text-amber-600 dark:text-amber-400">
-                {pick('当前工作区暂无群聊，建议切回「按工作区邀请」。', 'No groups in this workspace yet.')}
-              </p>
+                {pick('按工作区邀请', 'By Workspace')}
+              </button>
+              <button
+                type="button"
+                data-testid="invite-scope-group"
+                onClick={() => setScopeType('group')}
+                className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+                  scopeType === 'group'
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                    : 'border-[var(--sep)] bg-[var(--surface-solid)] text-[var(--ink-2)]'
+                }`}
+              >
+                {pick('按单个群聊邀请', 'Single Group Only')}
+              </button>
+            </div>
+
+            {scopeType === 'workspace' && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <select
+                  aria-label={pick('目标空间', 'Target workspace')}
+                  data-testid="invite-workspace-select"
+                  value={chosenWorkspace?.id || ''}
+                  onChange={(e) => setSelectedWorkspaceId(e.target.value)}
+                  className="h-8.5 min-w-[160px] flex-1 rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                >
+                  {workspaceOptions.map((ws) => (
+                    <option key={ws.id} value={ws.id}>{ws.name}</option>
+                  ))}
+                </select>
+                <InlineQuickWorkspaceCreator
+                  disabled={creating}
+                  onCreateWorkspace={onCreateWorkspace}
+                  onCreated={(ws) => {
+                    setCreatedWorkspaces((prev) => (prev.some((x) => x.id === ws.id) ? prev : [...prev, ws]));
+                    setSelectedWorkspaceId(ws.id);
+                    setScopeType('workspace');
+                    onError(null);
+                  }}
+                />
+              </div>
             )}
-          </div>
+
+            {scopeType === 'group' && (
+              <div className="mt-2.5">
+                {scopedGroups.length > 0 ? (
+                  <select
+                    value={selectedGroupId}
+                    onChange={(e) => setSelectedGroupId(e.target.value)}
+                    className="h-8.5 w-full rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  >
+                    {scopedGroups.map((g) => {
+                      const gid = g.rawId || g.id;
+                      return <option key={gid} value={gid}>{g.name}</option>;
+                    })}
+                  </select>
+                ) : (
+                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                    {pick('当前工作区暂无群聊，建议切回「按工作区邀请」。', 'No groups in this workspace yet.')}
+                  </p>
+                )}
+              </div>
+            )}
+          </>
         )}
 
         <div className="mt-2.5 grid grid-cols-2 gap-2">
@@ -278,7 +293,7 @@ export function TeamInvitePanel({
           <button
             type="button"
             data-testid="create-team-invite-btn"
-            disabled={creating || (scopeType === 'group' && !chosenGroup)}
+            disabled={creating || (accessMode === 'shared_scope' && scopeType === 'group' && !chosenGroup)}
             onClick={() => void handleCreateInvite()}
             className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
           >
@@ -320,7 +335,9 @@ export function TeamInvitePanel({
             >
               <div className="min-w-0">
                 <div className="truncate font-medium text-[var(--ink)]">
-                  [{inv.scopeType === 'group' ? pick('群聊', 'Group') : pick('工作区', 'Workspace')}] {inv.scopeName || inv.scopeId}
+                  {normalizeTeamAccessMode(inv.accessMode) === 'isolated_tenant'
+                    ? pick('[独立隔离区] 零知情空白工作区', '[Isolated Tenant] Zero-Knowledge Workspace')
+                    : `[${inv.scopeType === 'group' ? pick('共享群聊', 'Shared Group') : pick('共享工作区', 'Shared Workspace')}] ${inv.scopeName || inv.scopeId}`}
                 </div>
                 <div className="text-[11px] text-[var(--ink-2)]">
                   {pick(`已用 ${inv.usedCount}/${inv.maxUses} · 过期 ${formatExpiry(inv.expiresAt)}`, `${inv.usedCount}/${inv.maxUses} used · exp ${formatExpiry(inv.expiresAt)}`)}

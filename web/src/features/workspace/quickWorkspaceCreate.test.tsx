@@ -66,6 +66,7 @@ vi.mock('@/lib/i18n', () => ({
 }));
 
 import { InlineQuickWorkspaceCreator } from '@/features/team/InlineQuickWorkspaceCreator';
+import { TeamInviteModeToggle } from '@/features/team/TeamInviteModeToggle';
 import { TeamInvitePanel } from '@/features/team/TeamInvitePanel';
 import { teamApi } from '@/features/team/teamApi';
 import { hostWS } from '@/lib/ws';
@@ -382,6 +383,12 @@ describe('Wave 6Q US-03W1 quick 3-second workspace creation & inline invite flow
       );
 
     let panelTree = renderPanel();
+    // Switch from default isolated_tenant mode to shared_scope to test target workspace selector & inline creator
+    const modeToggle = findByType<{ onChange: (next: 'isolated_tenant' | 'shared_scope') => void }>(panelTree, TeamInviteModeToggle);
+    if (modeToggle) {
+      modeToggle.props.onChange('shared_scope');
+      panelTree = renderPanel();
+    }
     expect(findByTestId(panelTree, 'invite-workspace-select')?.props.value).toBe('ws_alpha');
 
     const creatorEl = findByType<{ onCreated: (ws: WorkspaceInfo) => void }>(panelTree, InlineQuickWorkspaceCreator);

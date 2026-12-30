@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, CheckCircle2, Layers, Loader2, Search, Share2, Sparkles, UserPlus, Users, X } from 'lucide-react';
 import { getCuratedEmployeeCopy } from '@musedesk/core';
+import { isSharedScopeMemberHost } from '@/features/team/teamApi';
 import type { TeamBundle } from '@/features/workspace/teamBundleSchema';
 import { useT } from '@/lib/i18n';
 import { hostWS } from '@/lib/ws';
@@ -35,7 +36,7 @@ export interface HubModalProps {
 }
 
 export function canOpenHubForHost(host: Host | null | undefined): boolean {
-  return Boolean(host) && host?.accessRole !== 'member';
+  return Boolean(host) && !isSharedScopeMemberHost(host);
 }
 
 export function filterHubEmployees(category: 'all' | CuratedEmployeeCategory, query: string, locale: string): CuratedEmployee[] {

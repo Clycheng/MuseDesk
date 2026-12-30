@@ -5,7 +5,7 @@ import { GENERAL_WORKSPACE_ID, matchesSelectedWorkspace } from '@/features/sideb
 import { useT } from '@/lib/i18n';
 import type { WsConnectionStatus } from '@/lib/ws';
 import type { Agent, Host, Thread, WorkspaceInfo } from '@/types/musedesk';
-import { isSharedMemberHost, teamApi } from './teamApi';
+import { isNonOwnerHost, teamApi } from './teamApi';
 import { TeamManagementModal } from './TeamManagementModal';
 
 export interface TeamCenterTriggerProps {
@@ -28,7 +28,7 @@ export function TeamCenterTrigger({
   threads,
 }: TeamCenterTriggerProps) {
   const { pick } = useT();
-  const isMember = isSharedMemberHost(host);
+  const isMember = isNonOwnerHost(host);
   const [modalOpen, setModalOpen] = useState(false);
   const [hubOpen, setHubOpen] = useState(false);
   const [memberCount, setMemberCount] = useState(0);

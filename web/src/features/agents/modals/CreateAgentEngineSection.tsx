@@ -17,6 +17,7 @@ import {
   toUIEngineKey,
 } from '@/lib/constants';
 import { buildClaudeInstallCommand } from '@/features/engines/claudeInstallCmd';
+import { isIsolatedTenantHost } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
 import type { WsConnectionStatus } from '@/lib/ws';
 import type { EngineKey, Host } from '@/types/musedesk';
@@ -52,6 +53,7 @@ export function CreateAgentEngineSection({
   const { pick } = useT();
   const [copiedCmd, setCopiedCmd] = useState('');
   const [useClaudeMirror, setUseClaudeMirror] = useState(true);
+  const isIsolatedTenant = isIsolatedTenantHost(host);
 
   if (isSimple) {
     if (host && (isConnecting || probingEngines || (hostOnline && logged))) return null;
@@ -63,17 +65,13 @@ export function CreateAgentEngineSection({
             {!host
               ? pick('请先接入你的电脑后再雇佣 AI 员工。', 'Connect your computer before hiring an AI employee.')
               : !hostOnline
-                ? pick(
-                    '你的电脑当前未在线，请先在电脑端启动连接后再雇佣 AI 员工。',
-                    'Your computer is offline. Start MuseDesk on that machine before hiring an AI employee.',
-                  )
-                : pick(
-                    '这台电脑尚未就绪可用的 AI 服务，请先完成本机登录或配置可用引擎。',
-                    'No AI service is ready on this computer yet. Sign in locally or configure an engine first.',
-                  )}
+                ? pick('你的电脑当前未在线，请先在电脑端启动连接后再雇佣 AI 员工。', 'Your computer is offline. Start MuseDesk on that machine before hiring an AI employee.')
+                : isIsolatedTenant
+                  ? pick('当前独立隔离区尚未分配可用的代理 API 引擎，请联系主机拥有者开启兼容 API 引擎。', 'No proxy API engine is available in this isolated workspace yet. Contact the host owner.')
+                  : pick('这台电脑尚未就绪可用的 AI 服务，请先完成本机登录或配置可用引擎。', 'No AI service is ready on this computer yet. Sign in locally or configure an engine first.')}
           </span>
         </div>
-        {onSwitchToGeek && (
+        {onSwitchToGeek && !isIsolatedTenant && (
           <button
             type="button"
             onClick={onSwitchToGeek}
@@ -109,12 +107,7 @@ export function CreateAgentEngineSection({
     window.setTimeout(() => setCopiedCmd(''), 1600);
   };
 
-  const renderCustomGroup = (
-    title: string,
-    list: typeof apiEngines,
-    kind: 'cc' | 'api' | 'cli',
-    testId?: string,
-  ) =>
+  const renderCustomGroup = (title: string, list: typeof apiEngines, kind: 'cc' | 'api' | 'cli', testId?: string) =>
     list.length > 0 && (
       <div data-testid={testId} className="mt-2.5">
         <div className="mb-1 text-[11px] font-medium text-[var(--ink-3)]">{title}</div>
@@ -135,9 +128,7 @@ export function CreateAgentEngineSection({
                 <div className="flex w-full items-center gap-1.5">
                   <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ready ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
                   <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--ink)]">{ce.displayName || uiKey}</span>
-                  {kind === 'cc' && (
-                    <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-700 dark:text-amber-300">CC 直连</span>
-                  )}
+                  {kind === 'cc' && <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-700 dark:text-amber-300">CC 直连</span>}
                   {kind === 'cli' && (
                     <span className="shrink-0 rounded-full bg-teal-500/14 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#0f766e] dark:bg-teal-500/20 dark:text-[#5eead4]">{pick('本机 CLI', 'CLI')}</span>
                   )}
@@ -151,6 +142,33 @@ export function CreateAgentEngineSection({
         </div>
       </div>
     );
+
+  if (isIsolatedTenant) {
+    const readyApiEngines = apiEngines.filter((ce) => isEngineReady(host, ce.engine));
+    return (
+      <div data-testid="create-agent-isolated-engine-section">
+        <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
+          <span>{pick('主机代理 API 引擎（隔离区专用）', 'Host Proxy API Engines')}</span>
+          {(isConnecting || probingEngines) && (
+            <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
+              <Loader2 size={12} className="animate-spin" />
+              {pick('正在同步可用引擎…', 'Syncing engines…')}
+            </span>
+          )}
+        </div>
+        {renderCustomGroup(pick('可用代理 API', 'Available Proxy APIs'), apiEngines, 'api', 'create-agent-tenant-api-group')}
+        {readyApiEngines.length === 0 ? (
+          <div data-testid="tenant-no-api-engine-notice" className="mt-2 rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] p-3 text-xs text-amber-800 dark:text-amber-300">
+            {pick('当前主机尚未开放可用的代理 API 引擎，请联系主机拥有者在主机端配置并启用兼容 API 引擎（如 DeepSeek / Kimi / 通义千问 / OpenAI 兼容）。', 'No proxy API engine is enabled on this host yet. Ask the host owner to enable a compatible API engine.')}
+          </div>
+        ) : (
+          <p className="mt-2 text-[11.5px] text-[var(--ink-2)]">
+            {pick('独立隔离区仅通过主机代理 API 安全调用，不触碰主机本机 CLI 与个人数据。', 'Isolated workspace uses host proxy APIs only — zero access to host CLIs or data.')}
+          </p>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div>

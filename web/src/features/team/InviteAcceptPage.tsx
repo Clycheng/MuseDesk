@@ -123,7 +123,9 @@ export function InviteAcceptPage() {
           <img src="/logo.svg" alt="MuseDesk" width={56} height={56} className="rounded-2xl shadow-sm" />
           <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-semibold text-[var(--accent)]">
             <Users size={13} />
-            {pick('团队工作区协作邀请', 'Team Collaboration Invite')}
+            {preview?.accessMode === 'isolated_tenant'
+              ? pick('独立零知情隔离区邀请', 'Zero-Knowledge Isolated Invite')
+              : pick('团队工作区协作邀请', 'Team Collaboration Invite')}
           </div>
         </div>
 
@@ -147,20 +149,26 @@ export function InviteAcceptPage() {
           <div className="mt-5 space-y-4">
             <div className="text-center">
               <h1 className="text-xl font-bold text-[var(--ink)]">
-                {preview.scopeName}
+                {preview.accessMode === 'isolated_tenant'
+                  ? pick('独立零知情隔离区', 'Zero-Knowledge Isolated Workspace')
+                  : preview.scopeName}
               </h1>
               <p className="mt-1 text-sm text-[var(--ink-2)]">
                 {preview.ownerName
-                  ? pick(`${preview.ownerName} 邀请你加入协作`, `${preview.ownerName} invited you to collaborate`)
+                  ? preview.accessMode === 'isolated_tenant'
+                    ? pick(`${preview.ownerName} 邀请你开通独立隔离工作区`, `${preview.ownerName} invited you to an isolated workspace`)
+                    : pick(`${preview.ownerName} 邀请你加入协作`, `${preview.ownerName} invited you to collaborate`)
                   : pick('你收到一份 MuseDesk 团队协作邀请', 'You were invited to collaborate on MuseDesk')}
               </p>
             </div>
 
             <div className="space-y-2 rounded-2xl bg-[var(--fill-2)]/70 p-4 text-xs text-[var(--ink-2)]">
               <div className="flex items-center justify-between">
-                <span>{pick('授权范围', 'Access Scope')}</span>
-                <span className="font-semibold text-[var(--ink)]">
-                  {formatSharedScopeLabel(preview, isZh)}
+                <span>{pick('授权模式', 'Access Mode')}</span>
+                <span className="font-semibold text-[var(--ink)]" data-testid="invite-preview-scope-label">
+                  {preview.accessMode === 'isolated_tenant'
+                    ? pick('独立零知情隔离区（完全空白工作区）', 'Zero-Knowledge Isolated Tenant')
+                    : formatSharedScopeLabel(preview, isZh)}
                 </span>
               </div>
               {preview.hostName && (
@@ -172,10 +180,15 @@ export function InviteAcceptPage() {
               <div className="flex items-start gap-1.5 pt-1 text-[11px] text-emerald-700 dark:text-emerald-300">
                 <ShieldCheck size={14} className="mt-0.5 shrink-0" />
                 <span>
-                  {pick(
-                    '仅开放授权范围内的群聊与文档，对话额度计入主机 Owner，无需额外付费。',
-                    'Scoped strictly to authorized chats & docs. Quota is covered by the host owner.',
-                  )}
+                  {preview.accessMode === 'isolated_tenant'
+                    ? pick(
+                        '你将拥有完全独立的数据库、工作区与 AI 员工班底：与主机拥有者及其他成员数据互不可见，可自由建空间、雇员工与建群。',
+                        'You get a fully isolated blank workspace and private DB. Data is mutually invisible between you and the host owner.',
+                      )
+                    : pick(
+                        '仅开放授权范围内的群聊与文档，对话额度计入主机 Owner，无需额外付费。',
+                        'Scoped strictly to authorized chats & docs. Quota is covered by the host owner.',
+                      )}
                 </span>
               </div>
             </div>

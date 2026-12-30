@@ -118,6 +118,8 @@ export function createHostLifecycleActionsSlice(set: StoreSet, get: StoreGet): H
           status: rh.status || 'offline',
           nodeVersion: rh.nodeVersion || old?.nodeVersion,
           accessRole: rh.accessRole || old?.accessRole || 'owner',
+          accessMode: rh.accessMode || old?.accessMode,
+          tenantId: rh.tenantId || old?.tenantId,
           sharedScope: rh.sharedScope || old?.sharedScope,
           ownerName: rh.ownerName || old?.ownerName,
           engines: mapEngineList(rh.engines),

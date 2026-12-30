@@ -45,7 +45,7 @@ function emitMarkReadIfOwner(
   const st = get();
   if (st.wsStatus !== 'connected') return;
   const host = st.hosts.find((h) => h.id === hostId);
-  if (host?.accessRole === 'member') return;
+  if (host?.accessRole === 'member' && host?.accessMode !== 'isolated_tenant') return;
   const wireCursors = entries.map(({ rawThreadId, cursor }) => ({
     threadId: rawThreadId,
     lastReadMsgId: cursor.lastReadMsgId ?? 0,

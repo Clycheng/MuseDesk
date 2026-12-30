@@ -1,9 +1,16 @@
 import { request, type ApiHostDTO, type ApiResult } from '@/lib/api';
-import type { ChatMessage, Host, SharedHostScope, TeamScopeType } from '@/types/musedesk';
+import type { ChatMessage, Host, SharedHostScope, TeamAccessMode, TeamScopeType } from '@/types/musedesk';
+
+export type { TeamAccessMode };
+
+export function normalizeTeamAccessMode(raw: unknown): TeamAccessMode {
+  return raw === 'isolated_tenant' ? 'isolated_tenant' : 'shared_scope';
+}
 
 export interface TeamInviteDTO {
   id: string;
   hostId: string;
+  accessMode?: TeamAccessMode;
   scopeType: TeamScopeType;
   scopeId: string;
   scopeName: string;
@@ -22,6 +29,8 @@ export interface TeamMemberDTO {
   memberName?: string;
   memberDisplayName?: string;
   memberEmail?: string;
+  accessMode?: TeamAccessMode;
+  tenantId?: string;
   scopeType: TeamScopeType;
   scopeId: string;
   scopeName?: string;
@@ -38,9 +47,10 @@ export interface TeamAccessResponse {
 
 export interface CreateTeamInviteInput {
   hostId: string;
-  scopeType: TeamScopeType;
-  scopeId: string;
-  scopeName: string;
+  accessMode?: TeamAccessMode;
+  scopeType?: TeamScopeType;
+  scopeId?: string;
+  scopeName?: string;
   expiresInHours?: number;
   maxUses?: number;
 }
@@ -57,6 +67,8 @@ export interface TeamInvitePreviewDTO {
   hostId?: string;
   hostName?: string;
   ownerName?: string;
+  accessMode?: TeamAccessMode;
+  tenantId?: string;
   scopeType: TeamScopeType;
   scopeId: string;
   scopeName: string;
@@ -70,6 +82,8 @@ export interface TeamInvitePreviewDTO {
 export interface AcceptTeamInviteResponse {
   ok?: boolean;
   hostId?: string;
+  accessMode?: TeamAccessMode;
+  tenantId?: string;
   scopeType?: TeamScopeType;
   scopeId?: string;
   scopeName?: string;
@@ -90,9 +104,19 @@ export interface UpdateTeamMemberScopeResponse {
   disconnected?: number;
 }
 
-export function isSharedMemberHost(host: Pick<Host, 'accessRole'> | null | undefined): boolean {
+export function isNonOwnerHost(host: Pick<Host, 'accessRole'> | null | undefined): boolean {
   return host?.accessRole === 'member';
 }
+
+export function isIsolatedTenantHost(host: Pick<Host, 'accessRole' | 'accessMode'> | null | undefined): boolean {
+  return host?.accessRole === 'member' && host?.accessMode === 'isolated_tenant';
+}
+
+export function isSharedScopeMemberHost(host: Pick<Host, 'accessRole' | 'accessMode'> | null | undefined): boolean {
+  return host?.accessRole === 'member' && host?.accessMode !== 'isolated_tenant';
+}
+
+export const isSharedMemberHost = isSharedScopeMemberHost;
 
 function normalizeSharedScope(raw: unknown): SharedHostScope | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -117,6 +141,13 @@ export function flattenApiHostsResponse(data?: {
     const accessRole = raw.accessRole === 'member' || defaultRole === 'member' ? 'member' : 'owner';
     const rawRec = raw as unknown as Record<string, unknown>;
     const sharedScope = normalizeSharedScope(rawRec.sharedScope);
+    const accessMode: TeamAccessMode | undefined =
+      accessRole === 'member'
+        ? rawRec.accessMode === 'isolated_tenant' || rawRec.isIsolatedTenant === true
+          ? 'isolated_tenant'
+          : 'shared_scope'
+        : undefined;
+    const tenantId = typeof rawRec.tenantId === 'string' && rawRec.tenantId.trim() ? rawRec.tenantId.trim() : undefined;
     const ownerName =
       typeof rawRec.ownerName === 'string' && rawRec.ownerName.trim()
         ? rawRec.ownerName
@@ -126,6 +157,8 @@ export function flattenApiHostsResponse(data?: {
     out.push({
       ...raw,
       accessRole,
+      ...(accessMode ? { accessMode } : {}),
+      ...(tenantId ? { tenantId } : {}),
       ...(sharedScope ? { sharedScope } : {}),
       ...(ownerName ? { ownerName } : {}),
     });
@@ -192,10 +225,12 @@ export function normalizeInvitePreview(
 ): TeamInvitePreviewDTO | null {
   const src =
     raw.invite && typeof raw.invite === 'object' ? (raw.invite as Record<string, unknown>) : raw;
+  const accessMode = normalizeTeamAccessMode(src.accessMode ?? raw.accessMode);
+  const tenantId = typeof src.tenantId === 'string' && src.tenantId.trim() ? src.tenantId.trim() : typeof raw.tenantId === 'string' && raw.tenantId.trim() ? raw.tenantId.trim() : undefined;
   const scopeType: TeamScopeType = src.scopeType === 'group' ? 'group' : 'workspace';
   const scopeId = String(src.scopeId || '').trim();
   const scopeName = String(src.scopeName || scopeId || '').trim();
-  if (!scopeId && !scopeName) return null;
+  if (accessMode !== 'isolated_tenant' && !scopeId && !scopeName) return null;
   const rawStatus =
     typeof src.status === 'string'
       ? src.status.trim().toLowerCase()
@@ -206,6 +241,8 @@ export function normalizeInvitePreview(
   return {
     valid: raw.valid !== false && src.valid !== false && statusValid,
     status: rawStatus,
+    accessMode,
+    ...(tenantId ? { tenantId } : {}),
     hostId: typeof src.hostId === 'string' ? src.hostId : undefined,
     hostName: typeof src.hostName === 'string' ? src.hostName : typeof raw.hostName === 'string' ? raw.hostName : undefined,
     ownerName:
@@ -243,10 +280,12 @@ export const teamApi = {
       method: 'DELETE',
     }),
 
-  removeMember: (memberId: string): Promise<ApiResult<{ ok: boolean }>> =>
-    request<{ ok: boolean }>(`/api/team/members/${encodeURIComponent(memberId)}`, {
+  removeMember: (memberId: string, opts?: { wipeTenantData?: boolean }): Promise<ApiResult<{ ok: boolean }>> => {
+    const qs = opts?.wipeTenantData ? '?wipeTenantData=true' : '';
+    return request<{ ok: boolean }>(`/api/team/members/${encodeURIComponent(memberId)}${qs}`, {
       method: 'DELETE',
-    }),
+    });
+  },
 
   updateMemberScope: (
     membershipId: string,
@@ -278,6 +317,8 @@ export function formatTeamApiError(
   isZh = true,
 ): string {
   const code = (res.data?.error || '').trim().toLowerCase();
+  if (code === 'isolated_tenant_immutable') return isZh ? '独立零知情隔离区成员不支持调整共享范围' : 'Isolated tenant members cannot change shared scope';
+  if (code === 'tenant_quota_exceeded') return isZh ? '独立隔离区额度或配额已达上限，请联系主机拥有者' : 'Isolated tenant quota exceeded. Contact the host owner.';
   if (res.status === 403 || code === 'forbidden') return isZh ? '仅主机拥有者可执行此协作管理操作' : 'Only the host owner can manage team access';
   if (res.status === 404 || code === 'not_found' || code === 'membership_not_found') return isZh ? '该协作成员记录不存在或已被移出' : 'Collaborator record not found or already removed';
   if (res.status === 409 || code === 'duplicate_scope' || code === 'scope_conflict') return isZh ? '该成员已拥有此空间或群聊的活跃授权，无需重复分配' : 'Member already has active access to this scope';

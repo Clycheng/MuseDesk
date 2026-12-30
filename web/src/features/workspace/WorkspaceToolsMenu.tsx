@@ -3,6 +3,7 @@ import { BookMarked, ChevronDown, Share2, Sparkles, UserPlus } from 'lucide-reac
 import { HubModal } from '@/features/hub/HubModal';
 import { GENERAL_WORKSPACE_ID, matchesSelectedWorkspace } from '@/features/sidebar/workspaceScope';
 import { TeamInviteModal } from '@/features/team/TeamInviteModal';
+import { isNonOwnerHost, isSharedScopeMemberHost } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
 import type { WsConnectionStatus } from '@/lib/ws';
 import type { Agent, Host, Thread, WorkspaceInfo } from '@/types/musedesk';
@@ -27,7 +28,8 @@ export function WorkspaceToolsMenu({ host, activeThread, wsStatus = 'connected',
   const [bundleOpen, setBundleOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const isMember = host.accessRole === 'member';
+  const isSharedMember = isSharedScopeMemberHost(host);
+  const isNonOwner = isNonOwnerHost(host);
 
   const hostOnline = host.status === 'online' && wsStatus === 'connected';
   const workspaceId = topbarWorkspace?.id || GENERAL_WORKSPACE_ID;
@@ -79,7 +81,7 @@ export function WorkspaceToolsMenu({ host, activeThread, wsStatus = 'connected',
               <span className="h-2 w-2 rounded-full" style={{ backgroundColor: workspaceColor }} />
               <span className="truncate">{workspaceName}</span>
             </div>
-            {!isMember && (
+            {!isSharedMember && (
               <button type="button" data-testid="menu-open-hub" onClick={() => { setMenuOpen(false); setHubOpen(true); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill)]">
                 <Sparkles size={14} className="text-[var(--accent)]" />
                 <span>{pick('MuseDesk Hub 广场', 'MuseDesk Hub')}</span>
@@ -93,18 +95,20 @@ export function WorkspaceToolsMenu({ host, activeThread, wsStatus = 'connected',
               <Share2 size={14} className="text-[var(--accent)]" />
               <span>{pick('分享 / 导入 AI 班底', 'Share / Import Team')}</span>
             </button>
-            <button type="button" data-testid="menu-open-team-invite" onClick={() => { setMenuOpen(false); setInviteOpen(true); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill)]">
-              <UserPlus size={14} className="text-emerald-500" />
-              <span>{pick('邀请团队协作', 'Invite Collaborators')}</span>
-            </button>
+            {!isNonOwner && (
+              <button type="button" data-testid="menu-open-team-invite" onClick={() => { setMenuOpen(false); setInviteOpen(true); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill)]">
+                <UserPlus size={14} className="text-emerald-500" />
+                <span>{pick('邀请团队协作', 'Invite Collaborators')}</span>
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      {!isMember && <HubModal open={hubOpen} onClose={() => setHubOpen(false)} host={host} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} agents={scopedAgents} groups={scopedGroups} />}
+      {!isSharedMember && <HubModal open={hubOpen} onClose={() => setHubOpen(false)} host={host} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} agents={scopedAgents} groups={scopedGroups} />}
       <WorkspaceRulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} />
       <TeamBundleModal open={bundleOpen} onClose={() => setBundleOpen(false)} host={host} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} agents={scopedAgents} groups={scopedGroups} />
-      <TeamInviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} host={host} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} activeGroup={activeThread?.type === 'group' ? activeThread : null} scopedGroups={scopedGroups} workspaces={workspaces} agents={agents} threads={threads} onOpenHub={() => { setInviteOpen(false); setHubOpen(true); }} />
+      {!isNonOwner && <TeamInviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} host={host} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} activeGroup={activeThread?.type === 'group' ? activeThread : null} scopedGroups={scopedGroups} workspaces={workspaces} agents={agents} threads={threads} onOpenHub={() => { setInviteOpen(false); setHubOpen(true); }} />}
     </>
   );
 }

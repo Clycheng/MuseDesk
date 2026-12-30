@@ -11,7 +11,8 @@ import { NotificationBell } from '@/components/NotificationBell';
 import { WorkspaceIsolationBar } from '@/components/WorkspaceIsolationBar';
 import { ChatHeaderOverflowMenu } from '@/features/chat/ChatHeaderOverflowMenu';
 import { TeamCenterTrigger } from '@/features/team/TeamCenterTrigger';
-import { isSharedMemberHost } from '@/features/team/teamApi';
+import { isIsolatedTenantHost, isNonOwnerHost, isSharedScopeMemberHost } from '@/features/team/teamApi';
+import { getCustomApiEngines } from '@/lib/constants';
 import { WorkspaceToolsMenu } from '@/features/workspace/WorkspaceToolsMenu';
 import type { WsConnectionStatus } from '@/lib/ws';
 import type { CreateWorkspaceInput, CreateWorkspaceResult } from '@/stores/slices/types';
@@ -94,7 +95,14 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
     mobileMoreOpen,
     setMobileMoreOpen,
   } = props;
-  const isSharedMember = isSharedMemberHost(activeHost);
+  const isSharedMember = isSharedScopeMemberHost(activeHost);
+  const isNonOwner = isNonOwnerHost(activeHost);
+  const isIsolatedTenant = isIsolatedTenantHost(activeHost);
+  const workspaceEngines = activeHost
+    ? isIsolatedTenant
+      ? getCustomApiEngines(activeHost).map((ce) => ({ id: ce.engine, label: ce.displayName || ce.engine }))
+      : Object.entries(activeHost.engines).map(([id, e]) => ({ id, label: e.displayName || id }))
+    : [];
 
   return (
     <div className="flex shrink-0 items-center gap-1.5">
@@ -129,17 +137,15 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
         <WorkspaceIsolationBar
           activeWorkspace={topbarWorkspace}
           workspaces={workspaces}
-          engines={Object.entries(activeHost.engines).map(([id, e]) => ({
-            id,
-            label: e.displayName || id,
-          }))}
+          engines={workspaceEngines}
+          isIsolatedTenant={isIsolatedTenant}
           onUpdateWorkspace={props.onUpdateWorkspace}
           onCreateWorkspace={props.onCreateWorkspace}
           onCopyWorkspaceStyle={props.onCopyWorkspaceStyle}
         />
       )}
 
-      {activeHost && !isSharedMember && (
+      {activeHost && !isNonOwner && (
         <TeamCenterTrigger
           host={activeHost}
           activeThread={activeThread}

@@ -420,6 +420,27 @@ export function handleHostStateEnvelope(
     patch.readStateHydratedHostKey = hostKey;
   }
 
+  const wireAccessRole = b.accessRole === 'member' ? 'member' : b.accessRole === 'owner' ? 'owner' : undefined;
+  const wireAccessMode =
+    b.accessMode === 'isolated_tenant' || b.isIsolatedTenant === true
+      ? ('isolated_tenant' as const)
+      : b.accessMode === 'shared_scope'
+        ? ('shared_scope' as const)
+        : undefined;
+  const wireTenantId = typeof b.tenantId === 'string' && b.tenantId.trim() ? b.tenantId.trim() : undefined;
+  if (wireAccessRole || wireAccessMode || wireTenantId) {
+    patch.hosts = get().hosts.map((h) =>
+      h.id === hostId
+        ? {
+            ...h,
+            ...(wireAccessRole ? { accessRole: wireAccessRole } : {}),
+            ...(wireAccessMode ? { accessMode: wireAccessMode } : {}),
+            ...(wireTenantId ? { tenantId: wireTenantId } : {}),
+          }
+        : h,
+    );
+  }
+
   set(patch);
   clearLoadingMapsForHost(hostId, get, set);
   const resolvedActiveTid = patch.activeThreadId as string | null;

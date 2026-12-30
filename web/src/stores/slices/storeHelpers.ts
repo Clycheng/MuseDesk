@@ -348,7 +348,17 @@ export function connectHostSocket(
     {
       onRevoked: () => {
         const isZh = useI18nStore.getState().locale === 'zh-CN';
-        get().flash(isZh ? '你已被移出该共享主机，连接已断开' : 'You have been removed from this shared host');
+        const curHost = get().hosts.find((h) => h.id === hostId);
+        const isolated = curHost?.accessMode === 'isolated_tenant';
+        get().flash(
+          isolated
+            ? isZh
+              ? '你已被主机拥有者移出独立隔离区，连接已断开'
+              : 'You have been removed from this isolated workspace'
+            : isZh
+              ? '你已被移出该共享主机，连接已断开'
+              : 'You have been removed from this shared host',
+        );
         void get().syncServer();
       },
     },

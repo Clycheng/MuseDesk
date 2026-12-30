@@ -9,6 +9,7 @@ import { ChatHeaderBar } from '@/features/chat/ChatHeaderBar';
 import { ChatMessageFeed } from '@/features/chat/ChatMessageFeed';
 import { isEmptyDmConversation, isHiddenCompletedApproval } from '@/features/chat/chatHelpers';
 import { ChatComposer } from '@/features/composer/ChatComposer';
+import { isNonOwnerHost } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
@@ -60,6 +61,7 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
   } = useWorkspaceStore();
 
   const { activeHost, activeThread, activeDmAgent } = nav;
+  const isNonOwner = isNonOwnerHost(activeHost);
 
   return (
     <main className="relative z-10 flex min-h-0 min-w-0 flex-col">
@@ -95,12 +97,12 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
         onOpenSettingsDrawer={() => nav.openSettingsDrawer(false)}
         onOpenSettingsOrHost={() => {
           if (activeThread) nav.openSettingsDrawer(false);
-          else if (activeHost) nav.setHostModal(true);
+          else if (activeHost && !isNonOwner) nav.setHostModal(true);
         }}
         onJumpToAttention={scroll.jumpToAttentionTarget}
         onOpenWizard={() => nav.setWizardModal(true)}
-        onOpenHostDetail={() => nav.setHostModal(true)}
-        onOpenEngines={() => nav.setEnginesModal(true)}
+        onOpenHostDetail={() => { if (!isNonOwner) nav.setHostModal(true); }}
+        onOpenEngines={() => { if (!isNonOwner) nav.setEnginesModal(true); }}
         onRefreshQuota={refreshQuotas}
         onSelectThread={(tid) => { nav.setTalentStudioOpen(false); selectThread(tid); }}
         onFlashOfflineSimple={() =>
@@ -123,7 +125,7 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
         onOpenDiff={() => { if (activeThread) { requestDiff(activeThread.id); nav.setDiffOpen(true); } }}
       />
 
-      {user && activeHost && (
+      {user && activeHost && !isNonOwner && (
         <NodeUpgradeBanner
           uiMode={nav.uiMode}
           target={nav.activeUpgradeTarget}

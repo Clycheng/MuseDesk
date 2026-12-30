@@ -67,7 +67,14 @@ export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchS
       }
 
       if (env.type === 'error') {
-        if (!pluginHandled) get().flash(String(b.message || b.code || '操作未完成'));
+        if (!pluginHandled) {
+          const code = typeof b.code === 'string' ? b.code.trim().toLowerCase() : '';
+          if (code === 'tenant_quota_exceeded') {
+            get().flash('独立隔离区每日配额或上限已用尽，请联系主机拥有者调整');
+          } else {
+            get().flash(String(b.message || b.code || '操作未完成'));
+          }
+        }
         return;
       }
 

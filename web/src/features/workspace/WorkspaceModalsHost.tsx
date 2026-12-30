@@ -13,6 +13,7 @@ import { TalentStudio } from '@/components/TalentStudio';
 import { isLegacyDefaultWelcomeText } from '@/features/chat/chatHelpers';
 import { ImageLightbox } from '@/features/chat/ImageLightbox';
 import { CommandPalette } from '@/features/sidebar/CommandPalette';
+import { isNonOwnerHost } from '@/features/team/teamApi';
 import type { UIMode } from '@/lib/uiMode';
 import { AccessGateModal, WorkspaceOverlaySlot } from '@/plugins/edition';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
@@ -46,6 +47,7 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
   } = useWorkspaceStore();
 
   const { activeHost, activeThread } = nav;
+  const isNonOwner = isNonOwnerHost(activeHost);
   const shareGreeting = (() => {
     if (!nav.shareTargetAgent) return '';
     const dm = threads.find((th) => th.type === 'dm' && th.agentId === nav.shareTargetAgent!.id);
@@ -86,8 +88,8 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
           if (activeHost) setGenesisMinimized(activeHost.id, false);
           nav.setTalentStudioOpen(true);
         }}
-        onOpenEngines={() => nav.setEnginesModal(true)}
-        onRefreshEngines={refreshQuotas}
+        onOpenEngines={isNonOwner ? undefined : () => nav.setEnginesModal(true)}
+        onRefreshEngines={isNonOwner ? undefined : refreshQuotas}
         onCreate={(n, r, e, wsPath, profile) => createAgent(n, r, e, wsPath, profile)}
       />
 
@@ -104,10 +106,12 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
         onClose={() => nav.setTalentStudioOpen(false)}
         onSwitchToGeek={() => { nav.setTalentStudioOpen(false); onChangeUIMode('geek'); }}
         onOpenManualCreate={() => { nav.setTalentStudioOpen(false); nav.setAgentModal(true); }}
-        onOpenEngines={() => nav.setEnginesModal(true)}
+        onOpenEngines={() => {
+          if (!isNonOwner) nav.setEnginesModal(true);
+        }}
         onOpenWizard={() => { nav.setTalentStudioOpen(false); nav.setWizardModal(true); }}
-        onTriggerNodeUpgrade={activeHost ? () => triggerNodeUpgrade(activeHost.id) : undefined}
-        canOnlineUpgrade={Boolean(nav.activeUpgradeTarget && wsStatus === 'connected')}
+        onTriggerNodeUpgrade={activeHost && !isNonOwner ? () => triggerNodeUpgrade(activeHost.id) : undefined}
+        canOnlineUpgrade={Boolean(!isNonOwner && nav.activeUpgradeTarget && wsStatus === 'connected')}
         onCreateCurated={(n, r, e, wsPath, profile, greeting) => createAgent(n, r, e, wsPath, profile, greeting)}
         onStartGenesis={(payload) => (activeHost ? startGenesis(activeHost.id, payload) : Promise.resolve(false))}
         onConfirmGenesis={(payload) => (activeHost ? confirmGenesis(activeHost.id, payload) : false)}
@@ -120,7 +124,7 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
       />
 
       <ArchiveModal
-        open={nav.archiveModal}
+        open={nav.archiveModal && !isNonOwner}
         onClose={() => nav.setArchiveModal(false)}
         host={activeHost}
         workspaces={workspaces}
@@ -177,7 +181,7 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
         createError={createGroupError}
         onClearCreateError={clearCreateGroupError}
         uiMode={nav.uiMode}
-        onOpenEngines={() => nav.setEnginesModal(true)}
+        onOpenEngines={isNonOwner ? undefined : () => nav.setEnginesModal(true)}
         onOpenTalentStudio={() => nav.openHireFlow()}
         onCreate={(n, members, lead, workflow, autoHires) =>
           createGroup(n, members, lead, undefined, workflow, autoHires)
@@ -188,7 +192,7 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
       <AddHostWizardModal open={nav.wizardModal} onClose={() => nav.setWizardModal(false)} existingHostIds={hosts.map((h) => h.id)} uiMode={nav.uiMode} onPaired={async (hostId) => { await syncServer(hostId); }} onCreateAgent={() => nav.openHireFlow()} />
 
       <HostDetailModal
-        open={nav.hostModal}
+        open={nav.hostModal && !isNonOwner}
         onClose={() => nav.setHostModal(false)}
         host={activeHost}
         agentCount={nav.hostAgents.length}
@@ -204,7 +208,7 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
         onRemoveHost={deleteHost}
       />
 
-      <EnginesModal open={nav.enginesModal} onClose={() => nav.setEnginesModal(false)} host={activeHost} agents={agents} wsStatus={wsStatus} onFlash={flash} />
+      <EnginesModal open={nav.enginesModal && !isNonOwner} onClose={() => nav.setEnginesModal(false)} host={activeHost} agents={agents} wsStatus={wsStatus} onFlash={flash} />
 
       <AccountModal
         open={nav.accountModal}
@@ -214,10 +218,10 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
         agentCount={agents.length}
         skillCount={nav.enabledSkillsCount}
         activeHost={activeHost}
-        hasUpgradeAvailable={Boolean(nav.activeUpgradeTarget)}
+        hasUpgradeAvailable={!isNonOwner && Boolean(nav.activeUpgradeTarget)}
         uiMode={nav.uiMode}
         onChangeUIMode={onChangeUIMode}
-        onOpenHost={() => (activeHost ? nav.setHostModal(true) : nav.setWizardModal(true))}
+        onOpenHost={() => (activeHost && !isNonOwner ? nav.setHostModal(true) : nav.setWizardModal(true))}
         onOpenSkills={() => nav.setSkillsModal(true)}
         onLogout={logout}
       />
@@ -316,9 +320,9 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
         onClose={closeLocalImage}
       />
 
-      <ChannelsModal open={nav.channelsOpen} onClose={() => nav.setChannelsOpen(false)} threads={nav.hostThreads} agents={nav.hostAgents} />
+      <ChannelsModal open={nav.channelsOpen && !isNonOwner} onClose={() => nav.setChannelsOpen(false)} threads={nav.hostThreads} agents={nav.hostAgents} />
       <SchedulesModal open={nav.schedulesOpen} onClose={() => nav.setSchedulesOpen(false)} threads={nav.hostThreads} agents={nav.hostAgents} />
-      <MemorySyncModal open={nav.memorySyncOpen} onClose={() => nav.setMemorySyncOpen(false)} hostName={activeHost?.name} />
+      <MemorySyncModal open={nav.memorySyncOpen && !isNonOwner} onClose={() => nav.setMemorySyncOpen(false)} hostName={activeHost?.name} />
 
       <CommandPalette
         open={nav.cmdPaletteOpen}

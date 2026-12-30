@@ -11,6 +11,7 @@ import {
   toLocalDatetimeValue, validateClientCronMinInterval,
 } from '@/features/schedules/scheduleHelpers';
 import { GENERAL_WORKSPACE_ID } from '@/features/sidebar/workspaceScope';
+import { isSharedScopeMemberHost } from '@/features/team/teamApi';
 import { APPLE_SPRING } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import { hostWS } from '@/lib/ws';
@@ -37,7 +38,10 @@ export function SchedulesModal({
   const selectedWorkspaceId = useWorkspaceStore((s) => s.selectedWorkspaceId);
   const workspaces = useWorkspaceStore((s) => s.workspaces);
   const activeThreadId = useWorkspaceStore((s) => s.activeThreadId);
-  const isMember = useMemo(() => hosts.find((h) => h.id === activeHostId)?.accessRole === 'member', [hosts, activeHostId]);
+  const isMember = useMemo(
+    () => isSharedScopeMemberHost(hosts.find((h) => h.id === activeHostId)),
+    [hosts, activeHostId],
+  );
   const effectiveWorkspace = useMemo(
     () => resolveEffectiveWorkspace(threads.find((t) => t.id === activeThreadId) || null, selectedWorkspaceId, workspaces),
     [threads, activeThreadId, selectedWorkspaceId, workspaces],

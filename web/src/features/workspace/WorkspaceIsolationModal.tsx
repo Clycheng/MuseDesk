@@ -17,6 +17,7 @@ export interface WorkspaceIsolationModalProps {
   activeWorkspace: WorkspaceInfo | null;
   realWorkspaces: WorkspaceInfo[];
   engines: WorkspaceEngineOption[];
+  isIsolatedTenant?: boolean;
   onUpdateWorkspace: (payload: {
     workspaceId: string;
     name?: string;
@@ -34,7 +35,7 @@ const parseRoots = (raw: string) => raw.split(/[\n,]/).map((s) => s.trim()).filt
 
 export function WorkspaceIsolationModal({
   open, mode, onModeChange, onClose, activeWorkspace, realWorkspaces, engines,
-  onUpdateWorkspace, onCreateWorkspace, onCopyWorkspaceStyle,
+  isIsolatedTenant = false, onUpdateWorkspace, onCreateWorkspace, onCopyWorkspaceStyle,
 }: WorkspaceIsolationModalProps) {
   const [name, setName] = useState('');
   const [rootPath, setRootPath] = useState('');
@@ -81,7 +82,7 @@ export function WorkspaceIsolationModal({
       onUpdateWorkspace({
         workspaceId: activeWorkspace.id,
         name: name.trim() || activeWorkspace.name,
-        allowedRoots: parseRoots(allowedRootsText),
+        allowedRoots: isIsolatedTenant ? [] : parseRoots(allowedRootsText),
         defaultEngine: defaultEngine.trim(),
         gitAuthorName: gitAuthorName.trim(),
         gitAuthorEmail: gitAuthorEmail.trim(),
@@ -91,7 +92,7 @@ export function WorkspaceIsolationModal({
       return;
     }
     const cleanName = name.trim();
-    const cleanRoot = rootPath.trim();
+    const cleanRoot = isIsolatedTenant ? '' : rootPath.trim();
     if (!cleanName && !cleanRoot) {
       setSubmitError('请输入空间名称');
       return;
@@ -102,7 +103,7 @@ export function WorkspaceIsolationModal({
       const res = await onCreateWorkspace({
         name: cleanName || cleanRoot.split(/[\\/]/).filter(Boolean).pop() || '新空间',
         ...(cleanRoot ? { rootPath: cleanRoot } : {}),
-        allowedRoots: parseRoots(allowedRootsText),
+        allowedRoots: isIsolatedTenant ? [] : parseRoots(allowedRootsText),
         defaultEngine: defaultEngine.trim(),
         gitAuthorName: gitAuthorName.trim(),
         gitAuthorEmail: gitAuthorEmail.trim(),
@@ -181,7 +182,7 @@ export function WorkspaceIsolationModal({
               )}
             </label>
 
-            {!isCreate && (
+            {!isCreate && !isIsolatedTenant && (
               <div className="rounded-xl bg-[var(--fill-2)] px-3 py-2 text-[11px] text-[var(--ink-2)]">
                 <div className="flex items-center gap-1.5 font-semibold text-[var(--ink)]"><FolderGit2 size={12.5} /><span>绑定根目录</span></div>
                 <div className="mt-0.5 truncate font-mono text-[11px]">{rootPath}</div>
@@ -198,13 +199,13 @@ export function WorkspaceIsolationModal({
               className="inline-flex items-center gap-1 rounded-lg px-1 py-0.5 text-[11.5px] font-semibold text-[var(--ink-2)] hover:text-[var(--ink)]"
             >
               {advancedOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              <span>{advancedOpen ? '收起高级设置' : '高级设置（选填：自定义目录 / Git 身份 / 风格模板）'}</span>
+              <span>{advancedOpen ? '收起高级设置' : isIsolatedTenant ? '高级设置（选填：色标 / 默认引擎 / 风格模板）' : '高级设置（选填：自定义目录 / Git 身份 / 风格模板）'}</span>
             </button>
           )}
 
           {showAdvanced && (
             <div data-testid="workspace-advanced-section" className="space-y-3 rounded-xl border border-[var(--sep)] bg-[var(--fill-2)]/40 p-3">
-              {isCreate && (
+              {isCreate && !isIsolatedTenant && (
                 <label className="block space-y-1">
                   <span className="font-semibold text-[var(--ink-2)]">自定义本地目录（选填）</span>
                   <input
@@ -235,10 +236,12 @@ export function WorkspaceIsolationModal({
                 </div>
               </div>
 
-              <label className="block space-y-1">
-                <span className="font-semibold text-[var(--ink-2)]">允许访问的额外目录白名单（每行一个）</span>
-                <textarea rows={2} value={allowedRootsText} onChange={(e) => setAllowedRootsText(e.target.value)} placeholder="留空则仅允许访问根目录；严禁加入其他项目目录" className="w-full rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] outline-none focus:border-[var(--accent)]" />
-              </label>
+              {!isIsolatedTenant && (
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[var(--ink-2)]">允许访问的额外目录白名单（每行一个）</span>
+                  <textarea data-testid="workspace-allowed-roots-input" rows={2} value={allowedRootsText} onChange={(e) => setAllowedRootsText(e.target.value)} placeholder="留空则仅允许访问根目录；严禁加入其他项目目录" className="w-full rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] px-3 py-2 font-mono text-[11px] text-[var(--ink)] outline-none focus:border-[var(--accent)]" />
+                </label>
+              )}
 
               <div className="grid grid-cols-2 gap-2.5">
                 <label className="block space-y-1">

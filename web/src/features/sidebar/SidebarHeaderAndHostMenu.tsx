@@ -12,7 +12,12 @@ import {
   Users,
 } from 'lucide-react';
 import { HostIcon } from '@/components/Avatar';
-import { formatSharedScopeLabel, isSharedMemberHost } from '@/features/team/teamApi';
+import {
+  formatSharedScopeLabel,
+  isIsolatedTenantHost,
+  isNonOwnerHost,
+  isSharedScopeMemberHost,
+} from '@/features/team/teamApi';
 import { APPLE_SPRING } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import type { Host, User } from '@/types/musedesk';
@@ -60,7 +65,9 @@ export function SidebarHeaderAndHostMenu({
 }: SidebarHeaderAndHostMenuProps) {
   const { pick, locale } = useT();
   const isZh = locale !== 'en';
-  const isSharedMember = isSharedMemberHost(activeHost);
+  const isSharedMember = isSharedScopeMemberHost(activeHost);
+  const isIsolatedTenant = isIsolatedTenantHost(activeHost);
+  const isNonOwner = isNonOwnerHost(activeHost);
 
   return (
     <div className="flex shrink-0 items-center justify-between px-4.5 pt-5 pb-3.5">
@@ -79,11 +86,15 @@ export function SidebarHeaderAndHostMenu({
                 }`}
               />
               <span className="max-w-[175px] truncate">{activeHost.name}</span>
-              {isSharedMember && (
+              {isIsolatedTenant ? (
+                <span data-testid="isolated-tenant-host-badge" className="rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                  {pick('独立隔离区', 'Isolated')}
+                </span>
+              ) : isSharedMember ? (
                 <span data-testid="shared-host-badge" className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                   {pick('共享', 'Shared')}
                 </span>
-              )}
+              ) : null}
             </div>
           ) : isSimple && !activeHost ? (
             <button
@@ -117,11 +128,15 @@ export function SidebarHeaderAndHostMenu({
                 <span className="max-w-[165px] truncate">
                   {activeHost ? activeHost.name : user ? pick('尚未接入主机', 'No host paired') : pick('未登录', 'Not signed in')}
                 </span>
-                {isSharedMember && (
+                {isIsolatedTenant ? (
+                  <span data-testid="isolated-tenant-host-badge" className="rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                    {pick('独立隔离区', 'Isolated')}
+                  </span>
+                ) : isSharedMember ? (
                   <span data-testid="shared-host-badge" className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                     {pick('共享', 'Shared')}
                   </span>
-                )}
+                ) : null}
                 <ChevronDown size={12} className={`transition-transform ${hostMenuOpen ? 'rotate-180' : ''}`} />
               </button>
 
@@ -151,17 +166,23 @@ export function SidebarHeaderAndHostMenu({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="truncate text-sm font-semibold">{h.name}</span>
-                              {isSharedMemberHost(h) && (
+                              {isIsolatedTenantHost(h) ? (
+                                <span className="shrink-0 rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                                  {pick('独立隔离区', 'Isolated')}
+                                </span>
+                              ) : isSharedScopeMemberHost(h) ? (
                                 <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                                   {pick('共享', 'Shared')}
                                 </span>
-                              )}
+                              ) : null}
                             </div>
                             <div className="truncate text-xs text-[var(--ink-2)]">
                               {h.status === 'online' ? pick('在线', 'Online') : pick('离线', 'Offline')}
-                              {isSharedMemberHost(h)
-                                ? ` · ${formatSharedScopeLabel(h.sharedScope, isZh)}`
-                                : !isSimple && ` · ${h.os}`}
+                              {isIsolatedTenantHost(h)
+                                ? ` · ${pick('独立零知情隔离区', 'Zero-Knowledge Isolated')}`
+                                : isSharedScopeMemberHost(h)
+                                  ? ` · ${formatSharedScopeLabel(h.sharedScope, isZh)}`
+                                  : !isSimple && ` · ${h.os}`}
                             </div>
                           </div>
                           {h.id === activeHostId && <Check size={15} className="text-[var(--accent)]" />}
@@ -169,7 +190,7 @@ export function SidebarHeaderAndHostMenu({
                       ))
                     )}
 
-                    {!isSimple && (
+                    {!isSimple && !isNonOwner && (
                       <>
                         <div className="my-1.5 h-px bg-[var(--sep)]" />
 
@@ -187,7 +208,7 @@ export function SidebarHeaderAndHostMenu({
                           接入新主机
                         </button>
 
-                        {activeHost && !isSharedMember && (
+                        {activeHost && !isNonOwner && (
                           <button
                             type="button"
                             onClick={() => {
@@ -304,7 +325,7 @@ export function SidebarHeaderAndHostMenu({
                 </div>
               </button>
 
-              {!isSimple && (
+              {!isSimple && !isNonOwner && (
                 <button
                   type="button"
                   onClick={() => {

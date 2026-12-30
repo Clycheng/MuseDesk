@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import { ChevronRight, Folder, FolderGit2, Loader2, Sparkles } from 'lucide-react';
 import {
+  getCustomApiEngines,
   getFirstReadyEngine,
   getRolePreset,
   isBuiltinEngine,
   isEngineReady,
   normalizeAgentProfile,
   ROLE_PRESETS,
+  toUIEngineKey,
 } from '@/lib/constants';
+import { isIsolatedTenantHost } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
 import type { WsConnectionStatus } from '@/lib/ws';
@@ -73,7 +76,13 @@ export function CreateAgentModal({
     };
   };
 
-  const preferred = getFirstReadyEngine(host) || 'Antigravity';
+  const isIsolatedTenant = isIsolatedTenantHost(host);
+  const firstTenantApiEngine = (): EngineKey | null => {
+    const apis = getCustomApiEngines(host);
+    const ready = apis.find((ce) => isEngineReady(host, ce.engine));
+    return ready ? toUIEngineKey(ready.engine) : apis[0] ? toUIEngineKey(apis[0].engine) : null;
+  };
+  const preferred = (isIsolatedTenant ? firstTenantApiEngine() : getFirstReadyEngine(host)) || 'Antigravity';
   const [name, setName] = useState('');
   const [nameTouched, setNameTouched] = useState(false);
   const [presetKey, setPresetKey] = useState(defaultPreset.key);
@@ -85,14 +94,14 @@ export function CreateAgentModal({
   const [workspacePath, setWorkspacePath] = useState(defaultWorkspacePath);
   const [submitted, setSubmitted] = useState(false);
 
-  const realWorkspaces = workspaces.filter(
-    (w) => w.id !== 'ws_shared' && w.rootPath && w.name !== 'Codex 任务区' && w.name !== 'Claude 临时工作区',
-  );
-  const officePresets = ROLE_PRESETS.filter((p) => p.group === 'office');
-  const engineeringPresets = ROLE_PRESETS.filter((p) => p.group === 'engineering');
   const activePreset = getRolePreset(presetKey) ?? defaultPreset;
   const activeRoleLabel = langKey === 'en' ? activePreset.labelEn : activePreset.labelZh;
   const activeDefaultName = langKey === 'en' ? activePreset.defEn : activePreset.defZh;
+  const officePresets = ROLE_PRESETS.filter((p) => p.group === 'office');
+  const engineeringPresets = ROLE_PRESETS.filter((p) => p.group === 'engineering');
+  const realWorkspaces = workspaces.filter(
+    (w) => w.id !== 'ws_shared' && w.rootPath && w.name !== 'Codex 任务区' && w.name !== 'Claude 临时工作区',
+  );
 
   useEffect(() => {
     if (open) {
@@ -103,7 +112,7 @@ export function CreateAgentModal({
       setProfile(presetSeed(initialPreset.key));
       setProfileTouched(false);
       setProfileExpanded(false);
-      setEngine(getFirstReadyEngine(host) || 'Antigravity');
+      setEngine((isIsolatedTenant ? firstTenantApiEngine() : getFirstReadyEngine(host)) || 'Antigravity');
       setEngineTouched(false);
       setWorkspacePath(defaultWorkspacePath || '__general__');
       setSubmitted(false);
@@ -124,11 +133,16 @@ export function CreateAgentModal({
 
   useEffect(() => {
     if (!open || !host || engineTouched) return;
+    if (isIsolatedTenant) {
+      const apiReady = firstTenantApiEngine();
+      if (apiReady && apiReady !== engine) setEngine(apiReady);
+      return;
+    }
     if (!isEngineReady(host, engine)) {
       const firstReady = getFirstReadyEngine(host);
       if (firstReady) setEngine(firstReady);
     }
-  }, [open, host, engine, engineTouched]);
+  }, [open, host, engine, engineTouched, isIsolatedTenant]);
 
   const handleSelectPreset = (nextKey: string) => {
     const nextPreset = getRolePreset(nextKey);
@@ -139,62 +153,47 @@ export function CreateAgentModal({
     if (!profileTouched) setProfile(presetSeed(nextPreset.key));
   };
 
-  const resolvedEngine: EngineKey = isSimple
-    ? isEngineReady(host, engine)
-      ? engine
-      : getFirstReadyEngine(host) || engine
-    : engine;
-  const logged = isEngineReady(host, resolvedEngine);
+  const tenantApiSet = isIsolatedTenant ? new Set(getCustomApiEngines(host).map((ce) => toUIEngineKey(ce.engine))) : null;
+  const resolvedEngine: EngineKey = isIsolatedTenant
+    ? tenantApiSet?.has(engine) ? engine : firstTenantApiEngine() || engine
+    : isSimple
+      ? isEngineReady(host, engine) ? engine : getFirstReadyEngine(host) || engine
+      : engine;
+  const logged = isIsolatedTenant
+    ? Boolean(tenantApiSet?.has(resolvedEngine) && isEngineReady(host, resolvedEngine))
+    : isEngineReady(host, resolvedEngine);
   const selectedIsBuiltin = isBuiltinEngine(resolvedEngine);
   const isConnecting = wsStatus === 'connecting' || wsStatus === 'reconnecting';
   const hostOnline = Boolean(host && host.status === 'online' && wsStatus === 'connected');
   const canCreate = hostOnline && !probingEngines && logged && !creating;
 
   const buttonLabel = creating
-    ? isSimple
-      ? pick('入职中…', 'Hiring…')
-      : pick('创建中…', 'Creating…')
+    ? pick(isSimple ? '入职中…' : '创建中…', isSimple ? 'Hiring…' : 'Creating…')
     : isConnecting
       ? pick('连接中…', 'Connecting…')
       : probingEngines
-        ? isSimple
-          ? pick('准备中…', 'Checking…')
-          : pick('检测终端中…', 'Checking CLIs…')
+        ? pick(isSimple ? '准备中…' : '检测终端中…', isSimple ? 'Checking…' : 'Checking CLIs…')
         : !hostOnline
-          ? isSimple
-            ? pick('电脑未在线', 'Computer offline')
-            : pick('主机未在线', 'Host offline')
+          ? pick(isSimple ? '电脑未在线' : '主机未在线', isSimple ? 'Computer offline' : 'Host offline')
           : !logged
             ? isSimple
               ? pick('AI 服务未就绪', 'AI service unavailable')
               : selectedIsBuiltin
                 ? pick('该引擎未登录', 'Engine not logged in')
                 : pick('该引擎未就绪', 'Engine unavailable')
-            : isSimple
-              ? pick('立即上岗', 'Start Working')
-              : pick('创建', 'Create');
+            : pick(isSimple ? '立即上岗' : '创建', isSimple ? 'Start Working' : 'Create');
 
   return (
     <ModalShell open={open} wide onClose={creating ? () => {} : onClose}>
       <div className="flex flex-col items-center text-center">
-        <AgentAvatar
-          name={name.trim() || activeDefaultName || '?'}
-          rawId={name.trim() || activeDefaultName || 'new-agent'}
-          size={72}
-        />
+        <AgentAvatar name={name.trim() || activeDefaultName || '?'} rawId={name.trim() || activeDefaultName || 'new-agent'} size={72} />
         <h2 className="mt-3 text-[21px] font-bold tracking-tight">
           {isSimple ? pick('雇佣 AI 员工', 'Hire AI Employee') : pick('创建 Agent', 'Create Agent')}
         </h2>
         <p className="mt-1 text-sm text-[var(--ink-2)]">
           {isSimple
-            ? pick(
-                '雇佣一位长期记住分工与红线的 AI 员工，随时单聊派活或拉进群协作。',
-                'Hire an AI employee who remembers duties and rules, ready for direct chat or group collaboration.',
-              )
-            : pick(
-                '一个 Agent 就是一个长期对话，随时可拉进群或切引擎。',
-                'Each Agent is a persistent conversation you can invite into groups or switch engines anytime.',
-              )}
+            ? pick('雇佣一位长期记住分工与红线的 AI 员工，随时单聊派活或拉进群协作。', 'Hire an AI employee who remembers duties and rules, ready for direct chat or group collaboration.')
+            : pick('一个 Agent 就是一个长期对话，随时可拉进群或切引擎。', 'Each Agent is a persistent conversation you can invite into groups or switch engines anytime.')}
         </p>
       </div>
 
@@ -288,12 +287,12 @@ export function CreateAgentModal({
           uiMode={uiMode}
         />
 
-        {(!isSimple || realWorkspaces.length > 0) && (
+        {((!isSimple && !isIsolatedTenant) || realWorkspaces.length > 0) && (
           <div>
             <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
               <span className="inline-flex items-center gap-1">
                 {isSimple ? <Folder size={12} /> : <FolderGit2 size={12} />}
-                {isSimple ? pick('关联文件夹（可选）', 'Folder (optional)') : pick('项目工作目录（可选）', 'Workspace Folder (optional)')}
+                {isSimple || isIsolatedTenant ? pick('关联工作空间（可选）', 'Workspace (optional)') : pick('项目工作目录（可选）', 'Workspace Folder (optional)')}
               </span>
               <span className="font-normal text-[var(--ink-3)]">{pick('纯聊/写方案可不绑定', 'Optional for general chat')}</span>
             </div>
@@ -324,14 +323,11 @@ export function CreateAgentModal({
                 </button>
               ))}
             </div>
-            {!isSimple && (
+            {!isSimple && !isIsolatedTenant && (
               <input
                 value={workspacePath === '__general__' ? '' : workspacePath}
                 onChange={(e) => setWorkspacePath(e.target.value)}
-                placeholder={pick(
-                  '留空则使用干净通用目录（~/.musedesk/general），或填写任意本机项目路径',
-                  'Leave blank for general folder (~/.musedesk/general), or enter any local path',
-                )}
+                placeholder={pick('留空则使用干净通用目录（~/.musedesk/general），或填写任意本机项目路径', 'Leave blank for general folder (~/.musedesk/general), or enter any local path')}
                 className="h-10 w-full rounded-xl bg-[var(--fill-2)] px-3.5 font-mono text-xs outline-none focus:bg-[var(--surface-solid)] focus:ring-2 focus:ring-[var(--accent)]"
               />
             )}

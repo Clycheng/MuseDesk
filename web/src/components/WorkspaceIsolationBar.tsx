@@ -71,6 +71,7 @@ export interface WorkspaceIsolationBarProps {
   activeWorkspace: WorkspaceInfo | null;
   workspaces: WorkspaceInfo[];
   engines: WorkspaceEngineOption[];
+  isIsolatedTenant?: boolean;
   onUpdateWorkspace: (payload: {
     workspaceId: string;
     name?: string;
@@ -91,6 +92,7 @@ export function WorkspaceIsolationBar({
   activeWorkspace,
   workspaces,
   engines,
+  isIsolatedTenant = false,
   onUpdateWorkspace,
   onCreateWorkspace,
   onCopyWorkspaceStyle,
@@ -138,6 +140,7 @@ export function WorkspaceIsolationBar({
         activeWorkspace={activeWorkspace}
         realWorkspaces={realWorkspaces}
         engines={engines}
+        isIsolatedTenant={isIsolatedTenant}
         onUpdateWorkspace={onUpdateWorkspace}
         onCreateWorkspace={onCreateWorkspace}
         onCopyWorkspaceStyle={onCopyWorkspaceStyle}

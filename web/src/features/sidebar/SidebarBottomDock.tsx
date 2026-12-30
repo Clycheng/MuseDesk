@@ -3,7 +3,7 @@ import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
 import { SidebarFooterSlot } from '@/plugins/edition';
 import { UIModeSwitcher } from '@/components/UIModeSwitcher';
-import { isSharedMemberHost } from '@/features/team/teamApi';
+import { isNonOwnerHost, isSharedScopeMemberHost } from '@/features/team/teamApi';
 import type { Host, User } from '@/types/musedesk';
 
 export function SidebarBottomDock({
@@ -34,7 +34,8 @@ export function SidebarBottomDock({
   onOpenAccount: () => void;
 }) {
   const { t, pick } = useT();
-  const isSharedMember = isSharedMemberHost(activeHost);
+  const isSharedMember = isSharedScopeMemberHost(activeHost);
+  const isNonOwner = isNonOwnerHost(activeHost);
 
   return (
     <div className="shrink-0 border-t border-[var(--sep)] bg-[var(--sidebar)]">
@@ -55,17 +56,21 @@ export function SidebarBottomDock({
         </button>
         {activeHost && !isSimple && (
           <>
+            {!isNonOwner && (
+              <button
+                type="button"
+                data-testid="sidebar-memory-sync-btn"
+                onClick={onOpenMemorySync}
+                title={pick('跨电脑工作记忆加密同步 (E2EE)', 'Cross-Host E2EE Memory Sync')}
+                aria-label={pick('跨电脑记忆同步', 'Cross-Host Memory Sync')}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 transition hover:bg-sky-500/20 dark:text-sky-400"
+              >
+                <Cloud size={16} />
+              </button>
+            )}
             <button
               type="button"
-              onClick={onOpenMemorySync}
-              title={pick('跨电脑工作记忆加密同步 (E2EE)', 'Cross-Host E2EE Memory Sync')}
-              aria-label={pick('跨电脑记忆同步', 'Cross-Host Memory Sync')}
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 transition hover:bg-sky-500/20 dark:text-sky-400"
-            >
-              <Cloud size={16} />
-            </button>
-            <button
-              type="button"
+              data-testid="sidebar-schedules-btn"
               onClick={onOpenSchedules}
               title={pick('定时任务 (Cron)', 'Scheduled Tasks (Cron)')}
               aria-label={pick('定时任务', 'Scheduled Tasks')}
@@ -73,15 +78,18 @@ export function SidebarBottomDock({
             >
               <CalendarClock size={16} />
             </button>
-            <button
-              type="button"
-              onClick={onOpenChannels}
-              title={pick('微信 ClawBot & 飞书长连接通道', 'WeChat ClawBot & Feishu Channels')}
-              aria-label={pick('微信与飞书通道', 'Mobile IM Channels')}
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400"
-            >
-              <Smartphone size={16} />
-            </button>
+            {!isNonOwner && (
+              <button
+                type="button"
+                data-testid="sidebar-channels-btn"
+                onClick={onOpenChannels}
+                title={pick('微信 ClawBot & 飞书长连接通道', 'WeChat ClawBot & Feishu Channels')}
+                aria-label={pick('微信与飞书通道', 'Mobile IM Channels')}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400"
+              >
+                <Smartphone size={16} />
+              </button>
+            )}
           </>
         )}
       </div>
