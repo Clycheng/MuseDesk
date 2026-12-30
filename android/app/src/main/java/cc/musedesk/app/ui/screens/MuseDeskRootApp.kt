@@ -240,6 +240,7 @@ fun MuseDeskRootApp(
                                         onToggleMaintenanceAuto = controller::updateMaintenanceAutoEnabled,
                                         onTriggerNodeUpgrade = controller::triggerNodeUpgrade,
                                         onResetNodeUpgrade = controller::resetNodeUpgrade,
+                                        accountPoolActions = controller.accountPoolActions.asSheetActions(),
                                         onShowToast = controller::showToast,
                                         onLogout = controller::logout
                                     )

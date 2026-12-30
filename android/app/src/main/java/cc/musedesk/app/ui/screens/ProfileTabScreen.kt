@@ -16,12 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -40,18 +34,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.BuildConfig
+import cc.musedesk.app.core.AccountPoolSheetActions
 import cc.musedesk.app.core.ThemeMode
 import cc.musedesk.app.core.WsConnState
+import cc.musedesk.app.core.formatAccountPoolEntryTrailing
 import cc.musedesk.app.state.HostMaintenanceHelper
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.state.NodeUpgradeHelper
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.InsetGroupedCard
-import cc.musedesk.app.ui.components.SheetHandleBar
 import cc.musedesk.app.ui.components.SquircleAvatar
 import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileTabScreen(
     state: MuseDeskUiState,
@@ -73,6 +67,7 @@ fun ProfileTabScreen(
     onToggleMaintenanceAuto: (Boolean) -> Unit,
     onTriggerNodeUpgrade: () -> Unit,
     onResetNodeUpgrade: () -> Unit,
+    accountPoolActions: AccountPoolSheetActions,
     onShowToast: (String) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -82,6 +77,7 @@ fun ProfileTabScreen(
     var showThemeSheet by remember { mutableStateOf(false) }
     var showMaintenanceSheet by remember { mutableStateOf(false) }
     var showNodeUpgradeSheet by remember { mutableStateOf(false) }
+    var showAccountPoolSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.activeHostId, state.wsState, state.isNonOwner) {
         if (!state.isNonOwner && state.latestVersion.isBlank()) onCheckVersion(true)
@@ -245,6 +241,13 @@ fun ProfileTabScreen(
                         )
                         HairlineDivider(startIndent = 16.dp)
                         SettingRow(
+                            title = "AI 多账号池与额度",
+                            trailing = formatAccountPoolEntryTrailing(state.accountPool),
+                            trailingColor = if (state.accountPool.autoRotate) colors.accent else colors.inkSecondary,
+                            onClick = { showAccountPoolSheet = true }
+                        )
+                        HairlineDivider(startIndent = 16.dp)
+                        SettingRow(
                             title = "团队管理中心",
                             trailing = if (state.teamMembers.isNotEmpty()) "${state.teamMembers.size} 人 ›" else "管理 ›",
                             onClick = { showTeamSheet = true }
@@ -350,6 +353,9 @@ fun ProfileTabScreen(
             onResetUpgrade = onResetNodeUpgrade,
             onShowToast = onShowToast
         )
+    }
+    if (showAccountPoolSheet && !state.isNonOwner) {
+        AccountPoolSheet(state = state, actions = accountPoolActions, onShowToast = onShowToast, onDismiss = { showAccountPoolSheet = false })
     }
 }
 

@@ -41,7 +41,7 @@ object SearchAndSchedulesHelper {
     fun buildScheduleRunNowBody(id: String): JSONObject =
         JSONObject().put("id", id.trim())
 
-    fun reduceAuxEnvelope(state: MuseDeskUiState, type: String, body: JSONObject): EnvelopeReduction? = when (type) {
+    fun reduceAuxEnvelope(state: MuseDeskUiState, type: String, body: JSONObject, envThreadId: String = ""): EnvelopeReduction? = when (type) {
         "workspace.search.result" -> reduceWorkspaceSearchResult(state, body)
         "schedules.state" -> reduceSchedulesState(state, body)
         "schedules.action.result" -> reduceScheduleActionResult(state, body)
@@ -59,8 +59,10 @@ object SearchAndSchedulesHelper {
         "agent.created", "group.created", "group.create.failed" -> TeamCreateHelper.reduceTeamCreateEnvelope(state, type, body)
         "agent.updated", "agent.deleted", "group.updated", "group.deleted" -> TeamCreateHelper.reduceTeamManageEnvelope(state, type, body)
         "memory.state", "memory.handoff.result" -> ThreadMemoryHelper.reduceMemoryEnvelope(state, type, body)
-        "workspace.diff.result" -> WorkspaceDiffReducer.reduceDiffResult(state, body)
-        "workspace.commit.result" -> WorkspaceDiffReducer.reduceCommitResult(state, body)
+        "workspace.diff.result" -> WorkspaceDiffReducer.reduceDiffResult(state, body, envThreadId)
+        "workspace.commit.result" -> WorkspaceDiffReducer.reduceCommitResult(state, body, envThreadId)
+        "accounts.state" -> AccountPoolReducer.reduceAccountsState(state, body)
+        "accounts.action.result" -> AccountPoolReducer.reduceAccountActionResult(state, body)
         "thread.cleared", "engines.list.result", "host.capabilities" -> AgentControlHelper.reduceControlEnvelope(state, type, body)
         else -> null
     }

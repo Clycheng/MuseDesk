@@ -18,10 +18,11 @@ object WorkspaceDiffReducer {
         return JSONObject().put("message", clean)
     }
 
-    fun reduceDiffResult(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
+    fun reduceDiffResult(state: MuseDeskUiState, body: JSONObject, envThreadId: String = ""): EnvelopeReduction {
         if (state.isNonOwner) return EnvelopeReduction(state)
         val cur = state.diffState
         if (cur.activeThreadId.isBlank()) return EnvelopeReduction(state)
+        if (envThreadId.isNotBlank() && envThreadId != cur.activeThreadId) return EnvelopeReduction(state)
         val parsed = parseWorkspaceDiffResult(body)
         val nextError = when {
             parsed.error.isNotBlank() -> parsed.error
@@ -39,10 +40,11 @@ object WorkspaceDiffReducer {
         )
     }
 
-    fun reduceCommitResult(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
+    fun reduceCommitResult(state: MuseDeskUiState, body: JSONObject, envThreadId: String = ""): EnvelopeReduction {
         if (state.isNonOwner) return EnvelopeReduction(state)
         val cur = state.diffState
         if (cur.activeThreadId.isBlank()) return EnvelopeReduction(state)
+        if (envThreadId.isNotBlank() && envThreadId != cur.activeThreadId) return EnvelopeReduction(state)
         val parsed = parseWorkspaceCommitResult(body)
         if (!parsed.ok) {
             val msg = parsed.error.ifBlank { "提交失败，请检查工作区状态或 Git 钩子后重试" }

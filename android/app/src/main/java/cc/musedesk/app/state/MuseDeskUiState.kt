@@ -1,6 +1,7 @@
 package cc.musedesk.app.state
 
 import cc.musedesk.app.ServerUrlValidator
+import cc.musedesk.app.core.AccountPoolUiState
 import cc.musedesk.app.core.AgentSummary
 import cc.musedesk.app.core.ApprovalCardItem
 import cc.musedesk.app.core.HostSummary
@@ -72,6 +73,7 @@ data class MuseDeskUiState(
     val teamCreateState: TeamCreateUiState = TeamCreateUiState(),
     val threadMemory: ThreadMemoryUiState = ThreadMemoryUiState(),
     val diffState: WorkspaceDiffState = WorkspaceDiffState(),
+    val accountPool: AccountPoolUiState = AccountPoolUiState(),
     val availableEngines: List<EngineOption> = emptyList(),
     val workspaceCreating: Boolean = false,
     val workspaceCreateError: String = "",
