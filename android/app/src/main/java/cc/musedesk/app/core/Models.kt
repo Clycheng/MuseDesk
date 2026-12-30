@@ -111,6 +111,7 @@ data class ThreadSummary(
     val type: String, // "dm" | "group"
     val name: String,
     val agentId: String = "",
+    val leadAgentId: String = "",
     val members: List<String> = emptyList(),
     val workspaceId: String = "",
     val workspacePath: String = "",

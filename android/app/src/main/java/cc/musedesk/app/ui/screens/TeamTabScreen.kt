@@ -54,11 +54,18 @@ fun TeamTabScreen(
     onImportHubBundle: (JSONObject, String) -> Unit,
     onCreateAgent: (String, String) -> Unit,
     onCreateGroup: (String, List<String>) -> Unit,
-    onClearTeamCreateError: () -> Unit
+    onClearTeamCreateError: () -> Unit,
+    onUpdateAgent: (String, String, String) -> Unit,
+    onDeleteAgent: (String) -> Unit,
+    onRenameGroup: (String, String) -> Unit,
+    onUpdateGroupMember: (String, String, String) -> Unit,
+    onDeleteGroup: (String) -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
     var segment by remember { mutableIntStateOf(0) } // 0 = groups, 1 = agents
     var inspectingAgent by remember { mutableStateOf<AgentSummary?>(null) }
+    var editingAgentId by remember { mutableStateOf<String?>(null) }
+    var managingGroupId by remember { mutableStateOf<String?>(null) }
     var showHubSheet by remember { mutableStateOf(false) }
     var showCreateAgentSheet by remember { mutableStateOf(false) }
     var showCreateGroupSheet by remember { mutableStateOf(false) }
@@ -156,37 +163,17 @@ fun TeamTabScreen(
                         InsetGroupedCard {
                             groups.forEachIndexed { idx, group ->
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(60.dp)
-                                        .clickable { onOpenGroupThread(group.id) }
-                                        .padding(horizontal = 14.dp),
+                                    modifier = Modifier.fillMaxWidth().height(60.dp).clickable { onOpenGroupThread(group.id) }.padding(horizontal = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    SquircleAvatar(
-                                        label = group.name,
-                                        seed = group.id,
-                                        size = 40.dp,
-                                        cornerRadius = 10.dp,
-                                        isGroup = true
-                                    )
+                                    SquircleAvatar(label = group.name, seed = group.id, size = 40.dp, cornerRadius = 10.dp, isGroup = true)
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = group.name,
-                                            color = colors.inkPrimary,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${group.members.size} 位 AI 成员 · ${state.workspaceName(group.workspaceId)}",
-                                            color = colors.inkSecondary,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Text(group.name, color = colors.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${group.members.size} 位 AI 成员 · ${state.workspaceName(group.workspaceId)}", color = colors.inkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (!state.isSharedMember) {
+                                        Text("管理", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { managingGroupId = group.id }.padding(horizontal = 8.dp, vertical = 6.dp))
                                     }
                                     Text("›", color = colors.inkTertiary, fontSize = 20.sp)
                                 }
@@ -296,6 +283,13 @@ fun TeamTabScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
                         modifier = Modifier.fillMaxWidth().height(46.dp)
                     ) { Text("直接发起私聊", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { val aid = agentSheet.id; inspectingAgent = null; editingAgentId = aid },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.bgSecondaryFill),
+                        modifier = Modifier.fillMaxWidth().height(44.dp)
+                    ) { Text("编辑 / 删除员工", color = colors.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
                 }
                 Spacer(Modifier.height(18.dp))
             }
@@ -322,6 +316,22 @@ fun TeamTabScreen(
             onClearError = onClearTeamCreateError,
             onCreatedOpenThread = onOpenGroupThread,
             onDismiss = { showCreateGroupSheet = false }
+        )
+    }
+    val editAgent = editingAgentId?.let { id -> state.agents.firstOrNull { it.id == id } }
+    if (editAgent != null && !state.isSharedMember) {
+        EditAgentSheet(state = state, agent = editAgent, onUpdate = onUpdateAgent, onDelete = onDeleteAgent, onDismiss = { editingAgentId = null })
+    }
+    val manageGroup = managingGroupId?.let { id -> state.threads.firstOrNull { it.id == id } }
+    if (manageGroup != null && !state.isSharedMember) {
+        ManageGroupSheet(
+            state = state,
+            group = manageGroup,
+            scopedAgents = agents,
+            onRename = onRenameGroup,
+            onUpdateMember = onUpdateGroupMember,
+            onDeleteGroup = onDeleteGroup,
+            onDismiss = { managingGroupId = null }
         )
     }
 }

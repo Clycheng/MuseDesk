@@ -252,6 +252,7 @@ object ProtocolParser {
             type = type,
             name = t.optString("name", id).trim().ifEmpty { id },
             agentId = agentId,
+            leadAgentId = t.optString("leadAgentId", "").trim(),
             members = members,
             workspaceId = wsId,
             workspacePath = t.optString("workspacePath", ""),

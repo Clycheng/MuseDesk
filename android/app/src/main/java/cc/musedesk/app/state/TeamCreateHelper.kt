@@ -135,6 +135,53 @@ object TeamCreateHelper {
         )
     }
 
+    fun buildUpdateAgentBody(agentId: String, name: String, role: String): JSONObject = JSONObject()
+        .put("agentId", agentId.trim())
+        .put("name", name.trim())
+        .put("role", role.trim())
+
+    fun buildDeleteAgentBody(agentId: String): JSONObject = JSONObject()
+        .put("agentId", agentId.trim())
+
+    fun buildUpdateGroupBody(action: String, agentIdOrName: String): JSONObject = JSONObject()
+        .put("action", action.trim())
+        .put("agentId", agentIdOrName.trim())
+
+    fun reduceTeamManageEnvelope(state: MuseDeskUiState, type: String, body: JSONObject): EnvelopeReduction {
+        if (state.isSharedScopeMember) return EnvelopeReduction(state)
+        return when (type) {
+            "agent.updated" -> {
+                val updated = ProtocolParser.parseSingleAgent(body.optJSONObject("agent")) ?: return EnvelopeReduction(state)
+                val nextAgents = state.agents.map { if (it.id == updated.id) updated else it }
+                    .let { list -> if (list.any { it.id == updated.id }) list else list + updated }
+                val nextThreads = state.threads.map { th ->
+                    if (th.type == "dm" && (th.agentId == updated.id || th.id == "dm-${updated.id}")) th.copy(name = updated.name) else th
+                }
+                EnvelopeReduction(state.copy(agents = nextAgents, threads = nextThreads))
+            }
+            "agent.deleted" -> {
+                val aid = body.optString("agentId", "").trim()
+                if (aid.isEmpty()) return EnvelopeReduction(state)
+                val nextAgents = state.agents.filterNot { it.id == aid }
+                val dmId = "dm-$aid"
+                val nextThreads = state.threads
+                    .filterNot { it.id == dmId || (it.type == "dm" && it.agentId == aid) }
+                    .map { th -> if (th.type == "group") th.copy(members = th.members.filterNot { it == aid }) else th }
+                val nextOpen = if (state.openThreadId == dmId || state.openThread?.agentId == aid) null else state.openThreadId
+                EnvelopeReduction(state.copy(agents = nextAgents, threads = nextThreads, openThreadId = nextOpen))
+            }
+            "group.updated" -> EnvelopeReduction(state, needsHostSync = true)
+            "group.deleted" -> {
+                val tid = body.optString("threadId", "").trim()
+                if (tid.isEmpty()) return EnvelopeReduction(state)
+                val nextThreads = state.threads.filterNot { it.id == tid }
+                val nextOpen = if (state.openThreadId == tid) null else state.openThreadId
+                EnvelopeReduction(state.copy(threads = nextThreads, openThreadId = nextOpen))
+            }
+            else -> EnvelopeReduction(state)
+        }
+    }
+
     fun applyTimeout(state: MuseDeskUiState, isAgent: Boolean): MuseDeskUiState {
         val cur = state.teamCreateState
         if (isAgent && !cur.creatingAgent) return state
