@@ -69,14 +69,14 @@ func (o *Orchestrator) apiMemorySearchForThread(threadID string) driver.MemorySe
 		var sb strings.Builder
 		hits, err := o.store.SearchGlobalSessionsScoped(scope, q, "", "all", limit)
 		if err == nil && len(hits) > 0 {
-			sb.WriteString(fmt.Sprintf("## Historical Sessions (%d)\n", len(hits)))
+			fmt.Fprintf(&sb, "## Historical Sessions (%d)\n", len(hits))
 			for _, h := range hits {
 				ws := h.WorkspaceName
 				if ws == "" {
 					ws = filepath.Base(h.WorkspacePath)
 				}
-				sb.WriteString(fmt.Sprintf("- [%s · %s] %s (%s): %s\n",
-					h.Kind, engineDisplayCN(h.Engine), truncateRunes(h.Title, 80), ws, truncateRunes(strings.TrimSpace(h.Preview), 200)))
+				fmt.Fprintf(&sb, "- [%s · %s] %s (%s): %s\n",
+					h.Kind, engineDisplayCN(h.Engine), truncateRunes(h.Title, 80), ws, truncateRunes(strings.TrimSpace(h.Preview), 200))
 			}
 		}
 		memHits, err := o.store.SearchMemoryItems(scope, q, false, limit)
@@ -84,9 +84,9 @@ func (o *Orchestrator) apiMemorySearchForThread(threadID string) driver.MemorySe
 			if sb.Len() > 0 {
 				sb.WriteByte('\n')
 			}
-			sb.WriteString(fmt.Sprintf("## Active Workspace Memory (%d)\n", len(memHits)))
+			fmt.Fprintf(&sb, "## Active Workspace Memory (%d)\n", len(memHits))
 			for _, m := range memHits {
-				sb.WriteString(fmt.Sprintf("- [%s] %s\n", m.Slot, truncateRunes(strings.TrimSpace(m.Content), 200)))
+				fmt.Fprintf(&sb, "- [%s] %s\n", m.Slot, truncateRunes(strings.TrimSpace(m.Content), 200))
 			}
 		}
 		docs, err := o.store.ListSharedDocs(scope, q)
@@ -97,10 +97,10 @@ func (o *Orchestrator) apiMemorySearchForThread(threadID string) driver.MemorySe
 			if sb.Len() > 0 {
 				sb.WriteByte('\n')
 			}
-			sb.WriteString(fmt.Sprintf("## Shared Documents (%d)\n", len(docs)))
+			fmt.Fprintf(&sb, "## Shared Documents (%d)\n", len(docs))
 			for _, d := range docs {
-				sb.WriteString(fmt.Sprintf("- [doc · %s] %s (%s): %s\n",
-					d.SourceEngine, truncateRunes(d.Title, 80), d.SourcePath, truncateRunes(strings.TrimSpace(d.Summary), 200)))
+				fmt.Fprintf(&sb, "- [doc · %s] %s (%s): %s\n",
+					d.SourceEngine, truncateRunes(d.Title, 80), d.SourcePath, truncateRunes(strings.TrimSpace(d.Summary), 200))
 			}
 		}
 		if sb.Len() == 0 {
@@ -287,8 +287,17 @@ func (o *Orchestrator) handleWorkspaceUpdateConfig(body map[string]any) {
 }
 
 func (o *Orchestrator) handleWorkspaceCreate(body map[string]any) {
+	requestID, _ := body["requestId"].(string)
+	requestID = strings.TrimSpace(requestID)
+	sendErr := func(msg string) {
+		res := map[string]any{"ok": false, "error": msg}
+		if requestID != "" {
+			res["requestId"] = requestID
+		}
+		o.sendEnv("workspace.create.result", "", "", res)
+	}
 	if o.store == nil {
-		o.sendEnv("workspace.create.result", "", "", map[string]any{"ok": false, "error": "store unavailable"})
+		sendErr("store unavailable")
 		return
 	}
 	name, _ := body["name"].(string)
@@ -299,31 +308,23 @@ func (o *Orchestrator) handleWorkspaceCreate(body map[string]any) {
 	accentColor, _ := body["accentColor"].(string)
 	copyStyleFrom, _ := body["copyStyleFromWorkspaceId"].(string)
 
-	rootPath := resolveLocalPath(rootRaw)
-	if rootPath == "" {
-		o.sendEnv("workspace.create.result", "", "", map[string]any{"ok": false, "error": "valid rootPath is required"})
+	rootPath, autoCreated, err := resolveWorkspaceCreateRoot(o.dataDir, name, rootRaw, false)
+	if err != nil {
+		sendErr(err.Error())
 		return
 	}
-	if config.IsSensitiveDir(rootPath) || config.IsSensitiveLocalPath(rootPath) {
-		o.sendEnv("workspace.create.result", "", "", map[string]any{"ok": false, "error": "rootPath is blocked by security policy"})
-		return
-	}
-	if sandboxRoot, serr := validateCloudSandboxWorkspaceDir(rootPath); serr != nil {
-		o.sendEnv("workspace.create.result", "", "", map[string]any{"ok": false, "error": serr.Error()})
-		return
-	} else if isCloudSandboxMode() {
-		rootPath = sandboxRoot
-	}
-	if st, err := os.Stat(rootPath); err != nil || !st.IsDir() {
-		o.sendEnv("workspace.create.result", "", "", map[string]any{"ok": false, "error": "rootPath does not exist or is not a directory"})
-		return
+	cleanupAutoDir := func() {
+		if autoCreated {
+			_ = os.Remove(rootPath)
+		}
 	}
 	sum := sha256.Sum256([]byte(filepath.Clean(rootPath)))
 	wsID := "ws_" + hex.EncodeToString(sum[:])[:12]
 
 	allowedRoots, err := o.sanitizeWorkspaceRoots(wsID, rootPath, parseStringListBody(body["allowedRoots"]))
 	if err != nil {
-		o.sendEnv("workspace.create.result", "", "", map[string]any{"ok": false, "error": err.Error()})
+		cleanupAutoDir()
+		sendErr(err.Error())
 		return
 	}
 	name = strings.TrimSpace(name)
@@ -343,7 +344,8 @@ func (o *Orchestrator) handleWorkspaceCreate(body map[string]any) {
 		LastActiveAt:   time.Now().UnixMilli(),
 	}
 	if err := o.store.UpsertWorkspace(row); err != nil {
-		o.sendEnv("workspace.create.result", "", "", map[string]any{"ok": false, "error": err.Error()})
+		cleanupAutoDir()
+		sendErr(err.Error())
 		return
 	}
 	copiedCount := 0
@@ -353,11 +355,16 @@ func (o *Orchestrator) handleWorkspaceCreate(body map[string]any) {
 	saved, _ := o.store.GetWorkspace(wsID)
 	o.MarkSyncDirty()
 	o.broadcastWorkspacesUpdated()
-	o.sendEnv("workspace.create.result", "", "", map[string]any{
+	res := map[string]any{
 		"ok":          true,
 		"workspace":   saved,
 		"copiedStyle": copiedCount,
-	})
+		"autoCreated": autoCreated,
+	}
+	if requestID != "" {
+		res["requestId"] = requestID
+	}
+	o.sendEnv("workspace.create.result", "", "", res)
 }
 
 func (o *Orchestrator) handleWorkspaceCopyStyle(body map[string]any) {
