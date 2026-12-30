@@ -97,7 +97,8 @@ internal object ControllerActionHelpers {
         docsState = WorkspaceDocsState(),
         maintenanceState = HostMaintenanceUiState(),
         nodeUpgradeState = NodeUpgradeUiState(),
-        teamCreateState = TeamCreateUiState()
+        teamCreateState = TeamCreateUiState(),
+        threadMemory = ThreadMemoryHelper.clearAll()
     )
 
     fun applyWsStateChange(current: MuseDeskUiState, conn: WsConnState, notice: String?): MuseDeskUiState {
@@ -114,6 +115,7 @@ internal object ControllerActionHelpers {
             maintenanceState = if (clearTransient) HostMaintenanceHelper.clearPendingOnDisconnect(current) else current.maintenanceState,
             nodeUpgradeState = if (clearTransient) NodeUpgradeHelper.handleDisconnectPreservingRestart(current) else current.nodeUpgradeState,
             teamCreateState = if (clearTransient) TeamCreateHelper.clearPendingOnDisconnect(current) else current.teamCreateState,
+            threadMemory = if (clearTransient) ThreadMemoryHelper.clearAll() else current.threadMemory,
             toastMessage = if (conn == WsConnState.REVOKED && !notice.isNullOrBlank()) notice else current.toastMessage
         )
     }

@@ -57,6 +57,7 @@ object SearchAndSchedulesHelper {
         "node.upgrade.progress" -> NodeUpgradeHelper.reduceNodeUpgradeProgress(state, body)
         "agent.created", "group.created", "group.create.failed" -> TeamCreateHelper.reduceTeamCreateEnvelope(state, type, body)
         "agent.updated", "agent.deleted", "group.updated", "group.deleted" -> TeamCreateHelper.reduceTeamManageEnvelope(state, type, body)
+        "memory.state", "memory.handoff.result" -> ThreadMemoryHelper.reduceMemoryEnvelope(state, type, body)
         else -> null
     }
 

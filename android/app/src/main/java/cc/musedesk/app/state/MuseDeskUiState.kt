@@ -13,6 +13,7 @@ import cc.musedesk.app.core.TEAM_ACCESS_MODE_SHARED_SCOPE
 import cc.musedesk.app.core.TeamInviteItem
 import cc.musedesk.app.core.TeamMemberItem
 import cc.musedesk.app.core.ThemeMode
+import cc.musedesk.app.core.ThreadMemoryUiState
 import cc.musedesk.app.core.ThreadSummary
 import cc.musedesk.app.core.UserIdentity
 import cc.musedesk.app.core.WorkspaceDocsState
@@ -65,6 +66,7 @@ data class MuseDeskUiState(
     val maintenanceState: HostMaintenanceUiState = HostMaintenanceUiState(),
     val nodeUpgradeState: NodeUpgradeUiState = NodeUpgradeUiState(),
     val teamCreateState: TeamCreateUiState = TeamCreateUiState(),
+    val threadMemory: ThreadMemoryUiState = ThreadMemoryUiState(),
     val workspaceCreating: Boolean = false,
     val workspaceCreateError: String = "",
     val pendingWorkspaceCreateReqId: String = "",

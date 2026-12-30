@@ -75,6 +75,7 @@ fun ChatScreen(
     onRequestFullBody: (Long) -> Unit,
     onTogglePin: () -> Unit,
     onToggleAutoTts: (Boolean) -> Unit,
+    onOpenMemory: () -> Unit,
     onSpeakMessage: (String, String) -> Unit,
     onStopSpeak: () -> Unit,
     onVoicePressDown: () -> Unit,
@@ -299,78 +300,31 @@ fun ChatScreen(
     }
 
     if (detailSheetContent.isNotBlank()) {
-        val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { detailSheetContent = "" },
-            sheetState = detailSheetState,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = colors.bgElevated,
             dragHandle = { SheetHandleBar() }
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.84f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp)
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.84f)
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp)
             ) {
-                Text(
-                    text = detailSheetTitle.ifBlank { "完整详情" },
-                    color = colors.inkPrimary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Text(detailSheetTitle.ifBlank { "完整详情" }, color = colors.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(12.dp))
-                NativeMarkdownView(
-                    markdown = detailSheetContent,
-                    textColor = colors.inkPrimary,
-                    fontSize = 14.sp,
-                    lineHeight = 22.sp
-                )
+                NativeMarkdownView(markdown = detailSheetContent, textColor = colors.inkPrimary, fontSize = 14.sp, lineHeight = 22.sp)
             }
         }
     }
 
     if (showMenuSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showMenuSheet = false },
-            containerColor = colors.bgElevated,
-            dragHandle = { SheetHandleBar() }
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
-                Text(
-                    text = thread.name,
-                    color = colors.inkPrimary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
-                )
-                if (!thread.isPlatformSecretary) {
-                    val pinned = state.pinnedThreadIds.contains(thread.id)
-                    SheetActionRow(if (pinned) "取消置顶会话" else "置顶该会话") {
-                        onTogglePin()
-                        showMenuSheet = false
-                    }
-                    HairlineDivider(startIndent = 20.dp)
-                }
-                SheetActionRow(if (state.autoTtsEnabled) "关闭自动语音播报" else "开启自动语音播报") {
-                    onToggleAutoTts(!state.autoTtsEnabled)
-                    showMenuSheet = false
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SheetActionRow(title: String, onClick: () -> Unit) {
-    val colors = LocalMuseDeskColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp)
-    ) {
-        Text(title, color = colors.inkPrimary, fontSize = 15.sp)
+        ChatMenuSheet(
+            state = state,
+            thread = thread,
+            onOpenMemory = onOpenMemory,
+            onTogglePin = onTogglePin,
+            onToggleAutoTts = onToggleAutoTts,
+            onDismiss = { showMenuSheet = false }
+        )
     }
 }
