@@ -78,6 +78,7 @@ class MuseDeskController(
     val accountPoolActions = AccountPoolActions(scope, wsClient::send, _uiState)
     val rulesActions = WorkspaceRulesActions(scope, wsClient::send, _uiState)
     val filesActions = WorkspaceFilesActions(scope, wsClient::send, _uiState)
+    val workspaceConfigActions = WorkspaceConfigActions(scope, wsClient::send, agentControl::loadEngines, _uiState)
     private var wsCreateTimeoutJob: Job? = null
 
     init {
@@ -299,7 +300,7 @@ class MuseDeskController(
     fun destroy() { cancelAllActionJobs(includeNodeUpgrade = true); wsClient.disconnect(emitIdle = false); scope.cancel() }
 
     private fun cancelAllActionJobs(includeNodeUpgrade: Boolean) {
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); teamCreateActions.cancelJob(); memoryActions.cancelJobs(); diffActions.cancelAllJobs(); accountPoolActions.cancelAllJobs(); rulesActions.cancelAllJobs(); filesActions.cancelAllJobs(); cancelWsCreateJob()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); teamCreateActions.cancelJob(); memoryActions.cancelJobs(); diffActions.cancelAllJobs(); accountPoolActions.cancelAllJobs(); rulesActions.cancelAllJobs(); filesActions.cancelAllJobs(); workspaceConfigActions.cancelAllJobs(); cancelWsCreateJob()
         if (includeNodeUpgrade) nodeUpgradeActions.cancelJobs() else nodeUpgradeActions.cancelResponseTimeoutOnly()
     }
     private fun requestHostSync() { wsClient.send("host.sync", "", "", JSONObject().put("capabilities", JSONArray().put("paged_history_v1"))) }
@@ -349,6 +350,7 @@ class MuseDeskController(
         if (envType == "accounts.state") accountPoolActions.onAccountsStateSettled() else if (envType == "accounts.action.result") accountPoolActions.onActionResultSettled()
         if (WorkspaceRulesReducer.isRulesEnvelope(envType)) rulesActions.onSettled(envType, reduction.state.rulesState.loading, reduction.state.rulesState.saving)
         if (WorkspaceFilesReducer.isFilesEnvelope(envType)) filesActions.onSettled(envType, reduction.state.filesState.loading, reduction.state.filesState.reading)
+        if (envType == "workspace.updateConfig.result") workspaceConfigActions.onSettled(reduction.state.workspaceConfigState.saving)
         if (envType == "error") teamCreateActions.onGlobalError(reduction.state.toastMessage)
         if (envType == "workspace.create.result") {
             if (!reduction.state.workspaceCreating) cancelWsCreateJob()

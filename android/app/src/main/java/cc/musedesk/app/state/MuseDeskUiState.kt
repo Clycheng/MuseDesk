@@ -78,6 +78,7 @@ data class MuseDeskUiState(
     val accountPool: AccountPoolUiState = AccountPoolUiState(),
     val rulesState: WorkspaceRulesState = WorkspaceRulesState(),
     val filesState: WorkspaceFilesState = WorkspaceFilesState(),
+    val workspaceConfigState: WorkspaceConfigEditState = WorkspaceConfigEditState(),
     val availableEngines: List<EngineOption> = emptyList(),
     val workspaceCreating: Boolean = false,
     val workspaceCreateError: String = "",

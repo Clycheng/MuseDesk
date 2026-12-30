@@ -50,8 +50,10 @@ import cc.musedesk.app.core.ThreadSummary
 import cc.musedesk.app.core.WorkspaceDocsSheetActions
 import cc.musedesk.app.core.WorkspaceFilesSheetActions
 import cc.musedesk.app.core.WorkspaceRulesSheetActions
+import cc.musedesk.app.core.WorkspaceSummary
 import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.state.MuseDeskUiState
+import cc.musedesk.app.state.WorkspaceConfigSheetActions
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.SquircleAvatar
 import cc.musedesk.app.ui.components.WsStatusSlimBar
@@ -70,6 +72,7 @@ fun MessagesTabScreen(
     docsActions: WorkspaceDocsSheetActions,
     rulesActions: WorkspaceRulesSheetActions,
     filesActions: WorkspaceFilesSheetActions,
+    workspaceConfigActions: WorkspaceConfigSheetActions,
     onOpenThread: (String) -> Unit,
     onTogglePin: (String) -> Unit,
     onMarkRead: (String) -> Unit,
@@ -82,6 +85,7 @@ fun MessagesTabScreen(
     var showDocsSheet by remember { mutableStateOf(false) }
     var showSchedulesSheet by remember { mutableStateOf(false) }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
+    var editingWorkspace by remember { mutableStateOf<WorkspaceSummary?>(null) }
     val threads = remember(state.threads, state.selectedWorkspaceId, state.searchQuery, state.pinnedThreadIds) {
         state.scopedThreads()
     }
@@ -190,19 +194,17 @@ fun MessagesTabScreen(
             workspaces = state.workspaces, selectedWorkspaceId = state.selectedWorkspaceId, isSharedMember = state.isSharedMember,
             workspaceCreating = state.workspaceCreating, workspaceCreateError = state.workspaceCreateError,
             lastCreatedWorkspaceReqId = state.lastCreatedWorkspaceReqId, onCreateWorkspace = onCreateWorkspace,
+            onEditWorkspace = if (!state.isSharedMember) { ws -> showWorkspaceSheet = false; editingWorkspace = ws } else null,
             onSelect = onSelectWorkspace, onDismiss = { showWorkspaceSheet = false }
         )
     }
+    editingWorkspace?.takeIf { !state.isSharedMember }?.let { targetWs ->
+        WorkspaceConfigSheet(state = state, workspace = targetWs, actions = workspaceConfigActions, onDismiss = { editingWorkspace = null })
+    }
     if (showSearchSheet) {
         WorkspaceSearchSheet(
-            state = state,
-            onQueryChange = onUpdateSearch,
-            onOpenThread = onOpenThread,
-            onShowToast = onShowToast,
-            onDismiss = {
-                showSearchSheet = false
-                onClearSearch()
-            }
+            state = state, onQueryChange = onUpdateSearch, onOpenThread = onOpenThread, onShowToast = onShowToast,
+            onDismiss = { showSearchSheet = false; onClearSearch() }
         )
     }
     if (showDocsSheet) {

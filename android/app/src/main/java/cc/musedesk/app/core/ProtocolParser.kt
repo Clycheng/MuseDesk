@@ -211,11 +211,23 @@ object ProtocolParser {
         if (w == null) return null
         val id = w.optString("id", "").trim()
         if (id.isEmpty()) return null
+        val rootsArr = w.optJSONArray("allowedRoots")
+        val roots = buildList {
+            if (rootsArr != null) {
+                for (i in 0 until rootsArr.length()) {
+                    rootsArr.optString(i, "").trim().takeIf { it.isNotEmpty() }?.let(::add)
+                }
+            }
+        }
         return WorkspaceSummary(
             id = id,
             name = w.optString("name", id).trim().ifEmpty { id },
             rootPath = w.optString("rootPath", ""),
-            accentColor = w.optString("accentColor", "#007AFF").ifBlank { "#007AFF" }
+            accentColor = w.optString("accentColor", "#007AFF").ifBlank { "#007AFF" },
+            allowedRoots = roots,
+            defaultEngine = w.optString("defaultEngine", "").trim(),
+            gitAuthorName = w.optString("gitAuthorName", "").trim(),
+            gitAuthorEmail = w.optString("gitAuthorEmail", "").trim()
         )
     }
 
