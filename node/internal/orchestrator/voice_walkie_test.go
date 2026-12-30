@@ -110,11 +110,12 @@ func TestThreadSendPayloadJSONVoiceOrigin(t *testing.T) {
 }
 
 func TestEffectiveVoicePermissionAndGuardHelpers(t *testing.T) {
-	if got := EffectiveVoicePermission(protocol.PermissionAuto, true); got != protocol.PermissionAsk {
-		t.Fatalf("expected PermissionAuto downgraded to PermissionAsk, got %q", got)
+	// Default mode (MUSEDESK_VOICE_FORCE_ASK unset): Owner voice respects agent's own PermissionMode.
+	if got := EffectiveVoicePermission(protocol.PermissionAuto, true); got != protocol.PermissionAuto {
+		t.Fatalf("expected default Owner voice to preserve PermissionAuto, got %q", got)
 	}
-	if got := EffectiveVoicePermission("", true); got != protocol.PermissionAsk {
-		t.Fatalf("expected empty default downgraded to PermissionAsk, got %q", got)
+	if got := EffectiveVoicePermission("", true); got != protocol.PermissionAuto {
+		t.Fatalf("expected default Owner voice empty default -> PermissionAuto, got %q", got)
 	}
 	if got := EffectiveVoicePermission(protocol.PermissionAsk, true); got != protocol.PermissionAsk {
 		t.Fatalf("expected PermissionAsk preserved, got %q", got)
@@ -124,6 +125,23 @@ func TestEffectiveVoicePermissionAndGuardHelpers(t *testing.T) {
 	}
 	if got := EffectiveVoicePermission(protocol.PermissionAuto, false); got != protocol.PermissionAuto {
 		t.Fatalf("expected non-voice PermissionAuto untouched, got %q", got)
+	}
+
+	// Invited members MUST ALWAYS remain downgraded regardless of voice opt-out.
+	if got := EffectiveMemberPermission(protocol.PermissionAuto); got != protocol.PermissionAsk {
+		t.Fatalf("SECURITY VIOLATION: expected member PermissionAuto downgraded to PermissionAsk, got %q", got)
+	}
+	if got := EffectiveMemberPermission(protocol.PermissionReadOnly); got != protocol.PermissionReadOnly {
+		t.Fatalf("expected member PermissionReadOnly preserved, got %q", got)
+	}
+
+	// Opt-in strict legacy mode via MUSEDESK_VOICE_FORCE_ASK=1 still forces PermissionAsk.
+	t.Setenv("MUSEDESK_VOICE_FORCE_ASK", "1")
+	if got := EffectiveVoicePermission(protocol.PermissionAuto, true); got != protocol.PermissionAsk {
+		t.Fatalf("expected MUSEDESK_VOICE_FORCE_ASK=1 to downgrade PermissionAuto -> PermissionAsk, got %q", got)
+	}
+	if got := EffectiveVoicePermission(protocol.PermissionReadOnly, true); got != protocol.PermissionReadOnly {
+		t.Fatalf("expected MUSEDESK_VOICE_FORCE_ASK=1 to preserve PermissionReadOnly, got %q", got)
 	}
 
 	guarded := applyVoiceTurnPromptGuard("帮我看下日报", a2aTurnMeta{VoiceOrigin: true})
@@ -171,23 +189,23 @@ func TestVoiceOriginDowngradesAutoToAskAndLeavesNormalUntouched(t *testing.T) {
 		t.Fatalf("normal turn must not receive VoiceWalkieSafetyNote: %q", turn1.prompt)
 	}
 
-	// 2. Voice turn over message.send (even with cached PermissionAuto session!) -> MUST downgrade to PermissionAsk + inject note.
+	// 2. Owner voice turn over message.send -> keeps PermissionAuto (no forced ask popups) + injects concise voice note.
 	voiceEnv, _ := json.Marshal(protocol.Envelope{
 		V:        1,
 		Type:     "message.send",
 		ThreadID: dmID,
-		Body:     map[string]any{"threadId": dmID, "text": "帮我改一下配置文件", "voiceOrigin": true},
+		Body:     map[string]any{"threadId": dmID, "text": "帮我查一下三线进度", "voiceOrigin": true},
 	})
 	orch.HandleIncoming(context.Background(), voiceEnv)
 	turn2 := drv.waitTurn(t, 2)
-	if turn2.perm != protocol.PermissionAsk {
-		t.Fatalf("SECURITY VIOLATION: expected voiceOrigin=true to downgrade PermissionAuto -> PermissionAsk, got %q", turn2.perm)
+	if turn2.perm != protocol.PermissionAuto {
+		t.Fatalf("expected Owner voiceOrigin=true to preserve PermissionAuto without forced ask popup, got %q", turn2.perm)
 	}
 	if !strings.Contains(turn2.prompt, protocol.VoiceWalkieSafetyNote) {
 		t.Fatalf("expected VoiceWalkieSafetyNote injected on voiceOrigin=true turn, got %q", turn2.prompt)
 	}
 
-	// 3. Subsequent normal turn with explicit voiceOrigin=false -> back to PermissionAuto, no voice note.
+	// 3. Subsequent normal turn with explicit voiceOrigin=false -> PermissionAuto, no voice note.
 	normalAfterEnv, _ := json.Marshal(protocol.Envelope{
 		V:        1,
 		Type:     "thread.send",
@@ -203,7 +221,7 @@ func TestVoiceOriginDowngradesAutoToAskAndLeavesNormalUntouched(t *testing.T) {
 		t.Fatalf("subsequent normal turn must not leak VoiceWalkieSafetyNote: %q", turn3.prompt)
 	}
 
-	// 4. Group voice turn over group.message.send -> also downgraded to PermissionAsk + safety note.
+	// 4. Group voice turn over group.message.send -> preserves PermissionAuto + concise voice note.
 	ag2 := orch.CreateAgent("协同成员", "开发", protocol.EngineClaude)
 	grp := orch.CreateGroup("语音协同群", []string{ag.ID, ag2.ID}, ag.ID)
 	if grp == nil {
@@ -217,28 +235,27 @@ func TestVoiceOriginDowngradesAutoToAskAndLeavesNormalUntouched(t *testing.T) {
 	})
 	orch.HandleIncoming(context.Background(), groupVoiceEnv)
 	turn4 := drv.waitTurn(t, 4)
-	if turn4.perm != protocol.PermissionAsk {
-		t.Fatalf("expected group voice turn PermissionAsk, got %q", turn4.perm)
+	if turn4.perm != protocol.PermissionAuto {
+		t.Fatalf("expected group Owner voice turn to preserve PermissionAuto, got %q", turn4.perm)
 	}
 	if !strings.Contains(turn4.prompt, protocol.VoiceWalkieSafetyNote) {
 		t.Fatalf("expected VoiceWalkieSafetyNote on group voice turn, got %q", turn4.prompt)
 	}
 
-	// 5. WeChat voice prefix alone (without explicit voiceOrigin flag) also enforces server-side PermissionAsk red line.
-	wechatVoiceEnv, _ := json.Marshal(protocol.Envelope{
+	// 5. Explicit opt-in MUSEDESK_VOICE_FORCE_ASK=1 still downgrades voice turn to PermissionAsk.
+	t.Setenv("MUSEDESK_VOICE_FORCE_ASK", "1")
+	strictVoiceEnv, _ := json.Marshal(protocol.Envelope{
 		V:        1,
 		Type:     "thread.send",
 		ThreadID: dmID,
-		Body:     map[string]any{"threadId": dmID, "text": protocol.VoiceSafetyGuardPrefix + "微信语音查进度"},
+		Body:     map[string]any{"threadId": dmID, "text": "严格模式语音查进度", "voiceOrigin": true},
 	})
-	orch.HandleIncoming(context.Background(), wechatVoiceEnv)
+	orch.HandleIncoming(context.Background(), strictVoiceEnv)
 	turn5 := drv.waitTurn(t, 5)
 	if turn5.perm != protocol.PermissionAsk {
-		t.Fatalf("expected WeChat voice prefix turn downgraded to PermissionAsk, got %q", turn5.perm)
+		t.Fatalf("expected MUSEDESK_VOICE_FORCE_ASK=1 turn downgraded to PermissionAsk, got %q", turn5.perm)
 	}
-	if !strings.Contains(turn5.prompt, protocol.VoiceSafetyGuardPrefix) {
-		t.Fatalf("expected WeChat VoiceSafetyGuardPrefix preserved, got %q", turn5.prompt)
-	}
+	t.Setenv("MUSEDESK_VOICE_FORCE_ASK", "")
 
 	// 6. Read-only agent on voice turn stays PermissionReadOnly (never escalated).
 	if err := orch.SetAgentPermission(ag.ID, protocol.PermissionReadOnly); err != nil {
@@ -264,14 +281,26 @@ func TestVoiceOriginClampsA2AChainMinPermWatermark(t *testing.T) {
 	ag := orch.CreateAgent("自动执行助手", "开发", protocol.EngineClaude)
 	orch.mu.Lock()
 	voiceWatermark := orch.resolveTurnChainMinPermLocked(a2aTurnMeta{TriggerMode: "user", VoiceOrigin: true}, ag.ID, 0)
+	memberWatermark := orch.resolveTurnChainMinPermLocked(a2aTurnMeta{TriggerMode: "user", MemberOrigin: true}, ag.ID, 0)
 	normalWatermark := orch.resolveTurnChainMinPermLocked(a2aTurnMeta{TriggerMode: "user", VoiceOrigin: false}, ag.ID, 0)
 	orch.mu.Unlock()
 
-	if voiceWatermark != protocol.PermissionAsk {
-		t.Fatalf("expected voice turn ChainMinPerm clamped to PermissionAsk, got %q", voiceWatermark)
+	if voiceWatermark != protocol.PermissionAuto {
+		t.Fatalf("expected default Owner voice ChainMinPerm to preserve PermissionAuto, got %q", voiceWatermark)
+	}
+	if memberWatermark != protocol.PermissionAsk {
+		t.Fatalf("SECURITY VIOLATION: expected MemberOrigin ChainMinPerm clamped to PermissionAsk, got %q", memberWatermark)
 	}
 	if normalWatermark != protocol.PermissionAuto {
 		t.Fatalf("expected normal turn ChainMinPerm to stay PermissionAuto, got %q", normalWatermark)
+	}
+
+	t.Setenv("MUSEDESK_VOICE_FORCE_ASK", "1")
+	orch.mu.Lock()
+	strictVoiceWatermark := orch.resolveTurnChainMinPermLocked(a2aTurnMeta{TriggerMode: "user", VoiceOrigin: true}, ag.ID, 0)
+	orch.mu.Unlock()
+	if strictVoiceWatermark != protocol.PermissionAsk {
+		t.Fatalf("expected MUSEDESK_VOICE_FORCE_ASK=1 ChainMinPerm clamped to PermissionAsk, got %q", strictVoiceWatermark)
 	}
 }
 
@@ -370,8 +399,8 @@ func TestVoiceOriginPropagatesThroughSameWorkspaceA2ANotify(t *testing.T) {
 	}
 
 	relayedTurn := drv.waitTurn(t, 2)
-	if relayedTurn.perm != protocol.PermissionAsk {
-		t.Fatalf("expected relayed turn on PermissionAuto target B from voice origin to downgrade to PermissionAsk (never reuse PermissionAuto cache), got %q", relayedTurn.perm)
+	if relayedTurn.perm != protocol.PermissionAuto {
+		t.Fatalf("expected default Owner relayed voice turn on PermissionAuto target B to preserve PermissionAuto, got %q", relayedTurn.perm)
 	}
 	if !strings.Contains(relayedTurn.prompt, protocol.VoiceWalkieSafetyNote) {
 		t.Fatalf("expected VoiceWalkieSafetyNote propagated to target B, got %q", relayedTurn.prompt)
