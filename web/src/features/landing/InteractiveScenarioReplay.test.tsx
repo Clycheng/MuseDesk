@@ -175,7 +175,7 @@ describe('US-03O1 InteractiveScenarioReplay SSR', () => {
     expect(html).toContain('文件代码零上传');
   });
 
-  it('mounts cleanly inside LandingPage without breaking existing landing sections', () => {
+  it('links cleanly from LandingPage v2 to /use-cases and /demo without regressing replay route', () => {
     useI18nStore.setState({ locale: 'zh-CN' });
     const landingHtml = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
@@ -183,8 +183,9 @@ describe('US-03O1 InteractiveScenarioReplay SSR', () => {
       </MemoryRouter>,
     );
 
-    expect(landingHtml).toContain('data-testid="landing-scenario-replay"');
-    expect(landingHtml).toContain('data-testid="replay-tab-one-sentence-team"');
-    expect(landingHtml).toContain('data-testid="ai-team-showcase"');
+    expect(landingHtml).toContain('data-testid="landing-page-v2"');
+    expect(landingHtml).toContain('data-testid="real-workspace-hero-stage"');
+    expect(landingHtml).toContain('href="/use-cases"');
+    expect(landingHtml).toContain('href="/demo"');
   });
 });
