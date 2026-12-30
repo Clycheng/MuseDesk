@@ -119,6 +119,7 @@ fun MuseDeskRootApp(
                 ) { thread ->
                     if (thread != null) {
                         var showMemorySheet by remember(thread.id) { mutableStateOf(false) }
+                        var showDiffSheet by remember(thread.id) { mutableStateOf(false) }
                         ChatScreen(
                             state = state,
                             thread = thread,
@@ -140,6 +141,7 @@ fun MuseDeskRootApp(
                             onTogglePin = { controller.togglePinThread(thread.id) },
                             onToggleAutoTts = controller::setAutoTtsEnabled,
                             onOpenMemory = { if (!state.isSharedMember) showMemorySheet = true },
+                            onOpenDiff = { if (!state.isNonOwner) showDiffSheet = true },
                             onInterrupt = { controller.agentControl.interruptThread(thread.id) },
                             onClearThread = { controller.agentControl.clearThread(thread.id) },
                             onSpeakMessage = voiceController::speakSummary,
@@ -162,6 +164,16 @@ fun MuseDeskRootApp(
                                 onHandoff = { mem.triggerHandoff(thread.id) },
                                 onToggleAutoHandoff = { en -> mem.setAutoHandoff(thread.id, en) },
                                 onDismiss = { showMemorySheet = false }
+                            )
+                        }
+                        if (showDiffSheet && !state.isNonOwner) {
+                            val diff = controller.diffActions
+                            WorkspaceDiffSheet(
+                                state = state, threadId = thread.id, threadName = thread.name,
+                                onRefresh = { diff.loadDiff(thread.id) },
+                                onCommit = { msg -> diff.commitDiff(thread.id, msg) },
+                                onClearCommitError = diff::clearCommitError,
+                                onClose = { showDiffSheet = false; diff.closeDiff() }
                             )
                         }
                     } else {

@@ -103,6 +103,7 @@ internal object ControllerActionHelpers {
         nodeUpgradeState = NodeUpgradeUiState(),
         teamCreateState = TeamCreateUiState(),
         threadMemory = ThreadMemoryHelper.clearAll(),
+        diffState = WorkspaceDiffReducer.clearAll(),
         availableEngines = emptyList()
     )
 
@@ -123,6 +124,7 @@ internal object ControllerActionHelpers {
             nodeUpgradeState = if (clearTransient) NodeUpgradeHelper.handleDisconnectPreservingRestart(current) else current.nodeUpgradeState,
             teamCreateState = if (clearTransient) TeamCreateHelper.clearPendingOnDisconnect(current) else current.teamCreateState,
             threadMemory = if (clearTransient) ThreadMemoryHelper.clearAll() else current.threadMemory,
+            diffState = if (clearTransient) WorkspaceDiffReducer.clearOnDisconnect(current) else current.diffState,
             toastMessage = if (conn == WsConnState.REVOKED && !notice.isNullOrBlank()) notice else current.toastMessage
         )
     }

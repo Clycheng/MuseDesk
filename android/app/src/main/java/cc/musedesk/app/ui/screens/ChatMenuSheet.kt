@@ -32,6 +32,7 @@ fun ChatMenuSheet(
     state: MuseDeskUiState,
     thread: ThreadSummary,
     onOpenMemory: () -> Unit,
+    onOpenDiff: () -> Unit,
     onClearThread: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleAutoTts: (Boolean) -> Unit,
@@ -57,6 +58,13 @@ fun ChatMenuSheet(
                 ChatMenuActionRow("对话记忆与新开一轮") {
                     onDismiss()
                     onOpenMemory()
+                }
+                HairlineDivider(startIndent = 20.dp)
+            }
+            if (!state.isNonOwner) {
+                ChatMenuActionRow("代码改动与提交") {
+                    onDismiss()
+                    onOpenDiff()
                 }
                 HairlineDivider(startIndent = 20.dp)
             }
