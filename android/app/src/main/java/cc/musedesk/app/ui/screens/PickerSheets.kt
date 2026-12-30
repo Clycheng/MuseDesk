@@ -19,7 +19,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -148,36 +154,44 @@ fun HostPickerSheet(
     onDismiss: () -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
+    val hostManage = LocalHostManageActions.current
+    val manageState = hostManage?.manageState?.collectAsState()?.value
+    var showPairSheet by remember { mutableStateOf(false) }
+    var confirmUnbindHost by remember { mutableStateOf<HostSummary?>(null) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.bgElevated,
         dragHandle = { SheetHandleBar() }
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
-            Text(
-                text = "选择主机",
-                color = colors.inkPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("选择主机", color = colors.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (hostManage != null) {
+                    TextButton(onClick = { showPairSheet = true }) {
+                        Text("+ 配对新电脑", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
             if (hosts.isEmpty()) {
-                Text("当前账号下暂无可用主机", color = colors.inkSecondary, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                    Text("当前账号下暂无可用主机", color = colors.inkSecondary, fontSize = 14.sp)
+                    if (hostManage != null) {
+                        TextButton(onClick = { showPairSheet = true }) {
+                            Text("立即生成配对码接入新电脑 ›", color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
             } else {
                 hosts.forEachIndexed { idx, h ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onDismiss(); onSelect(h.id) }
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onSelect(h.id) }.padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(if (h.isOnline) colors.success else colors.inkTertiary)
-                        )
+                        Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(if (h.isOnline) colors.success else colors.inkTertiary))
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(h.name, color = colors.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -188,14 +202,33 @@ fun HostPickerSheet(
                             }
                             Text(sub, color = colors.inkSecondary, fontSize = 12.sp)
                         }
-                        if (h.id == activeHostId) {
-                            Icon(Icons.Rounded.Check, contentDescription = "当前主机", tint = colors.accent)
+                        if (!h.isNonOwner && hostManage != null) {
+                            TextButton(enabled = manageState?.unbindingHostId.isNullOrBlank(), onClick = { confirmUnbindHost = h }) {
+                                Text("解绑", color = colors.danger, fontSize = 12.sp)
+                            }
                         }
+                        if (h.id == activeHostId) Icon(Icons.Rounded.Check, contentDescription = "当前主机", tint = colors.accent)
                     }
                     if (idx < hosts.lastIndex) HairlineDivider(startIndent = 42.dp)
                 }
             }
         }
+    }
+
+    if (showPairSheet && hostManage != null) {
+        PairHostSheet(actions = hostManage, onDismiss = {
+            showPairSheet = false
+            if (hostManage.manageState.value.pairedHostName.isNotBlank()) onDismiss()
+        })
+    }
+    val target = confirmUnbindHost
+    if (target != null && !target.isNonOwner && hostManage != null) {
+        HostUnbindConfirmDialog(
+            host = target,
+            unbinding = manageState?.unbindingHostId == target.id,
+            onConfirm = { hostManage.unbindHost(target.id) { ok, _ -> confirmUnbindHost = null; if (ok) onDismiss() } },
+            onDismiss = { confirmUnbindHost = null }
+        )
     }
 }
 

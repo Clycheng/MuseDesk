@@ -82,6 +82,15 @@ class AppPreferences(context: Context) {
         prefs.edit().putString(KEY_ACTIVE_HOST_ID, hostId.trim()).apply()
     }
 
+    fun clearHostCache(hostId: String) {
+        val clean = hostId.trim(); if (clean.isEmpty()) return
+        val editor = prefs.edit()
+        if (prefs.getString(KEY_CACHED_HOST_STATE_ID, "") == clean) editor.remove(KEY_CACHED_HOST_STATE_ID).remove(KEY_CACHED_HOST_STATE)
+        if (prefs.getString(KEY_READ_CURSORS_HOST_ID, "") == clean) editor.remove(KEY_READ_CURSORS_HOST_ID).remove(KEY_READ_WATERMARKS).remove(KEY_READ_TIMESTAMPS)
+        if (prefs.getString(KEY_ACTIVE_HOST_ID, "") == clean) editor.remove(KEY_ACTIVE_HOST_ID).remove(KEY_SELECTED_WS)
+        editor.apply()
+    }
+
     fun getSelectedWorkspaceId(): String = prefs.getString(KEY_SELECTED_WS, "all").orEmpty().ifBlank { "all" }
 
     fun setSelectedWorkspaceId(wsId: String) {
