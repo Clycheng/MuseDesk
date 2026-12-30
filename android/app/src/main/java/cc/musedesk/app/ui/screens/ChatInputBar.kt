@@ -36,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -75,16 +78,22 @@ fun ChatInputBar(
     onVoiceReleaseCommit: () -> Unit,
     onVoiceCancel: () -> Unit,
     onHoldingCancelChanged: (Boolean) -> Unit,
-    onHoldingChanged: (Boolean) -> Unit
+    onHoldingChanged: (Boolean) -> Unit,
+    focusNonce: Int = 0
 ) {
     val colors = LocalMuseDeskColors.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val cancelThresholdPx = with(density) { 60.dp.toPx() }
+    val focusRequester = remember { FocusRequester() }
     var voiceMode by remember { mutableStateOf(false) }
+    var pendingFocus by remember { mutableStateOf(false) }
     var isHolding by remember { mutableStateOf(false) }
     var isCancelZone by remember { mutableStateOf(false) }
-
+    LaunchedEffect(focusNonce) { if (focusNonce > 0) { voiceMode = false; pendingFocus = true } }
+    LaunchedEffect(pendingFocus, voiceMode) {
+        if (pendingFocus && !voiceMode) { pendingFocus = false; runCatching { focusRequester.requestFocus() } }
+    }
     val showMentionBar = !voiceMode && groupAgents.isNotEmpty() && text.endsWith("@")
 
     Column(
@@ -232,12 +241,7 @@ fun ChatInputBar(
                         isHolding -> "松开 立即发送"
                         else -> "按住 说话"
                     }
-                    Text(
-                        text = label,
-                        color = if (isHolding && isCancelZone) colors.danger else colors.inkPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Text(label, color = if (isHolding && isCancelZone) colors.danger else colors.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
             } else {
                 // Text field
@@ -265,7 +269,7 @@ fun ChatInputBar(
                         ),
                         maxLines = 4,
                         cursorBrush = SolidColor(colors.accent),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
                     )
                 }
             }
