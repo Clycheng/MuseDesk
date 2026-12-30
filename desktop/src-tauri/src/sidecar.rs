@@ -38,6 +38,7 @@ pub(crate) struct SupervisorInner {
 
 pub struct SidecarManager {
     pub(crate) musedesk_home: PathBuf,
+    #[cfg(test)]
     sidecar_override: Option<PathBuf>,
     pub(crate) shutdown_flag: AtomicBool,
     pub(crate) pairing_in_progress: AtomicBool,
@@ -47,7 +48,7 @@ pub struct SidecarManager {
 
 impl SidecarManager {
     pub fn new(musedesk_home: PathBuf, initial_server_url: String) -> Arc<Self> {
-        Self::build(musedesk_home, initial_server_url, None)
+        Self::build(musedesk_home, initial_server_url)
     }
 
     #[cfg(test)]
@@ -56,23 +57,26 @@ impl SidecarManager {
         initial_server_url: String,
         sidecar_bin: PathBuf,
     ) -> Arc<Self> {
-        Self::build(musedesk_home, initial_server_url, Some(sidecar_bin))
+        let mut mgr = Self::build_raw(musedesk_home, initial_server_url);
+        mgr.sidecar_override = Some(sidecar_bin);
+        Arc::new(mgr)
     }
 
-    fn build(
-        musedesk_home: PathBuf,
-        initial_server_url: String,
-        sidecar_override: Option<PathBuf>,
-    ) -> Arc<Self> {
+    fn build(musedesk_home: PathBuf, initial_server_url: String) -> Arc<Self> {
+        Arc::new(Self::build_raw(musedesk_home, initial_server_url))
+    }
+
+    fn build_raw(musedesk_home: PathBuf, initial_server_url: String) -> Self {
         let binding = config::read_node_binding(&musedesk_home);
         let initial_status = if binding.is_some() {
             NodeStatusKind::Stopped
         } else {
             NodeStatusKind::NotPaired
         };
-        Arc::new(Self {
+        Self {
             musedesk_home,
-            sidecar_override,
+            #[cfg(test)]
+            sidecar_override: None,
             shutdown_flag: AtomicBool::new(false),
             pairing_in_progress: AtomicBool::new(false),
             inner: Mutex::new(SupervisorInner {
@@ -89,7 +93,7 @@ impl SidecarManager {
                 binding,
             }),
             listener: Mutex::new(Arc::new(NoopListener)),
-        })
+        }
     }
 
     pub fn set_listener(&self, listener: Arc<dyn SidecarListener>) {
@@ -142,8 +146,20 @@ impl SidecarManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn ensure_not_pairing(&self) -> Result<(), String> {
+        if self.pairing_in_progress.load(Ordering::SeqCst) {
+            return Err("正在执行设备配对，请等待配对完成后再操作节点".to_string());
+        }
+        Ok(())
+    }
+
     /// Starts the sidecar (or enters `ExternalRunning` / `NotPaired` safely).
     pub fn start(self: &Arc<Self>) -> Result<NodeStatusSnapshot, String> {
+        self.ensure_not_pairing()?;
+        self.start_internal()
+    }
+
+    pub(crate) fn start_internal(self: &Arc<Self>) -> Result<NodeStatusSnapshot, String> {
         if self.shutdown_flag.load(Ordering::SeqCst) {
             return Ok(self.snapshot());
         }
@@ -200,12 +216,30 @@ impl SidecarManager {
         };
         self.emit_status(&self.snapshot());
 
-        self.spawn_managed_child(gen)?;
+        if let Err(err) = self.spawn_managed_child(gen) {
+            let snap = {
+                let mut guard = self.lock_inner();
+                if guard.generation == gen {
+                    guard.status = NodeStatusKind::Crashed;
+                    guard.retry_in_secs = None;
+                    guard.last_error = Some(err.clone());
+                }
+                self.build_snapshot_locked(&guard)
+            };
+            self.push_system_log(err.clone());
+            self.emit_status(&snap);
+            return Err(err);
+        }
         Ok(self.snapshot())
     }
 
     /// Stops only the desktop-managed sidecar; refuses to kill external processes.
     pub fn stop(self: &Arc<Self>) -> Result<NodeStatusSnapshot, String> {
+        self.ensure_not_pairing()?;
+        self.stop_internal()
+    }
+
+    pub(crate) fn stop_internal(self: &Arc<Self>) -> Result<NodeStatusSnapshot, String> {
         let is_external = self.lock_inner().status == NodeStatusKind::ExternalRunning;
         if is_external {
             if let Some(holder) = process::probe_instance_lock(&self.musedesk_home) {
@@ -246,8 +280,9 @@ impl SidecarManager {
     }
 
     pub fn restart(self: &Arc<Self>) -> Result<NodeStatusSnapshot, String> {
-        self.stop()?;
-        self.start()
+        self.ensure_not_pairing()?;
+        self.stop_internal()?;
+        self.start_internal()
     }
 
     /// Graceful shutdown invoked on explicit app exit. Never terminates external processes.
@@ -267,12 +302,19 @@ impl SidecarManager {
         }
     }
 
+    /// Resolves the sidecar binary.
+    /// In release builds, ONLY loads the bundled `musedesk-node[.exe]` adjacent to `current_exe()`
+    /// so no host build paths are embedded and env overrides cannot hijack the executable.
     pub fn resolve_sidecar_binary(&self) -> Result<PathBuf, String> {
+        #[cfg(test)]
         if let Some(ref custom) = self.sidecar_override {
             if custom.is_file() {
                 return Ok(custom.clone());
             }
+            return Err(format!("测试指定的 sidecar 不存在: {}", custom.display()));
         }
+
+        #[cfg(any(debug_assertions, test))]
         if let Ok(env_bin) = std::env::var("MUSEDESK_SIDECAR_BIN") {
             let candidate = PathBuf::from(env_bin.trim());
             if candidate.is_file() {
@@ -281,7 +323,6 @@ impl SidecarManager {
         }
 
         let ext = if cfg!(windows) { ".exe" } else { "" };
-        let triple = option_env!("MUSEDESK_TARGET_TRIPLE").unwrap_or("");
 
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
@@ -289,7 +330,8 @@ impl SidecarManager {
                 if bundled.is_file() {
                     return Ok(bundled);
                 }
-                if !triple.is_empty() {
+                #[cfg(any(debug_assertions, test))]
+                if let Some(triple) = option_env!("MUSEDESK_TARGET_TRIPLE") {
                     let suffixed = dir.join(format!("musedesk-node-{triple}{ext}"));
                     if suffixed.is_file() {
                         return Ok(suffixed);
@@ -298,18 +340,20 @@ impl SidecarManager {
             }
         }
 
-        if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
-            if !triple.is_empty() {
-                let dev_bin = Path::new(manifest_dir)
-                    .join("binaries")
-                    .join(format!("musedesk-node-{triple}{ext}"));
-                if dev_bin.is_file() {
-                    return Ok(dev_bin);
-                }
+        #[cfg(any(debug_assertions, test))]
+        if let (Some(manifest_dir), Some(triple)) = (
+            option_env!("CARGO_MANIFEST_DIR"),
+            option_env!("MUSEDESK_TARGET_TRIPLE"),
+        ) {
+            let dev_bin = Path::new(manifest_dir)
+                .join("binaries")
+                .join(format!("musedesk-node-{triple}{ext}"));
+            if dev_bin.is_file() {
+                return Ok(dev_bin);
             }
         }
 
-        Err("未找到内嵌 musedesk-node 二进制文件，请先运行 npm run build:sidecar".to_string())
+        Err("未找到内嵌 musedesk-node 二进制文件，请重新安装桌面客户端或先运行 npm run build:sidecar".to_string())
     }
 
     pub(crate) fn build_snapshot_locked(&self, guard: &SupervisorInner) -> NodeStatusSnapshot {

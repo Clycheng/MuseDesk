@@ -1,12 +1,15 @@
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use url::{Host, Url};
 
 pub const DEFAULT_SERVER_URL: &str = "https://musedesk.cc";
 const DESKTOP_CONFIG_FILE: &str = "desktop.json";
 const NODE_CONFIG_FILE: &str = "node.json";
+static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -240,19 +243,31 @@ pub fn save_desktop_config(musedesk_home: &Path, cfg: &DesktopConfig) -> Result<
     };
     fs::create_dir_all(musedesk_home).map_err(|e| format!("创建配置目录失败: {e}"))?;
     let target = musedesk_home.join(DESKTOP_CONFIG_FILE);
+    let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = musedesk_home.join(format!(
-        "{DESKTOP_CONFIG_FILE}.{}.tmp",
+        "{DESKTOP_CONFIG_FILE}.{}.{seq}.tmp",
         std::process::id()
     ));
     let payload =
         serde_json::to_string_pretty(&sanitized).map_err(|e| format!("序列化配置失败: {e}"))?;
-    fs::write(&tmp, payload).map_err(|e| format!("写入临时配置文件失败: {e}"))?;
 
+    let mut open_opts = OpenOptions::new();
+    open_opts.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::OpenOptionsExt;
+        open_opts.mode(0o600);
     }
+
+    let mut file = open_opts
+        .open(&tmp)
+        .map_err(|e| format!("创建临时配置文件失败: {e}"))?;
+    if let Err(e) = file.write_all(payload.as_bytes()).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("写入临时配置文件失败: {e}"));
+    }
+    drop(file);
 
     fs::rename(&tmp, &target).map_err(|e| {
         let _ = fs::remove_file(&tmp);
@@ -284,43 +299,33 @@ mod tests {
 
     #[test]
     fn validates_allowed_server_urls() {
-        assert_eq!(
-            validate_server_url("https://musedesk.cc").unwrap(),
-            "https://musedesk.cc"
-        );
-        assert_eq!(
-            validate_server_url("https://MuseDesk.CC/app/chat?x=1").unwrap(),
-            "https://musedesk.cc"
-        );
-        assert_eq!(
-            validate_server_url("https://relay.example.com:8443/").unwrap(),
-            "https://relay.example.com:8443"
-        );
-        assert_eq!(
-            validate_server_url("http://127.0.0.1:8787").unwrap(),
-            "http://127.0.0.1:8787"
-        );
-        assert_eq!(
-            validate_server_url("http://localhost:3000/app").unwrap(),
-            "http://localhost:3000"
-        );
-        assert_eq!(
-            validate_server_url("http://[::1]:8787").unwrap(),
-            "http://[::1]:8787"
-        );
+        for (input, expected) in [
+            ("https://musedesk.cc", "https://musedesk.cc"),
+            ("https://MuseDesk.CC/app/chat?x=1", "https://musedesk.cc"),
+            ("https://relay.example.com:8443/", "https://relay.example.com:8443"),
+            ("http://127.0.0.1:8787", "http://127.0.0.1:8787"),
+            ("http://localhost:3000/app", "http://localhost:3000"),
+            ("http://[::1]:8787", "http://[::1]:8787"),
+        ] {
+            assert_eq!(validate_server_url(input).unwrap(), expected);
+        }
     }
 
     #[test]
     fn rejects_unsafe_server_urls() {
-        assert!(validate_server_url("").is_err());
-        assert!(validate_server_url("   ").is_err());
-        assert!(validate_server_url("http://musedesk.cc").is_err());
-        assert!(validate_server_url("http://192.168.1.10:8787").is_err());
-        assert!(validate_server_url("javascript:alert(1)").is_err());
-        assert!(validate_server_url("file:///etc/passwd").is_err());
-        assert!(validate_server_url("data:text/html,<h1>hi</h1>").is_err());
-        assert!(validate_server_url("https://user:secret@musedesk.cc").is_err());
-        assert!(validate_server_url("https://user@musedesk.cc").is_err());
+        for bad in [
+            "",
+            "   ",
+            "http://musedesk.cc",
+            "http://192.168.1.10:8787",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<h1>hi</h1>",
+            "https://user:secret@musedesk.cc",
+            "https://user@musedesk.cc",
+        ] {
+            assert!(validate_server_url(bad).is_err(), "expected reject for {bad}");
+        }
     }
 
     #[test]

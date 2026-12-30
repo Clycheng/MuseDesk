@@ -1,7 +1,7 @@
 use crate::sidecar_state::{NodeStatusKind, NodeStatusSnapshot};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 #[cfg(not(target_os = "macos"))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
@@ -56,6 +56,45 @@ pub fn format_status_label(snapshot: &NodeStatusSnapshot) -> String {
             }
         }
         NodeStatusKind::Stopped => "状态：节点已停止".to_string(),
+    }
+}
+
+type TrayAction<R> = Arc<dyn Fn(&AppHandle<R>) + Send + Sync>;
+
+struct TrayCallbacks<R: Runtime> {
+    open_workbench: TrayAction<R>,
+    open_control: TrayAction<R>,
+    restart: TrayAction<R>,
+    quit: TrayAction<R>,
+}
+
+fn handle_menu_event<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    event: MenuEvent,
+    callbacks: &TrayCallbacks<R>,
+) {
+    match event.id.as_ref() {
+        MENU_OPEN_WORKBENCH => (callbacks.open_workbench)(app_handle),
+        MENU_OPEN_CONTROL => (callbacks.open_control)(app_handle),
+        MENU_RESTART_NODE => (callbacks.restart)(app_handle),
+        MENU_AUTOSTART => {
+            let autolaunch = app_handle.autolaunch();
+            let currently_enabled = autolaunch.is_enabled().unwrap_or(false);
+            let target = !currently_enabled;
+            let _ = if target {
+                autolaunch.enable()
+            } else {
+                autolaunch.disable()
+            };
+            // Always synchronize the native checkmark with actual OS autostart state so
+            // failed toggles roll back cleanly instead of lying to the user.
+            let actual = autolaunch.is_enabled().unwrap_or(currently_enabled);
+            if let Some(ctrl) = app_handle.try_state::<TrayController<R>>() {
+                ctrl.set_autostart_checked(actual);
+            }
+        }
+        MENU_QUIT => (callbacks.quit)(app_handle),
+        _ => {}
     }
 }
 
@@ -121,79 +160,39 @@ pub fn setup_tray<R: Runtime>(
 
     let tray_icon = Image::from_bytes(icon_bytes)?;
 
-    let on_workbench_click = std::sync::Arc::new(on_open_workbench);
-    let on_workbench_menu = std::sync::Arc::clone(&on_workbench_click);
+    let callbacks = Arc::new(TrayCallbacks {
+        open_workbench: Arc::new(on_open_workbench),
+        open_control: Arc::new(on_open_control),
+        restart: Arc::new(on_restart),
+        quit: Arc::new(on_quit),
+    });
+    let menu_callbacks = Arc::clone(&callbacks);
 
-    #[cfg(target_os = "macos")]
-    let builder = TrayIconBuilder::with_id("musedesk-tray")
-        .icon_templated(tray_icon)
+    let base_builder = TrayIconBuilder::with_id("musedesk-tray")
         .tooltip("MuseDesk 本地节点守护")
         .menu(&menu)
-        .show_menu_on_left_click(true)
-        .on_menu_event(move |app_handle, event| match event.id.as_ref() {
-            MENU_OPEN_WORKBENCH => on_workbench_menu(app_handle),
-            MENU_OPEN_CONTROL => on_open_control(app_handle),
-            MENU_RESTART_NODE => on_restart(app_handle),
-            MENU_AUTOSTART => {
-                let autolaunch = app_handle.autolaunch();
-                let currently_enabled = autolaunch.is_enabled().unwrap_or(false);
-                let next = !currently_enabled;
-                let res = if next {
-                    autolaunch.enable()
-                } else {
-                    autolaunch.disable()
-                };
-                if res.is_ok() {
-                    if let Some(ctrl) = app_handle.try_state::<TrayController<R>>() {
-                        ctrl.set_autostart_checked(next);
-                    }
-                }
-            }
-            MENU_QUIT => on_quit(app_handle),
-            _ => {}
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
+        .on_menu_event(move |app_handle, event| {
+            handle_menu_event(app_handle, event, &menu_callbacks);
         });
+
+    #[cfg(target_os = "macos")]
+    let builder = base_builder.icon_templated(tray_icon);
 
     #[cfg(not(target_os = "macos"))]
-    let builder = TrayIconBuilder::with_id("musedesk-tray")
-        .icon(tray_icon)
-        .tooltip("MuseDesk 本地节点守护")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(move |app_handle, event| match event.id.as_ref() {
-            MENU_OPEN_WORKBENCH => on_workbench_menu(app_handle),
-            MENU_OPEN_CONTROL => on_open_control(app_handle),
-            MENU_RESTART_NODE => on_restart(app_handle),
-            MENU_AUTOSTART => {
-                let autolaunch = app_handle.autolaunch();
-                let currently_enabled = autolaunch.is_enabled().unwrap_or(false);
-                let next = !currently_enabled;
-                let res = if next {
-                    autolaunch.enable()
-                } else {
-                    autolaunch.disable()
-                };
-                if res.is_ok() {
-                    if let Some(ctrl) = app_handle.try_state::<TrayController<R>>() {
-                        ctrl.set_autostart_checked(next);
-                    }
-                }
-            }
-            MENU_QUIT => on_quit(app_handle),
-            _ => {}
-        })
-        .on_tray_icon_event(move |tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                on_workbench_click(tray.app_handle());
-            }
-        });
+    let builder = base_builder.icon(tray_icon).on_tray_icon_event(move |tray, event| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
+        {
+            (callbacks.open_workbench)(tray.app_handle());
+        }
+    });
 
     #[cfg(target_os = "macos")]
-    let _ = &on_workbench_click;
+    let _ = &callbacks;
 
     builder.build(app)?;
 

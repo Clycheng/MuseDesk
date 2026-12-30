@@ -86,12 +86,15 @@ jobs:
         working-directory: desktop
         run: npm run typecheck && npm run test
 
-      - name: Run Rust clippy & unit tests (${{ matrix.target }})
+      - name: Run Rust clippy (${{ matrix.target }})
         if: matrix.run_checks
         working-directory: desktop/src-tauri
-        run: |
-          cargo clippy --all-targets --target ${{ matrix.target }} -- -D warnings
-          cargo test --target ${{ matrix.target }}
+        run: cargo clippy --all-targets --target ${{ matrix.target }} -- -D warnings
+
+      - name: Run Rust unit tests (${{ matrix.target }})
+        if: matrix.run_checks
+        working-directory: desktop/src-tauri
+        run: cargo test --target ${{ matrix.target }}
 
       - name: Build Tauri 2 installer bundles (${{ matrix.target }})
         working-directory: desktop

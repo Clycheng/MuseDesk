@@ -93,9 +93,16 @@ impl SidecarManager {
                         Some((status, ran_for))
                     }
                     Ok(None) => None,
-                    Err(_) => {
+                    Err(err) => {
                         guard.child = None;
                         guard.started_at = None;
+                        guard.status = NodeStatusKind::Crashed;
+                        guard.retry_in_secs = None;
+                        guard.last_error = Some(format!("监控本地节点进程状态失败: {err}"));
+                        let snap = mgr.build_snapshot_locked(&guard);
+                        drop(guard);
+                        mgr.push_system_log(format!("监控本地节点进程状态失败: {err}"));
+                        mgr.emit_status(&snap);
                         return;
                     }
                 }

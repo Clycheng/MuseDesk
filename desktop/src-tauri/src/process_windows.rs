@@ -41,7 +41,8 @@ pub struct LockHolder {
 pub struct ManagedProcess {
     child: Child,
     job_handle: HANDLE,
-    terminated: bool,
+    reaped: bool,
+    job_cleaned: bool,
 }
 
 // SAFETY: Win32 Job Object HANDLEs can be used/closed safely from any thread when
@@ -107,7 +108,8 @@ impl ManagedProcess {
         Ok(Self {
             child,
             job_handle,
-            terminated: false,
+            reaped: false,
+            job_cleaned: false,
         })
     }
 
@@ -126,7 +128,9 @@ impl ManagedProcess {
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         let status = self.child.try_wait()?;
         if status.is_some() {
-            self.terminated = true;
+            self.reaped = true;
+            // Leader exited; terminate job to sweep any lingering child processes.
+            self.terminate_and_close_job();
         }
         Ok(status)
     }
@@ -134,43 +138,43 @@ impl ManagedProcess {
     /// Terminates the entire Win32 Job Object (including all descendants) and waits
     /// up to `timeout` for the process handle to exit cleanly.
     pub fn stop_gracefully(&mut self, timeout: Duration) {
-        if !self.terminated {
-            if !self.job_handle.is_null() {
-                unsafe {
-                    let _ = TerminateJobObject(self.job_handle, 0);
-                }
-            }
+        self.terminate_and_close_job();
+        if !self.reaped {
             let deadline = Instant::now() + timeout;
             while Instant::now() < deadline {
                 match self.child.try_wait() {
-                    Ok(Some(_)) => break,
+                    Ok(Some(_)) => {
+                        self.reaped = true;
+                        break;
+                    }
                     Ok(None) => thread::sleep(Duration::from_millis(50)),
                     Err(_) => break,
                 }
             }
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-            self.terminated = true;
+            if !self.reaped {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                self.reaped = true;
+            }
         }
-        self.close_job();
     }
 
-    fn close_job(&mut self) {
-        if !self.job_handle.is_null() {
+    fn terminate_and_close_job(&mut self) {
+        if !self.job_cleaned && !self.job_handle.is_null() {
             unsafe {
+                let _ = TerminateJobObject(self.job_handle, 0);
                 let _ = CloseHandle(self.job_handle);
             }
             self.job_handle = std::ptr::null_mut();
+            self.job_cleaned = true;
         }
     }
 }
 
 impl Drop for ManagedProcess {
     fn drop(&mut self) {
-        if !self.terminated {
+        if !self.reaped || !self.job_cleaned {
             self.stop_gracefully(Duration::from_secs(2));
-        } else {
-            self.close_job();
         }
     }
 }
@@ -181,11 +185,16 @@ pub fn probe_instance_lock(base_dir: &Path) -> Option<LockHolder> {
     if !lock_path.exists() {
         return None;
     }
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-        .ok()?;
+    let file = match OpenOptions::new().read(true).write(true).open(&lock_path) {
+        Ok(f) => f,
+        Err(err) => {
+            let code = err.raw_os_error().map(|c| c as u32).unwrap_or_default();
+            if code == ERROR_SHARING_VIOLATION || code == ERROR_LOCK_VIOLATION {
+                return Some(read_lock_meta(&lock_path).unwrap_or_else(unknown_holder));
+            }
+            return None;
+        }
+    };
     let handle = file.as_raw_handle();
 
     let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
@@ -210,15 +219,18 @@ pub fn probe_instance_lock(base_dir: &Path) -> Option<LockHolder> {
 
     let err = unsafe { GetLastError() };
     if err == ERROR_LOCK_VIOLATION || err == ERROR_SHARING_VIOLATION {
-        let holder = read_lock_meta(&lock_path).unwrap_or(LockHolder {
-            pid: 0,
-            command: "unknown".to_string(),
-            host_id: String::new(),
-            started_at: 0,
-        });
-        return Some(holder);
+        return Some(read_lock_meta(&lock_path).unwrap_or_else(unknown_holder));
     }
     None
+}
+
+fn unknown_holder() -> LockHolder {
+    LockHolder {
+        pid: 0,
+        command: "unknown".to_string(),
+        host_id: String::new(),
+        started_at: 0,
+    }
 }
 
 fn read_lock_meta(lock_path: &Path) -> Option<LockHolder> {
@@ -230,4 +242,72 @@ fn read_lock_meta(lock_path: &Path) -> Option<LockHolder> {
         return None;
     }
     Some(meta)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::process::Stdio;
+    use tempfile::tempdir;
+
+    #[test]
+    fn probes_windows_1gib_offset_lock_and_reads_metadata() {
+        let dir = tempdir().unwrap();
+        assert!(probe_instance_lock(dir.path()).is_none());
+
+        let lock_path = dir.path().join("node.lock");
+        let mut f = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(true)
+            .open(&lock_path)
+            .unwrap();
+
+        let meta = format!(
+            r#"{{"pid":{},"command":"start","hostId":"win_host","startedAt":1700000000000}}"#,
+            std::process::id()
+        );
+        f.write_all(meta.as_bytes()).unwrap();
+        f.flush().unwrap();
+
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        overlapped.Anonymous.Anonymous.Offset = WINDOWS_LOCK_OFFSET;
+        let locked = unsafe {
+            LockFileEx(
+                f.as_raw_handle(),
+                LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                1,
+                0,
+                &mut overlapped,
+            )
+        };
+        assert_ne!(locked, 0, "LockFileEx should acquire lock");
+
+        let detected = probe_instance_lock(dir.path()).expect("should detect active Windows lock");
+        assert_eq!(detected.pid, std::process::id());
+        assert_eq!(detected.host_id, "win_host");
+
+        unsafe {
+            let _ = UnlockFileEx(f.as_raw_handle(), 0, 1, 0, &mut overlapped);
+        }
+        drop(f);
+        assert!(probe_instance_lock(dir.path()).is_none());
+    }
+
+    #[test]
+    fn terminates_managed_process_via_job_object() {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "ping -n 30 127.0.0.1 >nul"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+
+        let mut proc = ManagedProcess::spawn(&mut cmd).expect("spawn under Job Object");
+        assert!(proc.try_wait().unwrap().is_none());
+        proc.stop_gracefully(Duration::from_secs(2));
+        assert!(proc.reaped);
+        assert!(proc.job_cleaned);
+    }
 }

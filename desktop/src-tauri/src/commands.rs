@@ -3,6 +3,7 @@ use crate::sidecar_state::{LogEntry, NodeStatusSnapshot};
 use crate::tray::TrayController;
 use crate::{open_workbench_window, AppState};
 use serde::Serialize;
+use std::sync::Arc;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
@@ -52,30 +53,39 @@ pub fn clear_logs(window: WebviewWindow, state: State<'_, AppState>) -> Result<(
 }
 
 #[tauri::command]
-pub fn start_node(
+pub async fn start_node(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<NodeStatusSnapshot, String> {
     ensure_control_window(&window)?;
-    state.sidecar.start()
+    let sidecar = Arc::clone(&state.sidecar);
+    tauri::async_runtime::spawn_blocking(move || sidecar.start())
+        .await
+        .map_err(|e| format!("启动节点任务执行中断: {e}"))?
 }
 
 #[tauri::command]
-pub fn stop_node(
+pub async fn stop_node(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<NodeStatusSnapshot, String> {
     ensure_control_window(&window)?;
-    state.sidecar.stop()
+    let sidecar = Arc::clone(&state.sidecar);
+    tauri::async_runtime::spawn_blocking(move || sidecar.stop())
+        .await
+        .map_err(|e| format!("停止节点任务执行中断: {e}"))?
 }
 
 #[tauri::command]
-pub fn restart_node(
+pub async fn restart_node(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<NodeStatusSnapshot, String> {
     ensure_control_window(&window)?;
-    state.sidecar.restart()
+    let sidecar = Arc::clone(&state.sidecar);
+    tauri::async_runtime::spawn_blocking(move || sidecar.restart())
+        .await
+        .map_err(|e| format!("重启节点任务执行中断: {e}"))?
 }
 
 #[tauri::command]
@@ -86,14 +96,16 @@ pub async fn pair_node(
     server_url: String,
     code: String,
     host_name: Option<String>,
+    force: Option<bool>,
 ) -> Result<NodeStatusSnapshot, String> {
     ensure_control_window(&window)?;
-    let sidecar = std::sync::Arc::clone(&state.sidecar);
-    let url_store = std::sync::Arc::clone(&state.server_url);
+    let sidecar = Arc::clone(&state.sidecar);
+    let url_store = Arc::clone(&state.server_url);
     let canonical = config::validate_server_url(&server_url)?;
+    let force_repair = force.unwrap_or(false);
 
     let result = tauri::async_runtime::spawn_blocking(move || {
-        sidecar.pair(&canonical, &code, host_name.as_deref())
+        sidecar.pair(&canonical, &code, host_name.as_deref(), force_repair)
     })
     .await
     .map_err(|e| format!("配对任务执行中断: {e}"))??;
@@ -166,11 +178,11 @@ pub fn set_autostart(
     } else {
         autolaunch.disable()
     };
-    res.map_err(|e| format!("更新开机自启设置失败: {e}"))?;
-    let actual = autolaunch.is_enabled().unwrap_or(enabled);
+    let actual = autolaunch.is_enabled().unwrap_or(!enabled);
     if let Some(ctrl) = app.try_state::<TrayController<tauri::Wry>>() {
         ctrl.set_autostart_checked(actual);
     }
+    res.map_err(|e| format!("更新开机自启设置失败: {e}"))?;
     Ok(actual)
 }
 

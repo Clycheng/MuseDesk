@@ -47,11 +47,12 @@ export const desktopApi = {
   startNode: () => invoke<NodeStatusSnapshot>('start_node'),
   stopNode: () => invoke<NodeStatusSnapshot>('stop_node'),
   restartNode: () => invoke<NodeStatusSnapshot>('restart_node'),
-  pairNode: (params: { serverUrl: string; code: string; hostName?: string }) =>
+  pairNode: (params: { serverUrl: string; code: string; hostName?: string; force?: boolean }) =>
     invoke<NodeStatusSnapshot>('pair_node', {
       serverUrl: params.serverUrl,
       code: params.code,
       hostName: params.hostName?.trim() ? params.hostName.trim() : null,
+      ...(params.force !== undefined ? { force: params.force } : {}),
     }),
   getSettings: () => invoke<DesktopSettings>('get_settings'),
   updateServerUrl: (serverUrl: string) =>

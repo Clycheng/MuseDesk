@@ -8,6 +8,8 @@ use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant};
 
+const POST_CRASH_GRACE: Duration = Duration::from_millis(300);
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LockHolder {
@@ -23,7 +25,8 @@ pub struct LockHolder {
 pub struct ManagedProcess {
     child: Child,
     pgid: i32,
-    terminated: bool,
+    reaped: bool,
+    group_cleaned: bool,
 }
 
 impl ManagedProcess {
@@ -47,7 +50,8 @@ impl ManagedProcess {
         Ok(Self {
             child,
             pgid,
-            terminated: false,
+            reaped: false,
+            group_cleaned: false,
         })
     }
 
@@ -63,10 +67,14 @@ impl ManagedProcess {
         self.child.stderr.take()
     }
 
+    /// Checks whether the leader process exited. If it has exited (e.g. crashed),
+    /// immediately sweeps any surviving grandchildren in `-pgid` so crashes never
+    /// leak orphan processes.
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         let status = self.child.try_wait()?;
         if status.is_some() {
-            self.terminated = true;
+            self.reaped = true;
+            self.cleanup_process_group(POST_CRASH_GRACE);
         }
         Ok(status)
     }
@@ -75,43 +83,61 @@ impl ManagedProcess {
     /// sends `SIGTERM` to `-pgid`, waits up to `timeout` (e.g. 5s) so `musedesk-node`
     /// can flush SQLite WAL and release `node.lock`, then escalates to `SIGKILL` on `-pgid`.
     pub fn stop_gracefully(&mut self, timeout: Duration) {
-        if self.terminated {
+        self.cleanup_process_group(timeout);
+    }
+
+    fn cleanup_process_group(&mut self, timeout: Duration) {
+        if self.group_cleaned {
             return;
         }
-        if let Ok(Some(_)) = self.child.try_wait() {
-            self.terminated = true;
-            // Ensure any lingering grandchildren in the group are also cleaned up.
-            send_group_signal(self.pgid, libc::SIGTERM);
-            return;
+
+        if !self.reaped {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                self.reaped = true;
+            }
         }
 
         send_group_signal(self.pgid, libc::SIGTERM);
 
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            match self.child.try_wait() {
-                Ok(Some(_)) => {
-                    self.terminated = true;
-                    // Re-signal group with SIGKILL if any detached grandchild ignored SIGTERM.
-                    send_group_signal(self.pgid, libc::SIGKILL);
-                    return;
+        if !self.reaped {
+            let deadline = Instant::now() + timeout;
+            while Instant::now() < deadline {
+                match self.child.try_wait() {
+                    Ok(Some(_)) => {
+                        self.reaped = true;
+                        break;
+                    }
+                    Ok(None) => thread::sleep(Duration::from_millis(50)),
+                    Err(_) => break,
                 }
-                Ok(None) => thread::sleep(Duration::from_millis(50)),
-                Err(_) => break,
             }
         }
 
-        send_group_signal(self.pgid, libc::SIGKILL);
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        self.terminated = true;
+        // Wait briefly for remaining members of `-pgid` to exit after SIGTERM before SIGKILL.
+        let desc_grace = timeout.min(POST_CRASH_GRACE);
+        let desc_deadline = Instant::now() + desc_grace;
+        while group_has_alive_members(self.pgid) && Instant::now() < desc_deadline {
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        if group_has_alive_members(self.pgid) {
+            send_group_signal(self.pgid, libc::SIGKILL);
+        }
+
+        if !self.reaped {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            self.reaped = true;
+        }
+
+        self.group_cleaned = true;
     }
 }
 
 impl Drop for ManagedProcess {
     fn drop(&mut self) {
-        if !self.terminated {
-            self.stop_gracefully(Duration::from_secs(2));
+        if !self.group_cleaned {
+            self.cleanup_process_group(Duration::from_secs(2));
         }
     }
 }
@@ -124,6 +150,14 @@ fn send_group_signal(pgid: i32, sig: i32) {
     unsafe {
         let _ = libc::kill(-pgid, sig);
     }
+}
+
+fn group_has_alive_members(pgid: i32) -> bool {
+    if pgid <= 0 {
+        return false;
+    }
+    // SAFETY: `kill(-pgid, 0)` probes whether any process in `pgid` still exists.
+    unsafe { libc::kill(-pgid, 0) == 0 }
 }
 
 /// Non-destructive probe of `<base_dir>/node.lock` mirroring Go's `config.ProbeInstanceLock`.
@@ -143,7 +177,6 @@ pub fn probe_instance_lock(base_dir: &Path) -> Option<LockHolder> {
     // SAFETY: `fd` is a valid open file descriptor owned by `file`.
     let rc = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
     if rc == 0 {
-        // Lock was free; immediately release without mutating the file.
         unsafe {
             let _ = libc::flock(fd, libc::LOCK_UN);
         }
@@ -182,14 +215,36 @@ mod tests {
     use std::process::Stdio;
     use tempfile::tempdir;
 
+    fn wait_for_pid_file(path: &Path, timeout: Duration) -> i32 {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if let Ok(raw) = std::fs::read_to_string(path) {
+                if let Ok(pid) = raw.trim().parse::<i32>() {
+                    return pid;
+                }
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        panic!("timed out waiting for pid file {}", path.display());
+    }
+
+    fn wait_until_pid_dead(pid: i32, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            let alive = unsafe { libc::kill(pid, 0) == 0 };
+            if !alive {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        unsafe { libc::kill(pid, 0) != 0 }
+    }
+
     #[test]
     fn stops_process_group_without_leaving_grandchildren() {
         let dir = tempdir().unwrap();
         let child_pid_file = dir.path().join("grandchild.pid");
-        let script = format!(
-            "sleep 60 & echo $! > \"{}\"; wait",
-            child_pid_file.display()
-        );
+        let script = format!("sleep 60 & echo $! > \"{}\"; wait", child_pid_file.display());
         let mut cmd = Command::new("/bin/sh");
         cmd.arg("-c")
             .arg(script)
@@ -197,25 +252,47 @@ mod tests {
             .stderr(Stdio::null());
 
         let mut proc = ManagedProcess::spawn(&mut cmd).unwrap();
+        let gpid = wait_for_pid_file(&child_pid_file, Duration::from_secs(4));
 
-        let mut grandchild_pid: Option<i32> = None;
-        for _ in 0..40 {
-            if let Ok(raw) = std::fs::read_to_string(&child_pid_file) {
-                if let Ok(pid) = raw.trim().parse::<i32>() {
-                    grandchild_pid = Some(pid);
-                    break;
-                }
+        proc.stop_gracefully(Duration::from_millis(500));
+        assert!(
+            wait_until_pid_dead(gpid, Duration::from_secs(2)),
+            "grandchild process {gpid} should not survive group stop"
+        );
+    }
+
+    #[test]
+    fn sweeps_grandchildren_when_leader_crashes() {
+        let dir = tempdir().unwrap();
+        let child_pid_file = dir.path().join("crash-grandchild.pid");
+        // Leader spawns a long-lived child and immediately crashes with exit 1.
+        let script = format!("sleep 60 & echo $! > \"{}\"; exit 1", child_pid_file.display());
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg(script)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+
+        let mut proc = ManagedProcess::spawn(&mut cmd).unwrap();
+        let gpid = wait_for_pid_file(&child_pid_file, Duration::from_secs(4));
+
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut exited = false;
+        while Instant::now() < deadline {
+            if let Ok(Some(st)) = proc.try_wait() {
+                assert_eq!(st.code(), Some(1));
+                exited = true;
+                break;
             }
             thread::sleep(Duration::from_millis(25));
         }
-        let gpid = grandchild_pid.expect("grandchild pid should be recorded");
+        assert!(exited, "leader should exit with code 1");
+        drop(proc);
 
-        proc.stop_gracefully(Duration::from_millis(500));
-        thread::sleep(Duration::from_millis(100));
-
-        // Verify grandchild is gone (`kill(pid, 0)` returns ESRCH).
-        let alive = unsafe { libc::kill(gpid, 0) == 0 };
-        assert!(!alive, "grandchild process {gpid} should not survive group stop");
+        assert!(
+            wait_until_pid_dead(gpid, Duration::from_secs(2)),
+            "grandchild {gpid} must be reaped after leader crash"
+        );
     }
 
     #[test]
@@ -241,15 +318,10 @@ mod tests {
         f.write_all(meta.as_bytes()).unwrap();
         f.flush().unwrap();
 
-        // Note: on Unix, flock is per-open-file-description, so opening a second fd
-        // in the same process still contends with `f` and observes EWOULDBLOCK.
         let detected = probe_instance_lock(dir.path()).expect("should detect active lock");
         assert_eq!(detected.pid, std::process::id());
         assert_eq!(detected.host_id, "host_test");
 
-        // Mirror Go's `InstanceLock::Release`: explicitly unlock before close so
-        // any concurrently-forking test thread cannot transiently keep the flock
-        // alive during fork->exec.
         let unlock_rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_UN) };
         assert_eq!(unlock_rc, 0);
         drop(f);
