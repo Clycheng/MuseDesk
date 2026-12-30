@@ -25,10 +25,8 @@
     "web/src/pages/WorkspacePage.tsx": 2028,
     "node/internal/orchestrator/orchestrator.go": 1960,
     "node/internal/orchestrator/memory_engine.go": 2094,
-    "node/internal/driver/api_tools.go": 2090,
     "node/internal/orchestrator/platform_admin.go": 2045,
     "node/internal/orchestrator/workflow.go": 1923,
-    "node/cmd/musedesk-node/main.go": 1681,
-    "node/internal/storage/sqlite.go": 1565
+    "node/cmd/musedesk-node/main.go": 1681
   }
 }
