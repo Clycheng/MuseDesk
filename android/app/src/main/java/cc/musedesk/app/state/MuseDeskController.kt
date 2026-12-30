@@ -166,6 +166,11 @@ class MuseDeskController(
     fun createAgent(name: String, role: String) = teamCreateActions.createAgent(name, role)
     fun createGroup(name: String, memberIds: List<String>) = teamCreateActions.createGroup(name, memberIds)
     fun clearTeamCreateError() = teamCreateActions.clearError()
+    fun updateAgent(agentId: String, name: String, role: String) = teamCreateActions.updateAgent(agentId, name, role)
+    fun deleteAgent(agentId: String) = teamCreateActions.deleteAgent(agentId)
+    fun renameGroup(threadId: String, newName: String) = teamCreateActions.renameGroup(threadId, newName)
+    fun updateGroupMember(threadId: String, action: String, agentId: String) = teamCreateActions.updateGroupMember(threadId, action, agentId)
+    fun deleteGroup(threadId: String) = teamCreateActions.deleteGroup(threadId)
     fun setAutoTtsEnabled(enabled: Boolean) { prefs.setAutoTtsEnabled(enabled); _uiState.update { it.copy(autoTtsEnabled = enabled) } }
     fun setThemeMode(mode: ThemeMode) { prefs.setThemeMode(mode); _uiState.update { it.copy(themeMode = mode) } }
 
@@ -347,6 +352,7 @@ class MuseDeskController(
         if (envType == "node.upgrade.progress") nodeUpgradeActions.onProgressReceived(reduction.state.nodeUpgradeState.phase)
         if (envType == "host.state" && nodeUpgradeActions.completeAfterReconnectIfRestarting()) rest.refreshHosts(autoConnect = false)
         if (TeamCreateHelper.isTeamCreateEnvelope(envType)) teamCreateActions.onSettled()
+        if (envType == "error") teamCreateActions.onGlobalError(reduction.state.toastMessage)
         if (envType == "workspace.create.result") {
             if (!reduction.state.workspaceCreating) cancelWsCreateJob()
             if (reduction.state.selectedWorkspaceId != prevSelectedWsId) prefs.setSelectedWorkspaceId(reduction.state.selectedWorkspaceId)

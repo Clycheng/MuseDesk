@@ -177,7 +177,12 @@ fun MuseDeskRootApp(
                                         onImportHubBundle = controller::importHubBundle,
                                         onCreateAgent = controller::createAgent,
                                         onCreateGroup = controller::createGroup,
-                                        onClearTeamCreateError = controller::clearTeamCreateError
+                                        onClearTeamCreateError = controller::clearTeamCreateError,
+                                        onUpdateAgent = controller::updateAgent,
+                                        onDeleteAgent = controller::deleteAgent,
+                                        onRenameGroup = controller::renameGroup,
+                                        onUpdateGroupMember = controller::updateGroupMember,
+                                        onDeleteGroup = controller::deleteGroup
                                     )
                                     MainTab.APPROVALS -> ApprovalsTabScreen(
                                         state = state,
