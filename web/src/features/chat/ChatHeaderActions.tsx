@@ -10,6 +10,7 @@ import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { NotificationBell } from '@/components/NotificationBell';
 import { WorkspaceIsolationBar } from '@/components/WorkspaceIsolationBar';
 import { ChatHeaderOverflowMenu } from '@/features/chat/ChatHeaderOverflowMenu';
+import { TeamCenterTrigger } from '@/features/team/TeamCenterTrigger';
 import { isSharedMemberHost } from '@/features/team/teamApi';
 import { WorkspaceToolsMenu } from '@/features/workspace/WorkspaceToolsMenu';
 import type { WsConnectionStatus } from '@/lib/ws';
@@ -143,6 +144,18 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
           onUpdateWorkspace={props.onUpdateWorkspace}
           onCreateWorkspace={props.onCreateWorkspace}
           onCopyWorkspaceStyle={props.onCopyWorkspaceStyle}
+        />
+      )}
+
+      {activeHost && !isSharedMember && (
+        <TeamCenterTrigger
+          host={activeHost}
+          activeThread={activeThread}
+          wsStatus={props.wsStatus}
+          topbarWorkspace={topbarWorkspace}
+          workspaces={workspaces}
+          agents={props.agents}
+          threads={props.threads}
         />
       )}
 

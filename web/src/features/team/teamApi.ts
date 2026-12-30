@@ -78,6 +78,18 @@ export interface AcceptTeamInviteResponse {
   error?: string;
 }
 
+export interface UpdateTeamMemberScopeInput {
+  scopeType: TeamScopeType;
+  scopeId: string;
+  scopeName: string;
+}
+
+export interface UpdateTeamMemberScopeResponse {
+  ok: boolean;
+  member?: TeamMemberDTO;
+  disconnected?: number;
+}
+
 export function isSharedMemberHost(host: Pick<Host, 'accessRole'> | null | undefined): boolean {
   return host?.accessRole === 'member';
 }
@@ -236,6 +248,15 @@ export const teamApi = {
       method: 'DELETE',
     }),
 
+  updateMemberScope: (
+    membershipId: string,
+    input: UpdateTeamMemberScopeInput,
+  ): Promise<ApiResult<UpdateTeamMemberScopeResponse>> =>
+    request<UpdateTeamMemberScopeResponse>(`/api/team/members/${encodeURIComponent(membershipId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+
   previewInvite: (token: string): Promise<ApiResult<Record<string, unknown>>> =>
     request<Record<string, unknown>>(`/api/team/invites/${encodeURIComponent(token.trim())}`),
 
@@ -245,3 +266,21 @@ export const teamApi = {
       body: '{}',
     }),
 };
+
+export const updateTeamMemberScope = teamApi.updateMemberScope;
+
+export function isTeamAccessUnsupported(res: { status?: number; data?: { error?: string } }): boolean {
+  return res.status === 404 || res.status === 405 || res.status === 501 || res.data?.error === 'not_implemented';
+}
+
+export function formatTeamApiError(
+  res: { status?: number; data?: { error?: string; message?: string } },
+  isZh = true,
+): string {
+  const code = (res.data?.error || '').trim().toLowerCase();
+  if (res.status === 403 || code === 'forbidden') return isZh ? '仅主机拥有者可执行此协作管理操作' : 'Only the host owner can manage team access';
+  if (res.status === 404 || code === 'not_found' || code === 'membership_not_found') return isZh ? '该协作成员记录不存在或已被移出' : 'Collaborator record not found or already removed';
+  if (res.status === 409 || code === 'duplicate_scope' || code === 'scope_conflict') return isZh ? '该成员已拥有此空间或群聊的活跃授权，无需重复分配' : 'Member already has active access to this scope';
+  if (res.status === 400 || code === 'invalid_scope') return isZh ? '授权范围不合法，请选择具体的空间或群聊' : 'Invalid scope: select a concrete workspace or group';
+  return res.data?.message || res.data?.error || (isZh ? '协作操作失败，请稍后重试' : 'Team operation failed');
+}

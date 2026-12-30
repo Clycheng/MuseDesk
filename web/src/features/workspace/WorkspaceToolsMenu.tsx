@@ -104,7 +104,7 @@ export function WorkspaceToolsMenu({ host, activeThread, wsStatus = 'connected',
       {!isMember && <HubModal open={hubOpen} onClose={() => setHubOpen(false)} host={host} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} agents={scopedAgents} groups={scopedGroups} />}
       <WorkspaceRulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} />
       <TeamBundleModal open={bundleOpen} onClose={() => setBundleOpen(false)} host={host} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} agents={scopedAgents} groups={scopedGroups} />
-      <TeamInviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} host={host} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} activeGroup={activeThread?.type === 'group' ? activeThread : null} scopedGroups={scopedGroups} />
+      <TeamInviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} host={host} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} activeGroup={activeThread?.type === 'group' ? activeThread : null} scopedGroups={scopedGroups} workspaces={workspaces} agents={agents} threads={threads} onOpenHub={() => { setInviteOpen(false); setHubOpen(true); }} />
     </>
   );
 }
