@@ -38,6 +38,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -115,6 +118,7 @@ fun MuseDeskRootApp(
                     label = "root_nav"
                 ) { thread ->
                     if (thread != null) {
+                        var showMemorySheet by remember(thread.id) { mutableStateOf(false) }
                         ChatScreen(
                             state = state,
                             thread = thread,
@@ -135,6 +139,7 @@ fun MuseDeskRootApp(
                             onRequestFullBody = { dbId -> controller.requestFullMessageBody(thread.id, dbId) },
                             onTogglePin = { controller.togglePinThread(thread.id) },
                             onToggleAutoTts = controller::setAutoTtsEnabled,
+                            onOpenMemory = { if (!state.isSharedMember) showMemorySheet = true },
                             onSpeakMessage = voiceController::speakSummary,
                             onStopSpeak = voiceController::stopSpeaking,
                             onVoicePressDown = voiceController::startListening,
@@ -143,6 +148,20 @@ fun MuseDeskRootApp(
                             onShowToast = controller::showToast,
                             onReconnect = controller::reconnectWs
                         )
+                        if (showMemorySheet && !state.isSharedMember) {
+                            val mem = controller.memoryActions
+                            ThreadMemorySheet(
+                                state = state, threadId = thread.id, threadName = thread.name,
+                                onRefresh = { mem.loadMemory(thread.id) },
+                                onAdd = { slot, content, locked -> mem.upsertMemory(thread.id, slot, content, locked) },
+                                onToggleLock = { id, locked -> mem.toggleLock(thread.id, id, locked) },
+                                onSetStatus = { id, status -> mem.setStatus(thread.id, id, status) },
+                                onDelete = { id -> mem.deleteMemory(thread.id, id) },
+                                onHandoff = { mem.triggerHandoff(thread.id) },
+                                onToggleAutoHandoff = { en -> mem.setAutoHandoff(thread.id, en) },
+                                onDismiss = { showMemorySheet = false }
+                            )
+                        }
                     } else {
                         Column(
                             modifier = Modifier
@@ -265,44 +284,11 @@ private fun AppleBottomTabBar(
             .navigationBarsPadding()
     ) {
         HairlineDivider()
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TabBarItem(
-                label = "消息",
-                icon = if (activeTab == MainTab.MESSAGES) Icons.Rounded.ChatBubble else Icons.Outlined.ChatBubbleOutline,
-                selected = activeTab == MainTab.MESSAGES,
-                badgeCount = unreadCount,
-                modifier = Modifier.weight(1f),
-                onClick = { onSelectTab(MainTab.MESSAGES) }
-            )
-            TabBarItem(
-                label = "团队",
-                icon = if (activeTab == MainTab.TEAM) Icons.Rounded.Groups else Icons.Outlined.Groups,
-                selected = activeTab == MainTab.TEAM,
-                badgeCount = 0,
-                modifier = Modifier.weight(1f),
-                onClick = { onSelectTab(MainTab.TEAM) }
-            )
-            TabBarItem(
-                label = UiPolishHelpers.TAB_APPROVALS_LABEL,
-                icon = if (activeTab == MainTab.APPROVALS) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle,
-                selected = activeTab == MainTab.APPROVALS,
-                badgeCount = approvalCount,
-                modifier = Modifier.weight(1f),
-                onClick = { onSelectTab(MainTab.APPROVALS) }
-            )
-            TabBarItem(
-                label = UiPolishHelpers.TAB_PROFILE_LABEL,
-                icon = if (activeTab == MainTab.PROFILE) Icons.Rounded.Person else Icons.Outlined.PersonOutline,
-                selected = activeTab == MainTab.PROFILE,
-                badgeCount = 0,
-                modifier = Modifier.weight(1f),
-                onClick = { onSelectTab(MainTab.PROFILE) }
-            )
+        Row(modifier = Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+            TabBarItem("消息", if (activeTab == MainTab.MESSAGES) Icons.Rounded.ChatBubble else Icons.Outlined.ChatBubbleOutline, activeTab == MainTab.MESSAGES, unreadCount, Modifier.weight(1f)) { onSelectTab(MainTab.MESSAGES) }
+            TabBarItem("团队", if (activeTab == MainTab.TEAM) Icons.Rounded.Groups else Icons.Outlined.Groups, activeTab == MainTab.TEAM, 0, Modifier.weight(1f)) { onSelectTab(MainTab.TEAM) }
+            TabBarItem(UiPolishHelpers.TAB_APPROVALS_LABEL, if (activeTab == MainTab.APPROVALS) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle, activeTab == MainTab.APPROVALS, approvalCount, Modifier.weight(1f)) { onSelectTab(MainTab.APPROVALS) }
+            TabBarItem(UiPolishHelpers.TAB_PROFILE_LABEL, if (activeTab == MainTab.PROFILE) Icons.Rounded.Person else Icons.Outlined.PersonOutline, activeTab == MainTab.PROFILE, 0, Modifier.weight(1f)) { onSelectTab(MainTab.PROFILE) }
         }
     }
 }

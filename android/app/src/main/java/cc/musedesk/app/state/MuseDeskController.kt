@@ -69,6 +69,7 @@ class MuseDeskController(
     private val maintenanceActions = HostMaintenanceActions(scope, wsClient::send, _uiState)
     private val nodeUpgradeActions = NodeUpgradeActions(scope, wsClient::send, _uiState)
     private val teamCreateActions = TeamCreateActions(scope, wsClient::send, _uiState)
+    val memoryActions = ThreadMemoryActions(scope, wsClient::send, _uiState)
     private var wsCreateTimeoutJob: Job? = null
 
     init {
@@ -91,7 +92,7 @@ class MuseDeskController(
         val host = s.hosts.firstOrNull { it.id == hostId } ?: return
         prefs.setActiveHostId(host.id)
         prefs.setSelectedWorkspaceId("all")
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); teamCreateActions.cancelJob(); cancelWsCreateJob()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); teamCreateActions.cancelJob(); memoryActions.cancelJobs(); cancelWsCreateJob()
         readSyncTracker.reset()
         val cachedSnap = prefs.getCachedHostStateJson(host.id)?.let { ProtocolParser.parseHostState(it) }
         val (hostReadIds, hostReadTs) = ReadSyncHelper.mergeReadCursors(emptyMap(), emptyMap(), cachedSnap?.readCursors.orEmpty())
@@ -293,7 +294,7 @@ class MuseDeskController(
     }
 
     fun logout() {
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); teamCreateActions.cancelJob(); cancelWsCreateJob()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); teamCreateActions.cancelJob(); memoryActions.cancelJobs(); cancelWsCreateJob()
         wsClient.disconnect(emitIdle = true)
         readSyncTracker.reset()
         prefs.clearSession()
@@ -305,7 +306,7 @@ class MuseDeskController(
     }
 
     fun destroy() {
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); teamCreateActions.cancelJob(); cancelWsCreateJob()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); teamCreateActions.cancelJob(); memoryActions.cancelJobs(); cancelWsCreateJob()
         wsClient.disconnect(emitIdle = false)
         scope.cancel()
     }
@@ -329,7 +330,7 @@ class MuseDeskController(
     }
 
     private fun handleWsState(conn: WsConnState, notice: String?) {
-        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else { searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelResponseTimeoutOnly(); teamCreateActions.cancelJob(); cancelWsCreateJob() }
+        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else { searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelResponseTimeoutOnly(); teamCreateActions.cancelJob(); memoryActions.cancelJobs(); cancelWsCreateJob() }
         _uiState.update { st ->
             val next = ControllerActionHelpers.applyWsStateChange(st, conn, notice)
             if (conn != WsConnState.CONNECTED) WorkspaceCreateHelper.clearPendingOnDisconnect(next) else next
@@ -352,6 +353,7 @@ class MuseDeskController(
         if (envType == "node.upgrade.progress") nodeUpgradeActions.onProgressReceived(reduction.state.nodeUpgradeState.phase)
         if (envType == "host.state" && nodeUpgradeActions.completeAfterReconnectIfRestarting()) rest.refreshHosts(autoConnect = false)
         if (TeamCreateHelper.isTeamCreateEnvelope(envType)) teamCreateActions.onSettled()
+        if (envType == "memory.handoff.result") memoryActions.onHandoffSettled()
         if (envType == "error") teamCreateActions.onGlobalError(reduction.state.toastMessage)
         if (envType == "workspace.create.result") {
             if (!reduction.state.workspaceCreating) cancelWsCreateJob()
