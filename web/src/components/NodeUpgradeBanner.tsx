@@ -1,10 +1,16 @@
-import { useEffect } from 'react';
-import { AlertCircle, ArrowUpCircle, CheckCircle2, Loader2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, ArrowUpCircle, Check, CheckCircle2, Copy, Loader2, X } from 'lucide-react';
+import { isNonOwnerHost } from '@/features/team/teamApi';
+import { copyTextWithFallback } from '@/lib/contact';
 import { useT } from '@/lib/i18n';
 import { formatVersionBadge, type NodeUpgradeState, type UpgradeTarget } from '@/lib/nodeUpgrade';
 import type { UIMode } from '@/lib/uiMode';
+import type { Host } from '@/types/musedesk';
+
+export const NODE_UPGRADE_CLI_CMD = 'musedesk-node upgrade';
 
 export interface NodeUpgradeBannerProps {
+  host?: Host | null;
   uiMode?: UIMode;
   target: UpgradeTarget | null;
   upgradeState?: NodeUpgradeState;
@@ -16,6 +22,7 @@ export interface NodeUpgradeBannerProps {
 }
 
 export function NodeUpgradeBanner({
+  host,
   uiMode = 'geek',
   target,
   upgradeState,
@@ -28,31 +35,31 @@ export function NodeUpgradeBanner({
   const { pick } = useT();
   const isSimple = uiMode === 'simple';
   const phase = upgradeState?.phase ?? 'idle';
+  const [copiedCli, setCopiedCli] = useState(false);
+  const [copyFallback, setCopyFallback] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
 
-  // Auto-collapse completed banner after 3000ms
+  const clearCopyTimer = useCallback(() => {
+    if (copyTimerRef.current !== null) { window.clearTimeout(copyTimerRef.current); copyTimerRef.current = null; }
+  }, []);
+
+  useEffect(() => () => clearCopyTimer(), [clearCopyTimer]);
+
   useEffect(() => {
     if (phase !== 'completed') return;
-    const timer = window.setTimeout(() => {
-      onClearState();
-    }, 3000);
+    const timer = window.setTimeout(() => onClearState(), 3000);
     return () => window.clearTimeout(timer);
   }, [phase, onClearState]);
 
-  // Decide visible banner state
+  if (host && isNonOwnerHost(host)) return null;
+
   let visualState: 'available' | 'downloading' | 'restarting' | 'completed' | 'busy' | 'error' | null = null;
-  if (phase === 'checking' || phase === 'downloading' || phase === 'verifying') {
-    visualState = 'downloading';
-  } else if (phase === 'restarting') {
-    visualState = 'restarting';
-  } else if (phase === 'completed') {
-    visualState = 'completed';
-  } else if (phase === 'busy') {
-    visualState = 'busy';
-  } else if (phase === 'error') {
-    visualState = 'error';
-  } else if (target && !dismissed) {
-    visualState = 'available';
-  }
+  if (phase === 'checking' || phase === 'downloading' || phase === 'verifying') visualState = 'downloading';
+  else if (phase === 'restarting') visualState = 'restarting';
+  else if (phase === 'completed') visualState = 'completed';
+  else if (phase === 'busy') visualState = 'busy';
+  else if (phase === 'error') visualState = 'error';
+  else if (target && !dismissed) visualState = 'available';
 
   if (!visualState) return null;
 
@@ -61,6 +68,30 @@ export function NodeUpgradeBanner({
   const pct = typeof upgradeState?.percent === 'number' ? Math.max(0, Math.min(100, Math.round(upgradeState.percent))) : undefined;
   const activeTurns = upgradeState?.activeTurns && upgradeState.activeTurns > 0 ? upgradeState.activeTurns : 1;
   const isUnsupported = upgradeState?.code === 'unsupported';
+  const isCloudSandbox = upgradeState?.code === 'cloud_sandbox_disabled';
+  const showAvailableCopyCli = !isSimple || !currentVer;
+
+  const handleCopyCli = async () => {
+    const ok = await copyTextWithFallback(NODE_UPGRADE_CLI_CMD);
+    clearCopyTimer();
+    if (!ok) { setCopiedCli(false); setCopyFallback(true); return; }
+    setCopiedCli(true);
+    setCopyFallback(false);
+    copyTimerRef.current = window.setTimeout(() => { setCopiedCli(false); copyTimerRef.current = null; }, 1600);
+  };
+
+  const renderCopyCliBtn = () => (
+    <button
+      type="button"
+      data-testid="node-upgrade-copy-cli"
+      onClick={handleCopyCli}
+      title={NODE_UPGRADE_CLI_CMD}
+      className="inline-flex h-7 items-center gap-1 rounded-full bg-[var(--surface-solid)] px-2.5 text-xs font-semibold text-[var(--ink)] ring-1 ring-black/10 transition hover:bg-[var(--fill)] dark:ring-white/15"
+    >
+      {copiedCli ? <Check size={12} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={12} />}
+      <span>{copiedCli ? pick('已复制命令', 'Copied') : pick('复制更新命令', 'Copy CLI')}</span>
+    </button>
+  );
 
   const toneClass =
     visualState === 'completed'
@@ -140,19 +171,25 @@ export function NodeUpgradeBanner({
             {visualState === 'error' &&
               (isUnsupported
                 ? pick(
-                    '当前本机助手版本较旧，请使用更新命令升级。',
-                    'This Local Helper is too old for one-click updates. Use the update command instead.',
+                    `当前本机助手版本较旧${currentVer && targetVer ? `（${currentVer} → ${targetVer}）` : ''}，请使用更新命令升级。`,
+                    `This Local Helper is too old for one-click updates${currentVer && targetVer ? ` (${currentVer} → ${targetVer})` : ''}. Use the update command instead.`,
                   )
-                : pick(
-                    '自动更新未完成，已保留原版本继续运行。',
-                    'Automatic update did not finish; your previous version is still running.',
-                  ))}
+                : isCloudSandbox
+                  ? pick(
+                      '当前节点运行在云端托管沙箱，暂不支持在线自升级；如需手动更新请复制终端命令。',
+                      'This host runs in a managed cloud sandbox; copy the CLI command if upgrading locally.',
+                    )
+                  : pick(
+                      `自动更新未完成${currentVer && targetVer ? `（${currentVer} → ${targetVer}）` : ''}，已保留原版本继续运行。`,
+                      `Automatic update did not finish${currentVer && targetVer ? ` (${currentVer} → ${targetVer})` : ''}; your previous version is still running.`,
+                    ))}
           </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
           {visualState === 'available' && (
             <>
+              {showAvailableCopyCli && renderCopyCliBtn()}
               <button
                 type="button"
                 data-testid="node-upgrade-trigger"
@@ -197,6 +234,7 @@ export function NodeUpgradeBanner({
 
           {visualState === 'error' && (
             <>
+              {renderCopyCliBtn()}
               <button
                 type="button"
                 onClick={onOpenManualUpdate}
@@ -237,6 +275,12 @@ export function NodeUpgradeBanner({
           )}
         </div>
       </div>
+
+      {copyFallback && (visualState === 'available' || visualState === 'error') && (
+        <div data-testid="node-upgrade-copy-fallback" className="mx-auto mt-1 w-full max-w-[960px] text-[11px] text-amber-800 dark:text-amber-300">
+          {pick(`浏览器限制自动复制，请手动执行：${NODE_UPGRADE_CLI_CMD}`, `Clipboard unavailable. Run manually: ${NODE_UPGRADE_CLI_CMD}`)}
+        </div>
+      )}
 
       {/* Thin progress line for downloading/restarting */}
       {(visualState === 'downloading' || visualState === 'restarting') && (

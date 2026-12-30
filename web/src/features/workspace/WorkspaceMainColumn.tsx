@@ -128,6 +128,7 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
 
       {user && activeHost && !isNonOwner && (
         <NodeUpgradeBanner
+          host={activeHost}
           uiMode={nav.uiMode}
           target={nav.activeUpgradeTarget}
           upgradeState={nav.activeUpgradeState}

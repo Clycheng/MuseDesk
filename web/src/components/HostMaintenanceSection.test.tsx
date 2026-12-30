@@ -464,4 +464,39 @@ describe('Wave 6S US-03O6 HostMaintenanceSection & maintenance store slice', () 
     expect(extractText(cliPanel)).toContain('musedesk-node maintenance dry-run --json');
     expect(extractText(cliPanel)).toContain('musedesk-node maintenance clean --json');
   });
+
+  it('Wave 6V P2-1: calls scrollIntoView strictly once per open cycle despite re-renders with new callbacks, and resets on close', () => {
+    const scrollSpy = vi.fn();
+    const renderWithFreshCallback = (open: boolean) =>
+      renderHooked(() => {
+        const tree = HostMaintenanceSection({
+          open,
+          host: OWNER_HOST,
+          maintenanceState: { status: 'ready', report: SAMPLE_REPORT },
+          focusMaintenance: true,
+          onRequestStatus: () => {},
+        });
+        // Attach mock DOM element with scrollIntoView to the rendered section ref
+        const sectionEl = findByTestId(tree, 'host-maintenance-section');
+        const refObj = (sectionEl as unknown as { ref?: { current: unknown } })?.ref;
+        if (refObj && !refObj.current) {
+          refObj.current = { scrollIntoView: scrollSpy };
+        }
+        return tree;
+      });
+
+    // 1. Open with focusMaintenance=true -> scrollIntoView called once
+    renderWithFreshCallback(true);
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Re-render repeatedly with new onRequestStatus closures while still open -> NOT called again
+    renderWithFreshCallback(true);
+    renderWithFreshCallback(true);
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Close and reopen -> focusedOpenRef resets, so scrollIntoView fires once more
+    renderWithFreshCallback(false);
+    renderWithFreshCallback(true);
+    expect(scrollSpy).toHaveBeenCalledTimes(2);
+  });
 });
