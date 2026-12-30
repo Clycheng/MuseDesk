@@ -94,7 +94,8 @@ internal object ControllerActionHelpers {
         pendingScheduleIds = emptySet(),
         hubImporting = false,
         hubImportFeedback = "",
-        docsState = WorkspaceDocsState()
+        docsState = WorkspaceDocsState(),
+        maintenanceState = HostMaintenanceUiState()
     )
 
     fun applyWsStateChange(current: MuseDeskUiState, conn: WsConnState, notice: String?): MuseDeskUiState {
@@ -108,6 +109,7 @@ internal object ControllerActionHelpers {
             pendingScheduleIds = if (clearTransient) emptySet() else current.pendingScheduleIds,
             hubImporting = if (clearTransient) false else current.hubImporting,
             docsState = if (clearTransient) WorkspaceDocsReducer.clearDocsOnDisconnect(current) else current.docsState,
+            maintenanceState = if (clearTransient) HostMaintenanceHelper.clearPendingOnDisconnect(current) else current.maintenanceState,
             toastMessage = if (conn == WsConnState.REVOKED && !notice.isNullOrBlank()) notice else current.toastMessage
         )
     }

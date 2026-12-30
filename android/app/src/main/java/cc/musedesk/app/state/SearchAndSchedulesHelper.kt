@@ -50,6 +50,10 @@ object SearchAndSchedulesHelper {
         "doc.read.result" -> WorkspaceDocsReducer.reduceDocReadResult(state, body)
         "workspaces.updated" -> WorkspaceCreateHelper.reduceWorkspacesUpdated(state, body)
         "workspace.create.result" -> WorkspaceCreateHelper.reduceWorkspaceCreateResult(state, body)
+        "maintenance.state",
+        "maintenance.dry_run.result",
+        "maintenance.run.result",
+        "maintenance.config.result" -> HostMaintenanceHelper.reduceMaintenanceEnvelope(state, type, body)
         else -> null
     }
 

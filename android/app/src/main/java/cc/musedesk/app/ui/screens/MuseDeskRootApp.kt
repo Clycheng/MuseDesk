@@ -196,6 +196,10 @@ fun MuseDeskRootApp(
                                         onRemoveMember = controller::removeTeamMember,
                                         onUpdateMemberScope = controller::updateTeamMemberScope,
                                         onCreateWorkspace = controller::createWorkspace,
+                                        onRequestMaintenanceStatus = controller::requestMaintenanceStatus,
+                                        onRunMaintenanceDryRun = { controller.runMaintenanceDryRun(false) },
+                                        onRunMaintenanceClean = controller::runMaintenanceClean,
+                                        onToggleMaintenanceAuto = controller::updateMaintenanceAutoEnabled,
                                         onShowToast = controller::showToast,
                                         onLogout = controller::logout
                                     )

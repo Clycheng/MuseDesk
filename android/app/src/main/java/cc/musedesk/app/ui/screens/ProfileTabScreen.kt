@@ -26,6 +26,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import cc.musedesk.app.BuildConfig
 import cc.musedesk.app.core.ThemeMode
 import cc.musedesk.app.core.WsConnState
+import cc.musedesk.app.state.HostMaintenanceHelper
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.InsetGroupedCard
@@ -64,6 +66,10 @@ fun ProfileTabScreen(
     onRemoveMember: (memberId: String, wipeTenantData: Boolean) -> Unit,
     onUpdateMemberScope: (memberId: String, scopeType: String, scopeId: String, scopeName: String, onResult: (Boolean, String) -> Unit) -> Unit,
     onCreateWorkspace: (String, Boolean) -> String?,
+    onRequestMaintenanceStatus: () -> Unit,
+    onRunMaintenanceDryRun: () -> Unit,
+    onRunMaintenanceClean: () -> Unit,
+    onToggleMaintenanceAuto: (Boolean) -> Unit,
     onShowToast: (String) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -71,6 +77,13 @@ fun ProfileTabScreen(
     var showHostSheet by remember { mutableStateOf(false) }
     var showTeamSheet by remember { mutableStateOf(false) }
     var showThemeSheet by remember { mutableStateOf(false) }
+    var showMaintenanceSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.activeHostId, state.wsState, state.isNonOwner) {
+        if (!state.isNonOwner && state.wsState == WsConnState.CONNECTED && state.maintenanceState.status == "idle") {
+            onRequestMaintenanceStatus()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -210,6 +223,14 @@ fun ProfileTabScreen(
             item {
                 InsetGroupedCard {
                     if (!state.isNonOwner) {
+                        val maintReport = state.maintenanceState.report
+                        SettingRow(
+                            title = "存储与自维护管家",
+                            trailing = HostMaintenanceHelper.formatEntryTrailing(maintReport),
+                            trailingColor = if (maintReport?.disk?.lowDiskAlert == true) colors.warn else colors.inkSecondary,
+                            onClick = { showMaintenanceSheet = true }
+                        )
+                        HairlineDivider(startIndent = 16.dp)
                         SettingRow(
                             title = "团队管理中心",
                             trailing = if (state.teamMembers.isNotEmpty()) "${state.teamMembers.size} 人 ›" else "管理 ›",
@@ -295,25 +316,28 @@ fun ProfileTabScreen(
             onCopiedToast = onShowToast
         )
     }
+
+    if (showMaintenanceSheet && !state.isNonOwner) {
+        HostMaintenanceSheet(
+            state = state,
+            onDismiss = { showMaintenanceSheet = false },
+            onRefreshStatus = onRequestMaintenanceStatus,
+            onRunDryRun = onRunMaintenanceDryRun,
+            onRunClean = onRunMaintenanceClean,
+            onToggleAuto = onToggleMaintenanceAuto,
+            onShowToast = onShowToast
+        )
+    }
 }
 
 @Composable
-private fun SettingRow(title: String, trailing: String, onClick: () -> Unit) {
+private fun SettingRow(title: String, trailing: String, trailingColor: Color = LocalMuseDeskColors.current.inkSecondary, onClick: () -> Unit) {
     val colors = LocalMuseDeskColors.current
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, color = colors.inkPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        Text(
-            text = trailing,
-            color = colors.inkSecondary,
-            fontSize = 14.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Text(text = trailing, color = trailingColor, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

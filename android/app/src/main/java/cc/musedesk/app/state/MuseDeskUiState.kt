@@ -62,6 +62,7 @@ data class MuseDeskUiState(
     val hubImporting: Boolean = false,
     val hubImportFeedback: String = "",
     val docsState: WorkspaceDocsState = WorkspaceDocsState(),
+    val maintenanceState: HostMaintenanceUiState = HostMaintenanceUiState(),
     val workspaceCreating: Boolean = false,
     val workspaceCreateError: String = "",
     val pendingWorkspaceCreateReqId: String = "",
