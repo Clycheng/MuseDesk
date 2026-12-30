@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.SharedDocItem
 import cc.musedesk.app.core.WorkspaceDocsSheetActions
+import cc.musedesk.app.core.WorkspaceFilesSheetActions
 import cc.musedesk.app.core.WorkspaceRulesSheetActions
 import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.core.formatSourceEngineLabel
@@ -72,6 +73,7 @@ fun WorkspaceDocsSheet(
     state: MuseDeskUiState,
     actions: WorkspaceDocsSheetActions,
     rulesActions: WorkspaceRulesSheetActions,
+    filesActions: WorkspaceFilesSheetActions,
     onShowToast: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -83,6 +85,7 @@ fun WorkspaceDocsSheet(
     val canManage = !state.isNonOwner
     var showNewDocSheet by remember { mutableStateOf(false) }
     var showRulesSheet by remember { mutableStateOf(false) }
+    var showFilesSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.activeHostId, state.selectedWorkspaceId) { actions.onLoadDocs("") }
 
@@ -126,6 +129,9 @@ fun WorkspaceDocsSheet(
                         )
                     }
                     if (!state.isSharedMember) {
+                        TextButton(onClick = { showFilesSheet = true }, enabled = isConnected) {
+                            Text("文件", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                         TextButton(onClick = { showRulesSheet = true }, enabled = isConnected) {
                             Text("规矩", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
@@ -204,6 +210,9 @@ fun WorkspaceDocsSheet(
     }
     if (showRulesSheet && !state.isSharedMember) {
         WorkspaceRulesSheet(state = state, actions = rulesActions, onDismiss = { showRulesSheet = false })
+    }
+    if (showFilesSheet && !state.isSharedMember) {
+        WorkspaceFilesSheet(state = state, actions = filesActions, onShowToast = onShowToast, onDismiss = { showFilesSheet = false })
     }
 }
 

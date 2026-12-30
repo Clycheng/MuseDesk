@@ -19,6 +19,7 @@ import cc.musedesk.app.core.ThreadSummary
 import cc.musedesk.app.core.UserIdentity
 import cc.musedesk.app.core.WorkspaceDiffState
 import cc.musedesk.app.core.WorkspaceDocsState
+import cc.musedesk.app.core.WorkspaceFilesState
 import cc.musedesk.app.core.WorkspaceRulesState
 import cc.musedesk.app.core.WorkspaceSearchState
 import cc.musedesk.app.core.WorkspaceSummary
@@ -76,6 +77,7 @@ data class MuseDeskUiState(
     val diffState: WorkspaceDiffState = WorkspaceDiffState(),
     val accountPool: AccountPoolUiState = AccountPoolUiState(),
     val rulesState: WorkspaceRulesState = WorkspaceRulesState(),
+    val filesState: WorkspaceFilesState = WorkspaceFilesState(),
     val availableEngines: List<EngineOption> = emptyList(),
     val workspaceCreating: Boolean = false,
     val workspaceCreateError: String = "",
