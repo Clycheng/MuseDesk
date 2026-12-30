@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.SharedDocItem
 import cc.musedesk.app.core.WorkspaceDocsSheetActions
+import cc.musedesk.app.core.WorkspaceRulesSheetActions
 import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.core.formatSourceEngineLabel
 import cc.musedesk.app.core.visibleDocSourcePath
@@ -70,6 +71,7 @@ import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 fun WorkspaceDocsSheet(
     state: MuseDeskUiState,
     actions: WorkspaceDocsSheetActions,
+    rulesActions: WorkspaceRulesSheetActions,
     onShowToast: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -80,6 +82,7 @@ fun WorkspaceDocsSheet(
     val isConnected = state.wsState == WsConnState.CONNECTED
     val canManage = !state.isNonOwner
     var showNewDocSheet by remember { mutableStateOf(false) }
+    var showRulesSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.activeHostId, state.selectedWorkspaceId) { actions.onLoadDocs("") }
 
@@ -121,6 +124,11 @@ fun WorkspaceDocsSheet(
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(colors.accent.copy(alpha = 0.12f)).padding(horizontal = 9.dp, vertical = 3.dp)
                         )
+                    }
+                    if (!state.isSharedMember) {
+                        TextButton(onClick = { showRulesSheet = true }, enabled = isConnected) {
+                            Text("规矩", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                     if (canManage) {
                         TextButton(onClick = { showNewDocSheet = true }, enabled = isConnected) {
@@ -193,6 +201,9 @@ fun WorkspaceDocsSheet(
             onClearError = actions.onClearSaveError,
             onDismiss = { showNewDocSheet = false }
         )
+    }
+    if (showRulesSheet && !state.isSharedMember) {
+        WorkspaceRulesSheet(state = state, actions = rulesActions, onDismiss = { showRulesSheet = false })
     }
 }
 

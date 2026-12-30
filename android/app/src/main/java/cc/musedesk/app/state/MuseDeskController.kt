@@ -11,6 +11,7 @@ import cc.musedesk.app.core.ScheduleSheetActions
 import cc.musedesk.app.core.ThemeMode
 import cc.musedesk.app.core.WorkspaceDocsSheetActions
 import cc.musedesk.app.core.WorkspaceDocsState
+import cc.musedesk.app.core.WorkspaceRulesState
 import cc.musedesk.app.core.WorkspaceSearchState
 import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.data.AppPreferences
@@ -75,6 +76,7 @@ class MuseDeskController(
     val agentControl = AgentControlActions(wsClient::send, _uiState)
     val diffActions = WorkspaceDiffActions(scope, wsClient::send, _uiState)
     val accountPoolActions = AccountPoolActions(scope, wsClient::send, _uiState)
+    val rulesActions = WorkspaceRulesActions(scope, wsClient::send, _uiState)
     private var wsCreateTimeoutJob: Job? = null
 
     init {
@@ -97,7 +99,7 @@ class MuseDeskController(
         val host = s.hosts.firstOrNull { it.id == hostId } ?: return
         prefs.setActiveHostId(host.id)
         prefs.setSelectedWorkspaceId("all")
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); teamCreateActions.cancelJob(); memoryActions.cancelJobs(); diffActions.cancelAllJobs(); accountPoolActions.cancelAllJobs(); cancelWsCreateJob()
+        cancelAllActionJobs(includeNodeUpgrade = true)
         readSyncTracker.reset()
         val cachedSnap = prefs.getCachedHostStateJson(host.id)?.let { ProtocolParser.parseHostState(it) }
         val (hostReadIds, hostReadTs) = ReadSyncHelper.mergeReadCursors(emptyMap(), emptyMap(), cachedSnap?.readCursors.orEmpty())
@@ -133,9 +135,9 @@ class MuseDeskController(
     fun showToast(msg: String) = _uiState.update { it.copy(toastMessage = msg) }
 
     fun selectWorkspace(wsId: String) {
-        searchSchedules.cancelSearchJobs(); docsActions.cancelAllJobs()
+        searchSchedules.cancelSearchJobs(); docsActions.cancelAllJobs(); rulesActions.cancelAllJobs()
         prefs.setSelectedWorkspaceId(wsId)
-        _uiState.update { it.copy(selectedWorkspaceId = wsId, searchQuery = "", searchState = WorkspaceSearchState(), docsState = WorkspaceDocsState()) }
+        _uiState.update { it.copy(selectedWorkspaceId = wsId, searchQuery = "", searchState = WorkspaceSearchState(), docsState = WorkspaceDocsState(), rulesState = WorkspaceRulesState()) }
     }
 
     fun createWorkspace(name: String, switchActive: Boolean = true): String? {
@@ -290,26 +292,16 @@ class MuseDeskController(
     }
 
     fun logout() {
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); teamCreateActions.cancelJob(); memoryActions.cancelJobs(); diffActions.cancelAllJobs(); accountPoolActions.cancelAllJobs(); cancelWsCreateJob()
-        wsClient.disconnect(emitIdle = true)
-        readSyncTracker.reset()
-        prefs.clearSession()
-        _uiState.value = MuseDeskUiState(
-            serverUrl = prefs.getServerUrl(),
-            autoTtsEnabled = prefs.isAutoTtsEnabled(),
-            themeMode = prefs.getThemeMode()
-        )
+        cancelAllActionJobs(includeNodeUpgrade = true); wsClient.disconnect(emitIdle = true); readSyncTracker.reset(); prefs.clearSession()
+        _uiState.value = MuseDeskUiState(serverUrl = prefs.getServerUrl(), autoTtsEnabled = prefs.isAutoTtsEnabled(), themeMode = prefs.getThemeMode())
     }
+    fun destroy() { cancelAllActionJobs(includeNodeUpgrade = true); wsClient.disconnect(emitIdle = false); scope.cancel() }
 
-    fun destroy() {
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); teamCreateActions.cancelJob(); memoryActions.cancelJobs(); diffActions.cancelAllJobs(); accountPoolActions.cancelAllJobs(); cancelWsCreateJob()
-        wsClient.disconnect(emitIdle = false)
-        scope.cancel()
+    private fun cancelAllActionJobs(includeNodeUpgrade: Boolean) {
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); teamCreateActions.cancelJob(); memoryActions.cancelJobs(); diffActions.cancelAllJobs(); accountPoolActions.cancelAllJobs(); rulesActions.cancelAllJobs(); cancelWsCreateJob()
+        if (includeNodeUpgrade) nodeUpgradeActions.cancelJobs() else nodeUpgradeActions.cancelResponseTimeoutOnly()
     }
-
-    private fun requestHostSync() {
-        wsClient.send("host.sync", "", "", JSONObject().put("capabilities", JSONArray().put("paged_history_v1")))
-    }
+    private fun requestHostSync() { wsClient.send("host.sync", "", "", JSONObject().put("capabilities", JSONArray().put("paged_history_v1"))) }
 
     private fun emitMarkReadIfOwner(threadId: String) {
         val st = _uiState.value
@@ -326,7 +318,7 @@ class MuseDeskController(
     }
 
     private fun handleWsState(conn: WsConnState, notice: String?) {
-        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else { searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelResponseTimeoutOnly(); teamCreateActions.cancelJob(); memoryActions.cancelJobs(); diffActions.cancelAllJobs(); accountPoolActions.cancelAllJobs(); cancelWsCreateJob() }
+        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else cancelAllActionJobs(includeNodeUpgrade = false)
         _uiState.update { st ->
             val next = ControllerActionHelpers.applyWsStateChange(st, conn, notice)
             if (conn != WsConnState.CONNECTED) WorkspaceCreateHelper.clearPendingOnDisconnect(next) else next
@@ -354,6 +346,7 @@ class MuseDeskController(
         if (envType == "memory.handoff.result") memoryActions.onHandoffSettled()
         if (envType == "workspace.diff.result") diffActions.onDiffSettled(env.optString("threadId").trim()) else if (envType == "workspace.commit.result") diffActions.onCommitSettled(env.optJSONObject("body")?.optBoolean("ok", false) == true, env.optString("threadId").trim())
         if (envType == "accounts.state") accountPoolActions.onAccountsStateSettled() else if (envType == "accounts.action.result") accountPoolActions.onActionResultSettled()
+        if (WorkspaceRulesReducer.isRulesEnvelope(envType)) rulesActions.onSettled(envType, reduction.state.rulesState.loading, reduction.state.rulesState.saving)
         if (envType == "error") teamCreateActions.onGlobalError(reduction.state.toastMessage)
         if (envType == "workspace.create.result") {
             if (!reduction.state.workspaceCreating) cancelWsCreateJob()
