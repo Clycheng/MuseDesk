@@ -20,7 +20,9 @@ data class WorkspaceSearchState(
 data class ScheduleItem(
     val id: String, val name: String, val threadId: String, val prompt: String = "", val kind: String = "cron",
     val cronExpr: String = "", val runAtMs: Long = 0L, val nextRunMs: Long = 0L, val lastRunMs: Long = 0L,
-    val lastStatus: String = "", val lastSummary: String = "", val runCount: Int = 0, val enabled: Boolean = true, val workspaceId: String = ""
+    val lastStatus: String = "", val lastSummary: String = "", val runCount: Int = 0, val enabled: Boolean = true,
+    val workspaceId: String = "", val fallbackEngine: Boolean = true, val notifyChannels: Boolean = true,
+    val probeType: String = "", val probeConfigJson: String = ""
 )
 
 data class ParsedWorkspaceSearchResult(
@@ -78,7 +80,9 @@ fun parseSchedulesState(body: JSONObject): List<ScheduleItem> {
                 cronExpr = s.optString("cronExpr", "").trim(), runAtMs = s.optLong("runAtMs", 0L), nextRunMs = s.optLong("nextRunMs", 0L),
                 lastRunMs = s.optLong("lastRunMs", 0L), lastStatus = s.optString("lastStatus", "").trim(),
                 lastSummary = s.optString("lastSummary", "").trim(), runCount = s.optInt("runCount", 0),
-                enabled = s.optBoolean("enabled", true), workspaceId = s.optString("workspaceId", "").trim()
+                enabled = s.optBoolean("enabled", true), workspaceId = s.optString("workspaceId", "").trim(),
+                fallbackEngine = s.optBoolean("fallbackEngine", true), notifyChannels = s.optBoolean("notifyChannels", true),
+                probeType = s.optString("probeType", "").trim(), probeConfigJson = s.optString("probeConfigJson", "").trim()
             )
         )
     }
