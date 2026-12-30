@@ -4,6 +4,7 @@ import cc.musedesk.app.ServerUrlValidator
 import cc.musedesk.app.core.AccountPoolUiState
 import cc.musedesk.app.core.ArchiveSessionsState
 import cc.musedesk.app.core.ChannelsControlState
+import cc.musedesk.app.core.CustomEnginesUiState
 import cc.musedesk.app.core.HostDiagnosticsState
 import cc.musedesk.app.core.SkillsLibraryState
 import cc.musedesk.app.core.SyncVaultState
@@ -86,6 +87,7 @@ data class MuseDeskUiState(
     val skillsState: SkillsLibraryState = SkillsLibraryState(),
     val diagnosticsState: HostDiagnosticsState = HostDiagnosticsState(),
     val syncVaultState: SyncVaultState = SyncVaultState(),
+    val customEnginesState: CustomEnginesUiState = CustomEnginesUiState(),
     val rulesState: WorkspaceRulesState = WorkspaceRulesState(),
     val filesState: WorkspaceFilesState = WorkspaceFilesState(),
     val workspaceConfigState: WorkspaceConfigEditState = WorkspaceConfigEditState(),

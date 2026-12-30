@@ -78,7 +78,13 @@ object SearchAndSchedulesHelper {
             WorkspaceRulesReducer.reduceRulesEnvelope(state, type, body)
         "fs.list.result", "fs.readFile.result" -> WorkspaceFilesReducer.reduceFilesEnvelope(state, type, body)
         "thread.queue.updated" -> AgentControlHelper.reduceThreadQueueUpdated(state, body, envThreadId)
-        "thread.cleared", "engines.list.result", "host.capabilities" -> AgentControlHelper.reduceControlEnvelope(state, type, body)
+        "thread.cleared", "host.capabilities" -> AgentControlHelper.reduceControlEnvelope(state, type, body)
+        "engines.list.result" -> CustomEnginesReducer.reduceListResult(
+            AgentControlHelper.reduceControlEnvelope(state, type, body).state,
+            body
+        )
+        "engines.upsert.result", "engines.delete.result", "engines.test.result" ->
+            CustomEnginesReducer.reduceEnginesEnvelope(state, type, body)
         else -> null
     }
 

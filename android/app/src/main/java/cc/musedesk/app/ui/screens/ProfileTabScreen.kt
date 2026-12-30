@@ -78,6 +78,7 @@ fun ProfileTabScreen(
     var showSkillsSheet by remember { mutableStateOf(false) }
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var showSyncVaultSheet by remember { mutableStateOf(false) }
+    var showCustomEnginesSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.activeHostId, state.wsState, state.isNonOwner) {
         if (!state.isNonOwner && state.latestVersion.isBlank()) onCheckVersion(true)
@@ -233,6 +234,7 @@ fun ProfileTabScreen(
                         onOpenSkills = { showSkillsSheet = true },
                         onOpenDiagnostics = { showDiagnosticsSheet = true },
                         onOpenSyncVault = { showSyncVaultSheet = true },
+                        onOpenCustomEngines = { showCustomEnginesSheet = true },
                         onOpenTeam = { showTeamSheet = true }
                     )
                     SettingRow("重新连接当前主机", if (state.wsState == WsConnState.CONNECTED) "在线" else "重连", onClick = onReconnect)
@@ -330,6 +332,9 @@ fun ProfileTabScreen(
     }
     if (showSyncVaultSheet && !state.isNonOwner) {
         SyncVaultSheet(state = state, actions = accountPoolActions.syncVaultActions, onDismiss = { showSyncVaultSheet = false })
+    }
+    if (showCustomEnginesSheet && !state.isNonOwner) {
+        CustomEnginesSheet(state = state, actions = accountPoolActions.customEnginesActions, onDismiss = { showCustomEnginesSheet = false })
     }
 }
 
