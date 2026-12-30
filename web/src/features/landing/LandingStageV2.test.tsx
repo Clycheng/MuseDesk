@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useI18nStore, type Locale } from '@/lib/i18n';
 import { LandingPage } from '@/pages/LandingPage';
+import { resolveNextCapabilityTab, TeamCapabilitiesStage } from '@/features/landing/TeamCapabilitiesStage';
 
 vi.mock('@/lib/i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/i18n')>();
@@ -123,5 +124,40 @@ describe('Wave 6J US-03O4 + US-03O5 Stage-First Real-UI Landing & Logo v4 (AC-1,
     expect(faviconSvg).toContain('viewBox="0 0 32 32"');
     expect(faviconSvg).toContain('prefers-color-scheme: dark');
     expect(faviconSvg).toContain('md-v4-mask-fav');
+  });
+
+  it('Wave 6K P2-2: exposes ARIA tablist/tabpanel associations and supports Arrow/Home/End keyboard navigation', () => {
+    expect(resolveNextCapabilityTab('group', 'ArrowRight')).toBe('swap');
+    expect(resolveNextCapabilityTab('swap', 'ArrowRight')).toBe('cron');
+    expect(resolveNextCapabilityTab('cron', 'ArrowRight')).toBe('group');
+    expect(resolveNextCapabilityTab('group', 'ArrowLeft')).toBe('cron');
+    expect(resolveNextCapabilityTab('cron', 'Home')).toBe('group');
+    expect(resolveNextCapabilityTab('group', 'End')).toBe('cron');
+    expect(resolveNextCapabilityTab('group', 'Enter')).toBeNull();
+
+    useI18nStore.setState({ locale: 'zh-CN' });
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <TeamCapabilitiesStage />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('id="cap-tab-group"');
+    expect(html).toContain('aria-controls="cap-panel-group"');
+    expect(html).toContain('id="cap-tab-swap"');
+    expect(html).toContain('aria-controls="cap-panel-swap"');
+    expect(html).toContain('id="cap-tab-cron"');
+    expect(html).toContain('aria-controls="cap-panel-cron"');
+    expect(html).toContain('role="tabpanel"');
+    expect(html).toContain('aria-labelledby="cap-tab-group"');
+
+    const cronHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <TeamCapabilitiesStage initialTab="cron" />
+      </MemoryRouter>,
+    );
+    expect(cronHtml).toContain('id="cap-panel-cron"');
+    expect(cronHtml).toContain('aria-labelledby="cap-tab-cron"');
+    expect(cronHtml).toContain('role="switch"');
+    expect(cronHtml).toContain('aria-label="切换定时任务：整理行业动态与竞品变动"');
   });
 });

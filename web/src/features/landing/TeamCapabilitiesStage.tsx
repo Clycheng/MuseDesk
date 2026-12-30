@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Clock, Play, RefreshCw, Users } from 'lucide-react';
 import { AgentAvatar, EnginePill, GroupAvatar } from '@/components/Avatar';
@@ -11,17 +11,38 @@ import {
   SWAP_ENGINE_OPTIONS,
 } from './landingStageData';
 
-type CapabilityTab = 'group' | 'swap' | 'cron';
+export type CapabilityTab = 'group' | 'swap' | 'cron';
 
-export function TeamCapabilitiesStage() {
+const CAPABILITY_TAB_ORDER: readonly CapabilityTab[] = ['group', 'swap', 'cron'];
+
+export function resolveNextCapabilityTab(current: CapabilityTab, key: string): CapabilityTab | null {
+  const idx = CAPABILITY_TAB_ORDER.indexOf(current);
+  if (idx < 0) return null;
+  if (key === 'ArrowRight') return CAPABILITY_TAB_ORDER[(idx + 1) % CAPABILITY_TAB_ORDER.length];
+  if (key === 'ArrowLeft') return CAPABILITY_TAB_ORDER[(idx - 1 + CAPABILITY_TAB_ORDER.length) % CAPABILITY_TAB_ORDER.length];
+  if (key === 'Home') return CAPABILITY_TAB_ORDER[0];
+  if (key === 'End') return CAPABILITY_TAB_ORDER[CAPABILITY_TAB_ORDER.length - 1];
+  return null;
+}
+
+export function TeamCapabilitiesStage({ initialTab = 'group' }: { initialTab?: CapabilityTab } = {}) {
   const { pick } = useT();
-  const [tab, setTab] = useState<CapabilityTab>('group');
+  const [tab, setTab] = useState<CapabilityTab>(initialTab);
   const [selectedWsIdx, setSelectedWsIdx] = useState(0);
   const [selectedEngine, setSelectedEngine] = useState<EngineKey>('Codex');
   const [enabledJobs, setEnabledJobs] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(SCHEDULED_TASKS_DEMO.map((j) => [j.id, j.defaultOn])),
   );
   const [ranJobId, setRanJobId] = useState<string | null>(null);
+  const tabRefs = useRef<Partial<Record<CapabilityTab, HTMLButtonElement | null>>>({});
+
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, current: CapabilityTab) => {
+    const next = resolveNextCapabilityTab(current, e.key);
+    if (!next) return;
+    e.preventDefault();
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  };
 
   const tabs: Array<{ id: CapabilityTab; label: string }> = [
     { id: 'group', label: pick('建群分工', 'Group Roles') },
@@ -59,16 +80,17 @@ export function TeamCapabilitiesStage() {
               return (
                 <button
                   key={item.id}
+                  ref={(el) => { tabRefs.current[item.id] = el; }}
+                  id={`cap-tab-${item.id}`}
                   type="button"
                   role="tab"
                   aria-selected={selected}
+                  aria-controls={`cap-panel-${item.id}`}
+                  tabIndex={selected ? 0 : -1}
                   data-testid={`cap-tab-${item.id}`}
                   onClick={() => setTab(item.id)}
-                  className={`h-9 rounded-full px-4 text-xs font-semibold transition sm:text-[13px] ${
-                    selected
-                      ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
-                      : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
-                  }`}
+                  onKeyDown={(e) => handleTabKeyDown(e, item.id)}
+                  className={`h-9 rounded-full px-4 text-xs font-semibold transition sm:text-[13px] ${selected ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'}`}
                 >
                   {item.label}
                 </button>
@@ -83,7 +105,7 @@ export function TeamCapabilitiesStage() {
           className="mx-auto mt-7 max-w-[920px] overflow-hidden rounded-[22px] border border-[var(--sep)] bg-[var(--surface-solid)] p-5 shadow-[0_18px_50px_-24px_rgba(15,23,42,0.14)] sm:p-6"
         >
           {tab === 'group' && (
-            <div data-testid="cap-panel-group" className="space-y-4">
+            <div id="cap-panel-group" role="tabpanel" aria-labelledby="cap-tab-group" tabIndex={0} data-testid="cap-panel-group" className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--sep)] pb-3">
                 <div>
                   <h3 className="text-[16px] font-bold text-[var(--ink)]">
@@ -150,7 +172,7 @@ export function TeamCapabilitiesStage() {
           )}
 
           {tab === 'swap' && (
-            <div data-testid="cap-panel-swap" className="space-y-4">
+            <div id="cap-panel-swap" role="tabpanel" aria-labelledby="cap-tab-swap" tabIndex={0} data-testid="cap-panel-swap" className="space-y-4">
               <div className="border-b border-[var(--sep)] pb-3">
                 <h3 className="text-[16px] font-bold text-[var(--ink)]">
                   {pick('额度用完，换个模型接着干', 'Hit a quota? Switch models mid-thread')}
@@ -203,7 +225,7 @@ export function TeamCapabilitiesStage() {
           )}
 
           {tab === 'cron' && (
-            <div data-testid="cap-panel-cron" className="space-y-4">
+            <div id="cap-panel-cron" role="tabpanel" aria-labelledby="cap-tab-cron" tabIndex={0} data-testid="cap-panel-cron" className="space-y-4">
               <div className="border-b border-[var(--sep)] pb-3">
                 <h3 className="text-[16px] font-bold text-[var(--ink)]">
                   {pick('定好时间，日常巡检和周报自己跑', 'Set a schedule for daily scans & reports')}
@@ -245,6 +267,7 @@ export function TeamCapabilitiesStage() {
                           type="button"
                           role="switch"
                           aria-checked={isOn}
+                          aria-label={pick(`切换定时任务：${job.title.zh}`, `Toggle scheduled task: ${job.title.en}`)}
                           onClick={() => setEnabledJobs((prev) => ({ ...prev, [job.id]: !prev[job.id] }))}
                           className={`relative h-6 w-10 rounded-full transition ${
                             isOn ? 'bg-[var(--accent)]' : 'bg-[var(--fill-strong)]'
