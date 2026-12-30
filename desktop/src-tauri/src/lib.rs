@@ -1,5 +1,7 @@
 mod commands;
 mod config;
+#[cfg(test)]
+mod config_tests;
 #[cfg(unix)]
 #[path = "process_unix.rs"]
 mod process;
@@ -28,6 +30,7 @@ pub struct AppState {
     pub sidecar: Arc<SidecarManager>,
     pub server_url: Arc<RwLock<String>>,
     quitting: AtomicBool,
+    _isolated_lock: Option<process::DesktopInstanceLock>,
 }
 
 impl AppState {
@@ -152,23 +155,48 @@ fn trigger_graceful_quit(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let musedesk_home = config::resolve_runtime_musedesk_home().unwrap_or_else(|err| {
+    let runtime_home = config::resolve_runtime_musedesk_home().unwrap_or_else(|err| {
         eprintln!("[musedesk-desktop] {err}");
-        std::env::temp_dir().join("musedesk-fallback")
+        config::RuntimeHome {
+            path: std::env::temp_dir().join("musedesk-fallback"),
+            is_isolated_override: true,
+        }
     });
-    let desktop_cfg = config::load_desktop_config(&musedesk_home);
-    let sidecar = SidecarManager::new(musedesk_home, desktop_cfg.server_url.clone());
+
+    // When running against an explicit isolated `--musedesk-home` / `MUSEDESK_DESKTOP_HOME`,
+    // guard single-instance per home directory (`<home>/desktop.lock`) instead of the global
+    // `/tmp/cc_musedesk_desktop_si.sock`, so isolated QA/dev/multi-profile runs coexist cleanly
+    // with an installed default `MuseDesk.app`.
+    let isolated_lock = if runtime_home.is_isolated_override {
+        match process::DesktopInstanceLock::acquire(&runtime_home.path) {
+            Ok(lock) => Some(lock),
+            Err(err) => {
+                eprintln!("[musedesk-desktop] {err}");
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
+    let desktop_cfg = config::load_desktop_config(&runtime_home.path);
+    let sidecar = SidecarManager::new(runtime_home.path, desktop_cfg.server_url.clone());
 
     let app_state = AppState {
         sidecar: Arc::clone(&sidecar),
         server_url: Arc::new(RwLock::new(desktop_cfg.server_url)),
         quitting: AtomicBool::new(false),
+        _isolated_lock: isolated_lock,
     };
 
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let mut builder = tauri::Builder::default();
+    if !runtime_home.is_isolated_override {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_primary_window(app);
-        }))
+        }));
+    }
+
+    let app = builder
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec![]),

@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::fs::{File, OpenOptions};
-use std::io::Read;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -198,14 +199,55 @@ pub fn probe_instance_lock(base_dir: &Path) -> Option<LockHolder> {
 }
 
 fn read_lock_meta(lock_path: &Path) -> Option<LockHolder> {
-    let mut file = File::open(lock_path).ok()?;
+    let file = File::open(lock_path).ok()?;
     let mut buf = Vec::with_capacity(512);
-    file.by_ref().take(4096).read_to_end(&mut buf).ok()?;
+    file.take(4096).read_to_end(&mut buf).ok()?;
     let meta: LockHolder = serde_json::from_slice(&buf).ok()?;
     if meta.pid == 0 {
         return None;
     }
     Some(meta)
+}
+
+/// Per-`MUSEDESK_HOME` exclusive lock (`<base_dir>/desktop.lock`) used when the
+/// desktop client runs against an explicit isolated home override so QA/dev and
+/// multi-profile instances do not collide with a default `/Applications/MuseDesk.app`.
+pub struct DesktopInstanceLock {
+    file: File,
+}
+
+impl DesktopInstanceLock {
+    pub fn acquire(base_dir: &Path) -> Result<Self, String> {
+        fs::create_dir_all(base_dir).map_err(|e| format!("创建桌面实例锁目录失败: {e}"))?;
+        let lock_path = base_dir.join("desktop.lock");
+        let mut file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&lock_path)
+            .map_err(|e| format!("打开桌面实例锁失败: {e}"))?;
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc != 0 {
+            return Err(format!(
+                "该数据目录已有另一个 MuseDesk 桌面实例运行中 ({})",
+                lock_path.display()
+            ));
+        }
+        let _ = file.set_len(0);
+        let _ = writeln!(file, "{}", std::process::id());
+        let _ = file.flush();
+        Ok(Self { file })
+    }
+}
+
+impl Drop for DesktopInstanceLock {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -326,5 +368,20 @@ mod tests {
         assert_eq!(unlock_rc, 0);
         drop(f);
         assert!(probe_instance_lock(dir.path()).is_none());
+    }
+
+    #[test]
+    fn isolates_desktop_instance_lock_per_home_dir() {
+        let dir_a = tempdir().unwrap();
+        let dir_b = tempdir().unwrap();
+
+        let lock_a = DesktopInstanceLock::acquire(dir_a.path()).expect("first lock should succeed");
+        assert!(DesktopInstanceLock::acquire(dir_a.path()).is_err());
+
+        let _lock_b = DesktopInstanceLock::acquire(dir_b.path())
+            .expect("distinct home dir must not conflict");
+
+        drop(lock_a);
+        assert!(DesktopInstanceLock::acquire(dir_a.path()).is_ok());
     }
 }

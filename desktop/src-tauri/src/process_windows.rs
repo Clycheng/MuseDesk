@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::fs::{File, OpenOptions};
-use std::io::Read;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -234,14 +234,66 @@ fn unknown_holder() -> LockHolder {
 }
 
 fn read_lock_meta(lock_path: &Path) -> Option<LockHolder> {
-    let mut file = File::open(lock_path).ok()?;
+    let file = File::open(lock_path).ok()?;
     let mut buf = Vec::with_capacity(512);
-    file.by_ref().take(4096).read_to_end(&mut buf).ok()?;
+    file.take(4096).read_to_end(&mut buf).ok()?;
     let meta: LockHolder = serde_json::from_slice(&buf).ok()?;
     if meta.pid == 0 {
         return None;
     }
     Some(meta)
+}
+
+/// Per-`MUSEDESK_HOME` exclusive lock (`<base_dir>/desktop.lock`) for isolated
+/// home overrides on Windows.
+pub struct DesktopInstanceLock {
+    file: File,
+}
+
+impl DesktopInstanceLock {
+    pub fn acquire(base_dir: &Path) -> Result<Self, String> {
+        fs::create_dir_all(base_dir).map_err(|e| format!("创建桌面实例锁目录失败: {e}"))?;
+        let lock_path = base_dir.join("desktop.lock");
+        let mut file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| format!("打开桌面实例锁失败: {e}"))?;
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        overlapped.Anonymous.Anonymous.Offset = WINDOWS_LOCK_OFFSET;
+        let locked = unsafe {
+            LockFileEx(
+                file.as_raw_handle(),
+                LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                1,
+                0,
+                &mut overlapped,
+            )
+        };
+        if locked == 0 {
+            return Err(format!(
+                "该数据目录已有另一个 MuseDesk 桌面实例运行中 ({})",
+                lock_path.display()
+            ));
+        }
+        let _ = file.set_len(0);
+        let _ = writeln!(file, "{}", std::process::id());
+        let _ = file.flush();
+        Ok(Self { file })
+    }
+}
+
+impl Drop for DesktopInstanceLock {
+    fn drop(&mut self) {
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        overlapped.Anonymous.Anonymous.Offset = WINDOWS_LOCK_OFFSET;
+        unsafe {
+            let _ = UnlockFileEx(self.file.as_raw_handle(), 0, 1, 0, &mut overlapped);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -309,5 +361,20 @@ mod tests {
         proc.stop_gracefully(Duration::from_secs(2));
         assert!(proc.reaped);
         assert!(proc.job_cleaned);
+    }
+
+    #[test]
+    fn isolates_desktop_instance_lock_per_home_dir() {
+        let dir_a = tempdir().unwrap();
+        let dir_b = tempdir().unwrap();
+
+        let lock_a = DesktopInstanceLock::acquire(dir_a.path()).expect("first lock should succeed");
+        assert!(DesktopInstanceLock::acquire(dir_a.path()).is_err());
+
+        let _lock_b = DesktopInstanceLock::acquire(dir_b.path())
+            .expect("distinct home dir must not conflict");
+
+        drop(lock_a);
+        assert!(DesktopInstanceLock::acquire(dir_a.path()).is_ok());
     }
 }

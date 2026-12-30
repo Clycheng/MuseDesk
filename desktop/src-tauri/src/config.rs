@@ -77,36 +77,68 @@ pub fn parse_cli_home_arg(args: &[String]) -> Option<String> {
     None
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeHome {
+    pub path: PathBuf,
+    /// True when the user explicitly overrode `MUSEDESK_HOME` to a non-default
+    /// directory (via `--musedesk-home`, `MUSEDESK_DESKTOP_HOME`, or `MUSEDESK_HOME`),
+    /// allowing isolated QA/dev/multi-profile instances to coexist alongside a
+    /// default installed `MuseDesk.app`.
+    pub is_isolated_override: bool,
+}
+
 /// Resolves the effective MUSEDESK_HOME directory with strict priority:
 /// 1. CLI `--musedesk-home`
 /// 2. `MUSEDESK_DESKTOP_HOME`
 /// 3. `MUSEDESK_HOME`
 /// 4. `<user_home>/.musedesk`
-pub fn resolve_musedesk_home(
+pub fn resolve_musedesk_home_detail(
     cli_override: Option<&str>,
     desktop_env: Option<&str>,
     node_env: Option<&str>,
-) -> Result<PathBuf, String> {
+) -> Result<RuntimeHome, String> {
+    let default_home = dirs::home_dir().map(|h| h.join(".musedesk"));
     for candidate in [cli_override, desktop_env, node_env].into_iter().flatten() {
         let trimmed = candidate.trim();
         if !trimmed.is_empty() {
-            return normalize_dir_path(Path::new(trimmed));
+            let resolved = normalize_dir_path(Path::new(trimmed))?;
+            let is_isolated_override = default_home
+                .as_ref()
+                .map(|def| !paths_equivalent(&resolved, def))
+                .unwrap_or(true);
+            return Ok(RuntimeHome {
+                path: resolved,
+                is_isolated_override,
+            });
         }
     }
-    let home = dirs::home_dir().ok_or_else(|| "无法解析当前用户主目录".to_string())?;
-    Ok(home.join(".musedesk"))
+    let path = default_home.ok_or_else(|| "无法解析当前用户主目录".to_string())?;
+    Ok(RuntimeHome {
+        path,
+        is_isolated_override: false,
+    })
 }
 
-pub fn resolve_runtime_musedesk_home() -> Result<PathBuf, String> {
+pub fn resolve_runtime_musedesk_home() -> Result<RuntimeHome, String> {
     let args: Vec<String> = std::env::args().collect();
     let cli_home = parse_cli_home_arg(&args);
     let desktop_env = std::env::var("MUSEDESK_DESKTOP_HOME").ok();
     let node_env = std::env::var("MUSEDESK_HOME").ok();
-    resolve_musedesk_home(
+    resolve_musedesk_home_detail(
         cli_home.as_deref(),
         desktop_env.as_deref(),
         node_env.as_deref(),
     )
+}
+
+fn paths_equivalent(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
 }
 
 fn normalize_dir_path(path: &Path) -> Result<PathBuf, String> {
@@ -290,106 +322,4 @@ pub fn read_node_binding(musedesk_home: &Path) -> Option<NodeBindingInfo> {
         host_name: parsed.host_name.trim().to_string(),
         default_workspace: parsed.default_workspace.trim().to_string(),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tempfile::tempdir;
-
-    #[test]
-    fn validates_allowed_server_urls() {
-        for (input, expected) in [
-            ("https://musedesk.cc", "https://musedesk.cc"),
-            ("https://MuseDesk.CC/app/chat?x=1", "https://musedesk.cc"),
-            ("https://relay.example.com:8443/", "https://relay.example.com:8443"),
-            ("http://127.0.0.1:8787", "http://127.0.0.1:8787"),
-            ("http://localhost:3000/app", "http://localhost:3000"),
-            ("http://[::1]:8787", "http://[::1]:8787"),
-        ] {
-            assert_eq!(validate_server_url(input).unwrap(), expected);
-        }
-    }
-
-    #[test]
-    fn rejects_unsafe_server_urls() {
-        for bad in [
-            "",
-            "   ",
-            "http://musedesk.cc",
-            "http://192.168.1.10:8787",
-            "javascript:alert(1)",
-            "file:///etc/passwd",
-            "data:text/html,<h1>hi</h1>",
-            "https://user:secret@musedesk.cc",
-            "https://user@musedesk.cc",
-        ] {
-            assert!(validate_server_url(bad).is_err(), "expected reject for {bad}");
-        }
-    }
-
-    #[test]
-    fn checks_same_origin_and_external_urls() {
-        let same = Url::parse("https://musedesk.cc/app/spaces").unwrap();
-        let diff_host = Url::parse("https://github.com/Clycheng/MuseDesk").unwrap();
-        let diff_scheme = Url::parse("http://musedesk.cc/app").unwrap();
-        let js = Url::parse("javascript:void(0)").unwrap();
-
-        assert!(is_same_origin(&same, "https://musedesk.cc"));
-        assert!(!is_same_origin(&diff_host, "https://musedesk.cc"));
-        assert!(!is_same_origin(&diff_scheme, "https://musedesk.cc"));
-        assert!(is_safe_external_url(&diff_host));
-        assert!(!is_safe_external_url(&js));
-    }
-
-    #[test]
-    fn resolves_home_priority_and_persists_config() {
-        let args = vec![
-            "musedesk".to_string(),
-            "--musedesk-home=/tmp/cli-home".to_string(),
-        ];
-        assert_eq!(parse_cli_home_arg(&args).as_deref(), Some("/tmp/cli-home"));
-
-        let resolved = resolve_musedesk_home(
-            Some("/tmp/cli-home"),
-            Some("/tmp/desktop-home"),
-            Some("/tmp/node-home"),
-        )
-        .unwrap();
-        assert_eq!(resolved, PathBuf::from("/tmp/cli-home"));
-
-        let dir = tempdir().unwrap();
-        let saved = save_desktop_config(
-            dir.path(),
-            &DesktopConfig {
-                server_url: "https://relay.example.com/app".to_string(),
-                auto_open_workbench: true,
-            },
-        )
-        .unwrap();
-        assert_eq!(saved.server_url, "https://relay.example.com");
-        assert_eq!(load_desktop_config(dir.path()), saved);
-    }
-
-    #[test]
-    fn reads_node_binding_only_when_complete() {
-        let dir = tempdir().unwrap();
-        assert!(read_node_binding(dir.path()).is_none());
-
-        fs::write(
-            dir.path().join("node.json"),
-            r#"{"serverUrl":"https://musedesk.cc","hostId":"h1","deviceToken":""}"#,
-        )
-        .unwrap();
-        assert!(read_node_binding(dir.path()).is_none());
-
-        fs::write(
-            dir.path().join("node.json"),
-            r#"{"serverUrl":"https://musedesk.cc","hostId":"h1","deviceToken":"tok","hostName":"Mac","defaultWorkspace":"/tmp"}"#,
-        )
-        .unwrap();
-        let info = read_node_binding(dir.path()).unwrap();
-        assert_eq!(info.host_id, "h1");
-        assert_eq!(info.host_name, "Mac");
-    }
 }
