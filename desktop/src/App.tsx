@@ -1,47 +1,256 @@
-import { useEffect, useState } from 'react';
-import { desktopApi, type NodeStatusSnapshot, STATUS_LABELS } from './api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  desktopApi,
+  type DesktopSettings,
+  type LogEntry,
+  type NodeStatusSnapshot,
+} from './api';
+import { LogPanel } from './components/LogPanel';
+import { PairForm } from './components/PairForm';
+import { SettingsPanel } from './components/SettingsPanel';
+import { StatusCard } from './components/StatusCard';
+import { UnsignedGuideCard } from './components/UnsignedGuideCard';
+import { extractErrorMessage, mergeLogEntry, mergeLogSnapshot } from './validation';
+
+function BrandMark() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <path
+        d="M12 50V20C12 14.8 18.4 12.3 22.2 16.4L38 33.5"
+        stroke="#0055E5"
+        strokeWidth="10.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity="0.48"
+      />
+      <path
+        d="M26 33.5L41.8 16.4C45.6 12.3 52 14.8 52 20V50"
+        stroke="#0055E5"
+        strokeWidth="10.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function formatPlatformLabel(platform: string): string {
+  const lower = platform.toLowerCase();
+  if (lower.includes('mac') || lower.includes('darwin')) {
+    return 'macOS';
+  }
+  if (lower.includes('win')) {
+    return 'Windows';
+  }
+  return platform;
+}
 
 export function App() {
   const [status, setStatus] = useState<NodeStatusSnapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [settings, setSettings] = useState<DesktopSettings | null>(null);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<'start' | 'stop' | 'restart' | 'workbench' | null>(
+    null,
+  );
+  const [logsOpen, setLogsOpen] = useState(false);
+  const mountedRef = useRef(true);
+
+  const loadInitialState = useCallback(async () => {
+    setBootError(null);
+    try {
+      const [snap, cfg, initialLogs] = await Promise.all([
+        desktopApi.getStatus(),
+        desktopApi.getSettings(),
+        desktopApi.getLogs(),
+      ]);
+      if (!mountedRef.current) {
+        return;
+      }
+      setStatus(snap);
+      setSettings(cfg);
+      setLogs((prev) => mergeLogSnapshot(prev, initialLogs));
+    } catch (err: unknown) {
+      if (mountedRef.current) {
+        setBootError(extractErrorMessage(err));
+      }
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    desktopApi
-      .getStatus()
-      .then((snap) => {
-        if (active) setStatus(snap);
-      })
-      .catch((err: unknown) => {
-        if (active) setError(String(err));
-      });
+    mountedRef.current = true;
+    void loadInitialState();
 
-    const unlistenPromise = desktopApi.onStatusChange((snap) => {
-      if (active) setStatus(snap);
+    const unlistenStatus = desktopApi.onStatusChange((snap) => {
+      if (mountedRef.current) {
+        setStatus(snap);
+      }
+    });
+
+    const unlistenLog = desktopApi.onLogEntry((entry) => {
+      if (mountedRef.current) {
+        setLogs((prev) => mergeLogEntry(prev, entry));
+      }
     });
 
     return () => {
-      active = false;
-      void unlistenPromise.then((fn) => fn());
+      mountedRef.current = false;
+      void unlistenStatus.then((fn) => fn()).catch(() => {});
+      void unlistenLog.then((fn) => fn()).catch(() => {});
     };
-  }, []);
+  }, [loadInitialState]);
+
+  // Refresh uptime smoothly every 10s while node is running so status stays fresh without IPC spam.
+  useEffect(() => {
+    if (status?.status !== 'running') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void desktopApi.getStatus().then(setStatus).catch(() => {});
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [status?.status]);
+
+  async function runNodeAction(
+    kind: 'start' | 'stop' | 'restart',
+    task: () => Promise<NodeStatusSnapshot>,
+  ) {
+    setActionError(null);
+    setBusyAction(kind);
+    try {
+      const next = await task();
+      setStatus(next);
+    } catch (err: unknown) {
+      setActionError(extractErrorMessage(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleOpenWorkbench() {
+    setActionError(null);
+    setBusyAction('workbench');
+    try {
+      await desktopApi.openWorkbench();
+    } catch (err: unknown) {
+      setActionError(extractErrorMessage(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handlePair(params: { serverUrl: string; code: string; hostName?: string }) {
+    const nextStatus = await desktopApi.pairNode(params);
+    setStatus(nextStatus);
+    const refreshedSettings = await desktopApi.getSettings().catch(() => null);
+    if (refreshedSettings) {
+      setSettings(refreshedSettings);
+    }
+  }
+
+  async function handleUpdateServerUrl(serverUrl: string) {
+    const nextSettings = await desktopApi.updateServerUrl(serverUrl);
+    setSettings(nextSettings);
+    setStatus((prev) => (prev ? { ...prev, serverUrl: nextSettings.serverUrl } : prev));
+  }
+
+  async function handleToggleAutostart(enabled: boolean) {
+    const actual = await desktopApi.setAutostart(enabled);
+    setSettings((prev) => (prev ? { ...prev, autostart: actual } : prev));
+  }
+
+  async function handleClearLogs() {
+    await desktopApi.clearLogs();
+    setLogs([]);
+  }
+
+  const stderrCount = logs.filter((entry) => entry.stream === 'stderr').length;
 
   return (
-    <main style={{ fontFamily: 'system-ui, sans-serif', padding: 24, maxWidth: 760, margin: '0 auto' }}>
-      <h1>MuseDesk 节点控制台</h1>
-      {error && <p style={{ color: '#c62828' }}>{error}</p>}
-      {status ? (
-        <section>
-          <p>状态：{STATUS_LABELS[status.status]}</p>
-          <p>数据目录：{status.musedeskHome}</p>
-          <p>服务器：{status.serverUrl}</p>
-          <button type="button" onClick={() => void desktopApi.openWorkbench()}>
+    <div className="app-shell">
+      <header className="top-bar">
+        <div className="brand-group">
+          <BrandMark />
+          <h1 className="brand-title">MuseDesk 节点控制台</h1>
+          {settings && (
+            <>
+              <span className="meta-pill">v{settings.appVersion}</span>
+              <span className="meta-pill">{formatPlatformLabel(settings.platform)}</span>
+            </>
+          )}
+        </div>
+
+        <div className="top-actions">
+          <button type="button" className="btn btn-sm" onClick={() => setLogsOpen(true)}>
+            日志
+            <span className={`log-badge ${stderrCount > 0 ? 'log-badge-err' : ''}`}>
+              {logs.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={busyAction !== null || !status}
+            onClick={() => void handleOpenWorkbench()}
+          >
             打开工作台
           </button>
-        </section>
-      ) : (
-        <p>正在连接本地守护进程…</p>
-      )}
-    </main>
+        </div>
+      </header>
+
+      <main className="main-container">
+        {bootError && (
+          <div className="alert alert-error" role="alert">
+            <span>连接本地桌面壳失败：{bootError}</span>
+            <button type="button" className="btn btn-sm" onClick={() => void loadInitialState()}>
+              重试
+            </button>
+          </div>
+        )}
+
+        {!status || !settings ? (
+          <section className="card">
+            <p className="card-subtitle">正在读取本地节点状态…</p>
+          </section>
+        ) : (
+          <>
+            <StatusCard
+              status={status}
+              busyAction={busyAction}
+              actionError={actionError}
+              onStart={() => void runNodeAction('start', desktopApi.startNode)}
+              onStop={() => void runNodeAction('stop', desktopApi.stopNode)}
+              onRestart={() => void runNodeAction('restart', desktopApi.restartNode)}
+              onOpenWorkbench={() => void handleOpenWorkbench()}
+              onOpenLogs={() => setLogsOpen(true)}
+              onDismissError={() => setActionError(null)}
+            />
+
+            <PairForm
+              paired={status.paired && status.status !== 'notPaired'}
+              defaultServerUrl={settings.serverUrl}
+              onPair={handlePair}
+              onOpenWorkbench={() => void handleOpenWorkbench()}
+            />
+
+            <SettingsPanel
+              settings={settings}
+              onUpdateServerUrl={handleUpdateServerUrl}
+              onToggleAutostart={handleToggleAutostart}
+            />
+
+            <UnsignedGuideCard platform={settings.platform} />
+          </>
+        )}
+      </main>
+
+      <LogPanel
+        open={logsOpen}
+        logs={logs}
+        onClose={() => setLogsOpen(false)}
+        onClear={handleClearLogs}
+      />
+    </div>
   );
 }
