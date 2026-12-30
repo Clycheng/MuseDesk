@@ -59,6 +59,7 @@ import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 fun MessagesTabScreen(
     state: MuseDeskUiState,
     onSelectWorkspace: (String) -> Unit,
+    onCreateWorkspace: (String, Boolean) -> String?,
     onUpdateSearch: (String) -> Unit,
     onClearSearch: () -> Unit,
     onLoadSchedules: () -> Unit,
@@ -184,10 +185,10 @@ fun MessagesTabScreen(
 
     if (showWorkspaceSheet) {
         WorkspacePickerSheet(
-            workspaces = state.workspaces,
-            selectedWorkspaceId = state.selectedWorkspaceId,
-            onSelect = onSelectWorkspace,
-            onDismiss = { showWorkspaceSheet = false }
+            workspaces = state.workspaces, selectedWorkspaceId = state.selectedWorkspaceId, isSharedMember = state.isSharedMember,
+            workspaceCreating = state.workspaceCreating, workspaceCreateError = state.workspaceCreateError,
+            lastCreatedWorkspaceReqId = state.lastCreatedWorkspaceReqId, onCreateWorkspace = onCreateWorkspace,
+            onSelect = onSelectWorkspace, onDismiss = { showWorkspaceSheet = false }
         )
     }
     if (showSearchSheet) {

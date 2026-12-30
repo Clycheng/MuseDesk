@@ -154,6 +154,7 @@ fun MuseDeskRootApp(
                                     MainTab.MESSAGES -> MessagesTabScreen(
                                         state = state,
                                         onSelectWorkspace = controller::selectWorkspace,
+                                        onCreateWorkspace = controller::createWorkspace,
                                         onUpdateSearch = controller::updateWorkspaceSearch,
                                         onClearSearch = controller::clearWorkspaceSearch,
                                         onLoadSchedules = controller::loadSchedules,
@@ -194,6 +195,7 @@ fun MuseDeskRootApp(
                                         onRevokeInvite = controller::revokeTeamInvite,
                                         onRemoveMember = controller::removeTeamMember,
                                         onUpdateMemberScope = controller::updateTeamMemberScope,
+                                        onCreateWorkspace = controller::createWorkspace,
                                         onShowToast = controller::showToast,
                                         onLogout = controller::logout
                                     )

@@ -16,8 +16,10 @@ import cc.musedesk.app.data.MuseDeskApiClient
 import cc.musedesk.app.data.MuseDeskWsClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,6 +66,7 @@ class MuseDeskController(
     )
     private val searchSchedules = SearchAndSchedulesActions(scope, wsClient::send, _uiState, ::showToast)
     private val docsActions = WorkspaceDocsActions(scope, wsClient::send, _uiState)
+    private var wsCreateTimeoutJob: Job? = null
 
     init {
         if (_uiState.value.isLoggedIn) rest.bootstrapSession()
@@ -91,7 +94,7 @@ class MuseDeskController(
         val host = s.hosts.firstOrNull { it.id == hostId } ?: return
         prefs.setActiveHostId(host.id)
         prefs.setSelectedWorkspaceId("all")
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); cancelWsCreateJob()
         readSyncTracker.reset()
         val cachedSnap = prefs.getCachedHostStateJson(host.id)?.let { ProtocolParser.parseHostState(it) }
         val (hostReadIds, hostReadTs) = ReadSyncHelper.mergeReadCursors(emptyMap(), emptyMap(), cachedSnap?.readCursors.orEmpty())
@@ -131,6 +134,23 @@ class MuseDeskController(
         prefs.setSelectedWorkspaceId(wsId)
         _uiState.update { it.copy(selectedWorkspaceId = wsId, searchQuery = "", searchState = WorkspaceSearchState(), docsState = WorkspaceDocsState()) }
     }
+
+    fun createWorkspace(name: String, switchActive: Boolean = true): String? {
+        val st = _uiState.value
+        val cleanName = name.trim()
+        val fail: (String) -> String? = { msg -> _uiState.update { it.copy(workspaceCreating = false, workspaceCreateError = msg) }; showToast(msg); null }
+        if (st.isSharedMember) return fail("仅主机所有者可新建工作区")
+        if (cleanName.isEmpty()) return fail("请输入空间名称")
+        if (st.wsState != WsConnState.CONNECTED) return fail("主机未连接，无法创建空间")
+        val reqId = "wsc_${UUID.randomUUID().toString().take(12)}"
+        cancelWsCreateJob()
+        _uiState.update { it.copy(workspaceCreating = true, workspaceCreateError = "", pendingWorkspaceCreateReqId = reqId, pendingWorkspaceCreateSwitchActive = switchActive) }
+        val sent = wsClient.send("workspace.create", "", "", WorkspaceCreateHelper.buildCreateWorkspaceBody(reqId, cleanName))
+        if (!sent) return fail("主机未连接，创建请求未发出")
+        wsCreateTimeoutJob = scope.launch { delay(10_000L); _uiState.update { WorkspaceCreateHelper.applyWorkspaceCreateTimeout(it, reqId) } }
+        return reqId
+    }
+    private fun cancelWsCreateJob() { wsCreateTimeoutJob?.cancel(); wsCreateTimeoutJob = null }
     fun loadWorkspaceDocs(query: String = "") = docsActions.loadWorkspaceDocs(query)
     fun readWorkspaceDoc(docId: String) = docsActions.readWorkspaceDoc(docId)
     fun closeWorkspaceDoc() = docsActions.closeWorkspaceDoc()
@@ -267,7 +287,7 @@ class MuseDeskController(
     }
 
     fun logout() {
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); cancelWsCreateJob()
         wsClient.disconnect(emitIdle = true)
         readSyncTracker.reset()
         prefs.clearSession()
@@ -279,7 +299,7 @@ class MuseDeskController(
     }
 
     fun destroy() {
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); cancelWsCreateJob()
         wsClient.disconnect(emitIdle = false)
         scope.cancel()
     }
@@ -303,8 +323,11 @@ class MuseDeskController(
     }
 
     private fun handleWsState(conn: WsConnState, notice: String?) {
-        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else { searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs() }
-        _uiState.update { st -> ControllerActionHelpers.applyWsStateChange(st, conn, notice) }
+        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else { searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); cancelWsCreateJob() }
+        _uiState.update { st ->
+            val next = ControllerActionHelpers.applyWsStateChange(st, conn, notice)
+            if (conn != WsConnState.CONNECTED) WorkspaceCreateHelper.clearPendingOnDisconnect(next) else next
+        }
     }
 
     private fun handleEnvelope(env: JSONObject) {
@@ -312,12 +335,17 @@ class MuseDeskController(
         if (envType == "host.state") {
             env.optJSONObject("body")?.let { prefs.saveCachedHostStateJson(_uiState.value.activeHostId, it) }
         }
+        val prevSelectedWsId = _uiState.value.selectedWorkspaceId
         val reduction = WsEnvelopeReducer.reduce(_uiState.value, env)
         _uiState.value = reduction.state
         if (envType == "workspace.search.result") searchSchedules.onSearchEnvelopeSettled(reduction.state.searchState.loading)
         if (envType == "team.bundle.import.result") searchSchedules.onHubImportSettled()
         if (envType == "doc.list.result") docsActions.onDocListSettled()
         if (envType == "doc.read.result") docsActions.onDocReadSettled(reduction.state.docsState.reading)
+        if (envType == "workspace.create.result") {
+            if (!reduction.state.workspaceCreating) cancelWsCreateJob()
+            if (reduction.state.selectedWorkspaceId != prevSelectedWsId) prefs.setSelectedWorkspaceId(reduction.state.selectedWorkspaceId)
+        }
         if (envType == "host.state" || envType == "thread.read.updated" || reduction.markReadThreadId != null) {
             prefs.setReadCursors(reduction.state.activeHostId, reduction.state.readWatermarks, reduction.state.readTimestamps)
         }
