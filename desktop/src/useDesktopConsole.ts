@@ -38,6 +38,7 @@ export function useDesktopConsole() {
   const [engineEditorOpen, setEngineEditorOpen] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [unbindNotice, setUnbindNotice] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
   const [logsOpen, setLogsOpen] = useState(false);
 
@@ -270,6 +271,25 @@ export function useDesktopConsole() {
     setSettings((prev) => (prev ? { ...prev, autostart: actual } : prev));
   }
 
+  async function handleToggleNotifications(enabled: boolean) {
+    const actual = await desktopApi.setNotificationsEnabled(enabled);
+    setSettings((prev) => (prev ? { ...prev, notificationsEnabled: actual } : prev));
+  }
+
+  async function handleUnbindNode(params: { archiveData: boolean; localOnly: boolean }) {
+    statusEpochRef.current += 1;
+    const result = await desktopApi.unbindNode(params);
+    if (!mountedRef.current) return;
+    commitStatus(result.snapshot);
+    const archiveHint =
+      result.archivedPath && !result.message.includes(result.archivedPath)
+        ? `（旧数据已归档至 ${result.archivedPath}）`
+        : '';
+    setUnbindNotice(`${result.message}${archiveHint}`);
+    const refreshedTenants = await desktopApi.listLocalTenants().catch(() => null);
+    if (refreshedTenants && mountedRef.current) setTenants(refreshedTenants);
+  }
+
   async function handleClearLogs() {
     await desktopApi.clearLogs();
     setLogs([]);
@@ -291,6 +311,8 @@ export function useDesktopConsole() {
     bootError,
     actionError,
     setActionError,
+    unbindNotice,
+    setUnbindNotice,
     busyAction,
     logsOpen,
     setLogsOpen,
@@ -310,6 +332,8 @@ export function useDesktopConsole() {
     handleOpenExternalUrl,
     handleUpdateServerUrl,
     handleToggleAutostart,
+    handleToggleNotifications,
+    handleUnbindNode,
     handleClearLogs,
     dismissUpdateBanner: () => {
       setUpdateInfo(null);

@@ -108,8 +108,7 @@ export function PairForm({
           <div>
             <h2 className="card-title">设备配对</h2>
             <p className="card-subtitle">
-              当前设备已完成绑定；同账号重绑可点右侧重新配对，切换其他账号需先在终端执行{' '}
-              <span className="mono">musedesk-node unbind</span> 解绑。
+              当前设备已完成绑定；同账号重绑可点右侧重新配对，切换其他账号请先在下方「解绑换号」。
             </p>
           </div>
           <button
@@ -136,7 +135,7 @@ export function PairForm({
           <h2 className="card-title">{paired ? '同账号原地重新配对' : '绑定这台电脑'}</h2>
           <p className="card-subtitle">
             {paired
-              ? '用于同一账号更换配对码或恢复绑定（保留本地数据）；如需切换其他账号，请先执行 musedesk-node unbind 解绑。'
+              ? '用于同一账号更换配对码或恢复绑定（保留本地数据）；如需切换其他账号，请先在下方「解绑换号」中完成解绑。'
               : '在工作台「节点管理 → 添加设备」获取 8 位配对码，提交后会自动启动本地节点。'}
           </p>
         </div>

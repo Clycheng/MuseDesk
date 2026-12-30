@@ -7,10 +7,12 @@ import { OnboardingBar } from './components/OnboardingBar';
 import { PairForm } from './components/PairForm';
 import { SettingsPanel } from './components/SettingsPanel';
 import { StatusCard } from './components/StatusCard';
+import { UnbindSection } from './components/UnbindSection';
 import { UnsignedGuideCard } from './components/UnsignedGuideCard';
 import { UpdateBanner } from './components/UpdateBanner';
 import { formatBytes } from './enginePresets';
 import { useDesktopConsole } from './useDesktopConsole';
+import { useUpdateDownload } from './useUpdateDownload';
 
 function BrandMark() {
   return (
@@ -50,7 +52,9 @@ function scrollToSection(id: string) {
 
 export function App() {
   const c = useDesktopConsole();
+  const download = useUpdateDownload();
   const stderrCount = c.logs.filter((entry) => entry.stream === 'stderr').length;
+  const isPaired = Boolean(c.status && c.status.paired && c.status.status !== 'notPaired');
 
   function handleOpenEngineSetup() {
     c.setEngineEditorOpen(true);
@@ -108,9 +112,16 @@ export function App() {
           showUpToDate={c.showUpToDate}
           updateError={c.updateError}
           checking={c.checkingUpdate}
-          onRetryCheck={() => void c.handleCheckForUpdates(true)}
+          download={download}
+          onRetryCheck={() => {
+            download.reset();
+            void c.handleCheckForUpdates(true);
+          }}
           onOpenExternalUrl={(url) => void c.handleOpenExternalUrl(url)}
-          onDismiss={c.dismissUpdateBanner}
+          onDismiss={() => {
+            download.reset();
+            c.dismissUpdateBanner();
+          }}
         />
 
         {c.maintenance?.shouldShowLowDiskNotice && (
@@ -136,6 +147,19 @@ export function App() {
               </button>
             </div>
           </section>
+        )}
+
+        {c.unbindNotice && (
+          <div className="alert alert-success" role="status">
+            <span className="alert-text">{c.unbindNotice}</span>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => c.setUnbindNotice(null)}
+            >
+              知道了
+            </button>
+          </div>
         )}
 
         {!c.status || !c.settings ? (
@@ -166,11 +190,18 @@ export function App() {
             />
 
             <PairForm
-              paired={c.status.paired && c.status.status !== 'notPaired'}
+              paired={isPaired}
               defaultServerUrl={c.settings.serverUrl}
               onPair={c.handlePair}
               onOpenWorkbench={() => void c.handleOpenWorkbench()}
             />
+
+            {isPaired && (
+              <UnbindSection
+                isExternalRunning={c.status.status === 'externalRunning'}
+                onUnbind={c.handleUnbindNode}
+              />
+            )}
 
             <EnginesPanel
               summary={c.engines}
@@ -200,9 +231,15 @@ export function App() {
             <SettingsPanel
               settings={c.settings}
               checkingUpdate={c.checkingUpdate}
-              onCheckUpdates={() => void c.handleCheckForUpdates(true)}
+              onCheckUpdates={() => {
+                download.reset();
+                void c.handleCheckForUpdates(true);
+              }}
               onUpdateServerUrl={c.handleUpdateServerUrl}
               onToggleAutostart={c.handleToggleAutostart}
+              onToggleNotifications={c.handleToggleNotifications}
+              onExportDiagnostics={() => desktopApi.exportDiagnostics()}
+              onOpenLocalFile={(path, reveal) => desktopApi.openDownloadedFile(path, reveal)}
             />
 
             <UnsignedGuideCard platform={c.settings.platform} />

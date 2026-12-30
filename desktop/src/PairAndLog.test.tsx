@@ -41,7 +41,7 @@ function makeSettings(overrides: Partial<DesktopSettings> = {}): DesktopSettings
     serverUrl: 'https://musedesk.cc',
     musedeskHome: '/tmp/musedesk-desktop-test',
     autostart: false,
-    appVersion: '0.6.51',
+    appVersion: '0.6.52',
     platform: 'macos',
     ...overrides,
   };
@@ -87,7 +87,7 @@ describe('Wave D1 P0-3 and P2 frontend regressions', () => {
       if (cmd === 'get_settings') return makeSettings();
       if (cmd === 'get_logs') return [];
       if (cmd === 'pair_node') {
-        throw 'HTTP 409: 设备已绑定其他账号\n请先执行 musedesk-node unbind 解绑';
+        throw 'HTTP 409: 设备已绑定其他账号\n请先在桌面端「解绑换号」后再重新绑定';
       }
       return null;
     });
@@ -97,7 +97,8 @@ describe('Wave D1 P0-3 and P2 frontend regressions', () => {
     });
     await flush();
 
-    expect(container.textContent).toContain('musedesk-node unbind');
+    expect(container.textContent).toContain('解绑换号');
+    expect(container.textContent).not.toContain('musedesk-node unbind');
 
     const repairBtn = Array.from(container.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === '重新配对',
@@ -134,7 +135,7 @@ describe('Wave D1 P0-3 and P2 frontend regressions', () => {
       force: true,
     });
     expect(container.textContent).toContain('HTTP 409: 设备已绑定其他账号');
-    expect(container.textContent).toContain('musedesk-node unbind');
+    expect(container.textContent).toContain('解绑换号');
   });
 
   it('auto-scrolls LogPanel when ring buffer is full (length stays 200) and new seq arrives', async () => {

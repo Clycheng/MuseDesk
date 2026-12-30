@@ -36,6 +36,7 @@ export interface DesktopSettings {
   serverUrl: string;
   musedeskHome: string;
   autostart: boolean;
+  notificationsEnabled?: boolean;
   appVersion: string;
   platform: string;
 }
@@ -178,6 +179,48 @@ export interface UpdateCheckResult {
   checkedAtMs: number;
 }
 
+export type UpdateDownloadStatus =
+  | 'started'
+  | 'downloading'
+  | 'verifying'
+  | 'verified'
+  | 'cancelled'
+  | 'failed';
+
+export interface UpdateDownloadProgress {
+  status: UpdateDownloadStatus | string;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  fileName: string;
+  filePath: string | null;
+  sha256: string | null;
+  error: string | null;
+}
+
+export interface DownloadedUpdateResult {
+  filePath: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  verified: boolean;
+}
+
+export interface UnbindResult {
+  snapshot: NodeStatusSnapshot;
+  archivedPath: string | null;
+  localOnly: boolean;
+  message: string;
+}
+
+export interface DiagnosticsExportResult {
+  filePath: string;
+  fileName: string;
+  sizeBytes: number;
+  logCount: number;
+  generatedAtMs: number;
+}
+
 export const desktopApi = {
   getStatus: () => invoke<NodeStatusSnapshot>('get_status'),
   getLogs: () => invoke<LogEntry[]>('get_logs'),
@@ -212,10 +255,27 @@ export const desktopApi = {
   dismissLowDiskNotice: () => invoke<number>('dismiss_low_disk_notice'),
   checkForUpdates: (force = false) =>
     invoke<UpdateCheckResult | null>('check_for_updates', { force }),
+  downloadUpdate: (url: string, expectedSha256: string) =>
+    invoke<DownloadedUpdateResult>('download_update', { url, expectedSha256 }),
+  cancelUpdateDownload: () => invoke<boolean>('cancel_update_download'),
+  openDownloadedFile: (path: string, revealInFolder = false) =>
+    invoke<void>('open_downloaded_file', { path, revealInFolder }),
+  unbindNode: (params?: { archiveData?: boolean; localOnly?: boolean }) =>
+    invoke<UnbindResult>('unbind_node', {
+      archiveData: params?.archiveData ?? false,
+      localOnly: params?.localOnly ?? false,
+    }),
+  exportDiagnostics: () => invoke<DiagnosticsExportResult>('export_diagnostics'),
+  setNotificationsEnabled: (enabled: boolean) =>
+    invoke<boolean>('set_notifications_enabled', { enabled }),
   onStatusChange: (cb: (snapshot: NodeStatusSnapshot) => void): Promise<UnlistenFn> =>
     listen<NodeStatusSnapshot>('sidecar://status', (event) => cb(event.payload)),
   onLogEntry: (cb: (entry: LogEntry) => void): Promise<UnlistenFn> =>
     listen<LogEntry>('sidecar://log', (event) => cb(event.payload)),
+  onUpdateDownloadProgress: (
+    cb: (progress: UpdateDownloadProgress) => void,
+  ): Promise<UnlistenFn> =>
+    listen<UpdateDownloadProgress>('updater://progress', (event) => cb(event.payload)),
 };
 
 export const STATUS_LABELS: Record<NodeStatusKind, string> = {

@@ -1,4 +1,5 @@
 use crate::commands::ensure_control_window;
+use crate::commands_d4;
 use crate::config;
 use crate::maintenance::{
     self, MaintenanceConfig, MaintenanceReport, MaintenanceStatusPayload, MaintenanceSubcommand,
@@ -10,11 +11,13 @@ use tauri::{AppHandle, State, WebviewWindow};
 
 #[tauri::command]
 pub async fn maintenance_status(
+    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<MaintenanceStatusPayload, String> {
     ensure_control_window(&window)?;
     let sidecar = Arc::clone(&state.sidecar);
+    let d4 = Arc::clone(&state.d4);
     let home = sidecar.musedesk_home().to_path_buf();
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -25,6 +28,7 @@ pub async fn maintenance_status(
         let now = updater::now_epoch_ms();
         let should_show =
             maintenance::should_show_low_disk_notice(&report, cfg.last_low_disk_notice_at, now);
+        commands_d4::maybe_notify_low_disk(&app, &home, &d4, should_show, now);
         Ok(MaintenanceStatusPayload {
             report,
             should_show_low_disk_notice: should_show,
@@ -130,6 +134,7 @@ pub async fn check_for_updates(
     ensure_control_window(&window)?;
     let current_version = app.package_info().version.to_string();
     let home = state.sidecar.musedesk_home().to_path_buf();
+    let d4 = Arc::clone(&state.d4);
     let is_forced = force.unwrap_or(false);
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -143,6 +148,7 @@ pub async fn check_for_updates(
         let _ = config::update_desktop_config(&home, |c| {
             c.last_update_check_at = checked_at;
         });
+        commands_d4::maybe_notify_new_version(&app, &home, &d4, &result);
         Ok(Some(result))
     })
     .await
