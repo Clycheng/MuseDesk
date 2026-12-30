@@ -20,10 +20,12 @@ class AccountPoolActions(
 ) {
     private var probeTimeoutJob: Job? = null
     private var switchTimeoutJob: Job? = null
+    val archive: ArchiveSessionsActions = ArchiveSessionsActions(scope, sendWs, uiState)
 
     fun cancelAllJobs() {
         probeTimeoutJob?.cancel(); probeTimeoutJob = null
         switchTimeoutJob?.cancel(); switchTimeoutJob = null
+        archive.cancelAllJobs()
     }
 
     fun onAccountsStateSettled() {
@@ -122,10 +124,11 @@ class AccountPoolActions(
         return true
     }
 
-    fun asSheetActions(): AccountPoolSheetActions = AccountPoolSheetActions(
+    fun asSheetActions(onOpenArchive: () -> Unit = {}): AccountPoolSheetActions = AccountPoolSheetActions(
         onRefresh = { loadAccounts() },
         onProbe = { eng, aid -> probeAccounts(eng, aid) },
         onSetActive = { eng, aid -> setActiveAccount(eng, aid) },
-        onSetAutoRotate = { en -> setAutoRotate(en) }
+        onSetAutoRotate = { en -> setAutoRotate(en) },
+        onOpenArchive = onOpenArchive
     )
 }

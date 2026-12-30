@@ -38,6 +38,7 @@ import cc.musedesk.app.core.AccountPoolSheetActions
 import cc.musedesk.app.core.ThemeMode
 import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.core.formatAccountPoolEntryTrailing
+import cc.musedesk.app.core.formatArchiveEntryTrailing
 import cc.musedesk.app.state.HostMaintenanceHelper
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.state.NodeUpgradeHelper
@@ -246,6 +247,8 @@ fun ProfileTabScreen(
                             trailingColor = if (state.accountPool.autoRotate) colors.accent else colors.inkSecondary,
                             onClick = { showAccountPoolSheet = true }
                         )
+                        HairlineDivider(startIndent = 16.dp)
+                        SettingRow("历史 CLI 会话档案馆", formatArchiveEntryTrailing(state.archiveState), onClick = accountPoolActions.onOpenArchive)
                         HairlineDivider(startIndent = 16.dp)
                         SettingRow(
                             title = "团队管理中心",

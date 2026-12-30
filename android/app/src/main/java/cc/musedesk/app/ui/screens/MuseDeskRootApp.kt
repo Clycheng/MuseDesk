@@ -71,6 +71,7 @@ fun MuseDeskRootApp(
 ) {
     val state by controller.uiState.collectAsState()
     val voiceState by voiceController.state.collectAsState()
+    var showArchiveSheet by remember { mutableStateOf(false) }
 
     val bannerNotice = state.toastMessage.ifBlank { voiceState.errorHint }
     LaunchedEffect(bannerNotice) {
@@ -248,7 +249,7 @@ fun MuseDeskRootApp(
                                         onToggleMaintenanceAuto = controller::updateMaintenanceAutoEnabled,
                                         onTriggerNodeUpgrade = controller::triggerNodeUpgrade,
                                         onResetNodeUpgrade = controller::resetNodeUpgrade,
-                                        accountPoolActions = controller.accountPoolActions.asSheetActions(),
+                                        accountPoolActions = controller.accountPoolActions.asSheetActions(onOpenArchive = { showArchiveSheet = true }),
                                         onShowToast = controller::showToast,
                                         onLogout = controller::logout
                                     )
@@ -260,6 +261,14 @@ fun MuseDeskRootApp(
                                 approvalCount = state.approvalBadgeCount(),
                                 onSelectTab = controller::selectTab
                             )
+                            if (showArchiveSheet && !state.isNonOwner) {
+                                ArchiveSessionsSheet(
+                                    state = state,
+                                    actions = controller.accountPoolActions.archive.asSheetActions(),
+                                    onOpenThread = controller::openThread,
+                                    onDismiss = { showArchiveSheet = false }
+                                )
+                            }
                         }
                     }
                 }
