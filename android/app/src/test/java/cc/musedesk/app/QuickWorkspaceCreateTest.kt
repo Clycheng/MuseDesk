@@ -138,4 +138,18 @@ class QuickWorkspaceCreateTest {
 
         assertNull(ProtocolParser.parseWorkspaceSummary(JSONObject().put("name", "no-id")))
     }
+
+    @Test
+    fun resolveInviteScopeAutoSelectIgnoresStaleHistoryAndSelectsFreshCreation() {
+        // Opening TeamInviteSheet with a pre-existing historical reqId must NOT overwrite selection
+        assertNull(WorkspaceCreateHelper.resolveInviteScopeAutoSelect("wsc_old_a", "wsc_old_a", "ws_a"))
+        // Blank reqId or blank workspaceId must NOT overwrite selection
+        assertNull(WorkspaceCreateHelper.resolveInviteScopeAutoSelect("", "", "ws_a"))
+        assertNull(WorkspaceCreateHelper.resolveInviteScopeAutoSelect("wsc_old_a", "wsc_new_b", ""))
+        // Fresh workspace created inside TeamInviteSheet MUST auto-select the newly created workspace
+        assertEquals(
+            "ws_fresh_c",
+            WorkspaceCreateHelper.resolveInviteScopeAutoSelect("wsc_old_a", "wsc_new_c", "ws_fresh_c")
+        )
+    }
 }

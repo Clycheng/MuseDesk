@@ -103,4 +103,15 @@ object WorkspaceCreateHelper {
             pendingWorkspaceCreateReqId = ""
         )
     }
+
+    fun resolveInviteScopeAutoSelect(
+        handledReqId: String,
+        settledReqId: String,
+        createdWorkspaceId: String
+    ): String? {
+        val settled = settledReqId.trim()
+        val wsId = createdWorkspaceId.trim()
+        if (settled.isEmpty() || wsId.isEmpty() || settled == handledReqId.trim()) return null
+        return wsId
+    }
 }

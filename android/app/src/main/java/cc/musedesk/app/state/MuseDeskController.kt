@@ -138,7 +138,7 @@ class MuseDeskController(
     fun createWorkspace(name: String, switchActive: Boolean = true): String? {
         val st = _uiState.value
         val cleanName = name.trim()
-        val fail: (String) -> String? = { msg -> _uiState.update { it.copy(workspaceCreating = false, workspaceCreateError = msg) }; showToast(msg); null }
+        val fail: (String) -> String? = { msg -> _uiState.update { it.copy(workspaceCreating = false, workspaceCreateError = msg, pendingWorkspaceCreateReqId = "") }; showToast(msg); null }
         if (st.isSharedMember) return fail("仅主机所有者可新建工作区")
         if (cleanName.isEmpty()) return fail("请输入空间名称")
         if (st.wsState != WsConnState.CONNECTED) return fail("主机未连接，无法创建空间")

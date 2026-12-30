@@ -41,6 +41,7 @@ import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.TeamManagementHelper
 import cc.musedesk.app.core.TeamMemberItem
 import cc.musedesk.app.state.MuseDeskUiState
+import cc.musedesk.app.state.WorkspaceCreateHelper
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.InsetGroupedCard
 import cc.musedesk.app.ui.components.SheetHandleBar
@@ -68,10 +69,11 @@ fun TeamInviteSheet(
     var editSubmitting by remember { mutableStateOf(false) }
     var editError by remember { mutableStateOf("") }
     var removingMember by remember { mutableStateOf<TeamMemberItem?>(null) }
+    var handledCreatedReqId by remember { mutableStateOf(state.lastCreatedWorkspaceReqId) }
     LaunchedEffect(state.activeHostId) { onLoadAccess() }
     LaunchedEffect(state.lastCreatedWorkspaceReqId) {
-        if (state.lastCreatedWorkspaceReqId.isNotBlank() && state.lastCreatedWorkspaceId.isNotBlank()) {
-            scopeType = "workspace"; selectedScopeId = state.lastCreatedWorkspaceId
+        WorkspaceCreateHelper.resolveInviteScopeAutoSelect(handledCreatedReqId, state.lastCreatedWorkspaceReqId, state.lastCreatedWorkspaceId)?.let { newWsId ->
+            handledCreatedReqId = state.lastCreatedWorkspaceReqId; scopeType = "workspace"; selectedScopeId = newWsId
         }
     }
 
