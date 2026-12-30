@@ -53,6 +53,21 @@ object AgentControlHelper {
     fun buildClearThreadBody(threadId: String): JSONObject =
         JSONObject().put("threadId", threadId.trim())
 
+    fun buildQueueSteerBody(): JSONObject = JSONObject()
+
+    fun buildQueueRemoveBody(messageId: String): JSONObject =
+        JSONObject().put("messageId", messageId.trim())
+
+    fun buildQueueClearBody(): JSONObject = JSONObject()
+
+    fun reduceThreadQueueUpdated(state: MuseDeskUiState, body: JSONObject, envThreadId: String = ""): EnvelopeReduction {
+        val tid = body.optString("threadId", envThreadId).trim()
+        if (tid.isEmpty()) return EnvelopeReduction(state)
+        val items = cc.musedesk.app.core.ProtocolParser.parseQueuedMessages(body.optJSONArray("items"))
+        val nextThreads = state.threads.map { th -> if (th.id == tid) th.copy(queuedMessages = items) else th }
+        return EnvelopeReduction(state.copy(threads = nextThreads))
+    }
+
     fun buildSwitchEngineBody(agentId: String, engine: String): JSONObject =
         JSONObject().put("agentId", agentId.trim()).put("engine", engine.trim())
 
@@ -89,7 +104,8 @@ object AgentControlHelper {
                     lastMessageFrom = "",
                     lastMessagePreview = "",
                     runStatus = "idle",
-                    typingAgentIds = emptyList()
+                    typingAgentIds = emptyList(),
+                    queuedMessages = emptyList()
                 )
             } else th
         }

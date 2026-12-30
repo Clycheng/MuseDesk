@@ -144,6 +144,11 @@ fun MuseDeskRootApp(
                             onOpenDiff = { if (!state.isNonOwner) showDiffSheet = true },
                             onInterrupt = { controller.agentControl.interruptThread(thread.id) },
                             onClearThread = { controller.agentControl.clearThread(thread.id) },
+                            queueCallbacks = ThreadQueueCallbacks(
+                                onSteerNow = { controller.agentControl.steerQueueNow(thread.id) },
+                                onRemoveItem = { mid -> controller.agentControl.removeQueuedMessage(thread.id, mid) },
+                                onClearAll = { controller.agentControl.clearThreadQueue(thread.id) }
+                            ),
                             onSpeakMessage = voiceController::speakSummary,
                             onStopSpeak = voiceController::stopSpeaking,
                             onVoicePressDown = voiceController::startListening,

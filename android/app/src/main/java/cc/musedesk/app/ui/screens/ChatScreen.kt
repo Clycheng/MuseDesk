@@ -79,6 +79,7 @@ fun ChatScreen(
     onOpenDiff: () -> Unit,
     onInterrupt: () -> Unit,
     onClearThread: () -> Unit,
+    queueCallbacks: ThreadQueueCallbacks,
     onSpeakMessage: (String, String) -> Unit,
     onStopSpeak: () -> Unit,
     onVoicePressDown: () -> Unit,
@@ -282,6 +283,13 @@ fun ChatScreen(
                     }
                 }
             }
+
+            ThreadQueueBar(
+                items = thread.queuedMessages,
+                canControl = !state.isNonOwner,
+                isConnected = state.wsState == cc.musedesk.app.core.WsConnState.CONNECTED,
+                callbacks = queueCallbacks
+            )
 
             ChatInputBar(
                 text = draftText,
