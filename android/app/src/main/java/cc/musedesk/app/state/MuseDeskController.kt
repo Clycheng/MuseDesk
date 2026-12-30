@@ -9,6 +9,7 @@ import cc.musedesk.app.core.OutgoingImageAttachment
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.ScheduleSheetActions
 import cc.musedesk.app.core.ThemeMode
+import cc.musedesk.app.core.WorkspaceDocsSheetActions
 import cc.musedesk.app.core.WorkspaceDocsState
 import cc.musedesk.app.core.WorkspaceSearchState
 import cc.musedesk.app.core.WsConnState
@@ -151,9 +152,7 @@ class MuseDeskController(
         return reqId
     }
     private fun cancelWsCreateJob() { wsCreateTimeoutJob?.cancel(); wsCreateTimeoutJob = null }
-    fun loadWorkspaceDocs(query: String = "") = docsActions.loadWorkspaceDocs(query)
-    fun readWorkspaceDoc(docId: String) = docsActions.readWorkspaceDoc(docId)
-    fun closeWorkspaceDoc() = docsActions.closeWorkspaceDoc()
+    fun workspaceDocsSheetActions() = WorkspaceDocsSheetActions(docsActions::loadWorkspaceDocs, docsActions::readWorkspaceDoc, docsActions::closeWorkspaceDoc, { t, c, p -> docsActions.saveWorkspaceDoc(t, c, p) }, { id, p -> docsActions.pinWorkspaceDoc(id, p) }, docsActions::clearSaveError)
     fun updateWorkspaceSearch(query: String) = searchSchedules.updateWorkspaceSearch(query)
     fun clearWorkspaceSearch() = searchSchedules.clearWorkspaceSearch()
     fun scheduleSheetActions() = ScheduleSheetActions(searchSchedules::loadSchedules, searchSchedules::toggleSchedule, searchSchedules::runScheduleNow, { searchSchedules.upsertSchedule(it) }, { searchSchedules.deleteSchedule(it) }, searchSchedules::clearScheduleSaveError)
@@ -221,12 +220,7 @@ class MuseDeskController(
         if (existing != null) {
             openThread(existing.id)
         } else {
-            val synced = wsClient.send(
-                "host.sync",
-                "",
-                "",
-                JSONObject().put("capabilities", JSONArray().put("paged_history_v1"))
-            )
+            val synced = wsClient.send("host.sync", "", "", JSONObject().put("capabilities", JSONArray().put("paged_history_v1")))
             showToast(if (synced) "正在同步该成员私聊会话，请稍候重试" else "主机未连接，无法同步会话")
         }
     }
@@ -350,6 +344,7 @@ class MuseDeskController(
         if (envType == "team.bundle.import.result") searchSchedules.onHubImportSettled()
         if (envType == "doc.list.result") docsActions.onDocListSettled()
         if (envType == "doc.read.result") docsActions.onDocReadSettled(reduction.state.docsState.reading)
+        if (envType == "doc.save.result") docsActions.onDocSaveSettled()
         if (HostMaintenanceHelper.isMaintenanceEnvelope(envType)) maintenanceActions.onSettled()
         if (envType == "node.upgrade.progress") nodeUpgradeActions.onProgressReceived(reduction.state.nodeUpgradeState.phase)
         if (envType == "host.state" && nodeUpgradeActions.completeAfterReconnectIfRestarting()) rest.refreshHosts(autoConnect = false)
