@@ -66,7 +66,8 @@ object SearchAndSchedulesHelper {
         "accounts.action.result" -> AccountPoolReducer.reduceAccountActionResult(state, body)
         "archive.list.result", "archive.preview.result", "archive.adopt.result" ->
             ArchiveSessionsReducer.reduceArchiveEnvelope(state, type, body)
-        "channels.status.result", "channels.status.push", "channels.feishu.result" ->
+        "channels.status.result", "channels.status.push", "channels.feishu.result",
+        "channels.weixin.qr.result", "channels.weixin.poll.result" ->
             ChannelsControlReducer.reduceChannelsEnvelope(state, type, body)
         "skills.updated", "skill.sync.result" ->
             SkillsReducer.reduceSkillsEnvelope(state, type, body)
