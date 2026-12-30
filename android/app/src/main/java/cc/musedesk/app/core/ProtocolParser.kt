@@ -191,21 +191,23 @@ object ProtocolParser {
         return out
     }
 
-    private fun parseWorkspaces(arr: JSONArray?): List<WorkspaceSummary> {
+    internal fun parseWorkspaceSummary(w: JSONObject?): WorkspaceSummary? {
+        if (w == null) return null
+        val id = w.optString("id", "").trim()
+        if (id.isEmpty()) return null
+        return WorkspaceSummary(
+            id = id,
+            name = w.optString("name", id).trim().ifEmpty { id },
+            rootPath = w.optString("rootPath", ""),
+            accentColor = w.optString("accentColor", "#007AFF").ifBlank { "#007AFF" }
+        )
+    }
+
+    internal fun parseWorkspaces(arr: JSONArray?): List<WorkspaceSummary> {
         if (arr == null) return emptyList()
         val out = ArrayList<WorkspaceSummary>(arr.length())
         for (i in 0 until arr.length()) {
-            val w = arr.optJSONObject(i) ?: continue
-            val id = w.optString("id", "").trim()
-            if (id.isEmpty()) continue
-            out.add(
-                WorkspaceSummary(
-                    id = id,
-                    name = w.optString("name", id).trim().ifEmpty { id },
-                    rootPath = w.optString("rootPath", ""),
-                    accentColor = w.optString("accentColor", "#007AFF").ifBlank { "#007AFF" }
-                )
-            )
+            parseWorkspaceSummary(arr.optJSONObject(i))?.let { out.add(it) }
         }
         return out
     }

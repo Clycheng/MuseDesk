@@ -40,6 +40,11 @@ import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 fun WorkspacePickerSheet(
     workspaces: List<WorkspaceSummary>,
     selectedWorkspaceId: String,
+    isSharedMember: Boolean = false,
+    workspaceCreating: Boolean = false,
+    workspaceCreateError: String = "",
+    lastCreatedWorkspaceReqId: String = "",
+    onCreateWorkspace: ((String, Boolean) -> String?)? = null,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -57,6 +62,17 @@ fun WorkspacePickerSheet(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
             )
+            if (!isSharedMember && onCreateWorkspace != null) {
+                QuickWorkspaceInlineForm(
+                    triggerLabel = "+ 新建空间",
+                    creating = workspaceCreating,
+                    errorText = workspaceCreateError,
+                    settledRequestId = lastCreatedWorkspaceReqId,
+                    onCreate = { name -> onCreateWorkspace(name, true) },
+                    onCreated = { onDismiss() },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
             WorkspaceOptionRow(
                 title = "全部空间",
                 subtitle = "汇总展示所有项目群聊与全局秘书",

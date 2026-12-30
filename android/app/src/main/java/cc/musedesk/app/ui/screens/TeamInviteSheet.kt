@@ -41,6 +41,7 @@ import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.TeamManagementHelper
 import cc.musedesk.app.core.TeamMemberItem
 import cc.musedesk.app.state.MuseDeskUiState
+import cc.musedesk.app.state.WorkspaceCreateHelper
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.InsetGroupedCard
 import cc.musedesk.app.ui.components.SheetHandleBar
@@ -56,24 +57,25 @@ fun TeamInviteSheet(
     onRevokeInvite: (String) -> Unit,
     onRemoveMember: (String) -> Unit,
     onUpdateMemberScope: (memberId: String, scopeType: String, scopeId: String, scopeName: String, onResult: (Boolean, String) -> Unit) -> Unit,
+    onCreateWorkspace: (name: String, switchActive: Boolean) -> String?,
     onCopiedToast: (String) -> Unit
 ) {
     if (state.isSharedMember) return
     val colors = LocalMuseDeskColors.current
     val clipboard = LocalClipboardManager.current
     var scopeType by remember { mutableStateOf("workspace") }
-    var selectedScopeId by remember(state.selectedWorkspaceId) {
-        mutableStateOf(
-            if (state.selectedWorkspaceId == "all") ProtocolParser.GENERAL_WORKSPACE_ID
-            else state.selectedWorkspaceId
-        )
-    }
+    var selectedScopeId by remember(state.selectedWorkspaceId) { mutableStateOf(if (state.selectedWorkspaceId == "all") ProtocolParser.GENERAL_WORKSPACE_ID else state.selectedWorkspaceId) }
     var editingMember by remember { mutableStateOf<TeamMemberItem?>(null) }
     var editSubmitting by remember { mutableStateOf(false) }
     var editError by remember { mutableStateOf("") }
     var removingMember by remember { mutableStateOf<TeamMemberItem?>(null) }
-
+    var handledCreatedReqId by remember { mutableStateOf(state.lastCreatedWorkspaceReqId) }
     LaunchedEffect(state.activeHostId) { onLoadAccess() }
+    LaunchedEffect(state.lastCreatedWorkspaceReqId) {
+        WorkspaceCreateHelper.resolveInviteScopeAutoSelect(handledCreatedReqId, state.lastCreatedWorkspaceReqId, state.lastCreatedWorkspaceId)?.let { newWsId ->
+            handledCreatedReqId = state.lastCreatedWorkspaceReqId; scopeType = "workspace"; selectedScopeId = newWsId
+        }
+    }
 
     val workspaceChoices = remember(state.workspaces) { TeamManagementHelper.buildWorkspaceScopeOptions(state.workspaces) }
     val groupChoices = remember(state.threads) { TeamManagementHelper.buildGroupScopeOptions(state.threads) }
@@ -149,10 +151,7 @@ fun TeamInviteSheet(
                 activeChoices.forEachIndexed { idx, opt ->
                     val chosen = opt.id == resolvedChoice.id
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedScopeId = opt.id }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().clickable { selectedScopeId = opt.id }.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(opt.name, color = colors.inkPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -160,6 +159,15 @@ fun TeamInviteSheet(
                     }
                     if (idx < activeChoices.lastIndex) HairlineDivider(startIndent = 14.dp)
                 }
+            }
+            if (scopeType == "workspace") {
+                QuickWorkspaceInlineForm(
+                    triggerLabel = "+ 新建专属空间",
+                    creating = state.workspaceCreating,
+                    errorText = state.workspaceCreateError,
+                    settledRequestId = state.lastCreatedWorkspaceReqId,
+                    onCreate = { name -> onCreateWorkspace(name, false) }
+                )
             }
 
             Button(
