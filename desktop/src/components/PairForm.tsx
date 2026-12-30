@@ -95,7 +95,7 @@ export function PairForm({
 
   if (paired && !expanded) {
     return (
-      <section className="card" aria-label="设备配对">
+      <section id="section-pair" className="card" aria-label="设备配对">
         {successMsg && (
           <div className="alert alert-success" role="status">
             <span className="alert-text">{successMsg}</span>
@@ -130,7 +130,7 @@ export function PairForm({
   }
 
   return (
-    <section className="card" aria-label="设备配对">
+    <section id="section-pair" className="card" aria-label="设备配对">
       <div className="card-header">
         <div>
           <h2 className="card-title">{paired ? '同账号原地重新配对' : '绑定这台电脑'}</h2>
