@@ -430,4 +430,38 @@ describe('Wave 6S US-03O6 HostMaintenanceSection & maintenance store slice', () 
     expect(extractText(offlineBlock)).toContain('musedesk-node maintenance dry-run --json');
     expect(extractText(offlineBlock)).toContain('musedesk-node maintenance clean --json');
   });
+
+  it('Wave 6U: highlights on focusMaintenance, renders lastAuditSummary/lastRunAt, and toggles collapsible CLI commands when online', () => {
+    const richState: HostMaintenanceState = {
+      status: 'ready',
+      report: {
+        ...SAMPLE_REPORT,
+        lastAuditSummary: '已释放 180 MB（清理 2 个托管 worktree，跳过 1 个活跃）',
+      },
+    };
+    const renderRich = () =>
+      renderHooked(() =>
+        HostMaintenanceSection({
+          open: true,
+          host: OWNER_HOST,
+          maintenanceState: richState,
+          focusMaintenance: true,
+        }),
+      );
+
+    // 1. First render triggers focusMaintenance effect -> next render exposes data-focused="true"
+    let tree = renderRich();
+    expect(extractText(findByTestId(tree, 'host-maintenance-audit-summary'))).toContain('已释放 180 MB');
+    expect(extractText(findByTestId(tree, 'host-maintenance-audit-summary'))).toContain('上次维护');
+    expect(findByTestId(tree, 'host-maintenance-cli-panel')).toBeNull();
+
+    // 2. Toggle collapsible CLI panel while online
+    (findByTestId(tree, 'host-maintenance-cli-toggle')?.props.onClick as () => void)();
+    tree = renderRich();
+    expect(findByTestId(tree, 'host-maintenance-section')?.props['data-focused']).toBe('true');
+    const cliPanel = findByTestId(tree, 'host-maintenance-cli-panel');
+    expect(cliPanel).toBeTruthy();
+    expect(extractText(cliPanel)).toContain('musedesk-node maintenance dry-run --json');
+    expect(extractText(cliPanel)).toContain('musedesk-node maintenance clean --json');
+  });
 });

@@ -31,6 +31,7 @@ export function HostDetailModal({
   upgradeState,
   diagnosticsState,
   maintenanceState,
+  focusMaintenance = false,
   onTriggerUpgrade,
   onRequestDiagnostics,
   onRequestMaintenanceStatus,
@@ -51,6 +52,7 @@ export function HostDetailModal({
   upgradeState?: NodeUpgradeState;
   diagnosticsState?: HostDiagnosticsState;
   maintenanceState?: HostMaintenanceState;
+  focusMaintenance?: boolean;
   onTriggerUpgrade?: () => void;
   onRequestDiagnostics?: () => void;
   onRequestMaintenanceStatus?: () => void;
@@ -247,6 +249,7 @@ export function HostDetailModal({
           open={open}
           host={host}
           maintenanceState={maintenanceState}
+          focusMaintenance={focusMaintenance}
           onRequestStatus={onRequestMaintenanceStatus}
           onRunDryRun={onRunMaintenanceDryRun}
           onRunClean={onRunMaintenanceClean}

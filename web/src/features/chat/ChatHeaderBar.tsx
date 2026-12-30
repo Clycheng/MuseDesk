@@ -84,6 +84,7 @@ export interface ChatHeaderBarProps {
   onOpenFiles: () => void;
   onOpenDocs: () => void;
   onOpenDiff: () => void;
+  onOpenHostMaintenance?: () => void;
 }
 
 export function ChatHeaderBar({
@@ -136,6 +137,7 @@ export function ChatHeaderBar({
   onOpenFiles,
   onOpenDocs,
   onOpenDiff,
+  onOpenHostMaintenance,
 }: ChatHeaderBarProps) {
   const { pick } = useT();
   useRegisterMobileSidebarOpener(onOpenSidebar);
@@ -367,6 +369,7 @@ export function ChatHeaderBar({
         onOpenFiles={onOpenFiles}
         onOpenDocs={onOpenDocs}
         onOpenDiff={onOpenDiff}
+        onOpenHostMaintenance={onOpenHostMaintenance}
       />
     </header>
     {user && activeHost && (

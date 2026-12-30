@@ -7,6 +7,7 @@ import type { GenesisSessionView } from '@/stores/useWorkspaceStore';
 import { ContextHealthPill } from '@/components/ContextHealthPill';
 import { GenesisFloatingPill } from '@/components/GenesisFloatingPill';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { LowDiskAlertPill } from '@/components/LowDiskAlertPill';
 import { NotificationBell } from '@/components/NotificationBell';
 import { WorkspaceIsolationBar } from '@/components/WorkspaceIsolationBar';
 import { ChatHeaderOverflowMenu } from '@/features/chat/ChatHeaderOverflowMenu';
@@ -70,6 +71,7 @@ export interface ChatHeaderActionsProps {
   onOpenFiles: () => void;
   onOpenDocs: () => void;
   onOpenDiff: () => void;
+  onOpenHostMaintenance?: () => void;
 }
 
 export function ChatHeaderActions(props: ChatHeaderActionsProps) {
@@ -114,6 +116,13 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
           tier1Total={attentionSummary.tier1Total}
           replyNeededCount={attentionSummary.replyNeededCount}
           onMarkAllRead={props.onMarkAllRead}
+        />
+      )}
+      {user && activeHost && !isNonOwner && (
+        <LowDiskAlertPill
+          host={activeHost}
+          wsStatus={props.wsStatus}
+          onOpenHostMaintenance={props.onOpenHostMaintenance}
         />
       )}
       {showGenesisFloatingPill && activeGenesis && activeHost && (
