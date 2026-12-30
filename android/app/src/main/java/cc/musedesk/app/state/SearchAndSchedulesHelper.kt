@@ -70,6 +70,7 @@ object SearchAndSchedulesHelper {
             ChannelsControlReducer.reduceChannelsEnvelope(state, type, body)
         "skills.updated", "skill.sync.result" ->
             SkillsReducer.reduceSkillsEnvelope(state, type, body)
+        "host.diagnostics.result" -> HostDiagnosticsReducer.reduceDiagnosticsResult(state, body)
         "workspace.rules.list.result", "workspace.rules.upsert.result",
         "workspace.rules.setStatus.result", "workspace.rules.delete.result" ->
             WorkspaceRulesReducer.reduceRulesEnvelope(state, type, body)
