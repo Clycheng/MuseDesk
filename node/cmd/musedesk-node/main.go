@@ -57,6 +57,7 @@ func main() {
 		newSkillsCmd(),
 		newChannelsCmd(),
 		newVaultCmd(),
+		newMaintenanceCmd(),
 	)
 
 	if err := rootCmd.Execute(); err != nil {

@@ -443,12 +443,35 @@ func TestTenantRedTeam_AntiSpoofServerControlAndPlatformAdmin(t *testing.T) {
 		t.Fatalf("SECURITY BREACH: unsigned tenant.revoke without _serverControl wiped Bob's data!")
 	}
 
-	// 3. Host-only, platform-admin, git_changed probe, and forbidden bundle engine commands -> ALL rejected.
-	for _, cmd := range []string{"agent.setPlatformAdmin", "engines.save", "channels.status", "node.upgrade", "host.diagnostics"} {
+	// 3. Host-only, platform-admin, maintenance, git_changed probe, and forbidden bundle engine commands -> ALL rejected.
+	for _, cmd := range []string{
+		"agent.setPlatformAdmin", "engines.save", "channels.status", "node.upgrade", "host.diagnostics",
+		protocol.CmdMaintenanceStatus, protocol.CmdMaintenanceDryRun, protocol.CmdMaintenanceRun, protocol.CmdMaintenanceConfigUpdate,
+	} {
 		col.clear()
 		host.HandleIncoming(ctx, makeTenantEnvelope(cmd, "t_alice_1001", "usr_alice", "cp_alice", map[string]any{}))
 		if !containsErrorCode(col.snapshot(), protocol.CodeForbiddenForMember) {
-			t.Fatalf("SECURITY BREACH: expected %s rejected with forbidden_for_member", cmd)
+			t.Fatalf("SECURITY BREACH: expected %s rejected with forbidden_for_member for isolated_tenant", cmd)
+		}
+		// Also assert shared_scope member is fail-closed rejected for maintenance.* commands.
+		if strings.HasPrefix(cmd, "maintenance.") {
+			col.clear()
+			rawMember, _ := json.Marshal(protocol.Envelope{
+				V:    protocol.ProtocolVersion,
+				Type: cmd,
+				Body: map[string]any{
+					"_actor": map[string]any{
+						"role":       "member",
+						"accessMode": protocol.TeamAccessModeSharedScope,
+						"userId":     "usr_shared_member",
+						"clientId":   "cp_shared_member",
+					},
+				},
+			})
+			host.HandleIncoming(ctx, rawMember)
+			if !containsErrorCode(col.snapshot(), protocol.CodeForbiddenForMember) {
+				t.Fatalf("SECURITY BREACH: expected %s rejected with forbidden_for_member for shared_scope member", cmd)
+			}
 		}
 	}
 	// [P1-1] schedules.upsert with probeType=git_changed MUST be rejected (no host git subprocess).

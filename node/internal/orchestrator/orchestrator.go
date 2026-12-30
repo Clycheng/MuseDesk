@@ -19,6 +19,7 @@ import (
 	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/genesis"
 	"github.com/musedesk/musedesk/node/internal/harvester"
+	"github.com/musedesk/musedesk/node/internal/maintenance"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/skillhub"
 	"github.com/musedesk/musedesk/node/internal/storage"
@@ -235,6 +236,7 @@ type Orchestrator struct {
 	tenantID               string
 	tenantRoot             string
 	tenantQuota            *tenantQuotaTracker
+	maint                  *maintenance.Scheduler
 	seq                    atomic.Uint64
 	emit                   func(protocol.Envelope)
 }
@@ -335,6 +337,7 @@ func (o *Orchestrator) Close() error {
 	reaperDone := o.reaperDone
 	o.mu.Unlock()
 	o.stopHostSyncTimer()
+	o.stopMaintenance()
 	o.closeTenantManager()
 	if cancel != nil {
 		cancel()

@@ -145,6 +145,7 @@ type ArchiveStats struct {
 
 type Store struct {
 	db            *sql.DB
+	dbPath        string
 	hasFTS        bool
 	hasTrigramFTS bool
 }
@@ -304,7 +305,7 @@ CREATE INDEX IF NOT EXISTS idx_platform_admin_audit_ts ON platform_admin_audit_l
 		_, _ = db.Exec(ddl)
 	}
 
-	s := &Store{db: db}
+	s := &Store{db: db, dbPath: dbPath}
 	s.initFTSTables()
 	for _, initFn := range []func() error{s.initExtraTables, s.initReadCursorsTable} {
 		if err := initFn(); err != nil {

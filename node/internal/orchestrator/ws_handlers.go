@@ -51,7 +51,8 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 		o.handleIncomingFS(env) ||
 		o.handleIncomingChannelsAndSchedules(ctx, env) ||
 		o.handleIncomingAccountsAndEngines(ctx, env) ||
-		o.handleIncomingSyncAndMemory(ctx, env) {
+		o.handleIncomingSyncAndMemory(ctx, env) ||
+		o.handleIncomingMaintenance(ctx, env) {
 		return
 	}
 }
