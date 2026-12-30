@@ -72,7 +72,9 @@ object ProtocolParser {
         val agentNames = agents.associate { it.id to it.name }
         val workspaces = parseWorkspaces(body.optJSONArray("workspaces"))
         val wsMap = workspaces.associateBy { it.id }
+        val queuedByThread = parseQueuedMessagesMap(body.optJSONObject("queuedMessages"))
         val threads = parseThreads(body.optJSONArray("threads"), adminAgentIds)
+            .map { th -> th.copy(queuedMessages = queuedByThread[th.id].orEmpty()) }
         val threadNames = threads.associate { it.id to it.name }
 
         val approvals = ProtocolApprovalAndTeamParser.collectApprovals(
@@ -283,6 +285,23 @@ object ProtocolParser {
             workflow = wfOverview,
             messages = msgs
         )
+    }
+
+    internal fun parseQueuedMessages(arr: JSONArray?): List<QueuedMessageItem> =
+        if (arr == null) emptyList() else buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim(); if (id.isEmpty()) continue
+                add(QueuedMessageItem(id, o.optString("clientMsgId", "").trim(), o.optString("text", ""), o.optInt("attachmentCount", 0), o.optLong("enqueuedAt", 0L)))
+            }
+        }
+
+    private fun parseQueuedMessagesMap(obj: JSONObject?): Map<String, List<QueuedMessageItem>> {
+        if (obj == null) return emptyMap()
+        val out = LinkedHashMap<String, List<QueuedMessageItem>>()
+        val keys = obj.keys()
+        while (keys.hasNext()) { val tid = keys.next().trim(); if (tid.isNotEmpty()) out[tid] = parseQueuedMessages(obj.optJSONArray(tid)) }
+        return out
     }
 
     private fun parseThreads(arr: JSONArray?, adminAgentIds: Set<String>): List<ThreadSummary> {

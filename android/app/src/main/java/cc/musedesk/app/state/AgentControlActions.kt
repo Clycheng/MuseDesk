@@ -16,6 +16,8 @@ class AgentControlActions(
 ) {
     private var lastInterruptMs: Long = 0L
     private var lastInterruptThreadId: String = ""
+    private var lastSteerMs: Long = 0L
+    private var lastSteerThreadId: String = ""
 
     fun interruptThread(threadId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val tid = threadId.trim()
@@ -86,6 +88,52 @@ class AgentControlActions(
         }
         val sent = sendWs("agent.setPermission", "", aid, AgentControlHelper.buildSetPermissionBody(aid, mode))
         if (!sent) uiState.update { it.copy(toastMessage = "主机未连接，权限修改未发出") }
+        return sent
+    }
+
+    fun steerQueueNow(threadId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val tid = threadId.trim()
+        val st = uiState.value
+        if (st.isNonOwner || tid.isEmpty()) return false
+        if (tid == lastSteerThreadId && nowMs - lastSteerMs < 1500L) return false
+        if (st.wsState != WsConnState.CONNECTED) {
+            uiState.update { it.copy(toastMessage = "主机未连接，无法插队执行") }
+            return false
+        }
+        val sent = sendWs("queue.steerNow", tid, "", AgentControlHelper.buildQueueSteerBody())
+        if (sent) {
+            lastSteerThreadId = tid; lastSteerMs = nowMs
+            uiState.update { it.copy(toastMessage = "已插队执行队列消息") }
+        } else {
+            uiState.update { it.copy(toastMessage = "主机未连接，插队指令未发出") }
+        }
+        return sent
+    }
+
+    fun removeQueuedMessage(threadId: String, messageId: String): Boolean {
+        val tid = threadId.trim(); val mid = messageId.trim()
+        val st = uiState.value
+        if (st.isNonOwner || tid.isEmpty() || mid.isEmpty()) return false
+        if (st.wsState != WsConnState.CONNECTED) {
+            uiState.update { it.copy(toastMessage = "主机未连接，无法移除排队消息") }
+            return false
+        }
+        val sent = sendWs("queue.remove", tid, "", AgentControlHelper.buildQueueRemoveBody(mid))
+        if (!sent) uiState.update { it.copy(toastMessage = "主机未连接，移除请求未发出") }
+        return sent
+    }
+
+    fun clearThreadQueue(threadId: String): Boolean {
+        val tid = threadId.trim()
+        val st = uiState.value
+        if (st.isNonOwner || tid.isEmpty()) return false
+        if (st.wsState != WsConnState.CONNECTED) {
+            uiState.update { it.copy(toastMessage = "主机未连接，无法清空队列") }
+            return false
+        }
+        val sent = sendWs("queue.clear", tid, "", AgentControlHelper.buildQueueClearBody())
+        if (sent) uiState.update { it.copy(toastMessage = "已清空待发送队列") }
+        else uiState.update { it.copy(toastMessage = "主机未连接，清空队列未发出") }
         return sent
     }
 }

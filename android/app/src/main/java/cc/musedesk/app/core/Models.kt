@@ -111,6 +111,14 @@ data class ChatMessageItem(
     val attachments: List<MessageAttachmentItem> = emptyList()
 )
 
+data class QueuedMessageItem(
+    val id: String,
+    val clientMsgId: String = "",
+    val text: String = "",
+    val attachmentCount: Int = 0,
+    val enqueuedAt: Long = 0L
+)
+
 data class ThreadSummary(
     val id: String,
     val type: String, // "dm" | "group"
@@ -133,7 +141,8 @@ data class ThreadSummary(
     val needsUser: Boolean = false,
     val workflow: WorkflowOverview? = null,
     val messages: List<ChatMessageItem> = emptyList(),
-    val typingAgentIds: List<String> = emptyList()
+    val typingAgentIds: List<String> = emptyList(),
+    val queuedMessages: List<QueuedMessageItem> = emptyList()
 )
 
 data class WorkflowStepSummary(
