@@ -30,10 +30,11 @@ type TeamActor struct {
 	UserID      string `json:"userId"`
 	DisplayName string `json:"displayName,omitempty"`
 	Role        string `json:"role"`                 // "owner" | "member"
-	ClientID    string `json:"clientId,omitempty"`   // Cloud WS peer ID for targeted unicast
-	AccessMode  string `json:"accessMode,omitempty"` // "shared_scope" | "isolated_tenant"
-	TenantID    string `json:"tenantId,omitempty"`   // "t_<memberUserId>" for isolated_tenant
-	ScopeType   string `json:"scopeType,omitempty"`  // "workspace" | "group" | "tenant"
+	ClientID     string `json:"clientId,omitempty"`     // Cloud WS peer ID for targeted unicast
+	AccessMode   string `json:"accessMode,omitempty"`   // "shared_scope" | "isolated_tenant"
+	TenantID     string `json:"tenantId,omitempty"`     // "t_<memberUserId>" for isolated_tenant
+	MembershipID string `json:"membershipId,omitempty"` // Cloud-verified team membership ID
+	ScopeType    string `json:"scopeType,omitempty"`    // "workspace" | "group" | "tenant"
 	ScopeID     string `json:"scopeId,omitempty"`
 }
 
@@ -110,9 +111,10 @@ func ParseTeamActor(body map[string]any) *TeamActor {
 			DisplayName: SanitizeActorDisplayName(actorString(v, "displayName")),
 			Role:        strings.ToLower(actorString(v, "role")),
 			ClientID:    actorString(v, "clientId"),
-			AccessMode:  strings.ToLower(actorString(v, "accessMode")),
-			TenantID:    actorString(v, "tenantId"),
-			ScopeType:   strings.ToLower(actorString(v, "scopeType")),
+			AccessMode:   strings.ToLower(actorString(v, "accessMode")),
+			TenantID:     actorString(v, "tenantId"),
+			MembershipID: actorString(v, "membershipId"),
+			ScopeType:    strings.ToLower(actorString(v, "scopeType")),
 			ScopeID:     actorString(v, "scopeId"),
 		}
 		normalizeTeamActor(actor)
@@ -130,6 +132,7 @@ func normalizeTeamActor(a *TeamActor) {
 	a.ClientID = strings.TrimSpace(a.ClientID)
 	a.AccessMode = strings.ToLower(strings.TrimSpace(a.AccessMode))
 	a.TenantID = strings.TrimSpace(a.TenantID)
+	a.MembershipID = strings.TrimSpace(a.MembershipID)
 	a.ScopeType = strings.ToLower(strings.TrimSpace(a.ScopeType))
 	a.ScopeID = strings.TrimSpace(a.ScopeID)
 }

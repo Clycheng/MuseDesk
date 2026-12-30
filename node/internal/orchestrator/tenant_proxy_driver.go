@@ -189,7 +189,8 @@ func (p *tenantAPIDriverProxy) OpenSession(ctx context.Context, opts driver.Sess
 	if err != nil {
 		return nil, fmt.Errorf("access denied: session workspace escapes isolated tenant sandbox")
 	}
-	_ = os.MkdirAll(filepath.Join(realRoot, "attachments"), 0o700)
+	attDir := filepath.Join(realRoot, "data", "attachments")
+	_ = os.MkdirAll(attDir, 0o700)
 	_ = os.MkdirAll(filepath.Join(realRoot, "home"), 0o700)
 	_ = os.MkdirAll(filepath.Join(realRoot, "tmp"), 0o700)
 
@@ -204,7 +205,6 @@ func (p *tenantAPIDriverProxy) OpenSession(ctx context.Context, opts driver.Sess
 	}
 	addSafeRoot(realWS)
 	addSafeRoot(filepath.Join(realRoot, "workspaces"))
-	addSafeRoot(filepath.Join(realRoot, "data", "workspaces"))
 	for _, r := range opts.AllowedRoots {
 		addSafeRoot(r)
 	}
@@ -212,7 +212,7 @@ func (p *tenantAPIDriverProxy) OpenSession(ctx context.Context, opts driver.Sess
 	safeOpts := opts
 	safeOpts.WorkspacePath = realWS
 	safeOpts.AllowedRoots = filteredRoots
-	safeOpts.AttachmentsDir = filepath.Join(realRoot, "attachments")
+	safeOpts.AttachmentsDir = attDir
 	safeOpts.ExtraDirs = nil
 	safeOpts.SkillsDir = ""
 	safeOpts.MCPServers = nil

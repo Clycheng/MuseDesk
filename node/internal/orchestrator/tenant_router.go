@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/musedesk/musedesk/node/internal/config"
 	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
@@ -25,53 +28,54 @@ var nodeTenantInboundAllowlist = map[string]bool{
 	"thread.mark_read":       true,
 	"message.steps.fetch":    true,
 	"message.body.fetch":     true,
-	"workspace.create":       true,
-	"workspace.updateConfig": true,
-	"workspace.search":       true,
-	"workspace.rules.list":   true,
-	"workspace.rules.read":   true,
-	"workspace.rules.write":  true,
-	"agent.create":           true,
-	"agent.update":           true,
-	"agent.delete":           true,
-	"agent.switchEngine":     true,
-	"agent.setPermission":    true,
-	"agent.setWorkspace":     true,
-	"group.create":           true,
-	"group.update":           true,
-	"group.delete":           true,
-	"workflow.action":        true,
-	"workflow.create":        true,
-	"workflow.update":        true,
-	"team.bundle.import":     true,
-	"doc.list":               true,
-	"doc.read":               true,
-	"memory.get":             true,
-	"memory.upsert":          true,
-	"memory.delete":          true,
-	"memory.setStatus":       true,
-	"memory.toggleLock":      true,
-	"memory.handoff":         true,
-	"memory.setAutoHandoff":  true,
-	"fs.shortcuts":           true,
-	"fs.list":                true,
-	"fs.read":                true,
-	"fs.readFile":            true,
-	"fs.image":               true,
-	"fs.readImage":           true,
-	"fs.upload.init":         true,
-	"fs.upload.chunk":        true,
-	"fs.upload.finish":       true,
-	"fs.upload.cancel":       true,
-	"fs.uploadFile":          true,
-	"fs.uploadFile.chunk":    true,
-	"permission.answer":      true,
-	"schedules.list":         true,
-	"schedules.create":       true,
-	"schedules.update":       true,
-	"schedules.delete":       true,
-	"schedules.toggle":       true,
-	"schedules.runNow":       true,
+	"workspace.create":          true,
+	"workspace.updateConfig":    true,
+	"workspace.search":          true,
+	"workspace.rules.list":      true,
+	"workspace.rules.upsert":    true,
+	"workspace.rules.setStatus": true,
+	"workspace.rules.delete":    true,
+	"agent.create":              true,
+	"agent.update":              true,
+	"agent.delete":              true,
+	"agent.switchEngine":        true,
+	"agent.setPermission":       true,
+	"agent.setWorkspace":        true,
+	"group.create":              true,
+	"group.update":              true,
+	"group.delete":              true,
+	"workflow.action":           true,
+	"workflow.create":           true,
+	"workflow.update":           true,
+	"workflow.setGateMode":      true,
+	"team.bundle.import":        true,
+	"doc.list":                  true,
+	"doc.read":                  true,
+	"memory.get":                true,
+	"memory.upsert":             true,
+	"memory.delete":             true,
+	"memory.setStatus":          true,
+	"memory.toggleLock":         true,
+	"memory.handoff":            true,
+	"memory.setAutoHandoff":     true,
+	"fs.shortcuts":              true,
+	"fs.list":                   true,
+	"fs.read":                   true,
+	"fs.readFile":               true,
+	"fs.image":                  true,
+	"fs.readImage":              true,
+	"fs.upload.init":            true,
+	"fs.upload.chunk":           true,
+	"fs.upload.finish":          true,
+	"fs.upload.cancel":          true,
+	"fs.uploadFile":             true,
+	"fs.uploadFile.chunk":       true,
+	"permission.answer":         true,
+	"schedules.list":            true,
+	"schedules.upsert":          true,
+	"schedules.delete":          true,
+	"schedules.toggle":          true,
+	"schedules.runNow":          true,
 }
 
 func (o *Orchestrator) emitTenantError(tenantID, targetClientID, code, message string) {
@@ -108,7 +112,7 @@ func (o *Orchestrator) routeIsolatedTenantEnvelope(ctx context.Context, env prot
 	}
 
 	mgr := o.getOrInitTenantManager()
-	entry, to, err := mgr.acquireForOp(tenantID)
+	entry, to, err := mgr.acquireForOp(tenantID, actor.MembershipID)
 	if err != nil {
 		o.emitTenantError(tenantID, clientID, protocol.CodeForbiddenForMember, err.Error())
 		return
@@ -168,6 +172,9 @@ func (o *Orchestrator) handleTenantCustomCommand(ctx context.Context, env protoc
 	case "engines.list":
 		o.handleTenantEnginesList(ctx, clientID)
 		return true
+	case "doc.read":
+		o.handleTenantDocRead(env.Body, clientID)
+		return true
 	case "fs.shortcuts", "fs.list", "fs.read", "fs.readFile", "fs.image", "fs.readImage",
 		"fs.upload.init", "fs.upload.chunk", "fs.upload.finish", "fs.upload.cancel",
 		"fs.uploadFile", "fs.uploadFile.chunk":
@@ -176,6 +183,53 @@ func (o *Orchestrator) handleTenantCustomCommand(ctx context.Context, env protoc
 	default:
 		return false
 	}
+}
+
+// handleTenantDocRead safely reads a shared doc strictly from the tenant's own
+// SQLite + sandboxed filesystem without ever touching host harvester.
+func (o *Orchestrator) handleTenantDocRead(body map[string]any, clientID string) {
+	docID, _ := body["docId"].(string)
+	docID = strings.TrimSpace(docID)
+	if o.store == nil || docID == "" {
+		o.sendTargetedEnv(clientID, "doc.read.result", "", "", map[string]any{"ok": false, "docId": docID, "error": "文档不存在"})
+		return
+	}
+	doc, err := o.store.GetSharedDoc(docID)
+	if err != nil || doc == nil {
+		o.sendTargetedEnv(clientID, "doc.read.result", "", "", map[string]any{"ok": false, "docId": docID, "error": "文档不存在"})
+		return
+	}
+	realRoot, rerr := evalExistingRealDir(o.tenantRoot)
+	if rerr != nil {
+		o.sendTargetedEnv(clientID, "doc.read.result", "", "", map[string]any{"ok": false, "docId": docID, "error": "隔离区存储不可用"})
+		return
+	}
+	rawPath := strings.TrimSpace(doc.MirrorPath)
+	if rawPath == "" {
+		rawPath = strings.TrimSpace(doc.SourcePath)
+	}
+	if rawPath == "" {
+		o.sendTargetedEnv(clientID, "doc.read.result", "", "", map[string]any{"ok": true, "docId": docID, "doc": doc, "content": doc.Summary})
+		return
+	}
+	safePath, perr := resolvePathStrictlyInsideRoot(realRoot, rawPath)
+	if perr != nil || config.IsSensitiveLocalPath(safePath) || config.IsSensitiveFilename(filepath.Base(safePath)) {
+		o.sendTargetedEnv(clientID, "doc.read.result", "", "", map[string]any{"ok": false, "docId": docID, "error": "access denied: document path escapes isolated tenant sandbox"})
+		return
+	}
+	info, serr := os.Stat(safePath)
+	if serr != nil || info.IsDir() || info.Size() > tenantMaxFSReadBytes {
+		o.sendTargetedEnv(clientID, "doc.read.result", "", "", map[string]any{"ok": false, "docId": docID, "error": "文档不可读或超过预览大小限制"})
+		return
+	}
+	raw, ferr := os.ReadFile(safePath)
+	if ferr != nil {
+		o.sendTargetedEnv(clientID, "doc.read.result", "", "", map[string]any{"ok": false, "docId": docID, "error": ferr.Error()})
+		return
+	}
+	o.sendTargetedEnv(clientID, "doc.read.result", "", "", map[string]any{
+		"ok": true, "docId": docID, "doc": doc, "content": string(raw), "error": "",
+	})
 }
 
 func (o *Orchestrator) handleTenantEnginesList(ctx context.Context, clientID string) {
@@ -265,6 +319,32 @@ func (o *Orchestrator) validateTenantAgentMutation(env *protocol.Envelope, isCre
 	return o.sanitizeTenantBodyWorkspacePath(env.Body, true)
 }
 
+func (o *Orchestrator) validateTenantScheduleUpsert(body map[string]any) (code, msg string) {
+	probeRaw, _ := body["probeType"].(string)
+	if strings.EqualFold(strings.TrimSpace(probeRaw), ProbeTypeGitChanged) {
+		return protocol.CodeForbiddenForMember, "probeType git_changed is forbidden in isolated tenant mode (subprocess execution disabled)"
+	}
+	return "", ""
+}
+
+func (o *Orchestrator) validateTenantBundleImport(body map[string]any) (code, msg string) {
+	if err := o.tenantQuota.CheckDiskQuota(0); err != nil {
+		return protocol.CodeTenantQuotaExceeded, err.Error()
+	}
+	engRaw, _ := body["targetEngine"].(string)
+	eng := protocol.EngineID(strings.TrimSpace(engRaw))
+	if eng == "" {
+		first := o.firstAllowedTenantEngine()
+		if first == "" {
+			return protocol.CodeForbiddenForMember, "host has no ready API engines available for isolated tenants"
+		}
+		body["targetEngine"] = string(first)
+	} else if !o.isAllowedTenantEngine(eng) {
+		return protocol.CodeForbiddenForMember, fmt.Sprintf("targetEngine %q is forbidden in isolated tenant mode", engRaw)
+	}
+	return o.sanitizeTenantBodyWorkspacePath(body, true)
+}
+
 func (o *Orchestrator) validateAndSanitizeTenantCommand(env *protocol.Envelope) (code, msg string) {
 	switch env.Type {
 	case "workspace.create":
@@ -277,8 +357,12 @@ func (o *Orchestrator) validateAndSanitizeTenantCommand(env *protocol.Envelope) 
 		return o.validateTenantAgentMutation(env, false)
 	case "agent.setWorkspace", "group.create":
 		return o.sanitizeTenantBodyWorkspacePath(env.Body, true)
-	case "workspace.rules.list", "workspace.rules.read", "workspace.rules.write":
+	case "workspace.rules.list", "workspace.rules.upsert", "workspace.rules.setStatus", "workspace.rules.delete":
 		return o.sanitizeTenantBodyWorkspacePath(env.Body, false)
+	case "schedules.upsert":
+		return o.validateTenantScheduleUpsert(env.Body)
+	case "team.bundle.import":
+		return o.validateTenantBundleImport(env.Body)
 	case "thread.send":
 		if err := o.tenantQuota.CheckDiskQuota(0); err != nil {
 			return protocol.CodeTenantQuotaExceeded, err.Error()

@@ -308,7 +308,11 @@ func (o *Orchestrator) handleWorkspaceCreate(body map[string]any) {
 	accentColor, _ := body["accentColor"].(string)
 	copyStyleFrom, _ := body["copyStyleFromWorkspaceId"].(string)
 
-	rootPath, autoCreated, err := resolveWorkspaceCreateRoot(o.dataDir, name, rootRaw, o.tenantRoot != "")
+	createBaseDir := o.dataDir
+	if o.tenantRoot != "" {
+		createBaseDir = o.tenantRoot
+	}
+	rootPath, autoCreated, err := resolveWorkspaceCreateRoot(createBaseDir, name, rootRaw, o.tenantRoot != "")
 	if err != nil {
 		sendErr(err.Error())
 		return

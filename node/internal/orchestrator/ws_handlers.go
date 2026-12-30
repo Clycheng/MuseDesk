@@ -445,6 +445,10 @@ func (o *Orchestrator) handleIncomingArchiveAndDocs(ctx context.Context, env pro
 				o.sendTargetedEnv(targetClientID, "doc.read.result", "", "", map[string]any{"ok": false, "docId": docID, "error": "文档不存在"})
 				return
 			}
+			if o.harvester == nil {
+				o.sendTargetedEnv(targetClientID, "doc.read.result", "", "", map[string]any{"ok": false, "docId": docID, "error": "文档读取服务不可用"})
+				return
+			}
 			content, rerr := o.harvester.ReadDocContent(doc)
 			o.sendTargetedEnv(targetClientID, "doc.read.result", "", "", map[string]any{
 				"ok": rerr == nil, "docId": docID, "doc": doc, "content": content, "error": errString(rerr),
@@ -464,6 +468,10 @@ func (o *Orchestrator) handleIncomingArchiveAndDocs(ctx context.Context, env pro
 		content, _ := env.Body["content"].(string)
 		pinned, _ := env.Body["pinned"].(bool)
 		go func() {
+			if o.harvester == nil {
+				o.sendEnv("doc.save.result", "", "", map[string]any{"ok": false, "error": "文档保存服务不可用"})
+				return
+			}
 			doc, err := o.harvester.SaveCustomDoc(wsID, title, content, pinned)
 			docs, _ := o.store.ListSharedDocs("all", "")
 			stats, _ := o.store.ArchiveSummary()

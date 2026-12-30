@@ -96,11 +96,15 @@ func newRedTeamHost(t *testing.T) (*Orchestrator, *redTeamCollector, string) {
 }
 
 func makeTenantEnvelope(typ, tenantID, userID, clientID string, body map[string]any) []byte {
+	return makeTenantEnvelopeWithMembership(typ, tenantID, userID, clientID, "tmb_"+userID+"_1", body)
+}
+
+func makeTenantEnvelopeWithMembership(typ, tenantID, userID, clientID, membershipID string, body map[string]any) []byte {
 	b := make(map[string]any, len(body)+1)
 	for k, v := range body {
 		b[k] = v
 	}
-	b["_actor"] = map[string]any{
+	actor := map[string]any{
 		"userId":      userID,
 		"displayName": "TenantUser",
 		"role":        protocol.ActorRoleMember,
@@ -110,6 +114,10 @@ func makeTenantEnvelope(typ, tenantID, userID, clientID string, body map[string]
 		"scopeType":   protocol.TeamScopeTenant,
 		"scopeId":     "__isolated_tenant__",
 	}
+	if membershipID != "" {
+		actor["membershipId"] = membershipID
+	}
+	b["_actor"] = actor
 	raw, _ := json.Marshal(protocol.Envelope{
 		V:    protocol.ProtocolVersion,
 		Type: typ,
@@ -236,11 +244,16 @@ func TestTenantRedTeam_FilesystemSymlinkTildeAndWorkspaceRootEscape(t *testing.T
 	if len(wsList) != 1 {
 		t.Fatalf("expected 1 tenant workspace, got %d", len(wsList))
 	}
-	if !config.IsWithinRootCrossPlatform(wsList[0].RootPath, entryA.orch.tenantRoot) {
-		t.Fatalf("SECURITY BREACH: workspace root %q escaped tenant root %q", wsList[0].RootPath, entryA.orch.tenantRoot)
+	if !config.IsWithinRootCrossPlatform(wsList[0].RootPath, filepath.Join(entryA.orch.tenantRoot, "workspaces")) {
+		t.Fatalf("SECURITY BREACH / AC-2 mismatch: workspace root %q must sit inside %q", wsList[0].RootPath, filepath.Join(entryA.orch.tenantRoot, "workspaces"))
 	}
 	if len(wsList[0].AllowedRoots) != 0 {
 		t.Fatalf("SECURITY BREACH: malicious allowedRoots were not stripped: %v", wsList[0].AllowedRoots)
+	}
+	// [P1-3] Verify tenant attachment dir exists at <tenantRoot>/data/attachments (matching o.attachmentsDir()).
+	expectedAttDir := filepath.Join(entryA.orch.tenantRoot, "data", "attachments")
+	if _, err := os.Stat(expectedAttDir); err != nil {
+		t.Fatalf("expected tenant attachments dir %q initialized: %v", expectedAttDir, err)
 	}
 
 	// Plant a symlink inside tenant workspace pointing to hostSecretFile.
@@ -294,6 +307,29 @@ func TestTenantRedTeam_FilesystemSymlinkTildeAndWorkspaceRootEscape(t *testing.T
 	listRaw, _ := json.Marshal(col.snapshot())
 	if strings.Contains(string(listRaw), "evil_link.txt") {
 		t.Fatalf("SECURITY BREACH: fs.list exposed symlink escaping tenant root: %s", string(listRaw))
+	}
+
+	// [P0-1] Tenant doc.read MUST NEVER panic when to.harvester==nil:
+	// reading in-tenant doc succeeds; reading a doc whose SourcePath points to host secret MUST fail!
+	_ = entryA.orch.Store().UpsertSharedDoc(storage.SharedDocRow{
+		ID: "doc_alice_ok", WorkspaceID: wsList[0].ID, SourceEngine: "api_shared_deepseek",
+		Title: "Alice Safe Doc", SourcePath: okFile,
+	})
+	_ = entryA.orch.Store().UpsertSharedDoc(storage.SharedDocRow{
+		ID: "doc_alice_escape", WorkspaceID: wsList[0].ID, SourceEngine: "api_shared_deepseek",
+		Title: "Host Escape Doc", SourcePath: hostSecretFile,
+	})
+	col.clear()
+	host.HandleIncoming(ctx, makeTenantEnvelope("doc.read", "t_alice_1001", "usr_alice", "cp_alice", map[string]any{"docId": "doc_alice_ok"}))
+	docOKRaw, _ := json.Marshal(col.snapshot())
+	if !strings.Contains(string(docOKRaw), "HELLO_ALICE") {
+		t.Fatalf("expected tenant doc.read on safe in-tenant doc to succeed, got: %s", string(docOKRaw))
+	}
+	col.clear()
+	host.HandleIncoming(ctx, makeTenantEnvelope("doc.read", "t_alice_1001", "usr_alice", "cp_alice", map[string]any{"docId": "doc_alice_escape"}))
+	docEscRaw, _ := json.Marshal(col.snapshot())
+	if strings.Contains(string(docEscRaw), "HOST_FS_CANARY_777") || !strings.Contains(string(docEscRaw), `"ok":false`) {
+		t.Fatalf("SECURITY BREACH: tenant doc.read escaped sandbox: %s", string(docEscRaw))
 	}
 
 	// agent.create with host workspacePath MUST be rejected.
@@ -407,13 +443,42 @@ func TestTenantRedTeam_AntiSpoofServerControlAndPlatformAdmin(t *testing.T) {
 		t.Fatalf("SECURITY BREACH: unsigned tenant.revoke without _serverControl wiped Bob's data!")
 	}
 
-	// 3. Host-only & platform-admin commands from Tenant A -> ALL rejected with forbidden_for_member.
+	// 3. Host-only, platform-admin, git_changed probe, and forbidden bundle engine commands -> ALL rejected.
 	for _, cmd := range []string{"agent.setPlatformAdmin", "engines.save", "channels.status", "node.upgrade", "host.diagnostics"} {
 		col.clear()
 		host.HandleIncoming(ctx, makeTenantEnvelope(cmd, "t_alice_1001", "usr_alice", "cp_alice", map[string]any{}))
 		if !containsErrorCode(col.snapshot(), protocol.CodeForbiddenForMember) {
 			t.Fatalf("SECURITY BREACH: expected %s rejected with forbidden_for_member", cmd)
 		}
+	}
+	// [P1-1] schedules.upsert with probeType=git_changed MUST be rejected (no host git subprocess).
+	col.clear()
+	host.HandleIncoming(ctx, makeTenantEnvelope("schedules.upsert", "t_alice_1001", "usr_alice", "cp_alice", map[string]any{
+		"name": "GitProbeAttack", "cronExpr": "*/5 * * * *", "probeType": ProbeTypeGitChanged,
+	}))
+	if !containsErrorCode(col.snapshot(), protocol.CodeForbiddenForMember) {
+		t.Fatalf("SECURITY BREACH: expected schedules.upsert(probeType=git_changed) rejected with forbidden_for_member")
+	}
+	// [P2-1] team.bundle.import with targetEngine=antigravity MUST be rejected.
+	col.clear()
+	host.HandleIncoming(ctx, makeTenantEnvelope("team.bundle.import", "t_alice_1001", "usr_alice", "cp_alice", map[string]any{
+		"targetEngine": "antigravity",
+	}))
+	if !containsErrorCode(col.snapshot(), protocol.CodeForbiddenForMember) {
+		t.Fatalf("SECURITY BREACH: expected team.bundle.import(targetEngine=antigravity) rejected with forbidden_for_member")
+	}
+	// [P2-2] safeRemoveTenantRoot MUST refuse deleting a symlinked tenant directory.
+	symBase := filepath.Join(t.TempDir(), "tenants")
+	outsideDir := filepath.Join(t.TempDir(), "outside_victim")
+	_ = os.MkdirAll(symBase, 0o700)
+	_ = os.MkdirAll(outsideDir, 0o700)
+	evilTenantSym := filepath.Join(symBase, "t_symlink_9999")
+	_ = os.Symlink(outsideDir, evilTenantSym)
+	if err := safeRemoveTenantRoot(symBase, evilTenantSym, "t_symlink_9999"); err == nil {
+		t.Fatalf("SECURITY BREACH: safeRemoveTenantRoot accepted symlink target")
+	}
+	if _, err := os.Stat(outsideDir); err != nil {
+		t.Fatalf("SECURITY BREACH: outside directory was deleted via symlink")
 	}
 }
 
@@ -496,13 +561,16 @@ func TestTenantRedTeam_ConcurrentRevokeWipeAndQuotaFuses(t *testing.T) {
 	}
 	time.Sleep(25 * time.Millisecond)
 
-	// Send legitimate Cloud _serverControl=true tenant.revoke with wipeData=true WHILE goroutines hammer Alice!
+	// [P0-2] & [P1-2] Single-shot Cloud _serverControl=true tenant.revoke with wipeData=true WHILE 6 goroutines hammer Alice!
+	// Tombstone MUST prevent zombie resurrection without any second revoke call, AND emit tenant.revoke.ack!
+	col.clear()
 	ctrlRaw, _ := json.Marshal(protocol.Envelope{
 		V:    protocol.ProtocolVersion,
 		Type: "tenant.revoke",
 		Body: map[string]any{
 			"_serverControl": true,
 			"tenantId":       "t_alice_1001",
+			"membershipId":   "tmb_usr_alice_1",
 			"wipeData":       true,
 		},
 	})
@@ -510,12 +578,39 @@ func TestTenantRedTeam_ConcurrentRevokeWipeAndQuotaFuses(t *testing.T) {
 	close(stopCh)
 	wg.Wait()
 
-	// Issue one final idempotent wipe after hammering stops to assert clean directory removal
-	// (simulates Cloud disconnecting client WS with 4003 before/alongside sending tenant.revoke).
-	host.HandleIncoming(ctx, ctrlRaw)
+	// Assert tenant.revoke.ack was emitted back to Cloud with ok=true & exact membershipId.
+	ackFound := false
+	for _, env := range col.snapshot() {
+		if env.Type == "tenant.revoke.ack" && env.Body["ok"] == true && env.Body["tenantId"] == "t_alice_1001" && env.Body["membershipId"] == "tmb_usr_alice_1" && env.Body["wipeData"] == true {
+			ackFound = true
+			break
+		}
+	}
+	if !ackFound {
+		t.Fatalf("expected tenant.revoke.ack emitted after RevokeTenant")
+	}
 
+	// Single revoke MUST leave aliceRoot permanently deleted (ZERO zombie resurrection!).
 	if _, err := os.Stat(aliceRoot); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected aliceRoot %q completely wiped after RevokeTenant, stat err=%v", aliceRoot, err)
+		t.Fatalf("SECURITY BREACH [P0-2]: aliceRoot %q resurrected or survived single RevokeTenant, stat err=%v", aliceRoot, err)
+	}
+	// Late stale frames with revoked membershipId OR empty membershipId MUST be rejected and NOT recreate aliceRoot.
+	col.clear()
+	host.HandleIncoming(ctx, makeTenantEnvelopeWithMembership("host.sync", "t_alice_1001", "usr_alice", "cp_alice", "tmb_usr_alice_1", map[string]any{}))
+	host.HandleIncoming(ctx, makeTenantEnvelopeWithMembership("host.sync", "t_alice_1001", "usr_alice", "cp_alice", "", map[string]any{}))
+	if !containsErrorCode(col.snapshot(), protocol.CodeForbiddenForMember) {
+		t.Fatalf("expected revoked membership frames rejected with forbidden_for_member")
+	}
+	if _, err := os.Stat(aliceRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("SECURITY BREACH [P0-2]: stale frames resurrected wiped aliceRoot %q", aliceRoot)
+	}
+	// Re-invite flow: a brand-new Cloud membershipId cleanly creates a fresh empty sandbox.
+	col.clear()
+	host.HandleIncoming(ctx, makeTenantEnvelopeWithMembership("workspace.create", "t_alice_1001", "usr_alice", "cp_alice", "tmb_usr_alice_reinvited_2", map[string]any{
+		"name": "AliceFreshReinvite",
+	}))
+	if _, err := os.Stat(aliceRoot); err != nil {
+		t.Fatalf("expected fresh re-invite membershipId to recreate clean sandbox, stat err=%v", err)
 	}
 	if _, err := os.Stat(bobRoot); err != nil {
 		t.Fatalf("expected Bob's tenant root untouched after revoking Alice, stat err=%v", err)

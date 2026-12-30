@@ -12,13 +12,15 @@ import (
 )
 
 type tenantEntry struct {
-	mu         sync.Mutex
-	opWG       sync.WaitGroup
-	tenantID   string
-	tenantRoot string
-	orch       *Orchestrator
-	quota      *tenantQuotaTracker
-	revoked    bool
+	mu                 sync.Mutex
+	opWG               sync.WaitGroup
+	tenantID           string
+	tenantRoot         string
+	orch               *Orchestrator
+	quota              *tenantQuotaTracker
+	revoked            bool
+	activeMembershipID string
+	revokedMemberships map[string]bool
 }
 
 // TenantManager owns isolated per-tenant Orchestrator instances under
@@ -66,10 +68,13 @@ func (m *TenantManager) tenantRootPath(tenantID string) (string, error) {
 
 // acquireForOp returns the initialized tenant Orchestrator + entry with an active opWG lease.
 // Caller MUST invoke entry.opWG.Done() when finished handling the envelope.
-func (m *TenantManager) acquireForOp(tenantID string) (*tenantEntry, *Orchestrator, error) {
+// Tombstone invariant: once a membershipId is revoked (or tenant revoked without a fresh
+// non-revoked membershipId), stale/in-flight frames can NEVER resurrect the tenant directory.
+func (m *TenantManager) acquireForOp(tenantID, membershipID string) (*tenantEntry, *Orchestrator, error) {
 	if !protocol.ValidateTenantID(tenantID) {
 		return nil, nil, fmt.Errorf("invalid tenant id %q", tenantID)
 	}
+	membershipID = strings.TrimSpace(membershipID)
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -83,8 +88,9 @@ func (m *TenantManager) acquireForOp(tenantID string) (*tenantEntry, *Orchestrat
 			return nil, nil, err
 		}
 		entry = &tenantEntry{
-			tenantID:   tenantID,
-			tenantRoot: root,
+			tenantID:           tenantID,
+			tenantRoot:         root,
+			revokedMemberships: map[string]bool{},
 		}
 		m.tenants[tenantID] = entry
 	}
@@ -92,8 +98,19 @@ func (m *TenantManager) acquireForOp(tenantID string) (*tenantEntry, *Orchestrat
 
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
+	if membershipID != "" && entry.revokedMemberships[membershipID] {
+		return nil, nil, errors.New("tenant membership has been revoked")
+	}
 	if entry.revoked {
-		return nil, nil, errors.New("tenant has been revoked")
+		// Only a brand-new Cloud-issued membershipId (from an explicit re-invite) may
+		// reactivate a previously revoked tenant slot.
+		if membershipID == "" {
+			return nil, nil, errors.New("tenant has been revoked")
+		}
+		entry.revoked = false
+	}
+	if membershipID != "" {
+		entry.activeMembershipID = membershipID
 	}
 	if entry.orch == nil {
 		orch, quota, err := m.initTenantOrchestratorLocked(entry)
@@ -114,7 +131,7 @@ func (m *TenantManager) initTenantOrchestratorLocked(entry *tenantEntry) (*Orche
 	tenantRoot := entry.tenantRoot
 	dataDir := filepath.Join(tenantRoot, "data")
 	wsGeneral := filepath.Join(tenantRoot, "workspaces", "general")
-	attDir := filepath.Join(tenantRoot, "attachments")
+	attDir := filepath.Join(dataDir, "attachments")
 	homeDir := filepath.Join(tenantRoot, "home")
 	tmpDir := filepath.Join(tenantRoot, "tmp")
 

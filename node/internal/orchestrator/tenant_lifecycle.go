@@ -31,15 +31,33 @@ func (o *Orchestrator) handleTenantRevoke(env protocol.Envelope, actor *protocol
 		return
 	}
 	wipeData, _ := env.Body["wipeData"].(bool)
-	_ = o.getOrInitTenantManager().RevokeTenant(tenantID, wipeData)
+	membershipID, _ := env.Body["membershipId"].(string)
+	membershipID = strings.TrimSpace(membershipID)
+	err := o.getOrInitTenantManager().RevokeTenant(tenantID, membershipID, wipeData)
+	if o.emit != nil {
+		o.emit(protocol.Envelope{
+			V:      protocol.ProtocolVersion,
+			Type:   "tenant.revoke.ack",
+			HostID: o.hostID,
+			Body: map[string]any{
+				"ok":           err == nil,
+				"tenantId":     tenantID,
+				"membershipId": membershipID,
+				"wipeData":     wipeData,
+				"error":        errString(err),
+			},
+		})
+	}
 }
 
-// RevokeTenant atomically revokes a tenant: blocks new ops, cancels active turns,
-// synchronously closes live EngineSessions, waits for in-flight ops & background
-// goroutines, closes tenant SQLite & IPC, and removes <hostDataDir>/tenants/<tenantID>
+// RevokeTenant atomically revokes a tenant: records permanent membership/tenant
+// tombstones (preventing zombie resurrection from racing in-flight frames), cancels
+// active turns, synchronously closes live EngineSessions, waits for in-flight ops &
+// background goroutines, closes tenant SQLite & IPC, and removes <hostDataDir>/tenants/<tenantID>
 // when wipeData is true.
-func (m *TenantManager) RevokeTenant(tenantID string, wipeData bool) error {
+func (m *TenantManager) RevokeTenant(tenantID, membershipID string, wipeData bool) error {
 	tenantID = strings.TrimSpace(tenantID)
+	membershipID = strings.TrimSpace(membershipID)
 	if !protocol.ValidateTenantID(tenantID) {
 		return fmt.Errorf("invalid tenant id %q", tenantID)
 	}
@@ -52,8 +70,9 @@ func (m *TenantManager) RevokeTenant(tenantID string, wipeData bool) error {
 	entry, exists := m.tenants[tenantID]
 	if !exists {
 		entry = &tenantEntry{
-			tenantID:   tenantID,
-			tenantRoot: rootPath,
+			tenantID:           tenantID,
+			tenantRoot:         rootPath,
+			revokedMemberships: map[string]bool{},
 		}
 		m.tenants[tenantID] = entry
 	}
@@ -61,6 +80,16 @@ func (m *TenantManager) RevokeTenant(tenantID string, wipeData bool) error {
 
 	entry.mu.Lock()
 	entry.revoked = true
+	if entry.revokedMemberships == nil {
+		entry.revokedMemberships = map[string]bool{}
+	}
+	if membershipID != "" {
+		entry.revokedMemberships[membershipID] = true
+	}
+	if entry.activeMembershipID != "" {
+		entry.revokedMemberships[entry.activeMembershipID] = true
+		entry.activeMembershipID = ""
+	}
 	to := entry.orch
 	entry.mu.Unlock()
 
@@ -83,13 +112,8 @@ func (m *TenantManager) RevokeTenant(tenantID string, wipeData bool) error {
 		}
 	}
 	entry.mu.Unlock()
-
-	m.mu.Lock()
-	if current, ok := m.tenants[tenantID]; ok && current == entry {
-		delete(m.tenants, tenantID)
-	}
-	m.mu.Unlock()
-
+	// Intentionally retain entry tombstone in m.tenants so stale/in-flight frames
+	// with the revoked membershipId (or empty membershipId) can NEVER resurrect tenantRoot.
 	return closeErr
 }
 
@@ -133,11 +157,28 @@ func safeRemoveTenantRoot(tenantsBase, tenantRoot, tenantID string) error {
 	if filepath.Dir(cleanRoot) != cleanBase || filepath.Base(cleanRoot) != tenantID {
 		return errors.New("refusing wipe: tenant path escapes tenants base directory")
 	}
-	// If tenants base does not exist, nothing to remove.
-	if _, err := os.Stat(cleanRoot); errors.Is(err, os.ErrNotExist) {
+	info, err := os.Lstat(cleanRoot)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return os.RemoveAll(cleanRoot)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return errors.New("refusing wipe: tenant root is not a regular directory")
+	}
+	realBase, err := filepath.EvalSymlinks(cleanBase)
+	if err != nil {
+		return fmt.Errorf("refusing wipe: cannot resolve tenants base: %w", err)
+	}
+	realRoot, err := filepath.EvalSymlinks(cleanRoot)
+	if err != nil {
+		return fmt.Errorf("refusing wipe: cannot resolve tenant root: %w", err)
+	}
+	if filepath.Dir(filepath.Clean(realRoot)) != filepath.Clean(realBase) || filepath.Base(filepath.Clean(realRoot)) != tenantID {
+		return errors.New("refusing wipe: resolved tenant root escapes tenants base")
+	}
+	return os.RemoveAll(realRoot)
 }
 
 // CloseAll gracefully shuts down every active tenant orchestrator when the host daemon closes.
