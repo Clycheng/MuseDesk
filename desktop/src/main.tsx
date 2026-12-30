@@ -5,6 +5,7 @@ import './styles/base.css';
 import './styles/components.css';
 import './styles/panels.css';
 import './styles/wave4.css';
+import './styles/theme-dark.css';
 
 const rootEl = document.getElementById('root');
 if (rootEl) {

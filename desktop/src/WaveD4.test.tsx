@@ -57,7 +57,7 @@ function makeSettings(overrides: Partial<DesktopSettings> = {}): DesktopSettings
     musedeskHome: '/tmp/musedesk-desktop-d4-test',
     autostart: false,
     notificationsEnabled: true,
-    appVersion: '0.6.52',
+    appVersion: '0.6.53',
     platform: 'macos',
     ...overrides,
   };
