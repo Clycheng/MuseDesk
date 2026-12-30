@@ -10,7 +10,12 @@ import {
 interface PairFormProps {
   paired: boolean;
   defaultServerUrl: string;
-  onPair: (params: { serverUrl: string; code: string; hostName?: string }) => Promise<void>;
+  onPair: (params: {
+    serverUrl: string;
+    code: string;
+    hostName?: string;
+    force?: boolean;
+  }) => Promise<void>;
   onOpenWorkbench: () => void;
 }
 
@@ -24,6 +29,7 @@ export function PairForm({
   const [code, setCode] = useState('');
   const [serverUrl, setServerUrl] = useState(defaultServerUrl || DEFAULT_SERVER_URL);
   const [hostName, setHostName] = useState('');
+  const [confirmForce, setConfirmForce] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -35,6 +41,7 @@ export function PairForm({
   useEffect(() => {
     if (!paired) {
       setExpanded(true);
+      setConfirmForce(false);
     }
   }, [paired]);
 
@@ -42,6 +49,11 @@ export function PairForm({
     event.preventDefault();
     setError(null);
     setSuccessMsg(null);
+
+    if (paired && !confirmForce) {
+      setError('请先勾选确认同账号原地重新绑定');
+      return;
+    }
 
     const codeCheck = validatePairingCode(code);
     if (!codeCheck.ok) {
@@ -67,9 +79,11 @@ export function PairForm({
         serverUrl: urlCheck.value,
         code: codeCheck.value,
         hostName: hostCheck.value,
+        ...(paired ? { force: true } : {}),
       });
       setCode('');
       setHostName('');
+      setConfirmForce(false);
       setSuccessMsg('配对成功，本地节点已自动启动。');
       setExpanded(false);
     } catch (err: unknown) {
@@ -84,7 +98,7 @@ export function PairForm({
       <section className="card" aria-label="设备配对">
         {successMsg && (
           <div className="alert alert-success" role="status">
-            <span>{successMsg}</span>
+            <span className="alert-text">{successMsg}</span>
             <button type="button" className="btn btn-sm btn-primary" onClick={onOpenWorkbench}>
               打开工作台
             </button>
@@ -93,7 +107,10 @@ export function PairForm({
         <div className="paired-collapsed">
           <div>
             <h2 className="card-title">设备配对</h2>
-            <p className="card-subtitle">当前设备已完成绑定；如需切换账号或服务器可重新配对。</p>
+            <p className="card-subtitle">
+              当前设备已完成绑定；同账号重绑可点右侧重新配对，切换其他账号需先在终端执行{' '}
+              <span className="mono">musedesk-node unbind</span> 解绑。
+            </p>
           </div>
           <button
             type="button"
@@ -101,6 +118,7 @@ export function PairForm({
             onClick={() => {
               setSuccessMsg(null);
               setError(null);
+              setConfirmForce(false);
               setExpanded(true);
             }}
           >
@@ -115,9 +133,11 @@ export function PairForm({
     <section className="card" aria-label="设备配对">
       <div className="card-header">
         <div>
-          <h2 className="card-title">{paired ? '重新绑定这台电脑' : '绑定这台电脑'}</h2>
+          <h2 className="card-title">{paired ? '同账号原地重新配对' : '绑定这台电脑'}</h2>
           <p className="card-subtitle">
-            在工作台「节点管理 → 添加设备」获取 8 位配对码，提交后会自动启动本地节点。
+            {paired
+              ? '用于同一账号更换配对码或恢复绑定（保留本地数据）；如需切换其他账号，请先执行 musedesk-node unbind 解绑。'
+              : '在工作台「节点管理 → 添加设备」获取 8 位配对码，提交后会自动启动本地节点。'}
           </p>
         </div>
         {paired && (
@@ -127,6 +147,7 @@ export function PairForm({
             disabled={submitting}
             onClick={() => {
               setError(null);
+              setConfirmForce(false);
               setExpanded(false);
             }}
           >
@@ -137,7 +158,7 @@ export function PairForm({
 
       {error && (
         <div className="alert alert-error" role="alert">
-          <span>{error}</span>
+          <span className="alert-text">{error}</span>
         </div>
       )}
 
@@ -189,9 +210,30 @@ export function PairForm({
           </label>
         </div>
 
+        {paired && (
+          <div className="confirm-box">
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                name="confirmForceRepair"
+                checked={confirmForce}
+                disabled={submitting}
+                onChange={(e) => setConfirmForce(e.target.checked)}
+              />
+              <span>
+                确认同账号原地重新绑定（仅同账号生效，跨账号会被服务端拒绝，失败会自动恢复原节点）
+              </span>
+            </label>
+          </div>
+        )}
+
         <div className="action-row" style={{ marginTop: 14 }}>
           <button type="submit" className="btn btn-primary" disabled={submitting}>
-            {submitting ? '正在配对并启动…' : '完成绑定并启动'}
+            {submitting
+              ? '正在配对并启动…'
+              : paired
+                ? '确认重新配对并启动'
+                : '完成绑定并启动'}
           </button>
           <span className="inline-note">配对码仅用于本次校验，不会保存在本地</span>
         </div>

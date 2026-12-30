@@ -56,6 +56,12 @@ export function App() {
   );
   const [logsOpen, setLogsOpen] = useState(false);
   const mountedRef = useRef(true);
+  const statusEpochRef = useRef(0);
+
+  const commitStatus = useCallback((snap: NodeStatusSnapshot) => {
+    statusEpochRef.current += 1;
+    setStatus(snap);
+  }, []);
 
   const loadInitialState = useCallback(async () => {
     setBootError(null);
@@ -68,7 +74,7 @@ export function App() {
       if (!mountedRef.current) {
         return;
       }
-      setStatus(snap);
+      commitStatus(snap);
       setSettings(cfg);
       setLogs((prev) => mergeLogSnapshot(prev, initialLogs));
     } catch (err: unknown) {
@@ -76,7 +82,7 @@ export function App() {
         setBootError(extractErrorMessage(err));
       }
     }
-  }, []);
+  }, [commitStatus]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -84,7 +90,7 @@ export function App() {
 
     const unlistenStatus = desktopApi.onStatusChange((snap) => {
       if (mountedRef.current) {
-        setStatus(snap);
+        commitStatus(snap);
       }
     });
 
@@ -99,18 +105,30 @@ export function App() {
       void unlistenStatus.then((fn) => fn()).catch(() => {});
       void unlistenLog.then((fn) => fn()).catch(() => {});
     };
-  }, [loadInitialState]);
+  }, [loadInitialState, commitStatus]);
 
-  // Refresh uptime smoothly every 10s while node is running so status stays fresh without IPC spam.
+  // Refresh uptime smoothly every 10s while running; discard stale responses if status changed mid-flight.
   useEffect(() => {
-    if (status?.status !== 'running') {
+    if (status?.status !== 'running' || busyAction !== null) {
       return;
     }
+    let cancelled = false;
     const timer = window.setInterval(() => {
-      void desktopApi.getStatus().then(setStatus).catch(() => {});
+      const epochAtRequest = statusEpochRef.current;
+      void desktopApi
+        .getStatus()
+        .then((snap) => {
+          if (!cancelled && mountedRef.current && statusEpochRef.current === epochAtRequest) {
+            setStatus(snap);
+          }
+        })
+        .catch(() => {});
     }, 10_000);
-    return () => window.clearInterval(timer);
-  }, [status?.status]);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [status?.status, busyAction]);
 
   async function runNodeAction(
     kind: 'start' | 'stop' | 'restart',
@@ -118,9 +136,10 @@ export function App() {
   ) {
     setActionError(null);
     setBusyAction(kind);
+    statusEpochRef.current += 1;
     try {
       const next = await task();
-      setStatus(next);
+      commitStatus(next);
     } catch (err: unknown) {
       setActionError(extractErrorMessage(err));
     } finally {
@@ -140,9 +159,15 @@ export function App() {
     }
   }
 
-  async function handlePair(params: { serverUrl: string; code: string; hostName?: string }) {
+  async function handlePair(params: {
+    serverUrl: string;
+    code: string;
+    hostName?: string;
+    force?: boolean;
+  }) {
+    statusEpochRef.current += 1;
     const nextStatus = await desktopApi.pairNode(params);
-    setStatus(nextStatus);
+    commitStatus(nextStatus);
     const refreshedSettings = await desktopApi.getSettings().catch(() => null);
     if (refreshedSettings) {
       setSettings(refreshedSettings);

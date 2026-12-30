@@ -45,12 +45,15 @@ export function LogPanel({ open, logs, onClose, onClear }: LogPanelProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
+  const lastVisibleSeq =
+    visibleLogs.length > 0 ? visibleLogs[visibleLogs.length - 1].seq : 0;
+
   useEffect(() => {
     if (!open || !autoScroll || !terminalRef.current) {
       return;
     }
     terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
-  }, [open, autoScroll, visibleLogs.length]);
+  }, [open, autoScroll, lastVisibleSeq]);
 
   if (!open) {
     return null;
