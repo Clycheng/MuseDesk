@@ -87,6 +87,8 @@ object SearchAndSchedulesHelper {
             CustomEnginesReducer.reduceEnginesEnvelope(state, type, body)
         "group.relayLimit.updated" ->
             WorkflowRelayHelper.reduceGroupRelayLimitUpdated(state, body, envThreadId)
+        "workspace.copyStyle.result" ->
+            AgentAdminStyleHelper.reduceCopyStyleResult(state, body)
         else -> null
     }
 

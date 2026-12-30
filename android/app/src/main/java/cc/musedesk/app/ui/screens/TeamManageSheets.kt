@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.AgentSummary
 import cc.musedesk.app.core.ThreadSummary
+import cc.musedesk.app.state.AgentAdminStyleHelper
 import cc.musedesk.app.state.AgentControlHelper
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.state.TeamCreateHelper
@@ -60,10 +61,15 @@ fun EditAgentSheet(
 ) {
     if (state.isSharedScopeMember) return
     val colors = LocalMuseDeskColors.current
+    val adminStyleActions = LocalAgentAdminStyleActions.current
     var name by remember(agent.id) { mutableStateOf(agent.name) }
     var role by remember(agent.id) { mutableStateOf(agent.role) }
     var selectedEngine by remember(agent.id, agent.engine) { mutableStateOf(agent.engine) }
     var selectedPerm by remember(agent.id, agent.permissionMode) { mutableStateOf(AgentControlHelper.normalizePermissionMode(agent.permissionMode)) }
+    val initialWsPath = remember(agent.id, agent.workspacePath, state.workspaces) {
+        AgentAdminStyleHelper.resolveInitialWorkspacePath(agent, state.workspaces)
+    }
+    var selectedWsPath by remember(agent.id, initialWsPath) { mutableStateOf(initialWsPath) }
     var confirmDelete by remember(agent.id) { mutableStateOf(false) }
     LaunchedEffect(agent.id) { onLoadEngines() }
     val engines = remember(state.availableEngines, state.accessRole, state.accessMode) { AgentControlHelper.visibleEnginesForState(state) }
@@ -115,11 +121,22 @@ fun EditAgentSheet(
                     )
                 }
             }
+            AgentWorkspaceAndAdminSection(
+                state = state,
+                agent = agent,
+                selectedWorkspacePath = selectedWsPath,
+                initialWorkspacePath = initialWsPath,
+                onSelectWorkspacePath = { selectedWsPath = it },
+                onAdminUpdated = onDismiss
+            )
             Button(
                 onClick = {
                     if (name.trim() != agent.name || role.trim() != agent.role) onUpdate(agent.id, name, role)
                     if (selectedEngine.isNotBlank() && selectedEngine != agent.engine) onSwitchEngine(agent.id, selectedEngine)
                     if (selectedPerm != AgentControlHelper.normalizePermissionMode(agent.permissionMode)) onSetPermission(agent.id, selectedPerm)
+                    if (AgentAdminStyleHelper.normalizePath(selectedWsPath) != AgentAdminStyleHelper.normalizePath(initialWsPath)) {
+                        adminStyleActions?.setAgentWorkspace(agent.id, selectedWsPath)
+                    }
                     onDismiss()
                 },
                 enabled = name.trim().isNotEmpty(),

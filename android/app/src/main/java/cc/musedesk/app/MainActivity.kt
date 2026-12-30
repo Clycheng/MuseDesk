@@ -19,6 +19,7 @@ import cc.musedesk.app.core.OutgoingImageAttachment
 import cc.musedesk.app.media.ImageUploadEncoder
 import cc.musedesk.app.media.NativeVoiceController
 import cc.musedesk.app.state.MuseDeskController
+import cc.musedesk.app.ui.screens.LocalAgentAdminStyleActions
 import cc.musedesk.app.ui.screens.LocalWorkflowRelayActions
 import cc.musedesk.app.ui.screens.MuseDeskRootApp
 import kotlinx.coroutines.launch
@@ -89,7 +90,10 @@ class MainActivity : ComponentActivity() {
         handleNotificationIntent(intent)
 
         setContent {
-            CompositionLocalProvider(LocalWorkflowRelayActions provides controller.agentControl.workflowRelay) {
+            CompositionLocalProvider(
+                LocalWorkflowRelayActions provides controller.agentControl.workflowRelay,
+                LocalAgentAdminStyleActions provides controller.agentControl.adminAndStyle
+            ) {
                 MuseDeskRootApp(
                     controller = controller,
                     voiceController = voiceController,
