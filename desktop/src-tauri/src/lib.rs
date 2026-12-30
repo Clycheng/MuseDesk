@@ -1,9 +1,11 @@
 mod commands;
 mod commands_d3;
 mod commands_d4;
+mod commands_d5;
 mod config;
 #[cfg(test)]
 mod config_tests;
+mod connectivity;
 mod diagnostics;
 mod diagnostics_redact;
 mod engines;
@@ -19,6 +21,7 @@ mod process_unix_signal;
 #[cfg(windows)]
 #[path = "process_windows.rs"]
 mod process;
+mod shortcuts;
 mod sidecar;
 mod sidecar_pair;
 mod sidecar_state;
@@ -32,21 +35,26 @@ mod updater;
 mod updater_download;
 #[cfg(test)]
 mod updater_download_tests;
+mod window_state;
+#[cfg(test)]
+mod window_state_tests;
 
 use crate::sidecar::{SidecarListener, SidecarManager};
 use crate::sidecar_state::{LogEntry, NodeStatusKind, NodeStatusSnapshot};
 use crate::tray::TrayController;
+pub use crate::window_state::{
+    focus_primary_window, open_workbench_window, show_control_window, toggle_primary_window,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
-use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
-use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
     pub sidecar: Arc<SidecarManager>,
     pub server_url: Arc<RwLock<String>>,
     pub d4: Arc<commands_d4::WaveD4State>,
+    pub d5: Arc<commands_d5::WaveD5State>,
     quitting: AtomicBool,
     _isolated_lock: Option<process::DesktopInstanceLock>,
 }
@@ -86,84 +94,6 @@ impl SidecarListener for TauriSidecarBridge {
     }
 }
 
-pub fn show_control_window(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("control") {
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-    }
-}
-
-pub fn open_workbench_window(app: &AppHandle, state: &AppState) -> Result<(), String> {
-    let server_url = state.current_server_url();
-    let target = config::workbench_url(&server_url)?;
-
-    if let Some(win) = app.get_webview_window("main") {
-        if let Ok(current) = win.url() {
-            if !config::is_same_origin(&current, &server_url) {
-                let _ = win.navigate(target);
-            }
-        }
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-        return Ok(());
-    }
-
-    let allowed_origin = Arc::clone(&state.server_url);
-    let nav_app = app.clone();
-    let new_win_app = app.clone();
-
-    // `main` is intentionally NOT bound to any Tauri capability file so remote
-    // web pages receive zero Tauri IPC privileges.
-    let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(target))
-        .title("MuseDesk 工作台")
-        .inner_size(1280.0, 820.0)
-        .min_inner_size(900.0, 600.0)
-        .center()
-        .on_navigation(move |url| {
-            if url.as_str() == "about:blank" {
-                return true;
-            }
-            let current_server = allowed_origin
-                .read()
-                .map(|g| g.clone())
-                .unwrap_or_else(|_| config::DEFAULT_SERVER_URL.to_string());
-            if config::is_same_origin(url, &current_server) {
-                return true;
-            }
-            if config::is_safe_external_url(url) {
-                let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
-            }
-            false
-        })
-        .on_new_window(move |url, _features| {
-            if config::is_safe_external_url(&url) {
-                let _ = new_win_app.opener().open_url(url.as_str(), None::<&str>);
-            }
-            NewWindowResponse::Deny
-        })
-        .build()
-        .map_err(|e| format!("打开工作台窗口失败: {e}"))?;
-
-    let _ = win.show();
-    let _ = win.set_focus();
-    Ok(())
-}
-
-fn focus_primary_window(app: &AppHandle) {
-    if let Some(state) = app.try_state::<AppState>() {
-        let snap = state.sidecar.snapshot();
-        if snap.paired
-            && snap.status != NodeStatusKind::NotPaired
-            && open_workbench_window(app, &state).is_ok()
-        {
-            return;
-        }
-    }
-    show_control_window(app);
-}
-
 fn trigger_graceful_quit(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.mark_quitting();
@@ -196,10 +126,8 @@ pub fn run() {
         }
     });
 
-    // When running against an explicit isolated `--musedesk-home` / `MUSEDESK_DESKTOP_HOME`,
-    // guard single-instance per home directory (`<home>/desktop.lock`) instead of the global
-    // `/tmp/cc_musedesk_desktop_si.sock`, so isolated QA/dev/multi-profile runs coexist cleanly
-    // with an installed default `MuseDesk.app`.
+    // Guard single-instance per isolated home directory (`<home>/desktop.lock`) instead of the
+    // global socket so QA/dev/multi-profile runs coexist cleanly with an installed default app.
     let isolated_lock = if runtime_home.is_isolated_override {
         match process::DesktopInstanceLock::acquire(&runtime_home.path) {
             Ok(lock) => Some(lock),
@@ -213,12 +141,19 @@ pub fn run() {
     };
 
     let desktop_cfg = config::load_desktop_config(&runtime_home.path);
+    let initial_shortcut_enabled = desktop_cfg.global_shortcut_enabled;
+    let d5 = commands_d5::WaveD5State::new(
+        runtime_home.path.clone(),
+        initial_shortcut_enabled,
+        desktop_cfg.main_window_bounds.clone(),
+    );
     let sidecar = SidecarManager::new(runtime_home.path, desktop_cfg.server_url.clone());
 
     let app_state = AppState {
         sidecar: Arc::clone(&sidecar),
         server_url: Arc::new(RwLock::new(desktop_cfg.server_url)),
         d4: Arc::new(commands_d4::WaveD4State::new()),
+        d5,
         quitting: AtomicBool::new(false),
         _isolated_lock: isolated_lock,
     };
@@ -232,11 +167,12 @@ pub fn run() {
 
     let app = builder
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![])))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(app_state)
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 let quitting = window
                     .app_handle()
                     .try_state::<AppState>()
@@ -247,6 +183,12 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == "main" => {
+                if let Some(state) = window.app_handle().try_state::<AppState>() {
+                    state.d5.window_saver.record_window_event(window);
+                }
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
@@ -277,8 +219,12 @@ pub fn run() {
             commands_d4::unbind_node,
             commands_d4::export_diagnostics,
             commands_d4::set_notifications_enabled,
+            commands_d5::probe_server_health,
+            commands_d5::set_global_shortcut,
+            commands_d5::get_shortcut_status,
+            commands_d5::set_theme_mode,
         ])
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             let state = app.state::<AppState>();
 
@@ -292,8 +238,6 @@ pub fn run() {
                         ));
                     }
                     trigger_graceful_quit(&sig_handle);
-                    // Safety net: sidecar process group is already cleaned up; if the GUI
-                    // event loop does not exit promptly, force process termination cleanly.
                     std::thread::sleep(std::time::Duration::from_millis(800));
                     std::process::exit(0);
                 }) {
@@ -307,6 +251,15 @@ pub fn run() {
                 app: handle.clone(),
             });
             state.sidecar.set_listener(bridge);
+
+            let shortcut_status = shortcuts::apply_global_shortcut(
+                &handle,
+                &state.d5.shortcut,
+                initial_shortcut_enabled,
+            );
+            if let Some(ref conflict) = shortcut_status.conflict_message {
+                state.sidecar.push_system_log(conflict.clone());
+            }
 
             let initial_snap = state.sidecar.snapshot();
             let tray_ctrl = tray::setup_tray(

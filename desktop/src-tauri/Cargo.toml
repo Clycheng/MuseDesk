@@ -1,6 +1,6 @@
 [package]
 name = "musedesk-desktop"
-version = "0.6.52"
+version = "0.6.53"
 description = "MuseDesk cross-platform desktop client (Tauri 2)"
 authors = ["Clycheng <30332511+Clycheng@users.noreply.github.com>"]
 edition = "2021"
@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
