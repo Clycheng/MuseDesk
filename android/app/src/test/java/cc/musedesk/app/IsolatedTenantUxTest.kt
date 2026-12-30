@@ -5,8 +5,11 @@ import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.TEAM_ACCESS_MODE_ISOLATED_TENANT
 import cc.musedesk.app.core.TEAM_ACCESS_MODE_SHARED_SCOPE
 import cc.musedesk.app.core.TeamManagementHelper
+import cc.musedesk.app.core.WorkspaceDocsState
+import cc.musedesk.app.core.visibleDocSourcePath
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.state.ReadSyncHelper
+import cc.musedesk.app.state.WorkspaceDocsReducer
 import cc.musedesk.app.state.WsEnvelopeReducer
 import org.json.JSONArray
 import org.json.JSONObject
@@ -188,5 +191,47 @@ class IsolatedTenantUxTest {
         assertTrue(hostStateReduction.state.isNonOwner)
         assertFalse(hostStateReduction.state.isSharedMember)
         assertEquals("t_usr_bob", hostStateReduction.state.tenantId)
+    }
+
+    @Test
+    fun isolatedTenant_docList_and_docRead_strip_host_physical_paths() {
+        val isoHost = HostSummary(
+            id = "hst_1",
+            name = "Mac",
+            accessRole = "member",
+            accessMode = TEAM_ACCESS_MODE_ISOLATED_TENANT,
+            tenantId = "t_alice"
+        )
+        val isoState = MuseDeskUiState(
+            hosts = listOf(isoHost),
+            activeHostId = "hst_1",
+            accessRole = "member",
+            accessMode = TEAM_ACCESS_MODE_ISOLATED_TENANT,
+            tenantId = "t_alice",
+            docsState = WorkspaceDocsState(activeDocId = "doc_1")
+        )
+        val docObj = JSONObject()
+            .put("id", "doc_1")
+            .put("title", "Plan")
+            .put("sourcePath", "/Users/owner/.musedesk/tenants/t_alice/workspaces/demo/plan.md")
+            .put("mirrorPath", "/Users/owner/.musedesk/tenants/t_alice/data/docs/plan.md")
+            .put("summary", "Safe summary")
+
+        val listRed = WorkspaceDocsReducer.reduceDocListResult(
+            isoState,
+            JSONObject().put("docs", JSONArray().put(docObj))
+        )
+        val listedDoc = listRed.state.docsState.docs.single()
+        assertEquals("", listedDoc.sourcePath)
+        assertEquals("", visibleDocSourcePath(listedDoc, isoState.isNonOwner))
+
+        val readRed = WorkspaceDocsReducer.reduceDocReadResult(
+            isoState,
+            JSONObject().put("ok", true).put("docId", "doc_1").put("doc", docObj).put("content", "# Hello")
+        )
+        val activeDoc = readRed.state.docsState.activeDoc
+        assertNotNull(activeDoc)
+        assertEquals("", activeDoc!!.sourcePath)
+        assertEquals("", visibleDocSourcePath(activeDoc, isoState.isNonOwner))
     }
 }

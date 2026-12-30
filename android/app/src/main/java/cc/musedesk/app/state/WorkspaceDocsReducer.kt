@@ -30,7 +30,7 @@ object WorkspaceDocsReducer {
         .put("docId", docId.trim())
 
     fun reduceDocListResult(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
-        val docs = parseDocListResult(body).map { sanitizeDocItemForMember(it, state.isSharedMember) }
+        val docs = parseDocListResult(body).map { sanitizeDocItemForMember(it, state.isNonOwner) }
         val cur = state.docsState
         val refreshedActive = cur.activeDocId.takeIf { it.isNotBlank() }?.let { id ->
             docs.firstOrNull { it.id == id } ?: cur.activeDoc
@@ -63,7 +63,7 @@ object WorkspaceDocsReducer {
                 )
             )
         }
-        val safeDoc = parsed.doc?.let { sanitizeDocItemForMember(it, state.isSharedMember) } ?: cur.activeDoc
+        val safeDoc = parsed.doc?.let { sanitizeDocItemForMember(it, state.isNonOwner) } ?: cur.activeDoc
         return EnvelopeReduction(
             state.copy(
                 docsState = cur.copy(
