@@ -87,9 +87,9 @@ jobs:
         working-directory: desktop
         run: node scripts/build-sidecar.mjs --target x86_64-pc-windows-msvc
 
-      - name: Run frontend typecheck & Vitest
+      - name: Run frontend typecheck, Vitest & release script tests
         working-directory: desktop
-        run: npm run typecheck && npm run test
+        run: npm run typecheck && npm run test && node --test scripts/test-generate-latest-json.mjs
 
       - name: Run Rust clippy (${{ matrix.check_target }})
         working-directory: desktop/src-tauri
@@ -206,6 +206,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-tags: true
           sparse-checkout: |
             desktop/package.json
             desktop/scripts/generate-latest-json.mjs
@@ -236,9 +237,15 @@ jobs:
             fi
           fi
           TAG="desktop-v${VERSION}"
+          RELEASE_NOTES=""
           if [[ "${GITHUB_REF}" == refs/tags/desktop-v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
+            RELEASE_NOTES="$(git tag -l --format='%(contents)' "${TAG}" | sed -e 's/[[:space:]]*$//' || true)"
           fi
+          if [ -z "${RELEASE_NOTES}" ]; then
+            RELEASE_NOTES="$(git log -1 --pretty=%s || true)"
+          fi
+          export RELEASE_NOTES
           (cd dist-desktop && ls -lh && sha256sum MuseDesk-*.dmg MuseDesk-*.exe MuseDesk-*.msi > SHA256SUMS.txt && cat SHA256SUMS.txt)
           node desktop/scripts/generate-latest-json.mjs --dir dist-desktop --version "${VERSION}" --tag "${TAG}" --repo "${REPO_SLUG}"
           cat dist-desktop/latest.json

@@ -46,7 +46,7 @@ function makeSettings(): DesktopSettings {
     serverUrl: 'https://musedesk.cc',
     musedeskHome: '/tmp/musedesk-desktop-d3-test',
     autostart: false,
-    appVersion: '0.6.52',
+    appVersion: '0.6.53',
     platform: 'macos',
   };
 }

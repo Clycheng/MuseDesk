@@ -1,10 +1,18 @@
-import { STATUS_LABELS, type NodeStatusSnapshot } from '../api';
+import {
+  STATUS_LABELS,
+  type NodeStatusSnapshot,
+  type ServerHealthProbeResult,
+} from '../api';
 import { formatUptime } from '../validation';
 
 interface StatusCardProps {
   status: NodeStatusSnapshot;
   busyAction: 'start' | 'stop' | 'restart' | 'workbench' | null;
   actionError: string | null;
+  healthProbe: ServerHealthProbeResult | null;
+  probingHealth: boolean;
+  probeError: string | null;
+  onProbeHealth: () => void;
   onStart: () => void;
   onStop: () => void;
   onRestart: () => void;
@@ -42,6 +50,10 @@ export function StatusCard({
   status,
   busyAction,
   actionError,
+  healthProbe,
+  probingHealth,
+  probeError,
+  onProbeHealth,
   onStart,
   onStop,
   onRestart,
@@ -120,6 +132,28 @@ export function StatusCard({
             {status.musedeskHome}
           </span>
         </div>
+      </div>
+
+      <div className="probe-row" aria-label="服务端连通状态">
+        <span className={probeError || (healthProbe && !healthProbe.reachable) ? 'probe-err' : healthProbe?.reachable ? 'probe-ok' : 'inline-note'}>
+          {probingHealth
+            ? '正在检测服务器连通性…'
+            : probeError
+              ? `服务器连通检测失败：${probeError}`
+              : healthProbe
+                ? healthProbe.reachable
+                  ? `✓ 服务器可达 · 延迟 ${healthProbe.latencyMs} ms`
+                  : `✕ 服务器暂不可达${healthProbe.error ? `（${healthProbe.error}）` : healthProbe.statusCode ? `（HTTP ${healthProbe.statusCode}）` : ''}`
+                : '尚未检测服务器连通状态'}
+        </span>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={probingHealth}
+          onClick={onProbeHealth}
+        >
+          {probingHealth ? '检测中…' : '测试连接'}
+        </button>
       </div>
 
       <div className="action-row">

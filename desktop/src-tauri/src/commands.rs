@@ -19,6 +19,8 @@ pub struct DesktopSettings {
     pub musedesk_home: String,
     pub autostart: bool,
     pub notifications_enabled: bool,
+    pub theme_mode: String,
+    pub global_shortcut_enabled: bool,
     pub app_version: String,
     pub platform: String,
 }
@@ -148,6 +150,8 @@ pub fn get_settings(
         musedesk_home: state.sidecar.musedesk_home().display().to_string(),
         autostart,
         notifications_enabled: desktop_cfg.notifications_enabled,
+        theme_mode: desktop_cfg.theme_mode,
+        global_shortcut_enabled: desktop_cfg.global_shortcut_enabled,
         app_version: app.package_info().version.to_string(),
         platform: std::env::consts::OS.to_string(),
     })

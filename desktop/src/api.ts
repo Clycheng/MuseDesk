@@ -32,11 +32,15 @@ export interface LogEntry {
   line: string;
 }
 
+export type ThemeMode = 'system' | 'light' | 'dark';
+
 export interface DesktopSettings {
   serverUrl: string;
   musedeskHome: string;
   autostart: boolean;
   notificationsEnabled?: boolean;
+  themeMode?: ThemeMode;
+  globalShortcutEnabled?: boolean;
   appVersion: string;
   platform: string;
 }
@@ -221,6 +225,23 @@ export interface DiagnosticsExportResult {
   generatedAtMs: number;
 }
 
+export interface ServerHealthProbeResult {
+  serverUrl: string;
+  probeUrl: string;
+  reachable: boolean;
+  statusCode: number | null;
+  latencyMs: number;
+  checkedAtMs: number;
+  error: string | null;
+}
+
+export interface GlobalShortcutStatus {
+  accelerator: string;
+  enabled: boolean;
+  registered: boolean;
+  conflictMessage: string | null;
+}
+
 export const desktopApi = {
   getStatus: () => invoke<NodeStatusSnapshot>('get_status'),
   getLogs: () => invoke<LogEntry[]>('get_logs'),
@@ -268,6 +289,14 @@ export const desktopApi = {
   exportDiagnostics: () => invoke<DiagnosticsExportResult>('export_diagnostics'),
   setNotificationsEnabled: (enabled: boolean) =>
     invoke<boolean>('set_notifications_enabled', { enabled }),
+  probeServerHealth: (serverUrl?: string) =>
+    invoke<ServerHealthProbeResult>('probe_server_health', {
+      ...(serverUrl?.trim() ? { serverUrl: serverUrl.trim() } : {}),
+    }),
+  setGlobalShortcut: (enabled: boolean) =>
+    invoke<GlobalShortcutStatus>('set_global_shortcut', { enabled }),
+  getShortcutStatus: () => invoke<GlobalShortcutStatus>('get_shortcut_status'),
+  setThemeMode: (themeMode: ThemeMode) => invoke<ThemeMode>('set_theme_mode', { themeMode }),
   onStatusChange: (cb: (snapshot: NodeStatusSnapshot) => void): Promise<UnlistenFn> =>
     listen<NodeStatusSnapshot>('sidecar://status', (event) => cb(event.payload)),
   onLogEntry: (cb: (entry: LogEntry) => void): Promise<UnlistenFn> =>

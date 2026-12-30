@@ -295,9 +295,14 @@ export function useDesktopConsole() {
     setLogs([]);
   }
 
+  const patchSettings = useCallback((patch: Partial<DesktopSettings>) => {
+    setSettings((prev) => (prev ? { ...prev, ...patch } : prev));
+  }, []);
+
   return {
     status,
     settings,
+    patchSettings,
     logs,
     engines,
     tenants,

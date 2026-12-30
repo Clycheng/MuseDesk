@@ -12,6 +12,7 @@ import { UnsignedGuideCard } from './components/UnsignedGuideCard';
 import { UpdateBanner } from './components/UpdateBanner';
 import { formatBytes } from './enginePresets';
 import { useDesktopConsole } from './useDesktopConsole';
+import { useDesktopPreferences } from './useDesktopPreferences';
 import { useUpdateDownload } from './useUpdateDownload';
 
 function BrandMark() {
@@ -52,6 +53,7 @@ function scrollToSection(id: string) {
 
 export function App() {
   const c = useDesktopConsole();
+  const prefs = useDesktopPreferences(c.settings, c.patchSettings);
   const download = useUpdateDownload();
   const stderrCount = c.logs.filter((entry) => entry.stream === 'stderr').length;
   const isPaired = Boolean(c.status && c.status.paired && c.status.status !== 'notPaired');
@@ -181,6 +183,10 @@ export function App() {
               status={c.status}
               busyAction={c.busyAction}
               actionError={c.actionError}
+              healthProbe={prefs.healthProbe}
+              probingHealth={prefs.probingHealth}
+              probeError={prefs.probeError}
+              onProbeHealth={() => void prefs.probeHealth(c.settings?.serverUrl)}
               onStart={() => void c.runNodeAction('start', desktopApi.startNode)}
               onStop={() => void c.runNodeAction('stop', desktopApi.stopNode)}
               onRestart={() => void c.runNodeAction('restart', desktopApi.restartNode)}
@@ -231,6 +237,8 @@ export function App() {
             <SettingsPanel
               settings={c.settings}
               checkingUpdate={c.checkingUpdate}
+              themeMode={prefs.themeMode}
+              shortcutStatus={prefs.shortcutStatus}
               onCheckUpdates={() => {
                 download.reset();
                 void c.handleCheckForUpdates(true);
@@ -238,6 +246,8 @@ export function App() {
               onUpdateServerUrl={c.handleUpdateServerUrl}
               onToggleAutostart={c.handleToggleAutostart}
               onToggleNotifications={c.handleToggleNotifications}
+              onToggleShortcut={prefs.handleToggleShortcut}
+              onChangeThemeMode={prefs.handleSetThemeMode}
               onExportDiagnostics={() => desktopApi.exportDiagnostics()}
               onOpenLocalFile={(path, reveal) => desktopApi.openDownloadedFile(path, reveal)}
             />

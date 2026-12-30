@@ -125,8 +125,23 @@ fn defaults_and_persists_notifications_enabled_flag() {
 
     let updated = update_desktop_config(dir.path(), |cfg| {
         cfg.notifications_enabled = false;
+        cfg.theme_mode = "dark".to_string();
+        cfg.global_shortcut_enabled = false;
+        cfg.main_window_bounds = Some(crate::window_state::WindowBounds {
+            x: 120,
+            y: 90,
+            width: 1300,
+            height: 850,
+            maximized: true,
+        });
     })
     .unwrap();
     assert!(!updated.notifications_enabled);
-    assert!(!load_desktop_config(dir.path()).notifications_enabled);
+    assert_eq!(updated.theme_mode, "dark");
+    assert!(!updated.global_shortcut_enabled);
+    let reloaded = load_desktop_config(dir.path());
+    assert!(!reloaded.notifications_enabled);
+    assert_eq!(reloaded.theme_mode, "dark");
+    assert!(!reloaded.global_shortcut_enabled);
+    assert_eq!(reloaded.main_window_bounds, updated.main_window_bounds);
 }

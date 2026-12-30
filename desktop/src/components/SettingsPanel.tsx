@@ -1,15 +1,25 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { DesktopSettings, DiagnosticsExportResult } from '../api';
+import type {
+  DesktopSettings,
+  DiagnosticsExportResult,
+  GlobalShortcutStatus,
+  ThemeMode,
+} from '../api';
 import { formatBytes } from '../enginePresets';
 import { DEFAULT_SERVER_URL, extractErrorMessage, validateServerUrl } from '../validation';
+import { ShortcutThemeRows } from './ShortcutThemeRows';
 
 interface SettingsPanelProps {
   settings: DesktopSettings;
   checkingUpdate: boolean;
+  themeMode: ThemeMode;
+  shortcutStatus: GlobalShortcutStatus | null;
   onCheckUpdates: () => void;
   onUpdateServerUrl: (serverUrl: string) => Promise<void>;
   onToggleAutostart: (enabled: boolean) => Promise<void>;
   onToggleNotifications: (enabled: boolean) => Promise<void>;
+  onToggleShortcut: (enabled: boolean) => Promise<void>;
+  onChangeThemeMode: (mode: ThemeMode) => Promise<void>;
   onExportDiagnostics: () => Promise<DiagnosticsExportResult>;
   onOpenLocalFile: (path: string, revealInFolder: boolean) => Promise<void>;
 }
@@ -17,10 +27,14 @@ interface SettingsPanelProps {
 export function SettingsPanel({
   settings,
   checkingUpdate,
+  themeMode,
+  shortcutStatus,
   onCheckUpdates,
   onUpdateServerUrl,
   onToggleAutostart,
   onToggleNotifications,
+  onToggleShortcut,
+  onChangeThemeMode,
   onExportDiagnostics,
   onOpenLocalFile,
 }: SettingsPanelProps) {
@@ -168,6 +182,15 @@ export function SettingsPanel({
           <span className="switch-thumb" />
         </button>
       </div>
+
+      <ShortcutThemeRows
+        themeMode={themeMode}
+        shortcutStatus={shortcutStatus}
+        defaultShortcutEnabled={settings.globalShortcutEnabled ?? true}
+        onToggleShortcut={onToggleShortcut}
+        onChangeThemeMode={onChangeThemeMode}
+        onError={setError}
+      />
 
       <form className="setting-row setting-row-col" onSubmit={handleSaveUrl} noValidate>
         <div>

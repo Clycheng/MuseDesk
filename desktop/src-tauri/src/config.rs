@@ -25,11 +25,16 @@ pub struct DesktopConfig {
     pub last_update_check_at: i64,
     #[serde(default = "default_true")]
     pub notifications_enabled: bool,
+    #[serde(default = "default_theme_mode")]
+    pub theme_mode: String,
+    #[serde(default = "default_true")]
+    pub global_shortcut_enabled: bool,
+    #[serde(default)]
+    pub main_window_bounds: Option<crate::window_state::WindowBounds>,
 }
 
-fn default_true() -> bool {
-    true
-}
+fn default_true() -> bool { true }
+fn default_theme_mode() -> String { "system".to_string() }
 
 impl Default for DesktopConfig {
     fn default() -> Self {
@@ -39,6 +44,9 @@ impl Default for DesktopConfig {
             last_low_disk_notice_at: 0,
             last_update_check_at: 0,
             notifications_enabled: true,
+            theme_mode: default_theme_mode(),
+            global_shortcut_enabled: true,
+            main_window_bounds: None,
         }
     }
 }
@@ -262,6 +270,7 @@ pub fn load_desktop_config(musedesk_home: &Path) -> DesktopConfig {
         if let Ok(mut cfg) = serde_json::from_str::<DesktopConfig>(&raw) {
             if let Ok(valid) = validate_server_url(&cfg.server_url) {
                 cfg.server_url = valid;
+                cfg.theme_mode = normalize_persisted_theme(&cfg.theme_mode);
                 return cfg;
             }
         }
@@ -301,6 +310,14 @@ pub fn save_desktop_config(
     save_desktop_config_unlocked(musedesk_home, cfg)
 }
 
+fn normalize_persisted_theme(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "light" => "light".to_string(),
+        "dark" => "dark".to_string(),
+        _ => "system".to_string(),
+    }
+}
+
 fn save_desktop_config_unlocked(
     musedesk_home: &Path,
     cfg: &DesktopConfig,
@@ -312,17 +329,15 @@ fn save_desktop_config_unlocked(
         last_low_disk_notice_at: cfg.last_low_disk_notice_at,
         last_update_check_at: cfg.last_update_check_at,
         notifications_enabled: cfg.notifications_enabled,
+        theme_mode: normalize_persisted_theme(&cfg.theme_mode),
+        global_shortcut_enabled: cfg.global_shortcut_enabled,
+        main_window_bounds: cfg.main_window_bounds.clone(),
     };
     fs::create_dir_all(musedesk_home).map_err(|e| format!("创建配置目录失败: {e}"))?;
     let target = musedesk_home.join(DESKTOP_CONFIG_FILE);
     let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = musedesk_home.join(format!(
-        "{DESKTOP_CONFIG_FILE}.{}.{seq}.tmp",
-        std::process::id()
-    ));
-    let payload =
-        serde_json::to_string_pretty(&sanitized).map_err(|e| format!("序列化配置失败: {e}"))?;
-
+    let tmp = musedesk_home.join(format!("{DESKTOP_CONFIG_FILE}.{}.{seq}.tmp", std::process::id()));
+    let payload = serde_json::to_string_pretty(&sanitized).map_err(|e| format!("序列化配置失败: {e}"))?;
     let mut open_opts = OpenOptions::new();
     open_opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -330,17 +345,13 @@ fn save_desktop_config_unlocked(
         use std::os::unix::fs::OpenOptionsExt;
         open_opts.mode(0o600);
     }
-
-    let mut file = open_opts
-        .open(&tmp)
-        .map_err(|e| format!("创建临时配置文件失败: {e}"))?;
+    let mut file = open_opts.open(&tmp).map_err(|e| format!("创建临时配置文件失败: {e}"))?;
     if let Err(e) = file.write_all(payload.as_bytes()).and_then(|()| file.sync_all()) {
         drop(file);
         let _ = fs::remove_file(&tmp);
         return Err(format!("写入临时配置文件失败: {e}"));
     }
     drop(file);
-
     fs::rename(&tmp, &target).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("保存配置文件失败: {e}")
