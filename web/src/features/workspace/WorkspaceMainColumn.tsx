@@ -97,11 +97,12 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
         onOpenSettingsDrawer={() => nav.openSettingsDrawer(false)}
         onOpenSettingsOrHost={() => {
           if (activeThread) nav.openSettingsDrawer(false);
-          else if (activeHost && !isNonOwner) nav.setHostModal(true);
+          else if (activeHost && !isNonOwner) nav.openHostDetail('default');
         }}
         onJumpToAttention={scroll.jumpToAttentionTarget}
         onOpenWizard={() => nav.setWizardModal(true)}
-        onOpenHostDetail={() => { if (!isNonOwner) nav.setHostModal(true); }}
+        onOpenHostDetail={() => { if (!isNonOwner) nav.openHostDetail('default'); }}
+        onOpenHostMaintenance={() => { if (!isNonOwner) nav.openHostDetail('maintenance'); }}
         onOpenEngines={() => { if (!isNonOwner) nav.setEnginesModal(true); }}
         onRefreshQuota={refreshQuotas}
         onSelectThread={(tid) => { nav.setTalentStudioOpen(false); selectThread(tid); }}

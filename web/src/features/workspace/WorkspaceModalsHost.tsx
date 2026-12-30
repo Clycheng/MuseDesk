@@ -195,7 +195,7 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
 
       <HostDetailModal
         open={nav.hostModal && !isNonOwner}
-        onClose={() => nav.setHostModal(false)}
+        onClose={() => { nav.setHostModal(false); nav.setHostDetailFocus('default'); }}
         host={activeHost}
         agentCount={nav.hostAgents.length}
         enabledSkillCount={nav.enabledSkillsCount}
@@ -204,6 +204,7 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
         upgradeState={nav.activeUpgradeState}
         diagnosticsState={activeHost ? hostDiagnosticsByHostId[activeHost.id] : undefined}
         maintenanceState={activeHost ? hostMaintenanceByHostId[activeHost.id] : undefined}
+        focusMaintenance={nav.hostDetailFocus === 'maintenance'}
         onTriggerUpgrade={activeHost ? () => triggerNodeUpgrade(activeHost.id) : undefined}
         onRequestDiagnostics={activeHost ? () => requestHostDiagnostics(activeHost.id) : undefined}
         onRequestMaintenanceStatus={activeHost ? () => requestMaintenanceStatus(activeHost.id) : undefined}

@@ -38,6 +38,7 @@ export function useWorkspaceModalsAndNav() {
   const [skillsModal, setSkillsModal] = useState(false);
   const [wizardModal, setWizardModal] = useState(false);
   const [hostModal, setHostModal] = useState(false);
+  const [hostDetailFocus, setHostDetailFocus] = useState<'default' | 'maintenance'>('default');
   const [accountModal, setAccountModal] = useState(false);
   const [enginesModal, setEnginesModal] = useState(false);
   const [composerEngineMenuOpen, setComposerEngineMenuOpen] = useState(false);
@@ -195,6 +196,10 @@ export function useWorkspaceModalsAndNav() {
     setSettingsEditOnOpen(editProfile);
     setSettingsOpen(true);
   };
+  const openHostDetail = (focus: 'default' | 'maintenance' = 'default') => {
+    setHostDetailFocus(focus);
+    setHostModal(true);
+  };
   const handleChangeUIMode = (nextMode: UIMode, onSimpleExtras?: () => void) => {
     if (nextMode === uiMode) return;
     setUIMode(nextMode);
@@ -214,7 +219,7 @@ export function useWorkspaceModalsAndNav() {
     talentStudioOpen, setTalentStudioOpen, groupModal, setGroupModal, archiveModal, setArchiveModal,
     docsOpen, setDocsOpen, showMemory, setShowMemory, mediaOpen, setMediaOpen, channelsOpen, setChannelsOpen,
     schedulesOpen, setSchedulesOpen, memorySyncOpen, setMemorySyncOpen, cmdPaletteOpen, setCmdPaletteOpen,
-    skillsModal, setSkillsModal, wizardModal, setWizardModal, hostModal, setHostModal,
+    skillsModal, setSkillsModal, wizardModal, setWizardModal, hostModal, setHostModal, hostDetailFocus, setHostDetailFocus, openHostDetail,
     accountModal, setAccountModal, enginesModal, setEnginesModal, composerEngineMenuOpen, setComposerEngineMenuOpen,
     composerEngineMenuRef, settingsOpen, setSettingsOpen, settingsEditOnOpen, setSettingsEditOnOpen,
     diffOpen, setDiffOpen, copiedStart, setCopiedStart, uiMode, isSimple, simpleTab, setSimpleTab,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Copy, HardDrive, Loader2, RefreshCw, Search, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, HardDrive, Loader2, RefreshCw, Search, ShieldCheck, Sparkles, Terminal, X } from 'lucide-react';
 import { isNonOwnerHost } from '@/features/team/teamApi';
 import { copyTextWithFallback } from '@/lib/contact';
 import { useT } from '@/lib/i18n';
@@ -42,10 +42,20 @@ export function dismissLowDiskAlert(hostId: string, now = Date.now()): void {
   }
 }
 
+export function formatLastRunTime(tsSec?: number): string {
+  if (!tsSec || !Number.isFinite(tsSec) || tsSec <= 0) return '';
+  const ms = tsSec < 1_000_000_000_000 ? tsSec * 1000 : tsSec;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function HostMaintenanceSection({
   open,
   host,
   maintenanceState,
+  focusMaintenance = false,
   onRequestStatus,
   onRunDryRun,
   onRunClean,
@@ -54,6 +64,7 @@ export function HostMaintenanceSection({
   open: boolean;
   host: Host;
   maintenanceState?: HostMaintenanceState;
+  focusMaintenance?: boolean;
   onRequestStatus?: () => void;
   onRunDryRun?: (includeDevCaches?: boolean) => void;
   onRunClean?: () => void;
@@ -64,12 +75,19 @@ export function HostMaintenanceSection({
   const isOnline = host.status === 'online';
   const [copiedCmd, setCopiedCmd] = useState('');
   const [copyFallback, setCopyFallback] = useState(false);
+  const [cliExpanded, setCliExpanded] = useState(false);
+  const [highlighted, setHighlighted] = useState(false);
   const [dismissedLowDisk, setDismissedLowDisk] = useState(() => isLowDiskAlertDismissed(host.id));
   const timerRef = useRef<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const sectionRef = useRef<HTMLDivElement | null>(null);
   const requestedHostRef = useRef('');
 
   const clearCopyTimer = useCallback(() => {
     if (timerRef.current !== null) { window.clearTimeout(timerRef.current); timerRef.current = null; }
+  }, []);
+  const clearHighlightTimer = useCallback(() => {
+    if (highlightTimerRef.current !== null) { window.clearTimeout(highlightTimerRef.current); highlightTimerRef.current = null; }
   }, []);
 
   useEffect(() => {
@@ -81,18 +99,25 @@ export function HostMaintenanceSection({
     if (!open) {
       requestedHostRef.current = '';
       clearCopyTimer();
-      setCopiedCmd('');
-      setCopyFallback(false);
+      clearHighlightTimer();
+      setCopiedCmd(''); setCopyFallback(false); setCliExpanded(false); setHighlighted(false);
       return;
     }
-    if (isNonOwner || !isOnline) return;
+    if (isNonOwner) return;
+    if (focusMaintenance) {
+      sectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      setHighlighted(true);
+      clearHighlightTimer();
+      highlightTimerRef.current = window.setTimeout(() => { setHighlighted(false); highlightTimerRef.current = null; }, 1800);
+    }
+    if (!isOnline) return;
     if (requestedHostRef.current !== host.id) {
       requestedHostRef.current = host.id;
       onRequestStatus?.();
     }
-  }, [open, isOnline, isNonOwner, host.id, onRequestStatus, clearCopyTimer]);
+  }, [open, isOnline, isNonOwner, focusMaintenance, host.id, onRequestStatus, clearCopyTimer, clearHighlightTimer]);
 
-  useEffect(() => () => clearCopyTimer(), [clearCopyTimer]);
+  useEffect(() => () => { clearCopyTimer(); clearHighlightTimer(); }, [clearCopyTimer, clearHighlightTimer]);
   if (isNonOwner) return null;
 
   const status = maintenanceState?.status ?? 'idle';
@@ -106,6 +131,9 @@ export function HostMaintenanceSection({
   const showLowDiskBanner = Boolean(report?.disk?.lowDiskAlert && !dismissedLowDisk);
   const freedBytes = maintenanceState?.lastRunFreedBytes;
   const showCleanFeedback = report?.mode === 'clean' && typeof freedBytes === 'number' && !isCleaning;
+  const lastRunText = formatLastRunTime(report?.lastRunAt);
+  const auditSummary = report?.lastAuditSummary?.trim() || '';
+  const showCliCommands = !isOnline || cliExpanded;
 
   const handleCopyCmd = async (cmd: string) => {
     const ok = await copyTextWithFallback(cmd);
@@ -117,7 +145,12 @@ export function HostMaintenanceSection({
   };
 
   return (
-    <div data-testid="host-maintenance-section" className="mt-4 space-y-3 rounded-2xl bg-[var(--fill-2)] p-3.5 text-left text-sm">
+    <div
+      ref={sectionRef}
+      data-testid="host-maintenance-section"
+      data-focused={highlighted ? 'true' : undefined}
+      className={`mt-4 space-y-3 rounded-2xl bg-[var(--fill-2)] p-3.5 text-left text-sm transition ${highlighted ? 'ring-2 ring-amber-500/60' : ''}`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
@@ -157,10 +190,7 @@ export function HostMaintenanceSection({
       </div>
 
       {showLowDiskBanner && report?.disk && (
-        <div
-          data-testid="host-maintenance-low-disk-alert"
-          className="flex items-start justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-300"
-        >
+        <div data-testid="host-maintenance-low-disk-alert" className="flex items-start justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-300">
           <div className="flex min-w-0 flex-1 items-start gap-2">
             <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
             <div className="min-w-0 leading-relaxed">
@@ -173,10 +203,7 @@ export function HostMaintenanceSection({
           <button
             type="button"
             data-testid="host-maintenance-dismiss-low-disk"
-            onClick={() => {
-              dismissLowDiskAlert(host.id);
-              setDismissedLowDisk(true);
-            }}
+            onClick={() => { dismissLowDiskAlert(host.id); setDismissedLowDisk(true); }}
             className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-900/10 px-2 py-0.5 text-[11px] font-semibold hover:bg-amber-900/20 dark:bg-amber-300/15"
           >
             <X size={11} aria-hidden="true" />
@@ -277,14 +304,35 @@ export function HostMaintenanceSection({
         </div>
       )}
 
+      {isOnline && (auditSummary || lastRunText) && (
+        <div data-testid="host-maintenance-audit-summary" className="rounded-xl bg-[var(--surface-solid)]/60 px-3 py-2 text-xs text-[var(--ink-2)]">
+          {lastRunText && <span className="font-mono text-[11px] text-[var(--ink-3)]">{pick('上次维护：', 'Last run: ')}{lastRunText}</span>}
+          {auditSummary && <div className={lastRunText ? 'mt-0.5 text-[var(--ink)]' : 'text-[var(--ink)]'}>{auditSummary}</div>}
+        </div>
+      )}
+
       {isOnline && status === 'error' && maintenanceState?.error && (
         <div data-testid="host-maintenance-error" className="rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
           {maintenanceState.error}
         </div>
       )}
 
-      {!isOnline && (
-        <div data-testid="host-maintenance-offline" className="space-y-1.5">
+      {isOnline && (
+        <button
+          type="button"
+          data-testid="host-maintenance-cli-toggle"
+          aria-expanded={cliExpanded}
+          onClick={() => setCliExpanded((v) => !v)}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-2)] transition hover:text-[var(--ink)]"
+        >
+          {cliExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          <Terminal size={12} aria-hidden="true" />
+          <span>{pick('离线自救命令（CLI）', 'Offline CLI commands')}</span>
+        </button>
+      )}
+
+      {showCliCommands && (
+        <div data-testid={isOnline ? 'host-maintenance-cli-panel' : 'host-maintenance-offline'} className="space-y-1.5">
           {[CLI_DRY_RUN_CMD, CLI_CLEAN_CMD].map((cmd) => (
             <div key={cmd} className="flex items-center justify-between gap-2 rounded-xl bg-[#14161f] px-3 py-2 font-mono text-xs text-zinc-100">
               <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap">$ {cmd}</code>
