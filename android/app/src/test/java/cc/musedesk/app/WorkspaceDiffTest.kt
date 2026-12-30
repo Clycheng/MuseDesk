@@ -84,6 +84,31 @@ class WorkspaceDiffTest {
         assertEquals("", lateCommit.toastMessage)
 
         val activeState = closedState.copy(diffState = WorkspaceDiffState(activeThreadId = "th-1", loading = true))
+        val wrongThreadDiff = SearchAndSchedulesHelper.reduceAuxEnvelope(
+            activeState,
+            "workspace.diff.result",
+            JSONObject().put("diff", JSONObject().put("branch", "other").put("changedFiles", JSONArray().put("z.kt")).put("diffText", "+z")),
+            envThreadId = "th-other"
+        )!!.state
+        assertNull(wrongThreadDiff.diffState.summary)
+        assertTrue(wrongThreadDiff.diffState.loading)
+
+        val wrongThreadCommit = SearchAndSchedulesHelper.reduceAuxEnvelope(
+            activeState,
+            "workspace.commit.result",
+            JSONObject().put("ok", true).put("output", "other"),
+            envThreadId = "th-other"
+        )!!.state
+        assertEquals(0, wrongThreadCommit.diffState.commitSuccessNonce)
+
+        val matchingThreadDiff = SearchAndSchedulesHelper.reduceAuxEnvelope(
+            activeState,
+            "workspace.diff.result",
+            JSONObject().put("diff", JSONObject().put("branch", "main").put("changedFiles", JSONArray().put("a.kt")).put("diffText", "+a")),
+            envThreadId = "th-1"
+        )!!.state
+        assertEquals("main", matchingThreadDiff.diffState.summary?.branch)
+
         val disconnected = WorkspaceDiffReducer.clearOnDisconnect(activeState)
         assertEquals("", disconnected.activeThreadId)
         assertFalse(disconnected.loading)

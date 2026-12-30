@@ -104,6 +104,7 @@ internal object ControllerActionHelpers {
         teamCreateState = TeamCreateUiState(),
         threadMemory = ThreadMemoryHelper.clearAll(),
         diffState = WorkspaceDiffReducer.clearAll(),
+        accountPool = AccountPoolReducer.clearAll(),
         availableEngines = emptyList()
     )
 
@@ -125,6 +126,7 @@ internal object ControllerActionHelpers {
             teamCreateState = if (clearTransient) TeamCreateHelper.clearPendingOnDisconnect(current) else current.teamCreateState,
             threadMemory = if (clearTransient) ThreadMemoryHelper.clearAll() else current.threadMemory,
             diffState = if (clearTransient) WorkspaceDiffReducer.clearOnDisconnect(current) else current.diffState,
+            accountPool = if (clearTransient) AccountPoolReducer.clearOnDisconnect(current) else current.accountPool,
             toastMessage = if (conn == WsConnState.REVOKED && !notice.isNullOrBlank()) notice else current.toastMessage
         )
     }

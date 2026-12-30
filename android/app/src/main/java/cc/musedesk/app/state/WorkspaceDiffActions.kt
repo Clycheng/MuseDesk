@@ -25,13 +25,16 @@ class WorkspaceDiffActions(
         commitTimeoutJob?.cancel(); commitTimeoutJob = null
     }
 
-    fun onDiffSettled() {
+    fun onDiffSettled(envThreadId: String = "") {
+        val tid = uiState.value.diffState.activeThreadId
+        if (envThreadId.isNotBlank() && tid.isNotBlank() && envThreadId != tid) return
         loadTimeoutJob?.cancel(); loadTimeoutJob = null
     }
 
-    fun onCommitSettled(ok: Boolean) {
-        commitTimeoutJob?.cancel(); commitTimeoutJob = null
+    fun onCommitSettled(ok: Boolean, envThreadId: String = "") {
         val tid = uiState.value.diffState.activeThreadId
+        if (envThreadId.isNotBlank() && tid.isNotBlank() && envThreadId != tid) return
+        commitTimeoutJob?.cancel(); commitTimeoutJob = null
         if (ok && tid.isNotBlank() && !uiState.value.isNonOwner) {
             loadDiff(tid)
         }
