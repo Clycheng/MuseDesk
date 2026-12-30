@@ -66,6 +66,7 @@ object SearchAndSchedulesHelper {
         "workspace.rules.list.result", "workspace.rules.upsert.result",
         "workspace.rules.setStatus.result", "workspace.rules.delete.result" ->
             WorkspaceRulesReducer.reduceRulesEnvelope(state, type, body)
+        "fs.list.result", "fs.readFile.result" -> WorkspaceFilesReducer.reduceFilesEnvelope(state, type, body)
         "thread.cleared", "engines.list.result", "host.capabilities" -> AgentControlHelper.reduceControlEnvelope(state, type, body)
         else -> null
     }

@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.ScheduleSheetActions
 import cc.musedesk.app.core.ThreadSummary
 import cc.musedesk.app.core.WorkspaceDocsSheetActions
+import cc.musedesk.app.core.WorkspaceFilesSheetActions
 import cc.musedesk.app.core.WorkspaceRulesSheetActions
 import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.state.MuseDeskUiState
@@ -68,6 +69,7 @@ fun MessagesTabScreen(
     scheduleActions: ScheduleSheetActions,
     docsActions: WorkspaceDocsSheetActions,
     rulesActions: WorkspaceRulesSheetActions,
+    filesActions: WorkspaceFilesSheetActions,
     onOpenThread: (String) -> Unit,
     onTogglePin: (String) -> Unit,
     onMarkRead: (String) -> Unit,
@@ -204,7 +206,7 @@ fun MessagesTabScreen(
         )
     }
     if (showDocsSheet) {
-        WorkspaceDocsSheet(state = state, actions = docsActions, rulesActions = rulesActions, onShowToast = onShowToast, onDismiss = { showDocsSheet = false })
+        WorkspaceDocsSheet(state = state, actions = docsActions, rulesActions = rulesActions, filesActions = filesActions, onShowToast = onShowToast, onDismiss = { showDocsSheet = false })
     }
     if (showSchedulesSheet && !state.isSharedMember) {
         SchedulesSheet(state = state, actions = scheduleActions, onDismiss = { showSchedulesSheet = false })
