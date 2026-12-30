@@ -66,6 +66,7 @@ class MuseDeskController(
     )
     private val searchSchedules = SearchAndSchedulesActions(scope, wsClient::send, _uiState, ::showToast)
     private val docsActions = WorkspaceDocsActions(scope, wsClient::send, _uiState)
+    private val maintenanceActions = HostMaintenanceActions(scope, wsClient::send, _uiState)
     private var wsCreateTimeoutJob: Job? = null
 
     init {
@@ -99,7 +100,7 @@ class MuseDeskController(
         val host = s.hosts.firstOrNull { it.id == hostId } ?: return
         prefs.setActiveHostId(host.id)
         prefs.setSelectedWorkspaceId("all")
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); cancelWsCreateJob()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); cancelWsCreateJob()
         readSyncTracker.reset()
         val cachedSnap = prefs.getCachedHostStateJson(host.id)?.let { ProtocolParser.parseHostState(it) }
         val (hostReadIds, hostReadTs) = ReadSyncHelper.mergeReadCursors(emptyMap(), emptyMap(), cachedSnap?.readCursors.orEmpty())
@@ -165,6 +166,10 @@ class MuseDeskController(
     fun toggleSchedule(id: String, enabled: Boolean) = searchSchedules.toggleSchedule(id, enabled)
     fun runScheduleNow(id: String) = searchSchedules.runScheduleNow(id)
     fun importHubBundle(bundleJson: JSONObject, workspaceId: String) = searchSchedules.importHubBundle(bundleJson, workspaceId)
+    fun requestMaintenanceStatus() = maintenanceActions.requestStatus()
+    fun runMaintenanceDryRun(includeDevCaches: Boolean = false) = maintenanceActions.runDryRun(includeDevCaches)
+    fun runMaintenanceClean() = maintenanceActions.runClean()
+    fun updateMaintenanceAutoEnabled(enabled: Boolean) = maintenanceActions.updateAutoEnabled(enabled)
     fun setAutoTtsEnabled(enabled: Boolean) { prefs.setAutoTtsEnabled(enabled); _uiState.update { it.copy(autoTtsEnabled = enabled) } }
     fun setThemeMode(mode: ThemeMode) { prefs.setThemeMode(mode); _uiState.update { it.copy(themeMode = mode) } }
 
@@ -292,7 +297,7 @@ class MuseDeskController(
     }
 
     fun logout() {
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); cancelWsCreateJob()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); cancelWsCreateJob()
         wsClient.disconnect(emitIdle = true)
         readSyncTracker.reset()
         prefs.clearSession()
@@ -304,7 +309,7 @@ class MuseDeskController(
     }
 
     fun destroy() {
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); cancelWsCreateJob()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); cancelWsCreateJob()
         wsClient.disconnect(emitIdle = false)
         scope.cancel()
     }
@@ -328,7 +333,7 @@ class MuseDeskController(
     }
 
     private fun handleWsState(conn: WsConnState, notice: String?) {
-        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else { searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); cancelWsCreateJob() }
+        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else { searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); cancelWsCreateJob() }
         _uiState.update { st ->
             val next = ControllerActionHelpers.applyWsStateChange(st, conn, notice)
             if (conn != WsConnState.CONNECTED) WorkspaceCreateHelper.clearPendingOnDisconnect(next) else next
@@ -347,6 +352,7 @@ class MuseDeskController(
         if (envType == "team.bundle.import.result") searchSchedules.onHubImportSettled()
         if (envType == "doc.list.result") docsActions.onDocListSettled()
         if (envType == "doc.read.result") docsActions.onDocReadSettled(reduction.state.docsState.reading)
+        if (HostMaintenanceHelper.isMaintenanceEnvelope(envType)) maintenanceActions.onSettled()
         if (envType == "workspace.create.result") {
             if (!reduction.state.workspaceCreating) cancelWsCreateJob()
             if (reduction.state.selectedWorkspaceId != prevSelectedWsId) prefs.setSelectedWorkspaceId(reduction.state.selectedWorkspaceId)
