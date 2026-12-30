@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { GenesisFloatingPill } from '@/components/GenesisFloatingPill';
 import { NodeUpgradeBanner } from '@/components/NodeUpgradeBanner';
 import { OnboardingGuide } from '@/components/OnboardingGuide';
@@ -17,6 +18,19 @@ import type { WorkspaceChatActionsState } from './useWorkspaceChatActions';
 import type { WorkspaceModalsAndNavState } from './useWorkspaceModalsAndNav';
 
 const START_CMD = '~/.musedesk/bin/musedesk-node start';
+const COPIED_START_RESET_MS = 1800;
+
+export type CopiedStartTimerRef = { current: ReturnType<typeof setTimeout> | null };
+
+export function clearCopiedStartTimer(timerRef: CopiedStartTimerRef) {
+  if (timerRef.current !== null) { clearTimeout(timerRef.current); timerRef.current = null; }
+}
+
+export function scheduleCopiedStartReset(timerRef: CopiedStartTimerRef, setCopiedStart: (value: boolean) => void, delayMs = COPIED_START_RESET_MS) {
+  clearCopiedStartTimer(timerRef);
+  setCopiedStart(true);
+  timerRef.current = setTimeout(() => { timerRef.current = null; setCopiedStart(false); }, delayMs);
+}
 
 export interface WorkspaceMainColumnProps {
   nav: WorkspaceModalsAndNavState;
@@ -29,6 +43,8 @@ export interface WorkspaceMainColumnProps {
 
 export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen, onChangeUIMode }: WorkspaceMainColumnProps) {
   const { pick } = useT();
+  const copiedStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => clearCopiedStartTimer(copiedStartTimerRef), []);
   const {
     user, agents, threads, skills, flashText, wsStatus, probingEngines, creatingGroup,
     createGroupError, workspaces, archiveStats, archiveSessions, attachmentCache,
@@ -172,8 +188,7 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
                 copiedStart={nav.copiedStart}
                 onCopyStart={() => {
                   navigator.clipboard?.writeText(START_CMD).catch(() => {});
-                  nav.setCopiedStart(true);
-                  setTimeout(() => nav.setCopiedStart(false), 1800);
+                  scheduleCopiedStartReset(copiedStartTimerRef, nav.setCopiedStart);
                 }}
                 onRecheck={() => {
                   void syncServer();
@@ -294,37 +309,16 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
           activeThread={activeThread}
           isSimple={nav.isSimple}
           keyboardOpen={keyboardOpen}
-          input={chat.input}
-          setInput={chat.setInput}
-          dragActive={chat.dragActive}
-          setDragActive={chat.setDragActive}
-          showScrollBottom={scroll.showScrollBottom}
-          activeThreadUnreadCount={attention.activeThreadUnreadCount}
-          scrollToBottom={scroll.scrollToBottom}
-          textareaRef={chat.textareaRef}
-          fileInputRef={chat.fileInputRef}
-          composerEngineMenuRef={nav.composerEngineMenuRef}
-          composerEngineMenuOpen={nav.composerEngineMenuOpen}
-          setComposerEngineMenuOpen={nav.setComposerEngineMenuOpen}
-          mentionOpen={chat.mentionOpen}
-          setMentionOpen={chat.setMentionOpen}
-          mentionQuery={chat.mentionQuery}
-          setMentionQuery={chat.setMentionQuery}
-          mentionIndex={chat.mentionIndex}
-          setMentionIndex={chat.setMentionIndex}
-          mentionCandidates={chat.mentionCandidates}
-          insertMention={chat.insertMention}
-          citeOpen={chat.citeOpen}
-          setCiteOpen={chat.setCiteOpen}
-          citeQuery={chat.citeQuery}
-          setCiteQuery={chat.setCiteQuery}
-          archiveSessions={archiveSessions}
-          citedSessions={chat.citedSessions}
-          setCitedSessions={chat.setCitedSessions}
-          pendingAttachments={chat.pendingAttachments}
-          setPendingAttachments={chat.setPendingAttachments}
-          referencedFiles={chat.referencedFiles}
-          setReferencedFiles={chat.setReferencedFiles}
+          input={chat.input} setInput={chat.setInput} dragActive={chat.dragActive} setDragActive={chat.setDragActive}
+          showScrollBottom={scroll.showScrollBottom} activeThreadUnreadCount={attention.activeThreadUnreadCount} scrollToBottom={scroll.scrollToBottom}
+          textareaRef={chat.textareaRef} fileInputRef={chat.fileInputRef}
+          composerEngineMenuRef={nav.composerEngineMenuRef} composerEngineMenuOpen={nav.composerEngineMenuOpen} setComposerEngineMenuOpen={nav.setComposerEngineMenuOpen}
+          mentionOpen={chat.mentionOpen} setMentionOpen={chat.setMentionOpen} mentionQuery={chat.mentionQuery} setMentionQuery={chat.setMentionQuery}
+          mentionIndex={chat.mentionIndex} setMentionIndex={chat.setMentionIndex} mentionCandidates={chat.mentionCandidates} insertMention={chat.insertMention}
+          citeOpen={chat.citeOpen} setCiteOpen={chat.setCiteOpen} citeQuery={chat.citeQuery} setCiteQuery={chat.setCiteQuery}
+          archiveSessions={archiveSessions} citedSessions={chat.citedSessions} setCitedSessions={chat.setCitedSessions}
+          pendingAttachments={chat.pendingAttachments} setPendingAttachments={chat.setPendingAttachments}
+          referencedFiles={chat.referencedFiles} setReferencedFiles={chat.setReferencedFiles}
           queuedItems={queuedMessages[activeThread.id] || []}
           workflowPromptMode={nav.workflowPromptMode[activeThread.id]}
           agentById={nav.agentById}
