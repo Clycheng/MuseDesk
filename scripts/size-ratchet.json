@@ -27,7 +27,6 @@
     "node/internal/orchestrator/orchestrator.go": 1960,
     "node/internal/orchestrator/memory_engine.go": 2094,
     "node/internal/driver/api_tools.go": 2090,
-    "web/src/components/LocalMediaDrawer.tsx": 2073,
     "node/internal/orchestrator/platform_admin.go": 2045,
     "node/internal/orchestrator/workflow.go": 1923,
     "node/cmd/musedesk-node/main.go": 1681,
