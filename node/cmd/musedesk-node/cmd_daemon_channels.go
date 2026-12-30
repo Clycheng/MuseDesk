@@ -125,6 +125,7 @@ func startDaemon(cfg *config.NodeConfig, heldLock *config.InstanceLock) error {
 	orch.SetBeforeUpgradeRestart(makeBeforeUpgradeRestart(bridge.Stop, orch.Close, lock.Release))
 
 	orch.StartScheduler(ctx)
+	orch.StartMaintenanceScheduler(ctx)
 	orch.ConfigureSyncEndpoint(cfg.ServerURL, cfg.HostName, cfg.DeviceToken)
 	orch.StartAutoSyncLoop(ctx)
 
