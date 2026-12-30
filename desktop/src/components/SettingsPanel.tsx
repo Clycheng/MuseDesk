@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { DesktopSettings } from '../api';
+import type { DesktopSettings, DiagnosticsExportResult } from '../api';
+import { formatBytes } from '../enginePresets';
 import { DEFAULT_SERVER_URL, extractErrorMessage, validateServerUrl } from '../validation';
 
 interface SettingsPanelProps {
@@ -8,6 +9,9 @@ interface SettingsPanelProps {
   onCheckUpdates: () => void;
   onUpdateServerUrl: (serverUrl: string) => Promise<void>;
   onToggleAutostart: (enabled: boolean) => Promise<void>;
+  onToggleNotifications: (enabled: boolean) => Promise<void>;
+  onExportDiagnostics: () => Promise<DiagnosticsExportResult>;
+  onOpenLocalFile: (path: string, revealInFolder: boolean) => Promise<void>;
 }
 
 export function SettingsPanel({
@@ -16,10 +20,16 @@ export function SettingsPanel({
   onCheckUpdates,
   onUpdateServerUrl,
   onToggleAutostart,
+  onToggleNotifications,
+  onExportDiagnostics,
+  onOpenLocalFile,
 }: SettingsPanelProps) {
   const [serverInput, setServerInput] = useState(settings.serverUrl);
   const [savingUrl, setSavingUrl] = useState(false);
   const [togglingAutostart, setTogglingAutostart] = useState(false);
+  const [togglingNotify, setTogglingNotify] = useState(false);
+  const [exportingDiag, setExportingDiag] = useState(false);
+  const [diagResult, setDiagResult] = useState<DiagnosticsExportResult | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -29,6 +39,7 @@ export function SettingsPanel({
   }, [settings.serverUrl]);
 
   const urlChanged = serverInput.trim() !== settings.serverUrl;
+  const notificationsOn = settings.notificationsEnabled ?? true;
 
   async function handleSaveUrl(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -66,6 +77,33 @@ export function SettingsPanel({
     }
   }
 
+  async function handleNotificationsClick() {
+    setError(null);
+    setNotice(null);
+    setTogglingNotify(true);
+    try {
+      await onToggleNotifications(!notificationsOn);
+    } catch (err: unknown) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setTogglingNotify(false);
+    }
+  }
+
+  async function handleExportDiagnostics() {
+    setError(null);
+    setNotice(null);
+    setExportingDiag(true);
+    try {
+      const res = await onExportDiagnostics();
+      setDiagResult(res);
+    } catch (err: unknown) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setExportingDiag(false);
+    }
+  }
+
   async function handleCopyPath() {
     try {
       await navigator.clipboard.writeText(settings.musedeskHome);
@@ -84,7 +122,7 @@ export function SettingsPanel({
 
       {error && (
         <div className="alert alert-error" role="alert">
-          <span>{error}</span>
+          <span className="alert-text">{error}</span>
         </div>
       )}
       {notice && (
@@ -106,6 +144,26 @@ export function SettingsPanel({
           className="switch"
           disabled={togglingAutostart}
           onClick={() => void handleAutostartClick()}
+        >
+          <span className="switch-thumb" />
+        </button>
+      </div>
+
+      <div className="setting-row">
+        <div>
+          <div className="setting-label">系统提醒通知</div>
+          <div className="setting-hint">
+            节点崩溃熔断、磁盘空间偏低（24 小时节流）或发现新版本时发送系统提醒
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={notificationsOn}
+          aria-label="系统提醒通知"
+          className="switch"
+          disabled={togglingNotify}
+          onClick={() => void handleNotificationsClick()}
         >
           <span className="switch-thumb" />
         </button>
@@ -148,6 +206,41 @@ export function SettingsPanel({
         <button type="button" className="btn btn-sm" onClick={() => void handleCopyPath()}>
           {copiedPath ? '已复制' : '复制路径'}
         </button>
+      </div>
+
+      <div className="setting-row setting-row-col">
+        <div className="paired-collapsed">
+          <div>
+            <div className="setting-label">脱敏诊断报告</div>
+            <div className="setting-hint">
+              一键导出系统信息与脱敏日志（不含 API Key、Token 与聊天内容），便于排查问题
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={exportingDiag}
+            onClick={() => void handleExportDiagnostics()}
+          >
+            {exportingDiag ? '导出中…' : '导出诊断报告'}
+          </button>
+        </div>
+
+        {diagResult && (
+          <div className="diag-receipt" role="status">
+            <div className="mono" title={diagResult.filePath}>
+              已导出 {diagResult.fileName}（{formatBytes(diagResult.sizeBytes)} · 含{' '}
+              {diagResult.logCount} 条脱敏日志）
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void onOpenLocalFile(diagResult.filePath, true)}
+            >
+              打开所在文件夹
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="setting-row">

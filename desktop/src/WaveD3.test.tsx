@@ -46,7 +46,7 @@ function makeSettings(): DesktopSettings {
     serverUrl: 'https://musedesk.cc',
     musedeskHome: '/tmp/musedesk-desktop-d3-test',
     autostart: false,
-    appVersion: '0.6.51',
+    appVersion: '0.6.52',
     platform: 'macos',
   };
 }
@@ -290,14 +290,14 @@ describe('Wave D3 maintenance panel, low-disk notice, and update banner', () => 
     expect(container.textContent).toContain('测试版未签名');
     expect(container.textContent).toContain('abcdef1234567890');
 
-    const dlBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === '下载安装包',
+    const releaseBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '查看发布页',
     );
     await act(async () => {
-      dlBtn!.click();
+      releaseBtn!.click();
     });
     expect(invokeMock).toHaveBeenCalledWith('open_external_url', {
-      url: updatePayload.downloadUrl,
+      url: updatePayload.releaseUrl,
     });
   });
 
