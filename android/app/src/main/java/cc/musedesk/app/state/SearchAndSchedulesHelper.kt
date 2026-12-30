@@ -93,6 +93,7 @@ object SearchAndSchedulesHelper {
     }
 
     fun reduceSchedulesState(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
+        if (state.isSharedMember) return EnvelopeReduction(state)
         val incoming = parseSchedulesState(body)
         val prevById = state.schedules.associateBy { it.id }
         val incomingById = incoming.associateBy { it.id }
@@ -117,17 +118,39 @@ object SearchAndSchedulesHelper {
     }
 
     fun reduceScheduleActionResult(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
+        if (state.isSharedMember) return EnvelopeReduction(state)
         val (ok, err) = parseScheduleActionResult(body)
         if (!ok) {
+            val msg = err.ifBlank { "定时任务操作失败" }
             return EnvelopeReduction(
                 state.copy(
                     pendingScheduleIds = emptySet(),
                     schedulesLoading = false,
-                    toastMessage = err.ifBlank { "定时任务操作失败" }
+                    scheduleSaving = false,
+                    scheduleSaveError = if (state.scheduleSaving) msg else state.scheduleSaveError,
+                    toastMessage = msg
                 )
             )
         }
-        return EnvelopeReduction(state.copy(schedulesLoading = false))
+        return if (state.scheduleSaving) {
+            EnvelopeReduction(
+                state.copy(
+                    schedulesLoading = false,
+                    scheduleSaving = false,
+                    scheduleSaveError = "",
+                    scheduleSaveSuccessNonce = state.scheduleSaveSuccessNonce + 1,
+                    toastMessage = "定时任务已保存"
+                )
+            )
+        } else {
+            EnvelopeReduction(state.copy(schedulesLoading = false))
+        }
+    }
+
+    fun applyScheduleSaveTimeout(state: MuseDeskUiState): MuseDeskUiState {
+        if (!state.scheduleSaving) return state
+        val msg = "保存超时，请检查主机连接后重试"
+        return state.copy(scheduleSaving = false, scheduleSaveError = msg, toastMessage = msg)
     }
 
     fun filterSchedulesByWorkspace(

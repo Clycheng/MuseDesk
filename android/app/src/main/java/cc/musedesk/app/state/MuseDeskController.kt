@@ -7,6 +7,7 @@ import cc.musedesk.app.core.ApprovalKind
 import cc.musedesk.app.core.MainTab
 import cc.musedesk.app.core.OutgoingImageAttachment
 import cc.musedesk.app.core.ProtocolParser
+import cc.musedesk.app.core.ScheduleSheetActions
 import cc.musedesk.app.core.ThemeMode
 import cc.musedesk.app.core.WorkspaceDocsState
 import cc.musedesk.app.core.WorkspaceSearchState
@@ -154,9 +155,7 @@ class MuseDeskController(
     fun closeWorkspaceDoc() = docsActions.closeWorkspaceDoc()
     fun updateWorkspaceSearch(query: String) = searchSchedules.updateWorkspaceSearch(query)
     fun clearWorkspaceSearch() = searchSchedules.clearWorkspaceSearch()
-    fun loadSchedules() = searchSchedules.loadSchedules()
-    fun toggleSchedule(id: String, enabled: Boolean) = searchSchedules.toggleSchedule(id, enabled)
-    fun runScheduleNow(id: String) = searchSchedules.runScheduleNow(id)
+    fun scheduleSheetActions() = ScheduleSheetActions(searchSchedules::loadSchedules, searchSchedules::toggleSchedule, searchSchedules::runScheduleNow, { searchSchedules.upsertSchedule(it) }, { searchSchedules.deleteSchedule(it) }, searchSchedules::clearScheduleSaveError)
     fun importHubBundle(bundleJson: JSONObject, workspaceId: String) = searchSchedules.importHubBundle(bundleJson, workspaceId)
     fun requestMaintenanceStatus() = maintenanceActions.requestStatus()
     fun runMaintenanceDryRun(includeDevCaches: Boolean = false) = maintenanceActions.runDryRun(includeDevCaches)
@@ -346,6 +345,7 @@ class MuseDeskController(
         val reduction = WsEnvelopeReducer.reduce(_uiState.value, env)
         _uiState.value = reduction.state
         if (envType == "workspace.search.result") searchSchedules.onSearchEnvelopeSettled(reduction.state.searchState.loading)
+        if (envType == "schedules.action.result") searchSchedules.onScheduleActionSettled()
         if (envType == "team.bundle.import.result") searchSchedules.onHubImportSettled()
         if (envType == "doc.list.result") docsActions.onDocListSettled()
         if (envType == "doc.read.result") docsActions.onDocReadSettled(reduction.state.docsState.reading)

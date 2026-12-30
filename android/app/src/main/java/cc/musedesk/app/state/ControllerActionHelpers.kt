@@ -6,6 +6,8 @@ import cc.musedesk.app.core.HostStateSnapshot
 import cc.musedesk.app.core.HostSummary
 import cc.musedesk.app.core.MessageDetailsParser
 import cc.musedesk.app.core.ProtocolParser
+import cc.musedesk.app.core.ScheduleCrudHelper
+import cc.musedesk.app.core.ScheduleUpsertDraft
 import cc.musedesk.app.core.WorkspaceDocsState
 import cc.musedesk.app.core.WorkspaceSearchState
 import cc.musedesk.app.core.WsConnState
@@ -92,6 +94,8 @@ internal object ControllerActionHelpers {
         schedules = emptyList(),
         schedulesLoading = false,
         pendingScheduleIds = emptySet(),
+        scheduleSaving = false,
+        scheduleSaveError = "",
         hubImporting = false,
         hubImportFeedback = "",
         docsState = WorkspaceDocsState(),
@@ -110,6 +114,8 @@ internal object ControllerActionHelpers {
             searchState = if (clearTransient) SearchAndSchedulesHelper.clearRemoteSearchOnDisconnect(current) else current.searchState,
             schedulesLoading = if (clearTransient) false else current.schedulesLoading,
             pendingScheduleIds = if (clearTransient) emptySet() else current.pendingScheduleIds,
+            scheduleSaving = if (clearTransient) false else current.scheduleSaving,
+            scheduleSaveError = if (clearTransient) "" else current.scheduleSaveError,
             hubImporting = if (clearTransient) false else current.hubImporting,
             docsState = if (clearTransient) WorkspaceDocsReducer.clearDocsOnDisconnect(current) else current.docsState,
             maintenanceState = if (clearTransient) HostMaintenanceHelper.clearPendingOnDisconnect(current) else current.maintenanceState,
@@ -180,6 +186,7 @@ internal class SearchAndSchedulesActions(
     private var debounceJob: Job? = null
     private var timeoutJob: Job? = null
     private var hubImportTimeoutJob: Job? = null
+    private var scheduleSaveTimeoutJob: Job? = null
 
     fun cancelSearchJobs() {
         debounceJob?.cancel(); timeoutJob?.cancel()
@@ -188,8 +195,13 @@ internal class SearchAndSchedulesActions(
 
     fun cancelAllJobs() {
         cancelSearchJobs()
-        hubImportTimeoutJob?.cancel()
-        hubImportTimeoutJob = null
+        hubImportTimeoutJob?.cancel(); hubImportTimeoutJob = null
+        scheduleSaveTimeoutJob?.cancel(); scheduleSaveTimeoutJob = null
+    }
+
+    fun onScheduleActionSettled() {
+        scheduleSaveTimeoutJob?.cancel()
+        scheduleSaveTimeoutJob = null
     }
 
     internal fun isHubImportTimeoutActive(): Boolean = hubImportTimeoutJob?.isActive == true
@@ -271,6 +283,50 @@ internal class SearchAndSchedulesActions(
         val sent = sendWs("schedules.runNow", "", "", SearchAndSchedulesHelper.buildScheduleRunNowBody(id))
         if (!sent) onToast("主机未连接，无法触发定时任务")
         else uiState.update { it.copy(pendingScheduleIds = it.pendingScheduleIds + id, toastMessage = "已触发试跑：${item.name}") }
+    }
+
+    fun clearScheduleSaveError() = uiState.update { it.copy(scheduleSaveError = "") }
+
+    fun upsertSchedule(draft: ScheduleUpsertDraft): Boolean {
+        val st = uiState.value
+        if (st.isSharedMember || st.scheduleSaving) return false
+        val validationErr = ScheduleCrudHelper.validateDraft(draft)
+        if (validationErr != null) {
+            uiState.update { it.copy(scheduleSaveError = validationErr) }
+            return false
+        }
+        if (st.wsState != WsConnState.CONNECTED) {
+            val msg = "主机未连接，无法保存定时任务"
+            uiState.update { it.copy(scheduleSaveError = msg, toastMessage = msg) }
+            return false
+        }
+        val sent = sendWs("schedules.upsert", "", "", ScheduleCrudHelper.buildUpsertBody(draft))
+        if (!sent) {
+            val msg = "主机未连接，保存请求未发出"
+            uiState.update { it.copy(scheduleSaveError = msg, toastMessage = msg) }
+            return false
+        }
+        scheduleSaveTimeoutJob?.cancel()
+        uiState.update { it.copy(scheduleSaving = true, scheduleSaveError = "") }
+        scheduleSaveTimeoutJob = scope.launch {
+            delay(10_000L)
+            uiState.update { SearchAndSchedulesHelper.applyScheduleSaveTimeout(it) }
+        }
+        return true
+    }
+
+    fun deleteSchedule(id: String): Boolean {
+        val cleanId = id.trim()
+        val st = uiState.value
+        if (st.isSharedMember || cleanId.isEmpty()) return false
+        if (st.wsState != WsConnState.CONNECTED) {
+            onToast("主机未连接，无法删除定时任务")
+            return false
+        }
+        val sent = sendWs("schedules.delete", "", "", ScheduleCrudHelper.buildDeleteBody(cleanId))
+        if (!sent) onToast("主机未连接，删除请求未发出")
+        else uiState.update { it.copy(pendingScheduleIds = it.pendingScheduleIds + cleanId, toastMessage = "正在删除定时任务…") }
+        return sent
     }
 
     fun importHubBundle(bundleJson: JSONObject, workspaceId: String) {
