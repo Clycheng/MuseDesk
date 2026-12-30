@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -160,7 +161,7 @@ fun MessagesTabScreen(
                     Text("暂无会话", color = colors.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = if (state.activeHost == null) "请先在「我的」连接在线主机" else "点击右上角 + 找 AI 员工开始对话",
+                        text = if (state.activeHost == null) "请先在「我」连接在线主机" else "点击右上角 + 找 AI 员工开始对话",
                         color = colors.inkSecondary,
                         fontSize = 13.sp
                     )
@@ -233,19 +234,25 @@ private fun ThreadMessageRow(
     val rowBg = if (isPinned) colors.bgPinnedRow else colors.bgSurface
     val isRunning = thread.typingAgentIds.isNotEmpty() || thread.runStatus == "running"
 
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(72.dp)
-                .background(rowBg)
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = { showMenu = true }
-                )
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    SwipeableThreadRow(
+        canTogglePin = !thread.isPlatformSecretary,
+        isPinned = isPinned,
+        onTogglePin = onTogglePin,
+        onMarkRead = onMarkRead
+    ) { isRevealed, closeSwipe ->
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(72.dp)
+                    .background(rowBg)
+                    .combinedClickable(
+                        onClick = { if (isRevealed) closeSwipe() else onClick() },
+                        onLongClick = { if (isRevealed) closeSwipe() else showMenu = true }
+                    )
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             Box {
                 SquircleAvatar(
                     label = thread.name,
@@ -303,7 +310,7 @@ private fun ThreadMessageRow(
                     if (hasPendingApproval) {
                         Text(
                             text = "[待拍板] ",
-                            color = colors.warn,
+                            color = Color(0xFFFF5E3A),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -354,11 +361,9 @@ private fun ThreadMessageRow(
             }
             DropdownMenuItem(
                 text = { Text("标为已读") },
-                onClick = {
-                    showMenu = false
-                    onMarkRead()
-                }
+                onClick = { showMenu = false; onMarkRead() }
             )
+        }
         }
     }
 }

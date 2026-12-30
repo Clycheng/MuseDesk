@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +51,7 @@ import cc.musedesk.app.core.MessageActionHelper
 import cc.musedesk.app.core.MessageDetailsParser
 import cc.musedesk.app.core.OutgoingImageAttachment
 import cc.musedesk.app.core.ThreadSummary
+import cc.musedesk.app.core.UiPolishHelpers
 import cc.musedesk.app.media.VoiceUiState
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.ui.components.HairlineDivider
@@ -156,13 +159,7 @@ fun ChatScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val subtitle = when {
-                        thread.typingAgentIds.isNotEmpty() -> {
-                            val who = thread.typingAgentIds.mapNotNull { agentNames[it] }.joinToString("、").ifBlank { "AI" }
-                            "$who 正在思考…"
-                        }
-                        else -> state.workspaceName(thread.workspaceId)
-                    }
+                    val subtitle = UiPolishHelpers.formatChatSubtitle(thread, agentNames, state.workspaceName(thread.workspaceId))
                     Text(
                         text = subtitle,
                         color = if (thread.typingAgentIds.isNotEmpty()) colors.accent else colors.inkSecondary,
@@ -302,14 +299,17 @@ fun ChatScreen(
     }
 
     if (detailSheetContent.isNotBlank()) {
+        val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { detailSheetContent = "" },
+            sheetState = detailSheetState,
             containerColor = colors.bgElevated,
             dragHandle = { SheetHandleBar() }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .fillMaxHeight(0.84f)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 32.dp)

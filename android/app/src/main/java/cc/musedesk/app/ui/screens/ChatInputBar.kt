@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.AgentSummary
 import cc.musedesk.app.core.OutgoingImageAttachment
+import cc.musedesk.app.core.UiPolishHelpers
 import cc.musedesk.app.media.VoiceUiState
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.theme.LocalMuseDeskColors
@@ -93,6 +94,9 @@ fun ChatInputBar(
     LaunchedEffect(focusNonce) { if (focusNonce > 0) { voiceMode = false; pendingFocus = true } }
     LaunchedEffect(pendingFocus, voiceMode) {
         if (pendingFocus && !voiceMode) { pendingFocus = false; runCatching { focusRequester.requestFocus() } }
+    }
+    LaunchedEffect(voiceState.errorHint) {
+        if (voiceMode && UiPolishHelpers.shouldFallbackVoiceToKeyboard(voiceState.errorHint)) voiceMode = false
     }
     val showMentionBar = !voiceMode && groupAgents.isNotEmpty() && text.endsWith("@")
 
@@ -219,19 +223,14 @@ fun ChatInputBar(
                                     if (nowCancel != cancelled) {
                                         cancelled = nowCancel
                                         isCancelZone = cancelled
+                                        if (cancelled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onHoldingCancelChanged(cancelled)
                                     }
                                     if (!change.pressed) break
                                 }
-                                isHolding = false
-                                isCancelZone = false
-                                onHoldingChanged(false)
-                                onHoldingCancelChanged(false)
-                                if (cancelled) {
-                                    onVoiceCancel()
-                                } else {
-                                    onVoiceReleaseCommit()
-                                }
+                                isHolding = false; isCancelZone = false
+                                onHoldingChanged(false); onHoldingCancelChanged(false)
+                                if (cancelled) onVoiceCancel() else onVoiceReleaseCommit()
                             }
                         },
                     contentAlignment = Alignment.Center
