@@ -5,10 +5,11 @@ import {
   clearHandoffTimer,
   clearUpgradeFallbackTimer,
   handoffTimers,
+  pendingWorkspaceCreates,
   resolveRawThreadId,
   upgradeFallbackTimers,
 } from '@/stores/slices/storeHelpers';
-import type { StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
+import type { CreateWorkspaceResult, StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
 import { makeDefaultContextHealth } from '@/stores/slices/wireMappers';
 import type { ThreadMemoryState } from '@/types/musedesk';
 
@@ -88,9 +89,41 @@ export function createMemoryAndUpgradeActionsSlice(set: StoreSet, get: StoreGet)
     },
 
     createWorkspace: (payload) => {
-      if (!payload.rootPath) return;
-      const sent = hostWS.send('workspace.create', '', '', payload as unknown as Record<string, unknown>);
-      if (!sent) get().flash('主机当前未在线，无法创建隔离空间');
+      const cleanName = (payload.name || '').trim();
+      const cleanRoot = (payload.rootPath || '').trim();
+      if (!cleanName && !cleanRoot) {
+        return Promise.resolve({ ok: false, error: '请输入空间名称' });
+      }
+      const reqId = payload.requestId?.trim() || `wsc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const switchActive = payload.switchActive !== false;
+      const wireBody: Record<string, unknown> = {
+        name: cleanName,
+        rootPath: cleanRoot,
+        allowedRoots: payload.allowedRoots ?? [],
+        defaultEngine: payload.defaultEngine ?? '',
+        gitAuthorName: payload.gitAuthorName ?? '',
+        gitAuthorEmail: payload.gitAuthorEmail ?? '',
+        accentColor: payload.accentColor ?? '',
+        requestId: reqId,
+        ...(payload.copyStyleFromWorkspaceId ? { copyStyleFromWorkspaceId: payload.copyStyleFromWorkspaceId } : {}),
+      };
+      return new Promise<CreateWorkspaceResult>((resolve) => {
+        const timer = setTimeout(() => {
+          if (pendingWorkspaceCreates.has(reqId)) {
+            pendingWorkspaceCreates.delete(reqId);
+            resolve({ ok: false, error: '创建空间超时，请检查主机连接后重试' });
+          }
+        }, 10_000);
+        pendingWorkspaceCreates.set(reqId, { switchActive, resolve, timer });
+        const sent = hostWS.send('workspace.create', '', '', wireBody);
+        if (!sent) {
+          clearTimeout(timer);
+          pendingWorkspaceCreates.delete(reqId);
+          const err = '主机当前未在线，无法创建空间';
+          get().flash(err);
+          resolve({ ok: false, error: err });
+        }
+      });
     },
 
     copyWorkspaceStyle: (payload) => {

@@ -17,6 +17,7 @@ import {
   resolveThreadDisplayName,
   saveHostSelectedWorkspaceId,
   scopedThreadKey,
+  settleWorkspaceCreate,
   shouldPushBrowserNotification,
   viewerState,
 } from '@/stores/slices/storeHelpers';
@@ -361,16 +362,22 @@ export function handleEntityAndWorkspaceEnvelope(
   }
 
   if (env.type === 'workspace.create.result') {
+    const reqId = typeof b.requestId === 'string' ? b.requestId : undefined;
     if (Boolean(b.ok)) {
       const ws = b.workspace as WorkspaceInfo | undefined;
       const copied = typeof b.copiedStyle === 'number' ? b.copiedStyle : 0;
+      const { switchActive } = settleWorkspaceCreate(reqId, { ok: true, workspace: ws });
       if (ws?.id) {
-        saveHostSelectedWorkspaceId(hostId, ws.id);
-        set({ selectedWorkspaceId: ws.id });
+        const cur = get().workspaces;
+        const merged = cur.some((w) => w.id === ws.id) ? cur.map((w) => (w.id === ws.id ? ws : w)) : [...cur, ws];
+        if (switchActive) { saveHostSelectedWorkspaceId(hostId, ws.id); set({ workspaces: merged, selectedWorkspaceId: ws.id }); }
+        else set({ workspaces: merged });
       }
       get().flash(copied > 0 ? `已创建隔离空间，并单向复制 ${copied} 条沟通风格规则` : '已创建隔离空间');
     } else {
-      get().flash(`创建空间失败：${String(b.error || '')}`);
+      const err = String(b.error || '');
+      settleWorkspaceCreate(reqId, { ok: false, error: err || '创建空间失败' });
+      get().flash(`创建空间失败：${err}`);
     }
     return true;
   }

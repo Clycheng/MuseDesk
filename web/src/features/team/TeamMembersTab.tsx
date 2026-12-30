@@ -323,6 +323,7 @@ export function TeamMembersTab({
 
       <TeamInvitePanel
         host={host}
+        workspaces={workspaces}
         workspaceId={workspaceId}
         workspaceName={workspaceName}
         workspaceColor={workspaceColor}

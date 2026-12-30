@@ -93,6 +93,25 @@ export interface GenesisSessionView {
   act3Skipped?: boolean;
 }
 
+export interface CreateWorkspaceInput {
+  name: string;
+  rootPath?: string;
+  allowedRoots?: string[];
+  defaultEngine?: string;
+  gitAuthorName?: string;
+  gitAuthorEmail?: string;
+  accentColor?: string;
+  copyStyleFromWorkspaceId?: string;
+  requestId?: string;
+  switchActive?: boolean;
+}
+
+export interface CreateWorkspaceResult {
+  ok: boolean;
+  workspace?: WorkspaceInfo;
+  error?: string;
+}
+
 export interface WorkspaceStore {
   initialized: boolean;
   booted: boolean;
@@ -274,16 +293,7 @@ export interface WorkspaceStore {
     gitAuthorEmail: string;
     accentColor: string;
   }) => void;
-  createWorkspace: (payload: {
-    name: string;
-    rootPath: string;
-    allowedRoots: string[];
-    defaultEngine: string;
-    gitAuthorName: string;
-    gitAuthorEmail: string;
-    accentColor: string;
-    copyStyleFromWorkspaceId?: string;
-  }) => void;
+  createWorkspace: (payload: CreateWorkspaceInput) => Promise<CreateWorkspaceResult>;
   copyWorkspaceStyle: (payload: {
     sourceWorkspaceId: string;
     targetWorkspaceId: string;

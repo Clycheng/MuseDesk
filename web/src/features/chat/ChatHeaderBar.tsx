@@ -13,6 +13,7 @@ import { SimpleStatusPill } from '@/components/SimpleStatusPill';
 import { ThreadRunStatusBadge } from '@/components/ThreadRunStatusBadge';
 import { ChatHeaderActions } from '@/features/chat/ChatHeaderActions';
 import { MobileAttentionBar } from '@/features/chat/MobileAttentionBar';
+import type { CreateWorkspaceInput, CreateWorkspaceResult } from '@/stores/slices/types';
 import type { Agent, Host, Thread, ThreadMemoryState, User, WorkspaceInfo } from '@/types/musedesk';
 
 export interface ChatHeaderBarProps {
@@ -72,16 +73,7 @@ export interface ChatHeaderBarProps {
     gitAuthorEmail: string;
     accentColor: string;
   }) => void;
-  onCreateWorkspace: (payload: {
-    name: string;
-    rootPath: string;
-    allowedRoots: string[];
-    defaultEngine: string;
-    gitAuthorName: string;
-    gitAuthorEmail: string;
-    accentColor: string;
-    copyStyleFromWorkspaceId?: string;
-  }) => void;
+  onCreateWorkspace: (payload: CreateWorkspaceInput) => void | Promise<CreateWorkspaceResult>;
   onCopyWorkspaceStyle: (payload: {
     sourceWorkspaceId: string;
     targetWorkspaceId: string;
