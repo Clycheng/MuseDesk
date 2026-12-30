@@ -4,12 +4,14 @@ use std::io::Write;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use url::{Host, Url};
 
 pub const DEFAULT_SERVER_URL: &str = "https://musedesk.cc";
 const DESKTOP_CONFIG_FILE: &str = "desktop.json";
 const NODE_CONFIG_FILE: &str = "node.json";
 static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
+static DESKTOP_CONFIG_IO_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +19,10 @@ pub struct DesktopConfig {
     pub server_url: String,
     #[serde(default = "default_true")]
     pub auto_open_workbench: bool,
+    #[serde(default)]
+    pub last_low_disk_notice_at: i64,
+    #[serde(default)]
+    pub last_update_check_at: i64,
 }
 
 fn default_true() -> bool {
@@ -28,6 +34,8 @@ impl Default for DesktopConfig {
         Self {
             server_url: DEFAULT_SERVER_URL.to_string(),
             auto_open_workbench: true,
+            last_low_disk_notice_at: 0,
+            last_update_check_at: 0,
         }
     }
 }
@@ -266,12 +274,40 @@ pub fn load_desktop_config(musedesk_home: &Path) -> DesktopConfig {
     DesktopConfig::default()
 }
 
+/// Serializes read-modify-write updates on `<musedesk_home>/desktop.json`.
+pub fn update_desktop_config(
+    musedesk_home: &Path,
+    mutate: impl FnOnce(&mut DesktopConfig),
+) -> Result<DesktopConfig, String> {
+    let _guard = DESKTOP_CONFIG_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cfg = load_desktop_config(musedesk_home);
+    mutate(&mut cfg);
+    save_desktop_config_unlocked(musedesk_home, &cfg)
+}
+
 /// Persists `<musedesk_home>/desktop.json` atomically.
-pub fn save_desktop_config(musedesk_home: &Path, cfg: &DesktopConfig) -> Result<DesktopConfig, String> {
+pub fn save_desktop_config(
+    musedesk_home: &Path,
+    cfg: &DesktopConfig,
+) -> Result<DesktopConfig, String> {
+    let _guard = DESKTOP_CONFIG_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    save_desktop_config_unlocked(musedesk_home, cfg)
+}
+
+fn save_desktop_config_unlocked(
+    musedesk_home: &Path,
+    cfg: &DesktopConfig,
+) -> Result<DesktopConfig, String> {
     let canonical_url = validate_server_url(&cfg.server_url)?;
     let sanitized = DesktopConfig {
         server_url: canonical_url,
         auto_open_workbench: cfg.auto_open_workbench,
+        last_low_disk_notice_at: cfg.last_low_disk_notice_at,
+        last_update_check_at: cfg.last_update_check_at,
     };
     fs::create_dir_all(musedesk_home).map_err(|e| format!("创建配置目录失败: {e}"))?;
     let target = musedesk_home.join(DESKTOP_CONFIG_FILE);

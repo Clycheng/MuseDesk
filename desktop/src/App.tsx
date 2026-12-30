@@ -1,26 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  desktopApi,
-  type ApiEnginesSummary,
-  type DesktopSettings,
-  type EngineMutationResult,
-  type LocalTenantsSummary,
-  type LogEntry,
-  type NodeStatusSnapshot,
-  type UpsertApiEngineInput,
-} from './api';
+import { desktopApi } from './api';
 import { CollabCard } from './components/CollabCard';
 import { EnginesPanel } from './components/EnginesPanel';
 import { LogPanel } from './components/LogPanel';
+import { MaintenancePanel } from './components/MaintenancePanel';
 import { OnboardingBar } from './components/OnboardingBar';
 import { PairForm } from './components/PairForm';
 import { SettingsPanel } from './components/SettingsPanel';
 import { StatusCard } from './components/StatusCard';
 import { UnsignedGuideCard } from './components/UnsignedGuideCard';
-import { extractErrorMessage, mergeLogEntry, mergeLogSnapshot } from './validation';
-
-const EMPTY_ENGINES: ApiEnginesSummary = { engines: [], readyCount: 0, otherEngineCount: 0 };
-const EMPTY_TENANTS: LocalTenantsSummary = { tenantsDir: '', totalCount: 0, totalBytes: 0, tenants: [] };
+import { UpdateBanner } from './components/UpdateBanner';
+import { formatBytes } from './enginePresets';
+import { useDesktopConsole } from './useDesktopConsole';
 
 function BrandMark() {
   return (
@@ -59,175 +49,13 @@ function scrollToSection(id: string) {
 }
 
 export function App() {
-  const [status, setStatus] = useState<NodeStatusSnapshot | null>(null);
-  const [settings, setSettings] = useState<DesktopSettings | null>(null);
-  const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [engines, setEngines] = useState<ApiEnginesSummary>(EMPTY_ENGINES);
-  const [tenants, setTenants] = useState<LocalTenantsSummary>(EMPTY_TENANTS);
-  const [engineEditorOpen, setEngineEditorOpen] = useState(false);
-  const [bootError, setBootError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [busyAction, setBusyAction] = useState<'start' | 'stop' | 'restart' | 'workbench' | null>(null);
-  const [logsOpen, setLogsOpen] = useState(false);
-  const mountedRef = useRef(true);
-  const statusEpochRef = useRef(0);
-
-  const commitStatus = useCallback((snap: NodeStatusSnapshot) => {
-    statusEpochRef.current += 1;
-    setStatus(snap);
-  }, []);
-
-  const loadInitialState = useCallback(async () => {
-    setBootError(null);
-    try {
-      const [snap, cfg, initialLogs, engineData, tenantData] = await Promise.all([
-        desktopApi.getStatus(),
-        desktopApi.getSettings(),
-        desktopApi.getLogs(),
-        desktopApi.listApiEngines().catch(() => null),
-        desktopApi.listLocalTenants().catch(() => null),
-      ]);
-      if (!mountedRef.current) return;
-      commitStatus(snap);
-      setSettings(cfg);
-      setLogs((prev) => mergeLogSnapshot(prev, initialLogs));
-      if (engineData) setEngines(engineData);
-      if (tenantData) setTenants(tenantData);
-    } catch (err: unknown) {
-      if (mountedRef.current) setBootError(extractErrorMessage(err));
-    }
-  }, [commitStatus]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    void loadInitialState();
-
-    const unlistenStatus = desktopApi.onStatusChange((snap) => {
-      if (mountedRef.current) commitStatus(snap);
-    });
-    const unlistenLog = desktopApi.onLogEntry((entry) => {
-      if (mountedRef.current) setLogs((prev) => mergeLogEntry(prev, entry));
-    });
-
-    return () => {
-      mountedRef.current = false;
-      void unlistenStatus.then((fn) => fn()).catch(() => {});
-      void unlistenLog.then((fn) => fn()).catch(() => {});
-    };
-  }, [loadInitialState, commitStatus]);
-
-  // Refresh uptime every 10s while running; discard stale responses if status changed mid-flight.
-  useEffect(() => {
-    if (status?.status !== 'running' || busyAction !== null) return;
-    let cancelled = false;
-    const timer = window.setInterval(() => {
-      const epochAtRequest = statusEpochRef.current;
-      void desktopApi
-        .getStatus()
-        .then((snap) => {
-          if (!cancelled && mountedRef.current && statusEpochRef.current === epochAtRequest) {
-            setStatus(snap);
-          }
-        })
-        .catch(() => {});
-    }, 10_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [status?.status, busyAction]);
-
-  async function runNodeAction(
-    kind: 'start' | 'stop' | 'restart',
-    task: () => Promise<NodeStatusSnapshot>,
-  ) {
-    setActionError(null);
-    setBusyAction(kind);
-    statusEpochRef.current += 1;
-    try {
-      commitStatus(await task());
-    } catch (err: unknown) {
-      setActionError(extractErrorMessage(err));
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleOpenWorkbench() {
-    setActionError(null);
-    setBusyAction('workbench');
-    try {
-      await desktopApi.openWorkbench();
-    } catch (err: unknown) {
-      setActionError(extractErrorMessage(err));
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handlePair(params: {
-    serverUrl: string;
-    code: string;
-    hostName?: string;
-    force?: boolean;
-  }) {
-    statusEpochRef.current += 1;
-    commitStatus(await desktopApi.pairNode(params));
-    const [refreshedSettings, refreshedTenants] = await Promise.all([
-      desktopApi.getSettings().catch(() => null),
-      desktopApi.listLocalTenants().catch(() => null),
-    ]);
-    if (refreshedSettings) setSettings(refreshedSettings);
-    if (refreshedTenants) setTenants(refreshedTenants);
-  }
-
-  async function handleUpsertEngine(input: UpsertApiEngineInput): Promise<EngineMutationResult> {
-    const result = await desktopApi.upsertApiEngine(input);
-    setEngines(result.summary);
-    if (result.reloadAction === 'restarted') {
-      const snap = await desktopApi.getStatus().catch(() => null);
-      if (snap && mountedRef.current) commitStatus(snap);
-    }
-    return result;
-  }
-
-  async function handleDeleteEngine(id: string): Promise<EngineMutationResult> {
-    const result = await desktopApi.deleteApiEngine(id);
-    setEngines(result.summary);
-    if (result.reloadAction === 'restarted') {
-      const snap = await desktopApi.getStatus().catch(() => null);
-      if (snap && mountedRef.current) commitStatus(snap);
-    }
-    return result;
-  }
-
-  async function handleRefreshTenants() {
-    const next = await desktopApi.listLocalTenants();
-    if (next && mountedRef.current) setTenants(next);
-  }
-
-  async function handleUpdateServerUrl(serverUrl: string) {
-    const nextSettings = await desktopApi.updateServerUrl(serverUrl);
-    setSettings(nextSettings);
-    setStatus((prev) => (prev ? { ...prev, serverUrl: nextSettings.serverUrl } : prev));
-  }
-
-  async function handleToggleAutostart(enabled: boolean) {
-    const actual = await desktopApi.setAutostart(enabled);
-    setSettings((prev) => (prev ? { ...prev, autostart: actual } : prev));
-  }
-
-  async function handleClearLogs() {
-    await desktopApi.clearLogs();
-    setLogs([]);
-  }
+  const c = useDesktopConsole();
+  const stderrCount = c.logs.filter((entry) => entry.stream === 'stderr').length;
 
   function handleOpenEngineSetup() {
-    setEngineEditorOpen(true);
+    c.setEngineEditorOpen(true);
     scrollToSection('section-engines');
   }
-
-  const stderrCount = logs.filter((entry) => entry.stream === 'stderr').length;
 
   return (
     <div className="app-shell">
@@ -235,26 +63,26 @@ export function App() {
         <div className="brand-group">
           <BrandMark />
           <h1 className="brand-title">MuseDesk 节点控制台</h1>
-          {settings && (
+          {c.settings && (
             <>
-              <span className="meta-pill">v{settings.appVersion}</span>
-              <span className="meta-pill">{formatPlatformLabel(settings.platform)}</span>
+              <span className="meta-pill">v{c.settings.appVersion}</span>
+              <span className="meta-pill">{formatPlatformLabel(c.settings.platform)}</span>
             </>
           )}
         </div>
 
         <div className="top-actions">
-          <button type="button" className="btn btn-sm" onClick={() => setLogsOpen(true)}>
+          <button type="button" className="btn btn-sm" onClick={() => c.setLogsOpen(true)}>
             日志
             <span className={`log-badge ${stderrCount > 0 ? 'log-badge-err' : ''}`}>
-              {logs.length}
+              {c.logs.length}
             </span>
           </button>
           <button
             type="button"
             className="btn btn-sm btn-primary"
-            disabled={busyAction !== null || !status}
-            onClick={() => void handleOpenWorkbench()}
+            disabled={c.busyAction !== null || !c.status}
+            onClick={() => void c.handleOpenWorkbench()}
           >
             打开工作台
           </button>
@@ -262,82 +90,131 @@ export function App() {
       </header>
 
       <main className="main-container">
-        {bootError && (
+        {c.bootError && (
           <div className="alert alert-error" role="alert">
-            <span>连接本地桌面壳失败：{bootError}</span>
-            <button type="button" className="btn btn-sm" onClick={() => void loadInitialState()}>
+            <span>连接本地桌面壳失败：{c.bootError}</span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void c.loadInitialState()}
+            >
               重试
             </button>
           </div>
         )}
 
-        {!status || !settings ? (
+        <UpdateBanner
+          updateInfo={c.updateInfo}
+          showUpToDate={c.showUpToDate}
+          updateError={c.updateError}
+          checking={c.checkingUpdate}
+          onRetryCheck={() => void c.handleCheckForUpdates(true)}
+          onOpenExternalUrl={(url) => void c.handleOpenExternalUrl(url)}
+          onDismiss={c.dismissUpdateBanner}
+        />
+
+        {c.maintenance?.shouldShowLowDiskNotice && (
+          <section className="low-disk-banner" role="status" aria-label="低磁盘空间提示">
+            <span>
+              磁盘可用空间偏低（剩余 {formatBytes(c.maintenance.report.disk.freeBytes)}，
+              {c.maintenance.report.disk.freePercent.toFixed(1)}%），建议到下方「存储与性能管家」安全释放托管缓存。
+            </span>
+            <div className="action-row">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => scrollToSection('section-maintenance')}
+              >
+                去清理
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => void c.handleDismissLowDiskNotice()}
+              >
+                24 小时内不再提醒
+              </button>
+            </div>
+          </section>
+        )}
+
+        {!c.status || !c.settings ? (
           <section className="card">
             <p className="card-subtitle">正在读取本地节点状态…</p>
           </section>
         ) : (
           <>
             <OnboardingBar
-              status={status}
-              readyEngineCount={engines.readyCount}
+              status={c.status}
+              readyEngineCount={c.engines.readyCount}
               onJumpToPair={() => scrollToSection('section-pair')}
-              onStartNode={() => void runNodeAction('start', desktopApi.startNode)}
+              onStartNode={() => void c.runNodeAction('start', desktopApi.startNode)}
               onOpenEngineSetup={handleOpenEngineSetup}
-              onOpenWorkbench={() => void handleOpenWorkbench()}
+              onOpenWorkbench={() => void c.handleOpenWorkbench()}
             />
 
             <StatusCard
-              status={status}
-              busyAction={busyAction}
-              actionError={actionError}
-              onStart={() => void runNodeAction('start', desktopApi.startNode)}
-              onStop={() => void runNodeAction('stop', desktopApi.stopNode)}
-              onRestart={() => void runNodeAction('restart', desktopApi.restartNode)}
-              onOpenWorkbench={() => void handleOpenWorkbench()}
-              onOpenLogs={() => setLogsOpen(true)}
-              onDismissError={() => setActionError(null)}
+              status={c.status}
+              busyAction={c.busyAction}
+              actionError={c.actionError}
+              onStart={() => void c.runNodeAction('start', desktopApi.startNode)}
+              onStop={() => void c.runNodeAction('stop', desktopApi.stopNode)}
+              onRestart={() => void c.runNodeAction('restart', desktopApi.restartNode)}
+              onOpenWorkbench={() => void c.handleOpenWorkbench()}
+              onOpenLogs={() => c.setLogsOpen(true)}
+              onDismissError={() => c.setActionError(null)}
             />
 
             <PairForm
-              paired={status.paired && status.status !== 'notPaired'}
-              defaultServerUrl={settings.serverUrl}
-              onPair={handlePair}
-              onOpenWorkbench={() => void handleOpenWorkbench()}
+              paired={c.status.paired && c.status.status !== 'notPaired'}
+              defaultServerUrl={c.settings.serverUrl}
+              onPair={c.handlePair}
+              onOpenWorkbench={() => void c.handleOpenWorkbench()}
             />
 
             <EnginesPanel
-              summary={engines}
-              editorOpen={engineEditorOpen}
-              onEditorOpenChange={setEngineEditorOpen}
-              onUpsert={handleUpsertEngine}
-              onDelete={handleDeleteEngine}
+              summary={c.engines}
+              editorOpen={c.engineEditorOpen}
+              onEditorOpenChange={c.setEngineEditorOpen}
+              onUpsert={c.handleUpsertEngine}
+              onDelete={c.handleDeleteEngine}
             />
 
             <CollabCard
-              status={status}
-              readyEngineCount={engines.readyCount}
-              tenants={tenants}
-              onRefreshTenants={handleRefreshTenants}
-              onOpenWorkbench={() => void handleOpenWorkbench()}
+              status={c.status}
+              readyEngineCount={c.engines.readyCount}
+              tenants={c.tenants}
+              onRefreshTenants={c.handleRefreshTenants}
+              onOpenWorkbench={() => void c.handleOpenWorkbench()}
               onOpenEngineSetup={handleOpenEngineSetup}
             />
 
-            <SettingsPanel
-              settings={settings}
-              onUpdateServerUrl={handleUpdateServerUrl}
-              onToggleAutostart={handleToggleAutostart}
+            <MaintenancePanel
+              maintenance={c.maintenance}
+              onRefresh={c.handleRefreshMaintenance}
+              onDryRun={c.handleDryRunMaintenance}
+              onClean={c.handleCleanMaintenance}
+              onSetAuto={c.handleSetAutoMaintenance}
             />
 
-            <UnsignedGuideCard platform={settings.platform} />
+            <SettingsPanel
+              settings={c.settings}
+              checkingUpdate={c.checkingUpdate}
+              onCheckUpdates={() => void c.handleCheckForUpdates(true)}
+              onUpdateServerUrl={c.handleUpdateServerUrl}
+              onToggleAutostart={c.handleToggleAutostart}
+            />
+
+            <UnsignedGuideCard platform={c.settings.platform} />
           </>
         )}
       </main>
 
       <LogPanel
-        open={logsOpen}
-        logs={logs}
-        onClose={() => setLogsOpen(false)}
-        onClear={handleClearLogs}
+        open={c.logsOpen}
+        logs={c.logs}
+        onClose={() => c.setLogsOpen(false)}
+        onClear={c.handleClearLogs}
       />
     </div>
   );

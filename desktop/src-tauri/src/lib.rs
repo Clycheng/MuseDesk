@@ -1,4 +1,5 @@
 mod commands;
+mod commands_d3;
 mod config;
 #[cfg(test)]
 mod config_tests;
@@ -6,6 +7,7 @@ mod engines;
 mod engines_store;
 #[cfg(test)]
 mod engines_tests;
+mod maintenance;
 #[cfg(unix)]
 #[path = "process_unix.rs"]
 mod process;
@@ -22,6 +24,7 @@ mod sidecar_supervisor;
 mod sidecar_tests;
 mod tenants;
 mod tray;
+mod updater;
 
 use crate::sidecar::{SidecarListener, SidecarManager};
 use crate::sidecar_state::{LogEntry, NodeStatusKind, NodeStatusSnapshot};
@@ -254,6 +257,12 @@ pub fn run() {
             commands::upsert_api_engine,
             commands::delete_api_engine,
             commands::list_local_tenants,
+            commands_d3::maintenance_status,
+            commands_d3::maintenance_dry_run,
+            commands_d3::maintenance_clean,
+            commands_d3::maintenance_set_auto,
+            commands_d3::dismiss_low_disk_notice,
+            commands_d3::check_for_updates,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

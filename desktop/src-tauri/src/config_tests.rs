@@ -82,6 +82,7 @@ fn resolves_home_priority_and_persists_config() {
         &DesktopConfig {
             server_url: "https://relay.example.com/app".to_string(),
             auto_open_workbench: true,
+            ..DesktopConfig::default()
         },
     )
     .unwrap();
