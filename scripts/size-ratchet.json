@@ -23,7 +23,6 @@
   ],
   "baselines": {
     "web/src/pages/WorkspacePage.tsx": 2028,
-    "web/src/stores/useWorkspaceStore.ts": 1173,
     "node/internal/orchestrator/orchestrator.go": 1960,
     "node/internal/orchestrator/memory_engine.go": 2094,
     "node/internal/driver/api_tools.go": 2090,

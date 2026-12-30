@@ -130,4 +130,75 @@ describe('storeHelpers & store slices', () => {
     expect(useWorkspaceStore.getState().agents[0].name).toBe('Alice Pro');
     expect(useWorkspaceStore.getState().agents[0].role).toBe('Lead');
   });
+
+  it('mounts all Wave 6M decomposed action slices with zero state-transition regressions (US-03L8)', () => {
+    const state = useWorkspaceStore.getState();
+    const expectedActions = [
+      // hostLifecycleActions
+      'flash', 'boot', 'setUser', 'syncServer', 'logout', 'selectHost', 'reconnectActiveHost', 'refreshQuotas', 'deleteHost',
+      // localFsAndArchiveActions
+      'scanArchive', 'listArchive', 'previewSession', 'adoptSession', 'listDocs', 'readDoc', 'clearDocReader',
+      'pinDoc', 'saveDoc', 'requestAttachmentPreview', 'listLocalDir', 'uploadLocalFile', 'prefetchLocalImage',
+      'openLocalImage', 'closeLocalImage', 'openLocalFile', 'downloadLocalFile', 'openInlineFilePreview',
+      'closeLocalFile', 'clearLocalImageCache',
+      // memoryAndUpgradeActions
+      'fetchThreadMemory', 'upsertMemoryItem', 'deleteMemoryItem', 'toggleMemoryLock', 'setMemoryItemStatus',
+      'updateWorkspaceConfig', 'createWorkspace', 'copyWorkspaceStyle', 'triggerContextHandoff', 'setAutoHandoff',
+      'installSkill', 'toggleSkill', 'deleteSkill', 'triggerNodeUpgrade', 'dismissNodeUpgrade', 'clearNodeUpgradeState',
+      // genesisActions
+      'startGenesis', 'confirmGenesis', 'cancelGenesis', 'setGenesisMinimized', 'clearGenesisSession', 'requestGenesisStatus',
+    ] as const;
+    for (const key of expectedActions) {
+      expect(typeof state[key]).toBe('function');
+    }
+
+    state.flash('Slice check');
+    expect(useWorkspaceStore.getState().flashText).toBe('Slice check');
+
+    useWorkspaceStore.setState({ docReader: { loading: true, docId: 'd1', doc: null, content: 'draft' } });
+    state.clearDocReader();
+    expect(useWorkspaceStore.getState().docReader).toEqual({ loading: false, docId: '', doc: null, content: '' });
+
+    state.openInlineFilePreview({ name: 'note.md', mimeType: 'text/markdown', size: 12, textContent: '# hi', dataUrl: '' });
+    expect(useWorkspaceStore.getState().localFileViewer.open).toBe(true);
+    state.closeLocalFile();
+    expect(useWorkspaceStore.getState().localFileViewer.open).toBe(false);
+
+    useWorkspaceStore.setState({
+      localImageCache: { '/a.png': { dataUrl: 'data:image/png;base64,AA==', name: 'a.png', size: 2, mimeType: 'image/png' } },
+      localImageLoading: { '/a.png': true },
+    });
+    state.clearLocalImageCache();
+    expect(useWorkspaceStore.getState().localImageCache).toEqual({});
+    expect(useWorkspaceStore.getState().localImageLoading).toEqual({});
+
+    state.dismissNodeUpgrade('h1', 'v0.6.39');
+    expect(useWorkspaceStore.getState().dismissedUpgrades.h1).toBe('v0.6.39');
+    useWorkspaceStore.setState({
+      nodeUpgrades: { h1: { phase: 'checking', targetVersion: 'v0.6.39', currentVersion: 'v0.6.38', percent: 0, updatedAt: 1 } },
+    });
+    state.clearNodeUpgradeState('h1');
+    expect(useWorkspaceStore.getState().nodeUpgrades.h1).toBeUndefined();
+
+    useWorkspaceStore.setState({
+      genesisByHost: {
+        h1: {
+          genesisId: 'g1',
+          hostId: 'h1',
+          mode: 'create',
+          status: 'running',
+          act: 'act1_identity',
+          progress: 20,
+          startedAt: 1,
+          elapsedMs: 0,
+          minimized: false,
+          prompt: 'test',
+        },
+      },
+    });
+    state.setGenesisMinimized('h1', true);
+    expect(useWorkspaceStore.getState().genesisByHost.h1?.minimized).toBe(true);
+    state.clearGenesisSession('h1');
+    expect(useWorkspaceStore.getState().genesisByHost.h1).toBeUndefined();
+  });
 });
