@@ -174,7 +174,10 @@ fun MuseDeskRootApp(
                                         state = state,
                                         onOpenGroupThread = controller::openThread,
                                         onStartAgentDm = controller::openOrStartDmWithAgent,
-                                        onImportHubBundle = controller::importHubBundle
+                                        onImportHubBundle = controller::importHubBundle,
+                                        onCreateAgent = controller::createAgent,
+                                        onCreateGroup = controller::createGroup,
+                                        onClearTeamCreateError = controller::clearTeamCreateError
                                     )
                                     MainTab.APPROVALS -> ApprovalsTabScreen(
                                         state = state,

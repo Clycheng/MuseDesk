@@ -68,6 +68,7 @@ class MuseDeskController(
     private val docsActions = WorkspaceDocsActions(scope, wsClient::send, _uiState)
     private val maintenanceActions = HostMaintenanceActions(scope, wsClient::send, _uiState)
     private val nodeUpgradeActions = NodeUpgradeActions(scope, wsClient::send, _uiState)
+    private val teamCreateActions = TeamCreateActions(scope, wsClient::send, _uiState)
     private var wsCreateTimeoutJob: Job? = null
 
     init {
@@ -79,21 +80,10 @@ class MuseDeskController(
     fun loginSelfHosted(serverUrl: String, accessToken: String) = rest.loginSelfHosted(serverUrl, accessToken)
     fun refreshHosts(autoConnect: Boolean = false) = rest.refreshHosts(autoConnect)
     fun loadTeamAccess() = rest.loadTeamAccess()
-    fun createTeamInvite(
-        scopeType: String,
-        scopeId: String,
-        scopeName: String,
-        accessMode: String = cc.musedesk.app.core.TEAM_ACCESS_MODE_SHARED_SCOPE
-    ) = rest.createTeamInvite(scopeType, scopeId, scopeName, accessMode)
+    fun createTeamInvite(scopeType: String, scopeId: String, scopeName: String, accessMode: String = cc.musedesk.app.core.TEAM_ACCESS_MODE_SHARED_SCOPE) = rest.createTeamInvite(scopeType, scopeId, scopeName, accessMode)
     fun revokeTeamInvite(inviteId: String) = rest.revokeTeamInvite(inviteId)
     fun removeTeamMember(memberId: String, wipeTenantData: Boolean = false) = rest.removeTeamMember(memberId, wipeTenantData)
-    fun updateTeamMemberScope(
-        memberId: String,
-        scopeType: String,
-        scopeId: String,
-        scopeName: String,
-        onResult: (Boolean, String) -> Unit = { _, _ -> }
-    ) = rest.updateTeamMemberScope(memberId, scopeType, scopeId, scopeName, onResult)
+    fun updateTeamMemberScope(memberId: String, scopeType: String, scopeId: String, scopeName: String, onResult: (Boolean, String) -> Unit = { _, _ -> }) = rest.updateTeamMemberScope(memberId, scopeType, scopeId, scopeName, onResult)
     fun checkVersionUpdate(silent: Boolean = false) = rest.checkVersionUpdate(silent)
 
     fun selectHost(hostId: String) {
@@ -101,7 +91,7 @@ class MuseDeskController(
         val host = s.hosts.firstOrNull { it.id == hostId } ?: return
         prefs.setActiveHostId(host.id)
         prefs.setSelectedWorkspaceId("all")
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); cancelWsCreateJob()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); teamCreateActions.cancelJob(); cancelWsCreateJob()
         readSyncTracker.reset()
         val cachedSnap = prefs.getCachedHostStateJson(host.id)?.let { ProtocolParser.parseHostState(it) }
         val (hostReadIds, hostReadTs) = ReadSyncHelper.mergeReadCursors(emptyMap(), emptyMap(), cachedSnap?.readCursors.orEmpty())
@@ -173,6 +163,9 @@ class MuseDeskController(
     fun updateMaintenanceAutoEnabled(enabled: Boolean) = maintenanceActions.updateAutoEnabled(enabled)
     fun triggerNodeUpgrade() = nodeUpgradeActions.triggerUpgrade()
     fun resetNodeUpgrade() = nodeUpgradeActions.reset()
+    fun createAgent(name: String, role: String) = teamCreateActions.createAgent(name, role)
+    fun createGroup(name: String, memberIds: List<String>) = teamCreateActions.createGroup(name, memberIds)
+    fun clearTeamCreateError() = teamCreateActions.clearError()
     fun setAutoTtsEnabled(enabled: Boolean) { prefs.setAutoTtsEnabled(enabled); _uiState.update { it.copy(autoTtsEnabled = enabled) } }
     fun setThemeMode(mode: ThemeMode) { prefs.setThemeMode(mode); _uiState.update { it.copy(themeMode = mode) } }
 
@@ -295,7 +288,7 @@ class MuseDeskController(
     }
 
     fun logout() {
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); cancelWsCreateJob()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); teamCreateActions.cancelJob(); cancelWsCreateJob()
         wsClient.disconnect(emitIdle = true)
         readSyncTracker.reset()
         prefs.clearSession()
@@ -307,7 +300,7 @@ class MuseDeskController(
     }
 
     fun destroy() {
-        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); cancelWsCreateJob()
+        searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelJobs(); teamCreateActions.cancelJob(); cancelWsCreateJob()
         wsClient.disconnect(emitIdle = false)
         scope.cancel()
     }
@@ -331,7 +324,7 @@ class MuseDeskController(
     }
 
     private fun handleWsState(conn: WsConnState, notice: String?) {
-        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else { searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelResponseTimeoutOnly(); cancelWsCreateJob() }
+        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else { searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); nodeUpgradeActions.cancelResponseTimeoutOnly(); teamCreateActions.cancelJob(); cancelWsCreateJob() }
         _uiState.update { st ->
             val next = ControllerActionHelpers.applyWsStateChange(st, conn, notice)
             if (conn != WsConnState.CONNECTED) WorkspaceCreateHelper.clearPendingOnDisconnect(next) else next
@@ -353,6 +346,7 @@ class MuseDeskController(
         if (HostMaintenanceHelper.isMaintenanceEnvelope(envType)) maintenanceActions.onSettled()
         if (envType == "node.upgrade.progress") nodeUpgradeActions.onProgressReceived(reduction.state.nodeUpgradeState.phase)
         if (envType == "host.state" && nodeUpgradeActions.completeAfterReconnectIfRestarting()) rest.refreshHosts(autoConnect = false)
+        if (TeamCreateHelper.isTeamCreateEnvelope(envType)) teamCreateActions.onSettled()
         if (envType == "workspace.create.result") {
             if (!reduction.state.workspaceCreating) cancelWsCreateJob()
             if (reduction.state.selectedWorkspaceId != prevSelectedWsId) prefs.setSelectedWorkspaceId(reduction.state.selectedWorkspaceId)
