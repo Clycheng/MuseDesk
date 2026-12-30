@@ -1,5 +1,8 @@
 use crate::config;
-use crate::sidecar_state::{LogEntry, NodeStatusSnapshot};
+use crate::engines::{self, ApiEnginesSummary, UpsertApiEngineInput};
+use crate::sidecar::SidecarManager;
+use crate::sidecar_state::{LogEntry, NodeStatusKind, NodeStatusSnapshot};
+use crate::tenants::{self, LocalTenantsSummary};
 use crate::tray::TrayController;
 use crate::{open_workbench_window, AppState};
 use serde::Serialize;
@@ -17,6 +20,14 @@ pub struct DesktopSettings {
     pub autostart: bool,
     pub app_version: String,
     pub platform: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineMutationResult {
+    pub summary: ApiEnginesSummary,
+    pub reload_action: String,
+    pub reload_message: String,
 }
 
 /// Defense-in-depth window check complementing `capabilities/control.json`.
@@ -210,4 +221,107 @@ pub fn open_external_url(
     app.opener()
         .open_url(parsed.as_str(), None::<&str>)
         .map_err(|e| format!("打开系统浏览器失败: {e}"))
+}
+
+#[tauri::command]
+pub async fn list_api_engines(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<ApiEnginesSummary, String> {
+    ensure_control_window(&window)?;
+    let home = state.sidecar.musedesk_home().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || engines::list_api_engines(&home))
+        .await
+        .map_err(|e| format!("读取模型引擎列表失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn upsert_api_engine(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    input: UpsertApiEngineInput,
+) -> Result<EngineMutationResult, String> {
+    ensure_control_window(&window)?;
+    let sidecar = Arc::clone(&state.sidecar);
+    let home = sidecar.musedesk_home().to_path_buf();
+    let engine_id = input.id.trim().to_ascii_lowercase();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let summary = engines::upsert_api_engine(&home, &input)?;
+        // Never log API keys; log only engine ID and reload action.
+        let (reload_action, reload_message) = apply_engine_reload(&sidecar);
+        sidecar.push_system_log(format!(
+            "已更新模型引擎配置 (id={engine_id}, reload={reload_action})"
+        ));
+        Ok(EngineMutationResult {
+            summary,
+            reload_action,
+            reload_message,
+        })
+    })
+    .await
+    .map_err(|e| format!("保存模型引擎配置失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn delete_api_engine(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<EngineMutationResult, String> {
+    ensure_control_window(&window)?;
+    let sidecar = Arc::clone(&state.sidecar);
+    let home = sidecar.musedesk_home().to_path_buf();
+    let clean_id = id.trim().to_ascii_lowercase();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let summary = engines::delete_api_engine(&home, &clean_id)?;
+        let (reload_action, reload_message) = apply_engine_reload(&sidecar);
+        sidecar.push_system_log(format!(
+            "已删除模型引擎配置 (id={clean_id}, reload={reload_action})"
+        ));
+        Ok(EngineMutationResult {
+            summary,
+            reload_action,
+            reload_message,
+        })
+    })
+    .await
+    .map_err(|e| format!("删除模型引擎配置失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn list_local_tenants(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<LocalTenantsSummary, String> {
+    ensure_control_window(&window)?;
+    let home = state.sidecar.musedesk_home().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || tenants::scan_local_tenants(&home))
+        .await
+        .map_err(|e| format!("扫描本地租户目录失败: {e}"))?
+}
+
+pub(crate) fn apply_engine_reload(sidecar: &Arc<SidecarManager>) -> (String, String) {
+    match sidecar.snapshot().status {
+        NodeStatusKind::ExternalRunning => (
+            "external_restart_required".to_string(),
+            "配置已写入 engines.json；当前由外部 musedesk-node 托管，桌面端不会强杀外部进程，请手动重启外部节点使其生效"
+                .to_string(),
+        ),
+        NodeStatusKind::Running | NodeStatusKind::Starting => match sidecar.restart() {
+            Ok(_) => (
+                "restarted".to_string(),
+                "已保存并自动重启本地节点，新配置已生效".to_string(),
+            ),
+            Err(err) => (
+                "restart_failed".to_string(),
+                format!("配置已保存，但自动重启本地节点失败：{err}"),
+            ),
+        },
+        _ => (
+            "not_running".to_string(),
+            "已保存模型配置，本地节点下次启动时将自动加载".to_string(),
+        ),
+    }
 }

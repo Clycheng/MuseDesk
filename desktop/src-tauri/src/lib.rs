@@ -2,9 +2,15 @@ mod commands;
 mod config;
 #[cfg(test)]
 mod config_tests;
+mod engines;
+mod engines_store;
+#[cfg(test)]
+mod engines_tests;
 #[cfg(unix)]
 #[path = "process_unix.rs"]
 mod process;
+#[cfg(unix)]
+mod process_unix_signal;
 #[cfg(windows)]
 #[path = "process_windows.rs"]
 mod process;
@@ -14,6 +20,7 @@ mod sidecar_state;
 mod sidecar_supervisor;
 #[cfg(all(test, unix))]
 mod sidecar_tests;
+mod tenants;
 mod tray;
 
 use crate::sidecar::{SidecarListener, SidecarManager};
@@ -153,6 +160,20 @@ fn trigger_graceful_quit(app: &AppHandle) {
     app.exit(0);
 }
 
+#[cfg(unix)]
+#[doc(hidden)]
+pub fn new_sidecar_for_integration(musedesk_home: std::path::PathBuf) -> Arc<SidecarManager> {
+    SidecarManager::new(musedesk_home, config::DEFAULT_SERVER_URL.to_string())
+}
+
+#[cfg(unix)]
+#[doc(hidden)]
+pub fn install_unix_termination_watcher(
+    on_terminate: impl FnOnce(i32) + Send + 'static,
+) -> Result<(), String> {
+    process_unix_signal::install_termination_watcher(on_terminate)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let runtime_home = config::resolve_runtime_musedesk_home().unwrap_or_else(|err| {
@@ -229,10 +250,35 @@ pub fn run() {
             commands::set_autostart,
             commands::open_workbench,
             commands::open_external_url,
+            commands::list_api_engines,
+            commands::upsert_api_engine,
+            commands::delete_api_engine,
+            commands::list_local_tenants,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
             let state = app.state::<AppState>();
+
+            #[cfg(unix)]
+            {
+                let sig_handle = handle.clone();
+                if let Err(err) = process_unix_signal::install_termination_watcher(move |sig| {
+                    if let Some(st) = sig_handle.try_state::<AppState>() {
+                        st.sidecar.push_system_log(format!(
+                            "收到系统终止信号 ({sig})，正在优雅清理本地节点进程组…"
+                        ));
+                    }
+                    trigger_graceful_quit(&sig_handle);
+                    // Safety net: sidecar process group is already cleaned up; if the GUI
+                    // event loop does not exit promptly, force process termination cleanly.
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                    std::process::exit(0);
+                }) {
+                    state
+                        .sidecar
+                        .push_system_log(format!("注册系统信号清理器失败: {err}"));
+                }
+            }
 
             let bridge = Arc::new(TauriSidecarBridge {
                 app: handle.clone(),

@@ -272,3 +272,64 @@ sleep 60
 
     mgr.shutdown();
 }
+
+#[test]
+fn apply_engine_reload_restarts_managed_and_protects_external() {
+    let dir = tempdir().unwrap();
+    write_binding(dir.path());
+
+    let fake_bin = dir.path().join("reload-sidecar.sh");
+    fs::write(&fake_bin, "#!/bin/sh\nsleep 60\n").unwrap();
+    fs::set_permissions(&fake_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mgr = SidecarManager::with_sidecar_override(
+        dir.path().to_path_buf(),
+        config::DEFAULT_SERVER_URL.to_string(),
+        fake_bin,
+    );
+
+    // Stopped -> not_running.
+    let (action_stopped, _) = crate::commands::apply_engine_reload(&mgr);
+    assert_eq!(action_stopped, "not_running");
+
+    // Running -> restarted with a brand new PID.
+    let first_pid = mgr.start().unwrap().pid.unwrap();
+    let (action_running, _) = crate::commands::apply_engine_reload(&mgr);
+    assert_eq!(action_running, "restarted");
+    let second_pid = mgr.snapshot().pid.unwrap();
+    assert_ne!(first_pid, second_pid);
+    mgr.shutdown();
+
+    // ExternalRunning -> external_restart_required (never kills external holder).
+    let ext_dir = tempdir().unwrap();
+    let lock_path = ext_dir.path().join("node.lock");
+    let mut f = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(true)
+        .open(&lock_path)
+        .unwrap();
+    assert_eq!(
+        unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+    writeln!(
+        f,
+        r#"{{"pid":{},"command":"start","hostId":"ext","startedAt":1700000000000}}"#,
+        std::process::id()
+    )
+    .unwrap();
+    f.flush().unwrap();
+
+    let ext_mgr = SidecarManager::new(
+        ext_dir.path().to_path_buf(),
+        config::DEFAULT_SERVER_URL.to_string(),
+    );
+    assert_eq!(ext_mgr.start().unwrap().status, NodeStatusKind::ExternalRunning);
+    let (action_ext, _) = crate::commands::apply_engine_reload(&ext_mgr);
+    assert_eq!(action_ext, "external_restart_required");
+
+    ext_mgr.shutdown();
+    let _ = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_UN) };
+}
