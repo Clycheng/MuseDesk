@@ -1,16 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   desktopApi,
+  type ApiEnginesSummary,
   type DesktopSettings,
+  type EngineMutationResult,
+  type LocalTenantsSummary,
   type LogEntry,
   type NodeStatusSnapshot,
+  type UpsertApiEngineInput,
 } from './api';
+import { CollabCard } from './components/CollabCard';
+import { EnginesPanel } from './components/EnginesPanel';
 import { LogPanel } from './components/LogPanel';
+import { OnboardingBar } from './components/OnboardingBar';
 import { PairForm } from './components/PairForm';
 import { SettingsPanel } from './components/SettingsPanel';
 import { StatusCard } from './components/StatusCard';
 import { UnsignedGuideCard } from './components/UnsignedGuideCard';
 import { extractErrorMessage, mergeLogEntry, mergeLogSnapshot } from './validation';
+
+const EMPTY_ENGINES: ApiEnginesSummary = { engines: [], readyCount: 0, otherEngineCount: 0 };
+const EMPTY_TENANTS: LocalTenantsSummary = { tenantsDir: '', totalCount: 0, totalBytes: 0, tenants: [] };
 
 function BrandMark() {
   return (
@@ -36,24 +46,28 @@ function BrandMark() {
 
 function formatPlatformLabel(platform: string): string {
   const lower = platform.toLowerCase();
-  if (lower.includes('mac') || lower.includes('darwin')) {
-    return 'macOS';
-  }
-  if (lower.includes('win')) {
-    return 'Windows';
-  }
+  if (lower.includes('mac') || lower.includes('darwin')) return 'macOS';
+  if (lower.includes('win')) return 'Windows';
   return platform;
+}
+
+function scrollToSection(id: string) {
+  const el = document.getElementById(id);
+  if (el && typeof el.scrollIntoView === 'function') {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 }
 
 export function App() {
   const [status, setStatus] = useState<NodeStatusSnapshot | null>(null);
   const [settings, setSettings] = useState<DesktopSettings | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [engines, setEngines] = useState<ApiEnginesSummary>(EMPTY_ENGINES);
+  const [tenants, setTenants] = useState<LocalTenantsSummary>(EMPTY_TENANTS);
+  const [engineEditorOpen, setEngineEditorOpen] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [busyAction, setBusyAction] = useState<'start' | 'stop' | 'restart' | 'workbench' | null>(
-    null,
-  );
+  const [busyAction, setBusyAction] = useState<'start' | 'stop' | 'restart' | 'workbench' | null>(null);
   const [logsOpen, setLogsOpen] = useState(false);
   const mountedRef = useRef(true);
   const statusEpochRef = useRef(0);
@@ -66,21 +80,21 @@ export function App() {
   const loadInitialState = useCallback(async () => {
     setBootError(null);
     try {
-      const [snap, cfg, initialLogs] = await Promise.all([
+      const [snap, cfg, initialLogs, engineData, tenantData] = await Promise.all([
         desktopApi.getStatus(),
         desktopApi.getSettings(),
         desktopApi.getLogs(),
+        desktopApi.listApiEngines().catch(() => null),
+        desktopApi.listLocalTenants().catch(() => null),
       ]);
-      if (!mountedRef.current) {
-        return;
-      }
+      if (!mountedRef.current) return;
       commitStatus(snap);
       setSettings(cfg);
       setLogs((prev) => mergeLogSnapshot(prev, initialLogs));
+      if (engineData) setEngines(engineData);
+      if (tenantData) setTenants(tenantData);
     } catch (err: unknown) {
-      if (mountedRef.current) {
-        setBootError(extractErrorMessage(err));
-      }
+      if (mountedRef.current) setBootError(extractErrorMessage(err));
     }
   }, [commitStatus]);
 
@@ -89,15 +103,10 @@ export function App() {
     void loadInitialState();
 
     const unlistenStatus = desktopApi.onStatusChange((snap) => {
-      if (mountedRef.current) {
-        commitStatus(snap);
-      }
+      if (mountedRef.current) commitStatus(snap);
     });
-
     const unlistenLog = desktopApi.onLogEntry((entry) => {
-      if (mountedRef.current) {
-        setLogs((prev) => mergeLogEntry(prev, entry));
-      }
+      if (mountedRef.current) setLogs((prev) => mergeLogEntry(prev, entry));
     });
 
     return () => {
@@ -107,11 +116,9 @@ export function App() {
     };
   }, [loadInitialState, commitStatus]);
 
-  // Refresh uptime smoothly every 10s while running; discard stale responses if status changed mid-flight.
+  // Refresh uptime every 10s while running; discard stale responses if status changed mid-flight.
   useEffect(() => {
-    if (status?.status !== 'running' || busyAction !== null) {
-      return;
-    }
+    if (status?.status !== 'running' || busyAction !== null) return;
     let cancelled = false;
     const timer = window.setInterval(() => {
       const epochAtRequest = statusEpochRef.current;
@@ -138,8 +145,7 @@ export function App() {
     setBusyAction(kind);
     statusEpochRef.current += 1;
     try {
-      const next = await task();
-      commitStatus(next);
+      commitStatus(await task());
     } catch (err: unknown) {
       setActionError(extractErrorMessage(err));
     } finally {
@@ -166,12 +172,38 @@ export function App() {
     force?: boolean;
   }) {
     statusEpochRef.current += 1;
-    const nextStatus = await desktopApi.pairNode(params);
-    commitStatus(nextStatus);
-    const refreshedSettings = await desktopApi.getSettings().catch(() => null);
-    if (refreshedSettings) {
-      setSettings(refreshedSettings);
+    commitStatus(await desktopApi.pairNode(params));
+    const [refreshedSettings, refreshedTenants] = await Promise.all([
+      desktopApi.getSettings().catch(() => null),
+      desktopApi.listLocalTenants().catch(() => null),
+    ]);
+    if (refreshedSettings) setSettings(refreshedSettings);
+    if (refreshedTenants) setTenants(refreshedTenants);
+  }
+
+  async function handleUpsertEngine(input: UpsertApiEngineInput): Promise<EngineMutationResult> {
+    const result = await desktopApi.upsertApiEngine(input);
+    setEngines(result.summary);
+    if (result.reloadAction === 'restarted') {
+      const snap = await desktopApi.getStatus().catch(() => null);
+      if (snap && mountedRef.current) commitStatus(snap);
     }
+    return result;
+  }
+
+  async function handleDeleteEngine(id: string): Promise<EngineMutationResult> {
+    const result = await desktopApi.deleteApiEngine(id);
+    setEngines(result.summary);
+    if (result.reloadAction === 'restarted') {
+      const snap = await desktopApi.getStatus().catch(() => null);
+      if (snap && mountedRef.current) commitStatus(snap);
+    }
+    return result;
+  }
+
+  async function handleRefreshTenants() {
+    const next = await desktopApi.listLocalTenants();
+    if (next && mountedRef.current) setTenants(next);
   }
 
   async function handleUpdateServerUrl(serverUrl: string) {
@@ -188,6 +220,11 @@ export function App() {
   async function handleClearLogs() {
     await desktopApi.clearLogs();
     setLogs([]);
+  }
+
+  function handleOpenEngineSetup() {
+    setEngineEditorOpen(true);
+    scrollToSection('section-engines');
   }
 
   const stderrCount = logs.filter((entry) => entry.stream === 'stderr').length;
@@ -240,6 +277,15 @@ export function App() {
           </section>
         ) : (
           <>
+            <OnboardingBar
+              status={status}
+              readyEngineCount={engines.readyCount}
+              onJumpToPair={() => scrollToSection('section-pair')}
+              onStartNode={() => void runNodeAction('start', desktopApi.startNode)}
+              onOpenEngineSetup={handleOpenEngineSetup}
+              onOpenWorkbench={() => void handleOpenWorkbench()}
+            />
+
             <StatusCard
               status={status}
               busyAction={busyAction}
@@ -257,6 +303,23 @@ export function App() {
               defaultServerUrl={settings.serverUrl}
               onPair={handlePair}
               onOpenWorkbench={() => void handleOpenWorkbench()}
+            />
+
+            <EnginesPanel
+              summary={engines}
+              editorOpen={engineEditorOpen}
+              onEditorOpenChange={setEngineEditorOpen}
+              onUpsert={handleUpsertEngine}
+              onDelete={handleDeleteEngine}
+            />
+
+            <CollabCard
+              status={status}
+              readyEngineCount={engines.readyCount}
+              tenants={tenants}
+              onRefreshTenants={handleRefreshTenants}
+              onOpenWorkbench={() => void handleOpenWorkbench()}
+              onOpenEngineSetup={handleOpenEngineSetup}
             />
 
             <SettingsPanel
