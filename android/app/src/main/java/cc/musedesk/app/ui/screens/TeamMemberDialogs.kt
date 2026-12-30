@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -119,22 +120,58 @@ fun EditTeamMemberScopeDialog(
 fun ConfirmRemoveMemberDialog(
     member: TeamMemberItem,
     loading: Boolean,
-    onConfirm: () -> Unit,
+    onConfirm: (wipeTenantData: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
+    var wipeTenantData by remember(member.id) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { if (!loading) onDismiss() },
         containerColor = colors.bgElevated,
         title = { Text("确认移出「${member.memberName}」？", color = colors.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
         text = {
-            Text(
-                "移出后将立即断开对方连接，收回「${member.scopeName}」访问权限；如需再次协作可重新生成邀请链接。",
-                color = colors.inkSecondary, fontSize = 13.sp, lineHeight = 19.sp
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (member.isIsolatedTenant) {
+                        "移出后将立即断开对方连接并收回独立隔离区访问权限；如需再次加入可重新生成邀请链接。"
+                    } else {
+                        "移出后将立即断开对方连接，收回「${member.scopeName}」访问权限；如需再次协作可重新生成邀请链接。"
+                    },
+                    color = colors.inkSecondary, fontSize = 13.sp, lineHeight = 19.sp
+                )
+                if (member.isIsolatedTenant) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.bgCanvas)
+                            .clickable(enabled = !loading) { wipeTenantData = !wipeTenantData }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = wipeTenantData, enabled = !loading, onCheckedChange = { wipeTenantData = it })
+                        Text("同时清空该成员独立隔离区数据（不可恢复）", color = colors.inkPrimary, fontSize = 13.sp)
+                    }
+                    if (wipeTenantData) {
+                        Text(
+                            text = "高危提示：将永久删除该成员在宿主机上的隔离数据库、文件目录与历史记录，且无法找回。",
+                            color = colors.danger,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.danger.copy(alpha = 0.1f))
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
         },
         confirmButton = {
-            TextButton(enabled = !loading, onClick = onConfirm) { Text("确认移出", color = colors.danger, fontWeight = FontWeight.SemiBold) }
+            TextButton(enabled = !loading, onClick = { onConfirm(member.isIsolatedTenant && wipeTenantData) }) {
+                Text(if (member.isIsolatedTenant && wipeTenantData) "确认移出并清空" else "确认移出", color = colors.danger, fontWeight = FontWeight.SemiBold)
+            }
         },
         dismissButton = {
             TextButton(enabled = !loading, onClick = onDismiss) { Text("取消", color = colors.inkSecondary) }

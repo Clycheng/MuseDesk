@@ -77,9 +77,14 @@ class MuseDeskController(
     fun loginSelfHosted(serverUrl: String, accessToken: String) = rest.loginSelfHosted(serverUrl, accessToken)
     fun refreshHosts(autoConnect: Boolean = false) = rest.refreshHosts(autoConnect)
     fun loadTeamAccess() = rest.loadTeamAccess()
-    fun createTeamInvite(scopeType: String, scopeId: String, scopeName: String) = rest.createTeamInvite(scopeType, scopeId, scopeName)
+    fun createTeamInvite(
+        scopeType: String,
+        scopeId: String,
+        scopeName: String,
+        accessMode: String = cc.musedesk.app.core.TEAM_ACCESS_MODE_SHARED_SCOPE
+    ) = rest.createTeamInvite(scopeType, scopeId, scopeName, accessMode)
     fun revokeTeamInvite(inviteId: String) = rest.revokeTeamInvite(inviteId)
-    fun removeTeamMember(memberId: String) = rest.removeTeamMember(memberId)
+    fun removeTeamMember(memberId: String, wipeTenantData: Boolean = false) = rest.removeTeamMember(memberId, wipeTenantData)
     fun updateTeamMemberScope(
         memberId: String,
         scopeType: String,

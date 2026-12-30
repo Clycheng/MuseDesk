@@ -59,9 +59,9 @@ fun ProfileTabScreen(
     onSetThemeMode: (ThemeMode) -> Unit,
     onCheckVersion: () -> Unit,
     onLoadTeamAccess: () -> Unit,
-    onCreateInvite: (scopeType: String, scopeId: String, scopeName: String) -> Unit,
+    onCreateInvite: (scopeType: String, scopeId: String, scopeName: String, accessMode: String) -> Unit,
     onRevokeInvite: (String) -> Unit,
-    onRemoveMember: (String) -> Unit,
+    onRemoveMember: (memberId: String, wipeTenantData: Boolean) -> Unit,
     onUpdateMemberScope: (memberId: String, scopeType: String, scopeId: String, scopeName: String, onResult: (Boolean, String) -> Unit) -> Unit,
     onCreateWorkspace: (String, Boolean) -> String?,
     onShowToast: (String) -> Unit,
@@ -161,6 +161,7 @@ fun ProfileTabScreen(
                             )
                             val roleLabel = when {
                                 host == null -> "点击刷新或切换主机"
+                                host.isIsolatedTenant -> "独立零知情隔离区 · 共享主机 API 算力"
                                 host.isSharedMember -> "受邀共享 · ${host.sharedScope?.scopeName.orEmpty().ifBlank { "团队协作" }}"
                                 state.wsState == WsConnState.CONNECTED -> "实时已连接 · ${host.os.ifBlank { "桌面节点" }}"
                                 else -> "未连接 · 点击重连或切换"
@@ -208,7 +209,7 @@ fun ProfileTabScreen(
             // Group 2: Team Collaboration & Host Operations
             item {
                 InsetGroupedCard {
-                    if (!state.isSharedMember) {
+                    if (!state.isNonOwner) {
                         SettingRow(
                             title = "团队管理中心",
                             trailing = if (state.teamMembers.isNotEmpty()) "${state.teamMembers.size} 人 ›" else "管理 ›",
@@ -281,7 +282,7 @@ fun ProfileTabScreen(
         )
     }
 
-    if (showTeamSheet && !state.isSharedMember) {
+    if (showTeamSheet && !state.isNonOwner) {
         TeamInviteSheet(
             state = state,
             onDismiss = { showTeamSheet = false },

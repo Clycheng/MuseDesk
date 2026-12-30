@@ -42,6 +42,9 @@ data class SharedHostScope(
     val scopeName: String = ""
 )
 
+const val TEAM_ACCESS_MODE_SHARED_SCOPE = "shared_scope"
+const val TEAM_ACCESS_MODE_ISOLATED_TENANT = "isolated_tenant"
+
 data class HostSummary(
     val id: String,
     val name: String,
@@ -49,12 +52,17 @@ data class HostSummary(
     val status: String = "offline",
     val nodeVersion: String = "",
     val accessRole: String = "owner", // "owner" | "member"
+    val accessMode: String = TEAM_ACCESS_MODE_SHARED_SCOPE, // "shared_scope" | "isolated_tenant"
+    val tenantId: String = "",
     val membershipId: String = "",
     val sharedScope: SharedHostScope? = null,
     val ownerName: String = ""
 ) {
     val isOnline: Boolean get() = status == "online"
-    val isSharedMember: Boolean get() = accessRole == "member"
+    val isNonOwner: Boolean get() = accessRole == "member"
+    val isIsolatedTenant: Boolean get() = isNonOwner && accessMode == TEAM_ACCESS_MODE_ISOLATED_TENANT
+    val isSharedScopeMember: Boolean get() = isNonOwner && !isIsolatedTenant
+    val isSharedMember: Boolean get() = isSharedScopeMember
 }
 
 data class WorkspaceSummary(
@@ -183,8 +191,11 @@ data class TeamInviteItem(
     val maxUses: Int,
     val usedCount: Int,
     val expiresAt: String,
-    val status: String = "active"
-)
+    val status: String = "active",
+    val accessMode: String = TEAM_ACCESS_MODE_SHARED_SCOPE
+) {
+    val isIsolatedTenant: Boolean get() = accessMode == TEAM_ACCESS_MODE_ISOLATED_TENANT
+}
 
 data class TeamMemberItem(
     val id: String,
@@ -193,8 +204,12 @@ data class TeamMemberItem(
     val scopeType: String,
     val scopeId: String,
     val scopeName: String,
-    val status: String = "active"
-)
+    val status: String = "active",
+    val accessMode: String = TEAM_ACCESS_MODE_SHARED_SCOPE,
+    val tenantId: String = ""
+) {
+    val isIsolatedTenant: Boolean get() = accessMode == TEAM_ACCESS_MODE_ISOLATED_TENANT
+}
 
 data class HostStateSnapshot(
     val agents: List<AgentSummary>,
@@ -203,6 +218,8 @@ data class HostStateSnapshot(
     val pendingApprovals: List<ApprovalCardItem>,
     val readCursors: Map<String, ReadCursorItem> = emptyMap(),
     val accessRole: String = "owner",
+    val accessMode: String = TEAM_ACCESS_MODE_SHARED_SCOPE,
+    val tenantId: String = "",
     val sharedScope: SharedHostScope? = null,
     val historyPaged: Boolean = true
 )

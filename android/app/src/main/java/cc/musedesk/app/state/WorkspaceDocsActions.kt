@@ -87,7 +87,7 @@ internal class WorkspaceDocsActions(
         readTimeoutJob?.cancel()
         val st = uiState.value
         val previewDoc = st.docsState.docs.firstOrNull { it.id == cleanId }
-            ?.let { sanitizeDocItemForMember(it, st.isSharedMember) }
+            ?.let { sanitizeDocItemForMember(it, st.isNonOwner) }
         if (st.wsState != WsConnState.CONNECTED) {
             uiState.update {
                 it.copy(

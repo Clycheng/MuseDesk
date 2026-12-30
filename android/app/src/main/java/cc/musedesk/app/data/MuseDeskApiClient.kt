@@ -112,15 +112,18 @@ class MuseDeskApiClient(
         scopeId: String,
         scopeName: String,
         expiresInHours: Int = 72,
-        maxUses: Int = 1
+        maxUses: Int = 1,
+        accessMode: String = cc.musedesk.app.core.TEAM_ACCESS_MODE_SHARED_SCOPE
     ): ApiCallResult<CreatedInviteResult> {
-        val payload = JSONObject()
-            .put("hostId", hostId)
-            .put("scopeType", scopeType)
-            .put("scopeId", scopeId)
-            .put("scopeName", scopeName)
-            .put("expiresInHours", expiresInHours)
-            .put("maxUses", maxUses)
+        val payload = TeamManagementHelper.buildCreateInvitePayload(
+            hostId = hostId,
+            accessMode = accessMode,
+            scopeType = scopeType,
+            scopeId = scopeId,
+            scopeName = scopeName,
+            expiresInHours = expiresInHours,
+            maxUses = maxUses
+        )
         val res = executeJson(serverUrl, "/api/team/invites", "POST", token, payload)
         if (!res.ok || res.rawJson == null) return ApiCallResult(false, res.statusCode, error = res.error)
         val invToken = res.rawJson.optString("token", "").trim()
@@ -137,9 +140,14 @@ class MuseDeskApiClient(
         return ApiCallResult(res.ok, res.statusCode, res.ok, res.rawJson, res.error)
     }
 
-    suspend fun removeTeamMember(serverUrl: String, token: String, memberId: String): ApiCallResult<Boolean> {
-        val enc = URLEncoder.encode(memberId, Charsets.UTF_8.name())
-        val res = executeJson(serverUrl, "/api/team/members/$enc", "DELETE", token, null)
+    suspend fun removeTeamMember(
+        serverUrl: String,
+        token: String,
+        memberId: String,
+        wipeTenantData: Boolean = false
+    ): ApiCallResult<Boolean> {
+        val path = TeamManagementHelper.buildRemoveMemberPath(memberId, wipeTenantData)
+        val res = executeJson(serverUrl, path, "DELETE", token, null)
         return ApiCallResult(res.ok, res.statusCode, res.ok, res.rawJson, res.error)
     }
 

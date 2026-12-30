@@ -75,10 +75,10 @@ fun WorkspaceDocsSheet(
 
     LaunchedEffect(state.activeHostId, state.selectedWorkspaceId) { onLoadDocs("") }
 
-    val scopeLabel = if (state.isSharedMember) {
-        "已授权 · ${state.sharedScope?.scopeName.orEmpty().ifBlank { "团队协作" }}"
-    } else {
-        state.workspaceName(state.selectedWorkspaceId)
+    val scopeLabel = when {
+        state.isIsolatedTenant -> "独立隔离区 · ${state.workspaceName(state.selectedWorkspaceId)}"
+        state.isSharedMember -> "已授权 · ${state.sharedScope?.scopeName.orEmpty().ifBlank { "团队协作" }}"
+        else -> state.workspaceName(state.selectedWorkspaceId)
     }
 
     ModalBottomSheet(
@@ -207,7 +207,7 @@ private fun DocReaderView(state: MuseDeskUiState, onBack: () -> Unit, onRetry: (
     val colors = LocalMuseDeskColors.current
     val docsState = state.docsState
     val doc = docsState.activeDoc
-    val safePath = visibleDocSourcePath(doc, state.isSharedMember)
+    val safePath = visibleDocSourcePath(doc, state.isNonOwner)
     val canCopy = !docsState.reading && docsState.activeContent.isNotBlank()
 
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -231,7 +231,7 @@ private fun DocReaderView(state: MuseDeskUiState, onBack: () -> Unit, onRetry: (
             if (doc.updatedAt > 0L) Text(formatRelativeTime(doc.updatedAt), color = colors.inkTertiary, fontSize = 12.sp)
         }
     }
-    if (!state.isSharedMember && safePath.isNotBlank()) {
+    if (!state.isNonOwner && safePath.isNotBlank()) {
         Text(safePath, color = colors.inkTertiary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
     }
     HairlineDivider()

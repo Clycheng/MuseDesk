@@ -52,6 +52,8 @@ object ProtocolParser {
                         status = item.optString("status", "offline").trim(),
                         nodeVersion = item.optString("nodeVersion", "").trim(),
                         accessRole = role,
+                        accessMode = TeamManagementHelper.normalizeAccessMode(item.optString("accessMode", ""), item.optBoolean("isIsolatedTenant", false)),
+                        tenantId = item.optString("tenantId", "").trim(),
                         membershipId = item.optString("membershipId", "").trim(),
                         sharedScope = scope,
                         ownerName = item.optString("ownerDisplayName", item.optString("ownerName", "")).trim()
@@ -89,13 +91,22 @@ object ProtocolParser {
                 scopeName = it.optString("scopeName", "")
             )
         }
+        val accessMode = TeamManagementHelper.normalizeAccessMode(
+            body.optString("accessMode", ""),
+            body.optBoolean("isIsolatedTenant", false)
+        )
+        val tenantId = body.optString("tenantId", "").trim()
+        val rawRole = body.optString("accessRole", "owner").trim().lowercase()
+        val resolvedRole = if (rawRole == "member" || accessMode == TEAM_ACCESS_MODE_ISOLATED_TENANT) "member" else "owner"
         return HostStateSnapshot(
             agents = agents,
             threads = threads,
             workspaces = workspaces,
             pendingApprovals = approvals,
             readCursors = ReadSyncHelper.parseReadCursors(body.opt("readCursors")),
-            accessRole = body.optString("accessRole", "owner"),
+            accessRole = resolvedRole,
+            accessMode = accessMode,
+            tenantId = tenantId,
             sharedScope = sharedScope,
             historyPaged = body.optBoolean("historyPaged", true)
         )

@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.ProtocolParser
+import cc.musedesk.app.core.TEAM_ACCESS_MODE_ISOLATED_TENANT
 import cc.musedesk.app.core.TeamManagementHelper
 import cc.musedesk.app.core.TeamMemberItem
 import cc.musedesk.app.state.MuseDeskUiState
@@ -53,16 +54,17 @@ fun TeamInviteSheet(
     state: MuseDeskUiState,
     onDismiss: () -> Unit,
     onLoadAccess: () -> Unit,
-    onCreateInvite: (scopeType: String, scopeId: String, scopeName: String) -> Unit,
+    onCreateInvite: (scopeType: String, scopeId: String, scopeName: String, accessMode: String) -> Unit,
     onRevokeInvite: (String) -> Unit,
-    onRemoveMember: (String) -> Unit,
+    onRemoveMember: (memberId: String, wipeTenantData: Boolean) -> Unit,
     onUpdateMemberScope: (memberId: String, scopeType: String, scopeId: String, scopeName: String, onResult: (Boolean, String) -> Unit) -> Unit,
     onCreateWorkspace: (name: String, switchActive: Boolean) -> String?,
     onCopiedToast: (String) -> Unit
 ) {
-    if (state.isSharedMember) return
+    if (state.isNonOwner) return
     val colors = LocalMuseDeskColors.current
     val clipboard = LocalClipboardManager.current
+    var accessMode by remember { mutableStateOf(TEAM_ACCESS_MODE_ISOLATED_TENANT) }
     var scopeType by remember { mutableStateOf("workspace") }
     var selectedScopeId by remember(state.selectedWorkspaceId) { mutableStateOf(if (state.selectedWorkspaceId == "all") ProtocolParser.GENERAL_WORKSPACE_ID else state.selectedWorkspaceId) }
     var editingMember by remember { mutableStateOf<TeamMemberItem?>(null) }
@@ -110,68 +112,31 @@ fun TeamInviteSheet(
                 )
             }
             Text(
-                text = "成员默认按工作区隔离加入，仅可查看与对话，无法修改你的主机或审批高危操作。",
+                text = "支持邀请成员加入独立零知情隔离区（推荐），或仅共享指定工作区/群聊。",
                 color = colors.inkSecondary,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
 
-            // Scope type selector
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.bgSecondaryFill)
-                    .padding(3.dp)
-            ) {
-                ScopeTabButton(
-                    label = "按工作区共享",
-                    selected = scopeType == "workspace",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        scopeType = "workspace"
-                        selectedScopeId = workspaceChoices.first().id
-                    }
-                )
-                ScopeTabButton(
-                    label = "按单群共享",
-                    selected = scopeType == "group",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        if (groupChoices.isNotEmpty()) {
-                            scopeType = "group"
-                            selectedScopeId = groupChoices.first().id
-                        }
-                    }
-                )
-            }
+            TeamInviteModeSection(
+                accessMode = accessMode,
+                scopeType = scopeType,
+                workspaceChoices = workspaceChoices,
+                groupChoices = groupChoices,
+                activeChoices = activeChoices,
+                resolvedChoice = resolvedChoice,
+                workspaceCreating = state.workspaceCreating,
+                workspaceCreateError = state.workspaceCreateError,
+                settledWorkspaceReqId = state.lastCreatedWorkspaceReqId,
+                onSelectAccessMode = { accessMode = it },
+                onSelectScopeType = { nextType, nextId -> scopeType = nextType; selectedScopeId = nextId },
+                onSelectScopeId = { selectedScopeId = it },
+                onCreateWorkspace = { name -> onCreateWorkspace(name, false) }
+            )
 
-            // Target list
-            InsetGroupedCard {
-                activeChoices.forEachIndexed { idx, opt ->
-                    val chosen = opt.id == resolvedChoice.id
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { selectedScopeId = opt.id }.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(opt.name, color = colors.inkPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                        if (chosen) Text("已选", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    if (idx < activeChoices.lastIndex) HairlineDivider(startIndent = 14.dp)
-                }
-            }
-            if (scopeType == "workspace") {
-                QuickWorkspaceInlineForm(
-                    triggerLabel = "+ 新建专属空间",
-                    creating = state.workspaceCreating,
-                    errorText = state.workspaceCreateError,
-                    settledRequestId = state.lastCreatedWorkspaceReqId,
-                    onCreate = { name -> onCreateWorkspace(name, false) }
-                )
-            }
-
+            val isIsolatedInvite = accessMode == TEAM_ACCESS_MODE_ISOLATED_TENANT
             Button(
-                onClick = { onCreateInvite(scopeType, resolvedChoice.id, resolvedChoice.name) },
+                onClick = { onCreateInvite(scopeType, resolvedChoice.id, resolvedChoice.name, accessMode) },
                 enabled = !state.teamLoading,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
@@ -183,7 +148,7 @@ fun TeamInviteSheet(
                     CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                 } else {
                     Text(
-                        text = "生成「${resolvedChoice.name}」邀请链接",
+                        text = if (isIsolatedInvite) "生成独立隔离区邀请链接" else "生成「${resolvedChoice.name}」邀请链接",
                         color = Color.White,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold
@@ -247,20 +212,22 @@ fun TeamInviteSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(m.memberName, color = colors.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                                 Text(
-                                    text = "${if (m.scopeType == "group") "单群" else "工作区"} · ${m.scopeName}",
-                                    color = colors.inkSecondary,
+                                    text = if (m.isIsolatedTenant) "独立隔离区 · 零知情硬隔离" else "${if (m.scopeType == "group") "共享单群" else "共享工作区"} · ${m.scopeName}",
+                                    color = if (m.isIsolatedTenant) colors.accent else colors.inkSecondary,
                                     fontSize = 12.sp
                                 )
                             }
-                            Text(
-                                text = "改范围",
-                                color = colors.accent,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier
-                                    .clickable { editSubmitting = false; editError = ""; editingMember = m }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                            if (!m.isIsolatedTenant) {
+                                Text(
+                                    text = "改范围",
+                                    color = colors.accent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier
+                                        .clickable { editSubmitting = false; editError = ""; editingMember = m }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                             Text(
                                 text = "移出",
                                 color = colors.danger,
@@ -292,9 +259,14 @@ fun TeamInviteSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(inv.scopeName, color = colors.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                                 Text(
-                                    text = "已使用 ${inv.usedCount}/${inv.maxUses}",
+                                    text = if (inv.isIsolatedTenant) "独立零知情隔离区" else inv.scopeName,
+                                    color = colors.inkPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "${if (inv.isIsolatedTenant) "独立隔离区" else "共享范围"} · 已使用 ${inv.usedCount}/${inv.maxUses}",
                                     color = colors.inkSecondary,
                                     fontSize = 12.sp
                                 )
@@ -343,36 +315,11 @@ fun TeamInviteSheet(
         ConfirmRemoveMemberDialog(
             member = target,
             loading = state.teamLoading,
-            onConfirm = {
+            onConfirm = { wipeData ->
                 removingMember = null
-                onRemoveMember(target.id)
+                onRemoveMember(target.id, wipeData)
             },
             onDismiss = { removingMember = null }
-        )
-    }
-}
-
-@Composable
-private fun ScopeTabButton(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit
-) {
-    val colors = LocalMuseDeskColors.current
-    Box(
-        modifier = modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) colors.bgSurface else Color.Transparent)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = if (selected) colors.inkPrimary else colors.inkSecondary,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
         )
     }
 }

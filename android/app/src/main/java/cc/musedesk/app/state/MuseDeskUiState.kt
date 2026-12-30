@@ -8,6 +8,8 @@ import cc.musedesk.app.core.MainTab
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.ScheduleItem
 import cc.musedesk.app.core.SharedHostScope
+import cc.musedesk.app.core.TEAM_ACCESS_MODE_ISOLATED_TENANT
+import cc.musedesk.app.core.TEAM_ACCESS_MODE_SHARED_SCOPE
 import cc.musedesk.app.core.TeamInviteItem
 import cc.musedesk.app.core.TeamMemberItem
 import cc.musedesk.app.core.ThemeMode
@@ -29,6 +31,8 @@ data class MuseDeskUiState(
     val wsState: WsConnState = WsConnState.IDLE,
     val wsNotice: String = "",
     val accessRole: String = "owner",
+    val accessMode: String = TEAM_ACCESS_MODE_SHARED_SCOPE,
+    val tenantId: String = "",
     val sharedScope: SharedHostScope? = null,
     val workspaces: List<WorkspaceSummary> = emptyList(),
     val selectedWorkspaceId: String = "all",
@@ -70,8 +74,17 @@ data class MuseDeskUiState(
     val activeHost: HostSummary?
         get() = hosts.firstOrNull { it.id == activeHostId } ?: hosts.firstOrNull()
 
+    val isNonOwner: Boolean
+        get() = accessRole == "member" || activeHost?.isNonOwner == true
+
+    val isIsolatedTenant: Boolean
+        get() = isNonOwner && (accessMode == TEAM_ACCESS_MODE_ISOLATED_TENANT || activeHost?.isIsolatedTenant == true)
+
+    val isSharedScopeMember: Boolean
+        get() = isNonOwner && !isIsolatedTenant
+
     val isSharedMember: Boolean
-        get() = accessRole == "member" || activeHost?.isSharedMember == true
+        get() = isSharedScopeMember
 
     val openThread: ThreadSummary?
         get() = openThreadId?.let { id -> threads.firstOrNull { it.id == id } }

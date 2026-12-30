@@ -1,6 +1,7 @@
 package cc.musedesk.app.core
 
 import org.json.JSONObject
+import java.net.URLEncoder
 
 data class TeamScopeOption(
     val id: String,
@@ -8,10 +9,56 @@ data class TeamScopeOption(
 )
 
 /**
- * Pure Kotlin scope normalization, validation, and PATCH payload builders
- * for the Android Team Management Center (`US-03A9`).
+ * Pure Kotlin scope normalization, validation, and REST payload builders
+ * for the Android Team Management Center (`US-03A9` / `US-03T3`).
  */
 object TeamManagementHelper {
+
+    fun normalizeAccessMode(raw: String?, isIsolatedFlag: Boolean = false): String {
+        val cleaned = raw?.trim()?.lowercase().orEmpty()
+        if (isIsolatedFlag || cleaned == TEAM_ACCESS_MODE_ISOLATED_TENANT) {
+            return TEAM_ACCESS_MODE_ISOLATED_TENANT
+        }
+        return TEAM_ACCESS_MODE_SHARED_SCOPE
+    }
+
+    fun buildCreateInvitePayload(
+        hostId: String,
+        accessMode: String,
+        scopeType: String,
+        scopeId: String,
+        scopeName: String,
+        expiresInHours: Int = 72,
+        maxUses: Int = 1
+    ): JSONObject {
+        val mode = normalizeAccessMode(accessMode)
+        val payload = JSONObject()
+            .put("hostId", hostId)
+            .put("accessMode", mode)
+            .put("expiresInHours", expiresInHours)
+            .put("maxUses", maxUses)
+        if (mode != TEAM_ACCESS_MODE_ISOLATED_TENANT) {
+            payload.put("scopeType", scopeType)
+                .put("scopeId", scopeId)
+                .put("scopeName", scopeName)
+        }
+        return payload
+    }
+
+    fun buildRemoveMemberPath(memberId: String, wipeTenantData: Boolean): String {
+        val enc = URLEncoder.encode(memberId, Charsets.UTF_8.name())
+        return if (wipeTenantData) "/api/team/members/$enc?wipeTenantData=true" else "/api/team/members/$enc"
+    }
+
+    fun formatTenantWsError(code: String, rawMessage: String): String {
+        val cleanCode = code.trim().lowercase()
+        val cleanMsg = rawMessage.trim()
+        return when (cleanCode) {
+            "tenant_quota_exceeded" -> "独立隔离区已触达配额上限（并发/日调用/磁盘空间），请稍后再试或联系主机拥有者"
+            "forbidden_for_member" -> cleanMsg.ifBlank { "当前隔离区或协作权限无权执行该宿主机操作" }
+            else -> cleanMsg.ifBlank { "操作被服务器拒绝" }
+        }
+    }
 
     fun buildWorkspaceScopeOptions(workspaces: List<WorkspaceSummary>): List<TeamScopeOption> {
         val seen = LinkedHashSet<String>()
@@ -69,6 +116,9 @@ object TeamManagementHelper {
 
     fun formatUpdateScopeError(statusCode: Int, rawError: String): String {
         val clean = rawError.trim()
+        if (clean.contains("isolated_tenant_immutable", ignoreCase = true)) {
+            return "独立零知情隔离区成员不支持切换为共享空间/群范围"
+        }
         return when (statusCode) {
             403 -> "仅主机所有者可调整成员授权范围"
             404 -> "该成员记录不存在或已被移出"
