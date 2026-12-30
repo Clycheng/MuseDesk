@@ -9,6 +9,7 @@ export function AutomatedWorkflowTemplateTab({
   selectedTemplateId,
   onSelectTemplate,
   missingAutoHireBlocked,
+  isIsolatedTenant = false,
   onClose,
   onOpenEngines,
 }: {
@@ -16,6 +17,7 @@ export function AutomatedWorkflowTemplateTab({
   selectedTemplateId: string;
   onSelectTemplate: (templateId: string) => void;
   missingAutoHireBlocked: boolean;
+  isIsolatedTenant?: boolean;
   onClose: () => void;
   onOpenEngines?: () => void;
 }) {
@@ -111,17 +113,24 @@ export function AutomatedWorkflowTemplateTab({
       {missingAutoHireBlocked && (
         <div
           role="alert"
+          data-testid="workflow-auto-hire-blocked-alert"
           className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-[#fef3c7] px-3.5 py-2.5 text-xs text-[#92400e] dark:bg-[#2e2412] dark:text-[#fcd34d]"
         >
           <span>
-            {pick(
-              '需要至少 1 个就绪的 AI 模型引擎才能自动入职精选员工',
-              'At least one ready AI engine is required to auto-hire curated employees',
-            )}
+            {isIsolatedTenant
+              ? pick(
+                  '请联系主机拥有者启用代理 API 引擎，以自动入职精选员工',
+                  'Contact the host owner to enable a proxy API engine to auto-hire curated employees',
+                )
+              : pick(
+                  '需要至少 1 个就绪的 AI 模型引擎才能自动入职精选员工',
+                  'At least one ready AI engine is required to auto-hire curated employees',
+                )}
           </span>
-          {onOpenEngines && (
+          {!isIsolatedTenant && onOpenEngines && (
             <button
               type="button"
+              data-testid="workflow-open-engines-btn"
               onClick={() => {
                 onClose();
                 onOpenEngines();

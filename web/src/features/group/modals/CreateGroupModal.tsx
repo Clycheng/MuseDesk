@@ -1,20 +1,11 @@
 import type { IntentWorkflowDraft } from '@musedesk/core';
 import { useEffect, useState } from 'react';
-import { Layers, Users } from 'lucide-react';
 import { IntentWorkflowPanel } from '@/components/IntentWorkflowPanel';
-import { getFirstReadyEngine } from '@/lib/constants';
-import { useT } from '@/lib/i18n';
-import type { UIMode } from '@/lib/uiMode';
-import type { WsConnectionStatus } from '@/lib/ws';
-import { resolveTemplateLineup, WORKFLOW_TEMPLATES } from '@/lib/workflowTemplates';
 import { ModalShell } from '@/components/ModalShell';
-import { FreeGroupForm } from '@/features/group/modals/FreeGroupForm';
+import { AutomatedWorkflowCustomTab, type CustomWorkflowStepDraft } from '@/features/group/modals/AutomatedWorkflowCustomTab';
 import { AutomatedWorkflowTemplateTab } from '@/features/group/modals/AutomatedWorkflowTemplateTab';
-import {
-  AutomatedWorkflowCustomTab,
-  type CustomWorkflowStepDraft,
-} from '@/features/group/modals/AutomatedWorkflowCustomTab';
-import { WorkflowCadenceFooter } from '@/features/group/modals/WorkflowCadenceFooter';
+import { CreateGroupHeaderAndModeTabs } from '@/features/group/modals/CreateGroupModeTabs';
+import { FreeGroupForm } from '@/features/group/modals/FreeGroupForm';
 import {
   buildCustomStepsFromIntentDraft,
   buildCustomWorkflowPayload,
@@ -22,13 +13,14 @@ import {
   moveCustomWorkflowStep,
   toggleCustomWorkflowStep,
 } from '@/features/group/modals/groupWorkflowHelpers';
-import type {
-  Agent,
-  GroupWorkflowCreateInput,
-  Host,
-  WorkflowAutoHirePreset,
-  WorkflowGateMode,
-} from '@/types/musedesk';
+import { WorkflowCadenceFooter } from '@/features/group/modals/WorkflowCadenceFooter';
+import { isIsolatedTenantHost } from '@/features/team/teamApi';
+import { getCustomApiEngines, getFirstReadyEngine, isEngineReady } from '@/lib/constants';
+import { useT } from '@/lib/i18n';
+import type { UIMode } from '@/lib/uiMode';
+import { resolveTemplateLineup, WORKFLOW_TEMPLATES } from '@/lib/workflowTemplates';
+import { hostWS, type WsConnectionStatus } from '@/lib/ws';
+import type { Agent, GroupWorkflowCreateInput, Host, WorkflowAutoHirePreset, WorkflowGateMode } from '@/types/musedesk';
 
 const MAX_CUSTOM_WORKFLOW_STEPS = 5;
 
@@ -37,6 +29,7 @@ export function CreateGroupModal({
   onClose,
   agents,
   host = null,
+  workspaceName,
   wsStatus = 'connected',
   creating = false,
   createError = null,
@@ -50,6 +43,7 @@ export function CreateGroupModal({
   onClose: () => void;
   agents: Agent[];
   host?: Host | null;
+  workspaceName?: string;
   wsStatus?: WsConnectionStatus;
   creating?: boolean;
   createError?: string | null;
@@ -141,7 +135,20 @@ export function CreateGroupModal({
   const selectedTemplate =
     WORKFLOW_TEMPLATES.find((t) => t.templateId === selectedTemplateId) || WORKFLOW_TEMPLATES[0];
   const lineup = resolveTemplateLineup(selectedTemplate, agents, locale);
-  const hasReadyEngine = Boolean(getFirstReadyEngine(host));
+  const isIsolatedTenant = isIsolatedTenantHost(host);
+  const hostId = host?.id;
+  const hostOnline = Boolean(host && host.status === 'online' && wsStatus === 'connected');
+
+  useEffect(() => {
+    if (open && isIsolatedTenant && hostOnline && getCustomApiEngines(host).length === 0) {
+      hostWS.send('engines.list', '', '', {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, isIsolatedTenant, hostOnline, hostId]);
+
+  const hasReadyEngine = isIsolatedTenant
+    ? getCustomApiEngines(host).some((ce) => isEngineReady(host, ce.engine))
+    : Boolean(getFirstReadyEngine(host));
   const missingAutoHireBlocked =
     groupMode === 'automated' && sourceTab === 'template' && lineup.missingPresets.length > 0 && !hasReadyEngine;
 
@@ -226,64 +233,17 @@ export function CreateGroupModal({
 
   return (
     <ModalShell open={open} onClose={onClose} wide={groupMode === 'automated'}>
-      <div className="flex flex-col items-center text-center">
-        <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
-          {groupMode === 'automated' ? <Layers size={24} /> : <Users size={24} />}
-        </span>
-        <h2 className="mt-2.5 text-[20px] font-bold tracking-tight">
-          {groupMode === 'automated' ? pick('发起项目群', 'New Group') : pick('发起群聊', 'New Group Chat')}
-        </h2>
-        <p className="mt-1 text-[13px] text-[var(--ink-2)]">
-          {groupMode === 'automated'
-            ? pick(
-                '选一套现成短流程，或排班你的 AI 员工，发一句话自动协作交成品。',
-                'Pick a short workflow template or order your AI employees to collaborate from one prompt.',
-              )
-            : isSimple
-              ? pick('拉几位成员进群，共享资料与对话记录，自由协作推进。', 'Bring team members together to share context and collaborate.')
-              : pick('群里成员共用同一个项目目录和对话记录，可以互相接力推进。', 'Group members share the same workspace and conversation history to collaborate.')}
-        </p>
-      </div>
+      <CreateGroupHeaderAndModeTabs
+        groupMode={groupMode}
+        isSimple={isSimple}
+        workspaceName={workspaceName}
+        onSelectMode={(nextMode) => {
+          setGroupMode(nextMode);
+          clearErrors();
+        }}
+      />
 
       <IntentWorkflowPanel agents={agents} onApply={handleApplyIntentDraft} />
-
-      <div
-        data-testid="group-mode-tabs"
-        role="tablist"
-        aria-label={pick('建群模式', 'Group mode')}
-        className="mt-4 grid grid-cols-2 gap-1 rounded-full bg-[var(--fill)] p-1"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={groupMode === 'automated'}
-          data-testid="group-mode-automated"
-          onClick={() => {
-            setGroupMode('automated');
-            clearErrors();
-          }}
-          className={`h-9 cursor-pointer rounded-full text-xs font-semibold transition ${
-            groupMode === 'automated' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
-          }`}
-        >
-          {pick('自动化项目群', 'Automated Project Group')}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={groupMode === 'free'}
-          data-testid="group-mode-free"
-          onClick={() => {
-            setGroupMode('free');
-            clearErrors();
-          }}
-          className={`h-9 cursor-pointer rounded-full text-xs font-semibold transition ${
-            groupMode === 'free' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
-          }`}
-        >
-          {pick('自由协作群', 'Free Group Chat')}
-        </button>
-      </div>
 
       {groupMode === 'free' ? (
         <FreeGroupForm
@@ -351,8 +311,9 @@ export function CreateGroupModal({
                 setSelectedTemplateId(tplId);
               }}
               missingAutoHireBlocked={missingAutoHireBlocked}
+              isIsolatedTenant={isIsolatedTenant}
               onClose={onClose}
-              onOpenEngines={onOpenEngines}
+              onOpenEngines={isIsolatedTenant ? undefined : onOpenEngines}
             />
           ) : (
             <AutomatedWorkflowCustomTab

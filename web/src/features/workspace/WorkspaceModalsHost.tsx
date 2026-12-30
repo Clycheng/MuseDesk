@@ -178,6 +178,7 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
         onClose={() => { clearCreateGroupError(); nav.setGroupModal(false); }}
         agents={nav.hostAgents}
         host={activeHost}
+        workspaceName={nav.activeWorkspace?.name}
         wsStatus={wsStatus}
         creating={creatingGroup}
         createError={createGroupError}
