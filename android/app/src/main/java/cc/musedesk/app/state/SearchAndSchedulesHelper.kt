@@ -54,6 +54,7 @@ object SearchAndSchedulesHelper {
         "maintenance.dry_run.result",
         "maintenance.run.result",
         "maintenance.config.result" -> HostMaintenanceHelper.reduceMaintenanceEnvelope(state, type, body)
+        "node.upgrade.progress" -> NodeUpgradeHelper.reduceNodeUpgradeProgress(state, body)
         else -> null
     }
 

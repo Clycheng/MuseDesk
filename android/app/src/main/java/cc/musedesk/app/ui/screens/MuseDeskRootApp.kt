@@ -200,6 +200,8 @@ fun MuseDeskRootApp(
                                         onRunMaintenanceDryRun = { controller.runMaintenanceDryRun(false) },
                                         onRunMaintenanceClean = controller::runMaintenanceClean,
                                         onToggleMaintenanceAuto = controller::updateMaintenanceAutoEnabled,
+                                        onTriggerNodeUpgrade = controller::triggerNodeUpgrade,
+                                        onResetNodeUpgrade = controller::resetNodeUpgrade,
                                         onShowToast = controller::showToast,
                                         onLogout = controller::logout
                                     )

@@ -1,5 +1,6 @@
 package cc.musedesk.app.state
 
+import cc.musedesk.app.BuildConfig
 import cc.musedesk.app.ServerUrlValidator
 import cc.musedesk.app.core.TeamManagementHelper
 import cc.musedesk.app.core.UserIdentity
@@ -246,14 +247,19 @@ class MuseDeskRestActions(
         }
     }
 
-    fun checkVersionUpdate() {
+    fun checkVersionUpdate(silent: Boolean = false) {
         val s = uiState.value
         scope.launch {
             val res = api.fetchLatestVersion(s.serverUrl)
             if (res.ok && !res.data.isNullOrBlank()) {
-                uiState.update { it.copy(latestVersion = res.data, toastMessage = "云端最新版本：v${res.data}") }
-            } else {
-                onToast("当前已是最新原生版 v0.6.25")
+                uiState.update {
+                    it.copy(
+                        latestVersion = res.data,
+                        toastMessage = if (silent) it.toastMessage else "云端最新版本：v${res.data}"
+                    )
+                }
+            } else if (!silent) {
+                onToast("当前原生版 v${BuildConfig.VERSION_NAME}")
             }
         }
     }
