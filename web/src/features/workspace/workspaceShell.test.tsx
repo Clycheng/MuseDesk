@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isEmptyDmConversation, WorkspacePage } from '@/pages/WorkspacePage';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Agent, Host, Thread, User } from '@/types/musedesk';
-import { WorkspaceMainColumn } from './WorkspaceMainColumn';
+import { WorkspaceMainColumn, clearCopiedStartTimer, scheduleCopiedStartReset, type CopiedStartTimerRef } from './WorkspaceMainColumn';
 import { WorkspaceModalsHost } from './WorkspaceModalsHost';
 import { useChatFeedScrollAndJump } from './useChatFeedScrollAndJump';
 import { useWorkspaceAttentionEffects } from './useWorkspaceAttentionEffects';
@@ -125,5 +125,48 @@ describe('Wave 6O US-03L10 WorkspacePage shell decomposition & zero-regression m
       </MemoryRouter>,
     );
     expect(html).toContain('<main');
+  });
+
+  it('renders OfflineHostState with start command and clears copiedStart timer on repeat clicks & unmount (Wave 6P P2-1)', () => {
+    useWorkspaceStore.setState({
+      hosts: [{ ...HOST, status: 'offline' }],
+      activeHostId: HOST.id,
+      threads: [],
+      activeThreadId: null,
+    });
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/app']}>
+        <WorkspacePage />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('~/.musedesk/bin/musedesk-node start');
+
+    vi.useFakeTimers();
+    try {
+      const timerRef: CopiedStartTimerRef = { current: null };
+      const setCopiedStart = vi.fn();
+
+      // Repeated click clears prior timer so it does not prematurely reset copiedStart to false
+      scheduleCopiedStartReset(timerRef, setCopiedStart);
+      expect(setCopiedStart).toHaveBeenLastCalledWith(true);
+      vi.advanceTimersByTime(1000);
+      scheduleCopiedStartReset(timerRef, setCopiedStart);
+      vi.advanceTimersByTime(1000);
+      expect(setCopiedStart).not.toHaveBeenCalledWith(false);
+      vi.advanceTimersByTime(800);
+      expect(setCopiedStart).toHaveBeenCalledWith(false);
+      expect(timerRef.current).toBeNull();
+
+      // Unmount cleanup cancels pending timer and never invokes setCopiedStart(false)
+      setCopiedStart.mockClear();
+      scheduleCopiedStartReset(timerRef, setCopiedStart);
+      expect(timerRef.current).not.toBeNull();
+      clearCopiedStartTimer(timerRef);
+      expect(timerRef.current).toBeNull();
+      vi.advanceTimersByTime(5000);
+      expect(setCopiedStart).not.toHaveBeenCalledWith(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
