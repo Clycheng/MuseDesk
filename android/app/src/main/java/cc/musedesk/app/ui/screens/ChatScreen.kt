@@ -181,7 +181,9 @@ fun ChatScreen(
             HairlineDivider()
             WsStatusSlimBar(state.wsState, state.wsNotice, onReconnect)
             if (thread.type == "group" && thread.workflow != null) {
-                WorkflowProgressStrip(workflow = thread.workflow, agentNames = agentNames)
+                WorkflowProgressStrip(thread.workflow, agentNames, thread.id, state.isSharedMember, state.wsState == cc.musedesk.app.core.WsConnState.CONNECTED)
+            } else if (thread.type == "group" && thread.relayCheckpointPaused && !state.isNonOwner) {
+                RelayCheckpointBanner(thread, state.isNonOwner, state.wsState == cc.musedesk.app.core.WsConnState.CONNECTED)
             }
 
             // 34dp TTS Playing Banner

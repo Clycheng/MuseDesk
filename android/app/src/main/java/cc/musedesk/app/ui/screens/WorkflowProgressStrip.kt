@@ -45,7 +45,10 @@ import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 @Composable
 fun WorkflowProgressStrip(
     workflow: WorkflowOverview,
-    agentNames: Map<String, String>
+    agentNames: Map<String, String>,
+    threadId: String = "",
+    isSharedMember: Boolean = false,
+    isConnected: Boolean = true
 ) {
     if (workflow.steps.isEmpty()) return
     val colors = LocalMuseDeskColors.current
@@ -102,6 +105,14 @@ fun WorkflowProgressStrip(
                     Text(
                         text = "阻塞原因：${workflow.blockedReason}", color = colors.danger, fontSize = 13.sp, lineHeight = 19.sp,
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.danger.copy(alpha = 0.12f)).padding(12.dp)
+                    )
+                }
+                if (threadId.isNotBlank() && !isSharedMember) {
+                    WorkflowGateActionPanel(
+                        threadId = threadId,
+                        workflow = workflow,
+                        isSharedMember = isSharedMember,
+                        isConnected = isConnected
                     )
                 }
                 workflow.steps.forEachIndexed { idx, step ->

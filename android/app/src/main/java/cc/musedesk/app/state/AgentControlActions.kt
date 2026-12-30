@@ -14,6 +14,7 @@ class AgentControlActions(
     private val sendWs: (type: String, threadId: String, agentId: String, body: JSONObject) -> Boolean,
     private val uiState: MutableStateFlow<MuseDeskUiState>
 ) {
+    val workflowRelay: WorkflowRelayActions = WorkflowRelayActions(sendWs, uiState)
     private var lastInterruptMs: Long = 0L
     private var lastInterruptThreadId: String = ""
     private var lastSteerMs: Long = 0L

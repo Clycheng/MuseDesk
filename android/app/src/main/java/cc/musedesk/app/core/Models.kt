@@ -136,13 +136,24 @@ data class ThreadSummary(
     val lastMessageAt: Long = 0L,
     val runStatus: String = "",
     val workflowStatus: String = "",
+    val relayMaxTurns: Int = 15,
     val relayCheckpointPaused: Boolean = false,
+    val relayCheckpoint: RelayCheckpointSummary? = null,
     val isPlatformSecretary: Boolean = false,
     val needsUser: Boolean = false,
     val workflow: WorkflowOverview? = null,
     val messages: List<ChatMessageItem> = emptyList(),
     val typingAgentIds: List<String> = emptyList(),
     val queuedMessages: List<QueuedMessageItem> = emptyList()
+)
+
+data class RelayCheckpointSummary(
+    val status: String = "",
+    val roundLimit: Int = 0,
+    val executedTurns: Int = 0,
+    val nextContinueBonus: Int = 10,
+    val pendingAgentNames: List<String> = emptyList(),
+    val pausedAt: Long = 0L
 )
 
 data class WorkflowStepSummary(

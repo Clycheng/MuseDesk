@@ -85,6 +85,8 @@ object SearchAndSchedulesHelper {
         )
         "engines.upsert.result", "engines.delete.result", "engines.test.result" ->
             CustomEnginesReducer.reduceEnginesEnvelope(state, type, body)
+        "group.relayLimit.updated" ->
+            WorkflowRelayHelper.reduceGroupRelayLimitUpdated(state, body, envThreadId)
         else -> null
     }
 

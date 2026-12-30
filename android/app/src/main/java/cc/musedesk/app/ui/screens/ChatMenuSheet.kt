@@ -21,7 +21,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.ThreadSummary
+import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.state.MuseDeskUiState
+import cc.musedesk.app.state.WorkflowRelayHelper
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.SheetHandleBar
 import cc.musedesk.app.ui.theme.LocalMuseDeskColors
@@ -39,7 +41,10 @@ fun ChatMenuSheet(
     onDismiss: () -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
+    val relayActions = LocalWorkflowRelayActions.current
+    val isConnected = state.wsState == WsConnState.CONNECTED
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showRelayLimitDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -68,6 +73,22 @@ fun ChatMenuSheet(
                 }
                 HairlineDivider(startIndent = 20.dp)
             }
+            if (thread.type == "group" && thread.workflow != null && !state.isSharedMember) {
+                val isAuto = thread.workflow.gateMode.equals(WorkflowRelayHelper.GATE_MODE_AUTO, ignoreCase = true)
+                val nextMode = if (isAuto) WorkflowRelayHelper.GATE_MODE_CHECKPOINT else WorkflowRelayHelper.GATE_MODE_AUTO
+                ChatMenuActionRow(if (isAuto) "工作流门禁：切换为节点拍板" else "工作流门禁：切换为自动推进") {
+                    relayActions?.setWorkflowGateMode(thread.id, nextMode)
+                    onDismiss()
+                }
+                HairlineDivider(startIndent = 20.dp)
+            }
+            if (thread.type == "group" && thread.workflow == null && !state.isNonOwner) {
+                val label = WorkflowRelayHelper.relayLimitLabel(thread.relayMaxTurns)
+                ChatMenuActionRow("群聊接力上限（$label ›）") {
+                    showRelayLimitDialog = true
+                }
+                HairlineDivider(startIndent = 20.dp)
+            }
             if (!thread.isPlatformSecretary) {
                 val pinned = state.pinnedThreadIds.contains(thread.id)
                 ChatMenuActionRow(if (pinned) "取消置顶会话" else "置顶该会话") {
@@ -87,6 +108,20 @@ fun ChatMenuSheet(
                 }
             }
         }
+    }
+
+    if (showRelayLimitDialog && !state.isNonOwner && thread.type == "group" && thread.workflow == null) {
+        RelayLimitPickerDialog(
+            currentLimit = thread.relayMaxTurns,
+            isNonOwner = state.isNonOwner,
+            isConnected = isConnected,
+            onSelect = { maxTurns ->
+                showRelayLimitDialog = false
+                relayActions?.setGroupRelayLimit(thread.id, maxTurns)
+                onDismiss()
+            },
+            onDismiss = { showRelayLimitDialog = false }
+        )
     }
 
     if (showClearConfirm && !state.isSharedMember) {

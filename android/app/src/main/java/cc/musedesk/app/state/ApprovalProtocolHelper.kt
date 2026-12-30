@@ -155,8 +155,11 @@ object ApprovalProtocolHelper {
 
     fun reduceRelayCheckpoint(state: MuseDeskUiState, body: JSONObject, threadId: String): EnvelopeReduction {
         val cpObj = body.optJSONObject("checkpoint")
-        val paused = cpObj?.optString("status", "") == "paused"
-        val updated = patchThread(state.threads, threadId) { it.copy(relayCheckpointPaused = paused) }
+        val summary = WorkflowParser.parseRelayCheckpoint(cpObj)
+        val paused = summary?.status == "paused"
+        val updated = patchThread(state.threads, threadId) {
+            it.copy(relayCheckpointPaused = paused, relayCheckpoint = if (paused) summary else null)
+        }
         val th = updated.firstOrNull { it.id == threadId }
         val cardId = "cp:$threadId"
         val nextApprovals = if (paused) {

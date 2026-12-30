@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateListOf
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -18,6 +19,7 @@ import cc.musedesk.app.core.OutgoingImageAttachment
 import cc.musedesk.app.media.ImageUploadEncoder
 import cc.musedesk.app.media.NativeVoiceController
 import cc.musedesk.app.state.MuseDeskController
+import cc.musedesk.app.ui.screens.LocalWorkflowRelayActions
 import cc.musedesk.app.ui.screens.MuseDeskRootApp
 import kotlinx.coroutines.launch
 
@@ -87,20 +89,22 @@ class MainActivity : ComponentActivity() {
         handleNotificationIntent(intent)
 
         setContent {
-            MuseDeskRootApp(
-                controller = controller,
-                voiceController = voiceController,
-                pendingImages = pendingImages,
-                onRemovePendingImage = { idx ->
-                    if (idx in pendingImages.indices) pendingImages.removeAt(idx)
-                },
-                onClearPendingImages = { pendingImages.clear() },
-                onLaunchPhotoPicker = {
-                    photoPickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                }
-            )
+            CompositionLocalProvider(LocalWorkflowRelayActions provides controller.agentControl.workflowRelay) {
+                MuseDeskRootApp(
+                    controller = controller,
+                    voiceController = voiceController,
+                    pendingImages = pendingImages,
+                    onRemovePendingImage = { idx ->
+                        if (idx in pendingImages.indices) pendingImages.removeAt(idx)
+                    },
+                    onClearPendingImages = { pendingImages.clear() },
+                    onLaunchPhotoPicker = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                )
+            }
         }
     }
 
