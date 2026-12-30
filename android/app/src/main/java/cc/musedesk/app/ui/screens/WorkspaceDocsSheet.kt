@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.PushPin
@@ -38,6 +39,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.SharedDocItem
+import cc.musedesk.app.core.WorkspaceDocsSheetActions
+import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.core.formatSourceEngineLabel
 import cc.musedesk.app.core.visibleDocSourcePath
 import cc.musedesk.app.state.MuseDeskUiState
@@ -62,9 +69,7 @@ import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 @Composable
 fun WorkspaceDocsSheet(
     state: MuseDeskUiState,
-    onLoadDocs: (String) -> Unit,
-    onReadDoc: (String) -> Unit,
-    onCloseDoc: () -> Unit,
+    actions: WorkspaceDocsSheetActions,
     onShowToast: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -72,8 +77,11 @@ fun WorkspaceDocsSheet(
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val docsState = state.docsState
+    val isConnected = state.wsState == WsConnState.CONNECTED
+    val canManage = !state.isNonOwner
+    var showNewDocSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.activeHostId, state.selectedWorkspaceId) { onLoadDocs("") }
+    LaunchedEffect(state.activeHostId, state.selectedWorkspaceId) { actions.onLoadDocs("") }
 
     val scopeLabel = when {
         state.isIsolatedTenant -> "独立隔离区 · ${state.workspaceName(state.selectedWorkspaceId)}"
@@ -82,17 +90,16 @@ fun WorkspaceDocsSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = { onCloseDoc(); onDismiss() },
-        sheetState = sheetState,
-        containerColor = colors.bgElevated,
-        dragHandle = { SheetHandleBar() }
+        onDismissRequest = { actions.onCloseDoc(); onDismiss() },
+        sheetState = sheetState, containerColor = colors.bgElevated, dragHandle = { SheetHandleBar() }
     ) {
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.86f).padding(horizontal = 16.dp)) {
             if (docsState.activeDocId.isNotBlank()) {
                 DocReaderView(
-                    state = state,
-                    onBack = onCloseDoc,
-                    onRetry = { onReadDoc(docsState.activeDocId) },
+                    state = state, canManage = canManage, isConnected = isConnected,
+                    onBack = actions.onCloseDoc,
+                    onRetry = { actions.onReadDoc(docsState.activeDocId) },
+                    onTogglePin = { doc -> actions.onPinDoc(doc.id, !doc.pinned) },
                     onCopy = {
                         if (docsState.activeContent.isNotBlank()) {
                             clipboard.setText(AnnotatedString(docsState.activeContent))
@@ -110,31 +117,34 @@ fun WorkspaceDocsSheet(
                         Text("共享文档", color = colors.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = scopeLabel,
-                            color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                            scopeLabel, color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(colors.accent.copy(alpha = 0.12f)).padding(horizontal = 9.dp, vertical = 3.dp)
                         )
                     }
-                    IconButton(onClick = { onLoadDocs(docsState.query) }) {
+                    if (canManage) {
+                        TextButton(onClick = { showNewDocSheet = true }, enabled = isConnected) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                            Text("新建", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    IconButton(onClick = { actions.onLoadDocs(docsState.query) }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "刷新文档", tint = colors.inkSecondary, modifier = Modifier.size(20.dp))
                     }
                 }
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
-                    value = docsState.query,
-                    onValueChange = onLoadDocs,
+                    value = docsState.query, onValueChange = actions.onLoadDocs,
                     placeholder = { Text("搜索当前空间共享文档标题或内容", fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.inkSecondary) },
                     trailingIcon = {
                         if (docsState.query.isNotEmpty()) {
-                            IconButton(onClick = { onLoadDocs("") }) {
+                            IconButton(onClick = { actions.onLoadDocs("") }) {
                                 Icon(Icons.Rounded.Close, contentDescription = "清空", tint = colors.inkSecondary, modifier = Modifier.size(18.dp))
                             }
                         }
                     },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    singleLine = true, shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.accent, unfocusedBorderColor = Color.Transparent,
                         focusedContainerColor = colors.bgCanvas, unfocusedContainerColor = colors.bgCanvas,
@@ -147,11 +157,13 @@ fun WorkspaceDocsSheet(
                     docsState.loading && docsState.docs.isEmpty() -> DocsCenteredStatus(loading = true, message = "正在加载共享文档…")
                     docsState.error.isNotBlank() && docsState.docs.isEmpty() -> DocsCenteredStatus(
                         loading = false, message = docsState.error, isError = true, retryLabel = "重试",
-                        onRetry = { onLoadDocs(docsState.query) }
+                        onRetry = { actions.onLoadDocs(docsState.query) }
                     )
                     docsState.docs.isEmpty() -> DocsCenteredStatus(
                         loading = false,
-                        message = if (docsState.query.isBlank()) "当前空间暂无共享文档" else "未找到匹配的共享文档"
+                        message = if (docsState.query.isBlank()) {
+                            if (canManage) "当前空间暂无共享文档，点右上角「新建」即可创建" else "当前空间暂无共享文档"
+                        } else "未找到匹配的共享文档"
                     )
                     else -> {
                         if (docsState.error.isNotBlank()) {
@@ -159,7 +171,12 @@ fun WorkspaceDocsSheet(
                         }
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(docsState.docs, key = { it.id }) { doc ->
-                                SharedDocListRow(doc = doc, onClick = { onReadDoc(doc.id) })
+                                SharedDocListRow(
+                                    doc = doc, canManage = canManage, isConnected = isConnected,
+                                    pinning = docsState.pinningDocIds.contains(doc.id),
+                                    onClick = { actions.onReadDoc(doc.id) },
+                                    onTogglePin = { actions.onPinDoc(doc.id, !doc.pinned) }
+                                )
                                 HairlineDivider(startIndent = 4.dp)
                             }
                         }
@@ -168,10 +185,22 @@ fun WorkspaceDocsSheet(
             }
         }
     }
+
+    if (showNewDocSheet && canManage) {
+        NewWorkspaceDocSheet(
+            state = state,
+            onSave = actions.onSaveDoc,
+            onClearError = actions.onClearSaveError,
+            onDismiss = { showNewDocSheet = false }
+        )
+    }
 }
 
 @Composable
-private fun SharedDocListRow(doc: SharedDocItem, onClick: () -> Unit) {
+private fun SharedDocListRow(
+    doc: SharedDocItem, canManage: Boolean, isConnected: Boolean, pinning: Boolean,
+    onClick: () -> Unit, onTogglePin: () -> Unit
+) {
     val colors = LocalMuseDeskColors.current
     Column(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp, horizontal = 4.dp),
@@ -182,15 +211,22 @@ private fun SharedDocListRow(doc: SharedDocItem, onClick: () -> Unit) {
                 Icon(Icons.Rounded.PushPin, contentDescription = "置顶", tint = colors.accent, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(5.dp))
             }
-            Text(
-                text = doc.title, color = colors.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-            )
+            Text(doc.title, color = colors.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
             Text(
-                text = formatSourceEngineLabel(doc.sourceEngine), color = colors.inkSecondary, fontSize = 11.sp,
+                formatSourceEngineLabel(doc.sourceEngine), color = colors.inkSecondary, fontSize = 11.sp,
                 modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(colors.bgSecondaryFill).padding(horizontal = 6.dp, vertical = 2.dp)
             )
+            if (canManage) {
+                IconButton(onClick = onTogglePin, enabled = isConnected && !pinning, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        Icons.Rounded.PushPin,
+                        contentDescription = if (doc.pinned) "取消置顶" else "置顶注入 L0",
+                        tint = if (doc.pinned) colors.accent else colors.inkTertiary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
         }
         if (doc.summary.isNotBlank()) {
             Text(doc.summary, color = colors.inkSecondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -203,31 +239,39 @@ private fun SharedDocListRow(doc: SharedDocItem, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DocReaderView(state: MuseDeskUiState, onBack: () -> Unit, onRetry: () -> Unit, onCopy: () -> Unit) {
+private fun DocReaderView(
+    state: MuseDeskUiState, canManage: Boolean, isConnected: Boolean,
+    onBack: () -> Unit, onRetry: () -> Unit, onTogglePin: (SharedDocItem) -> Unit, onCopy: () -> Unit
+) {
     val colors = LocalMuseDeskColors.current
     val docsState = state.docsState
     val doc = docsState.activeDoc
     val safePath = visibleDocSourcePath(doc, state.isNonOwner)
     val canCopy = !docsState.reading && docsState.activeContent.isNotBlank()
+    val pinning = doc != null && docsState.pinningDocIds.contains(doc.id)
 
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回列表", tint = colors.inkPrimary)
         }
-        Text(
-            text = doc?.title ?: "共享文档", color = colors.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-        )
+        Text(doc?.title ?: "共享文档", color = colors.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (canManage && doc != null) {
+            TextButton(onClick = { onTogglePin(doc) }, enabled = isConnected && !pinning) {
+                Icon(Icons.Rounded.PushPin, contentDescription = null, tint = if (doc.pinned) colors.accent else colors.inkSecondary, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(3.dp))
+                Text(if (doc.pinned) "已置顶" else "置顶 L0", color = if (doc.pinned) colors.accent else colors.inkSecondary, fontSize = 12.sp)
+            }
+        }
         IconButton(onClick = onCopy, enabled = canCopy) {
             Icon(Icons.Rounded.ContentCopy, contentDescription = "复制全文", tint = if (canCopy) colors.accent else colors.inkTertiary, modifier = Modifier.size(20.dp))
         }
     }
     if (doc != null) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = formatSourceEngineLabel(doc.sourceEngine), color = colors.accent, fontSize = 11.sp,
-                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(colors.accent.copy(alpha = 0.12f)).padding(horizontal = 7.dp, vertical = 2.dp)
-            )
+            Text(formatSourceEngineLabel(doc.sourceEngine), color = colors.accent, fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(colors.accent.copy(alpha = 0.12f)).padding(horizontal = 7.dp, vertical = 2.dp))
+            if (!canManage && doc.pinned) {
+                Text("已置顶", color = colors.accent, fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(colors.accent.copy(alpha = 0.12f)).padding(horizontal = 7.dp, vertical = 2.dp))
+            }
             if (doc.updatedAt > 0L) Text(formatRelativeTime(doc.updatedAt), color = colors.inkTertiary, fontSize = 12.sp)
         }
     }
@@ -247,13 +291,7 @@ private fun DocReaderView(state: MuseDeskUiState, onBack: () -> Unit, onRetry: (
 }
 
 @Composable
-private fun DocsCenteredStatus(
-    loading: Boolean,
-    message: String,
-    isError: Boolean = false,
-    retryLabel: String = "",
-    onRetry: (() -> Unit)? = null
-) {
+private fun DocsCenteredStatus(loading: Boolean, message: String, isError: Boolean = false, retryLabel: String = "", onRetry: (() -> Unit)? = null) {
     val colors = LocalMuseDeskColors.current
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {

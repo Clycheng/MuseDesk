@@ -23,7 +23,27 @@ data class WorkspaceDocsState(
     val activeDoc: SharedDocItem? = null,
     val activeContent: String = "",
     val reading: Boolean = false,
-    val readError: String = ""
+    val readError: String = "",
+    val saving: Boolean = false,
+    val saveError: String = "",
+    val saveSuccessNonce: Int = 0,
+    val pinningDocIds: Set<String> = emptySet()
+)
+
+data class DocSaveResult(
+    val ok: Boolean,
+    val doc: SharedDocItem?,
+    val docs: List<SharedDocItem>?,
+    val error: String
+)
+
+data class WorkspaceDocsSheetActions(
+    val onLoadDocs: (String) -> Unit,
+    val onReadDoc: (String) -> Unit,
+    val onCloseDoc: () -> Unit,
+    val onSaveDoc: (title: String, content: String, pinned: Boolean) -> Unit,
+    val onPinDoc: (docId: String, pinned: Boolean) -> Unit,
+    val onClearSaveError: () -> Unit
 )
 
 data class DocReadResult(
@@ -69,6 +89,13 @@ fun parseDocReadResult(body: JSONObject): DocReadResult = DocReadResult(
     docId = body.optString("docId", "").trim(),
     doc = body.optJSONObject("doc")?.let(::parseSharedDocItem),
     content = body.optString("content", ""),
+    error = body.optString("error", "").trim()
+)
+
+fun parseDocSaveResult(body: JSONObject): DocSaveResult = DocSaveResult(
+    ok = body.optBoolean("ok", false),
+    doc = body.optJSONObject("doc")?.let(::parseSharedDocItem),
+    docs = if (body.has("docs")) parseDocListResult(body) else null,
     error = body.optString("error", "").trim()
 )
 
