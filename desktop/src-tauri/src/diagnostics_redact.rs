@@ -66,21 +66,20 @@ fn redact_user_home_paths(input: &str) -> String {
 }
 
 fn match_home_prefix(s: &str) -> Option<usize> {
-    if s.starts_with("/Users/") {
+    let b = s.as_bytes();
+    if b.starts_with(b"/Users/") {
         return Some(7);
     }
-    if s.starts_with("/home/") {
+    if b.starts_with(b"/home/") {
         return Some(6);
     }
-    let b = s.as_bytes();
-    if b.len() >= 9 && b[0].is_ascii_alphabetic() && b[1] == b':' {
-        let rest = &s[2..];
-        if rest.len() >= 7
-            && (rest[..7].eq_ignore_ascii_case("\\users\\")
-                || rest[..7].eq_ignore_ascii_case("/users/"))
-        {
-            return Some(9);
-        }
+    if b.len() >= 9
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && (b[2..9].eq_ignore_ascii_case(b"\\users\\")
+            || b[2..9].eq_ignore_ascii_case(b"/users/"))
+    {
+        return Some(9);
     }
     None
 }
@@ -116,8 +115,10 @@ fn redact_bearer_tokens(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes.len() - i >= 7
-            && input[i..i + 6].eq_ignore_ascii_case("bearer")
+        let boundary_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if boundary_ok
+            && bytes.len() - i >= 7
+            && bytes[i..i + 6].eq_ignore_ascii_case(b"bearer")
             && bytes[i + 6].is_ascii_whitespace()
         {
             let mut val_start = i + 6;
@@ -154,16 +155,19 @@ fn redact_sensitive_kv_lines(input: &str) -> String {
 
 fn redact_sensitive_kv_in_line(line: &str) -> String {
     let bytes = line.as_bytes();
-    let lower = line.to_ascii_lowercase();
     let mut out = String::with_capacity(line.len());
     let mut i = 0;
     while i < bytes.len() {
         if let Some(key_len) = SENSITIVE_KEYS.iter().find_map(|k| {
             let start_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
-            if start_ok && lower[i..].starts_with(k) {
-                let after = i + k.len();
+            let k_bytes = k.as_bytes();
+            if start_ok
+                && bytes.len() - i >= k_bytes.len()
+                && bytes[i..i + k_bytes.len()].eq_ignore_ascii_case(k_bytes)
+            {
+                let after = i + k_bytes.len();
                 if after == bytes.len() || !bytes[after].is_ascii_alphanumeric() {
-                    return Some(k.len());
+                    return Some(k_bytes.len());
                 }
             }
             None
@@ -180,13 +184,13 @@ fn redact_sensitive_kv_in_line(line: &str) -> String {
                 while sep < bytes.len() && bytes[sep].is_ascii_whitespace() {
                     sep += 1;
                 }
-                out.push_str(&line[i..sep]);
                 if sep < bytes.len() && matches!(bytes[sep], b'"' | b'\'') {
                     let quote = bytes[sep];
                     let mut end = sep + 1;
                     while end < bytes.len() && bytes[end] != quote {
                         end += 1;
                     }
+                    out.push_str(&line[i..sep]);
                     out.push(quote as char);
                     out.push_str("[REDACTED]");
                     if end < bytes.len() {
@@ -202,6 +206,7 @@ fn redact_sensitive_kv_in_line(line: &str) -> String {
                     end += 1;
                 }
                 if end > sep {
+                    out.push_str(&line[i..sep]);
                     out.push_str("[REDACTED]");
                     i = end;
                     continue;
@@ -251,5 +256,36 @@ mod tests {
         assert!(redacted.contains("[REDACTED_API_KEY]"));
         assert!(redacted.contains("Bearer [REDACTED]"));
         assert!(redacted.contains("<HOME>"));
+    }
+
+    #[test]
+    fn handles_utf8_chinese_logs_emoji_and_mixed_boundaries_without_panicking() {
+        let raw = concat!(
+            "#1 [1700000000000] [system] 本地节点已启动 🚀 (hostName: My电脑主机)\n",
+            "lastError: 本地节点启动失败，原因 a:本地权限异常\n",
+            "中文紧邻Bearer tok_zh_secret_888 与 sk-zh-secret999999 以及 /Users/小明/桌面\n",
+            "password: 未设置中文提示，deviceToken: \"zh_dev_tok_777\"\n",
+            "Windows路径 D:\\Users\\张三\\MuseDesk 与 C:/Users/李四/data\n"
+        );
+        let redacted = redact_sensitive_text(raw);
+
+        assert!(redacted.contains("本地节点已启动 🚀"));
+        assert!(redacted.contains("hostName: My电脑主机"));
+        assert!(redacted.contains("a:本地权限异常"));
+        assert!(redacted.contains("password: 未设置中文提示"));
+        assert!(!redacted.contains("password: password:"));
+        for secret in [
+            "tok_zh_secret_888",
+            "sk-zh-secret999999",
+            "zh_dev_tok_777",
+            "/Users/小明",
+            "D:\\Users\\张三",
+            "C:/Users/李四",
+        ] {
+            assert!(
+                !redacted.contains(secret),
+                "leaked `{secret}` in UTF-8 redacted output:\n{redacted}"
+            );
+        }
     }
 }

@@ -211,19 +211,27 @@ mod tests {
             musedesk_home: dir.path().display().to_string(),
             server_url: "https://musedesk.cc".to_string(),
             host_id: Some("h1".to_string()),
-            host_name: Some("My Mac".to_string()),
+            host_name: Some("小明的 MacBook 电脑".to_string()),
             retry_in_secs: None,
             circuit_broken: false,
-            last_error: Some("failed with Bearer tok_secret_12345".to_string()),
+            last_error: Some("本地节点启动失败：Bearer tok_secret_12345".to_string()),
             uptime_secs: 120,
             sidecar_path: None,
         };
-        let logs = vec![LogEntry {
-            seq: 1,
-            ts_ms: 1000,
-            stream: "stderr".to_string(),
-            line: "warn key=sk-live-secret999999 deviceToken=tok_abc987".to_string(),
-        }];
+        let logs = vec![
+            LogEntry {
+                seq: 1,
+                ts_ms: 1000,
+                stream: "system".to_string(),
+                line: "本地节点已启动 🚀 (PID 4242)".to_string(),
+            },
+            LogEntry {
+                seq: 2,
+                ts_ms: 1001,
+                stream: "stderr".to_string(),
+                line: "告警 key=sk-live-secret999999 deviceToken=tok_abc987".to_string(),
+            },
+        ];
         let engines_summary = crate::engines::list_api_engines(dir.path()).unwrap();
         let tenants_summary = crate::tenants::scan_local_tenants(dir.path()).unwrap();
 

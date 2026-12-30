@@ -281,7 +281,10 @@ export function useDesktopConsole() {
     const result = await desktopApi.unbindNode(params);
     if (!mountedRef.current) return;
     commitStatus(result.snapshot);
-    const archiveHint = result.archivedPath ? `（旧数据已归档至 ${result.archivedPath}）` : '';
+    const archiveHint =
+      result.archivedPath && !result.message.includes(result.archivedPath)
+        ? `（旧数据已归档至 ${result.archivedPath}）`
+        : '';
     setUnbindNotice(`${result.message}${archiveHint}`);
     const refreshedTenants = await desktopApi.listLocalTenants().catch(() => null);
     if (refreshedTenants && mountedRef.current) setTenants(refreshedTenants);
