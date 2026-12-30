@@ -16,6 +16,7 @@ import cc.musedesk.app.core.ThemeMode
 import cc.musedesk.app.core.ThreadMemoryUiState
 import cc.musedesk.app.core.ThreadSummary
 import cc.musedesk.app.core.UserIdentity
+import cc.musedesk.app.core.WorkspaceDiffState
 import cc.musedesk.app.core.WorkspaceDocsState
 import cc.musedesk.app.core.WorkspaceSearchState
 import cc.musedesk.app.core.WorkspaceSummary
@@ -70,6 +71,7 @@ data class MuseDeskUiState(
     val nodeUpgradeState: NodeUpgradeUiState = NodeUpgradeUiState(),
     val teamCreateState: TeamCreateUiState = TeamCreateUiState(),
     val threadMemory: ThreadMemoryUiState = ThreadMemoryUiState(),
+    val diffState: WorkspaceDiffState = WorkspaceDiffState(),
     val availableEngines: List<EngineOption> = emptyList(),
     val workspaceCreating: Boolean = false,
     val workspaceCreateError: String = "",
