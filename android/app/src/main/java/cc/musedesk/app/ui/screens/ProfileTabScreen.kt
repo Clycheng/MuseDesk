@@ -37,11 +37,7 @@ import cc.musedesk.app.BuildConfig
 import cc.musedesk.app.core.AccountPoolSheetActions
 import cc.musedesk.app.core.ThemeMode
 import cc.musedesk.app.core.WsConnState
-import cc.musedesk.app.core.formatAccountPoolEntryTrailing
-import cc.musedesk.app.core.formatArchiveEntryTrailing
-import cc.musedesk.app.state.HostMaintenanceHelper
 import cc.musedesk.app.state.MuseDeskUiState
-import cc.musedesk.app.state.NodeUpgradeHelper
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.InsetGroupedCard
 import cc.musedesk.app.ui.components.SquircleAvatar
@@ -224,67 +220,27 @@ fun ProfileTabScreen(
             // Group 2: Team Collaboration & Host Operations
             item {
                 InsetGroupedCard {
-                    if (!state.isNonOwner) {
-                        val hasNodeUpdate = NodeUpgradeHelper.hasNewerNodeVersion(state.activeHost, state.latestVersion)
-                        SettingRow(
-                            title = "宿主机节点远程热升级",
-                            trailing = NodeUpgradeHelper.formatEntryTrailing(state.activeHost, state.latestVersion, state.nodeUpgradeState),
-                            trailingColor = if (hasNodeUpdate || state.nodeUpgradeState.isInProgress) colors.accent else colors.inkSecondary,
-                            onClick = { showNodeUpgradeSheet = true }
-                        )
-                        HairlineDivider(startIndent = 16.dp)
-                        val maintReport = state.maintenanceState.report
-                        SettingRow(
-                            title = "存储与自维护管家",
-                            trailing = HostMaintenanceHelper.formatEntryTrailing(maintReport),
-                            trailingColor = if (maintReport?.disk?.lowDiskAlert == true) colors.warn else colors.inkSecondary,
-                            onClick = { showMaintenanceSheet = true }
-                        )
-                        HairlineDivider(startIndent = 16.dp)
-                        SettingRow(
-                            title = "AI 多账号池与额度",
-                            trailing = formatAccountPoolEntryTrailing(state.accountPool),
-                            trailingColor = if (state.accountPool.autoRotate) colors.accent else colors.inkSecondary,
-                            onClick = { showAccountPoolSheet = true }
-                        )
-                        HairlineDivider(startIndent = 16.dp)
-                        SettingRow("历史 CLI 会话档案馆", formatArchiveEntryTrailing(state.archiveState), onClick = accountPoolActions.onOpenArchive)
-                        HairlineDivider(startIndent = 16.dp)
-                        SettingRow(
-                            title = "团队管理中心",
-                            trailing = if (state.teamMembers.isNotEmpty()) "${state.teamMembers.size} 人 ›" else "管理 ›",
-                            onClick = { showTeamSheet = true }
-                        )
-                        HairlineDivider(startIndent = 16.dp)
-                    }
-                    SettingRow(
-                        title = "重新连接当前主机",
-                        trailing = if (state.wsState == WsConnState.CONNECTED) "在线" else "重连",
-                        onClick = onReconnect
+                    ProfileOwnerOpsSection(
+                        state = state,
+                        onOpenNodeUpgrade = { showNodeUpgradeSheet = true },
+                        onOpenMaintenance = { showMaintenanceSheet = true },
+                        onOpenAccountPool = { showAccountPoolSheet = true },
+                        onOpenArchive = accountPoolActions.onOpenArchive,
+                        onOpenChannels = accountPoolActions.onOpenChannels,
+                        onOpenTeam = { showTeamSheet = true }
                     )
+                    SettingRow("重新连接当前主机", if (state.wsState == WsConnState.CONNECTED) "在线" else "重连", onClick = onReconnect)
                     HairlineDivider(startIndent = 16.dp)
-                    SettingRow(
-                        title = "刷新主机列表",
-                        trailing = "${state.hosts.size} 台 ›",
-                        onClick = onRefreshHosts
-                    )
+                    SettingRow("刷新主机列表", "${state.hosts.size} 台 ›", onClick = onRefreshHosts)
                 }
             }
 
             // Group 3: Server & Version & Logout
             item {
                 InsetGroupedCard {
-                    SettingRow(
-                        title = "服务器地址",
-                        trailing = state.serverUrl.removePrefix("https://").removePrefix("http://"),
-                        onClick = { onShowToast("当前服务器：${state.serverUrl}") }
-                    )
+                    SettingRow("服务器地址", state.serverUrl.removePrefix("https://").removePrefix("http://")) { onShowToast("当前服务器：${state.serverUrl}") }
                     HairlineDivider(startIndent = 16.dp)
-                    SettingRow(
-                        title = "原生版检查更新",
-                        trailing = "v${BuildConfig.VERSION_NAME} ›",
-                        onClick = { onCheckVersion(false) }
-                    )
+                    SettingRow("原生版检查更新", "v${BuildConfig.VERSION_NAME} ›") { onCheckVersion(false) }
                     HairlineDivider(startIndent = 16.dp)
                     Row(
                         modifier = Modifier

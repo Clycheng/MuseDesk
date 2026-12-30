@@ -44,7 +44,8 @@ data class AccountPoolSheetActions(
     val onProbe: (engine: String, accountId: String) -> Unit,
     val onSetActive: (engine: String, accountId: String) -> Unit,
     val onSetAutoRotate: (Boolean) -> Unit,
-    val onOpenArchive: () -> Unit = {}
+    val onOpenArchive: () -> Unit = {},
+    val onOpenChannels: () -> Unit = {}
 )
 
 data class AccountPoolStatePayload(
