@@ -1,4 +1,6 @@
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Agent, Thread } from '@/types/musedesk';
 
 interface HookCell {
   value: unknown;
@@ -78,19 +80,95 @@ vi.mock('@/lib/ws', () => ({
   },
 }));
 
+import { AppleSelect } from './AppleSelect';
+import { ChannelsFeishuPanel } from './ChannelsFeishuPanel';
 import { ChannelsModal } from './ChannelsModal';
+import { ChannelsWeixinPanel } from './ChannelsWeixinPanel';
 
-function renderChannelsModal(open: boolean) {
+type AnyEl = ReactElement<Record<string, unknown>>;
+
+function collectText(node: ReactNode): string {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(collectText).join('');
+  if (isValidElement(node)) return collectText((node.props as { children?: ReactNode }).children);
+  return '';
+}
+
+function findByType<TProps = Record<string, unknown>>(node: ReactNode, targetType: unknown): ReactElement<TProps> | null {
+  if (!node || typeof node !== 'object') return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const hit = findByType<TProps>(item, targetType);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (isValidElement(node)) {
+    if (node.type === targetType) return node as ReactElement<TProps>;
+    return findByType<TProps>((node.props as { children?: ReactNode }).children, targetType);
+  }
+  return null;
+}
+
+function findAllByType(node: ReactNode, targetType: unknown, out: AnyEl[] = []): AnyEl[] {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const item of node) findAllByType(item, targetType, out);
+    return out;
+  }
+  if (isValidElement(node)) {
+    if (node.type === targetType) out.push(node as AnyEl);
+    findAllByType((node.props as { children?: ReactNode }).children, targetType, out);
+  }
+  return out;
+}
+
+function renderChannelsModal(open: boolean, threads: Thread[] = [], agents: Agent[] = []) {
   hookState.cursor = 0;
   hookState.pendingEffects = [];
-  ChannelsModal({ open, onClose: () => {}, threads: [], agents: [] });
+  const tree = ChannelsModal({ open, onClose: () => {}, threads, agents });
   for (const eff of hookState.pendingEffects) {
     hookState.cells[eff.idx].cleanup?.();
     hookState.cells[eff.idx].deps = eff.deps;
     const cleanup = eff.fn();
     hookState.cells[eff.idx].cleanup = typeof cleanup === 'function' ? cleanup : undefined;
   }
+  return tree;
 }
+
+const sampleAgents: Agent[] = [
+  {
+    id: 'h1:a1',
+    rawId: 'a1',
+    hostId: 'h1',
+    name: '林深',
+    role: '研发助手',
+    engine: 'Codex',
+    grad: 1,
+    workspace: '/code/app',
+    status: 'idle',
+  },
+];
+
+const sampleThreads: Thread[] = [
+  {
+    id: 'h1:t1',
+    rawId: 't1',
+    hostId: 'h1',
+    type: 'dm',
+    name: '林深',
+    agentId: 'h1:a1',
+    members: ['h1:a1'],
+    lead: 'h1:a1',
+    workspace: '/code/app',
+    workspaceId: 'ws_app',
+    changes: 0,
+    writer: null,
+    typing: [],
+    messages: [],
+  },
+];
 
 describe('US-03F4 ChannelsModal effect stability & WeChat QR flow (P0 regression)', () => {
   const listeners = new Map<string, Set<(ev: Event) => void>>();
@@ -167,5 +245,90 @@ describe('US-03F4 ChannelsModal effect stability & WeChat QR flow (P0 regression
     // 4. Closing modal unregisters listener cleanly
     renderChannelsModal(false);
     expect(listeners.get('musedesk:ws-envelope')?.size ?? 0).toBe(0);
+  });
+
+  it('switches default bound thread and handles WeChat pause/unlink actions', () => {
+    let tree = renderChannelsModal(true, sampleThreads, sampleAgents);
+    emitEnvelope('channels.status.result', {
+      defaultThreadId: '',
+      weixin: { enabled: true, loggedIn: true, userId: 'wx_boss' },
+      channels: [{ kind: 'weixin', enabled: true, configured: true, state: 'connected' }],
+    });
+    tree = renderChannelsModal(true, sampleThreads, sampleAgents);
+
+    const selectEl = findByType<{ onChange: (v: string) => void }>(tree, AppleSelect);
+    expect(selectEl).not.toBeNull();
+    selectEl?.props.onChange('t1');
+    expect(sentMessages.some((m) => m.type === 'channels.setDefaultThread' && m.body.threadId === 't1')).toBe(true);
+
+    const wxPanelEl = findByType<Parameters<typeof ChannelsWeixinPanel>[0]>(tree, ChannelsWeixinPanel);
+    expect(wxPanelEl).not.toBeNull();
+    const wxRendered = ChannelsWeixinPanel(wxPanelEl!.props);
+    expect(collectText(wxRendered)).toContain('wx_boss');
+    const wxButtons = findAllByType(wxRendered, 'button');
+    const pauseBtn = wxButtons.find((b) => collectText(b).includes('暂停轮询'))!;
+    const unlinkBtn = wxButtons.find((b) => collectText(b).includes('解绑微信'))!;
+    (pauseBtn.props.onClick as () => void)();
+    (unlinkBtn.props.onClick as () => void)();
+
+    expect(sentMessages.some((m) => m.type === 'channels.weixin.toggle' && m.body.enabled === false && m.body.logout === false)).toBe(true);
+    expect(sentMessages.some((m) => m.type === 'channels.weixin.toggle' && m.body.enabled === false && m.body.logout === true)).toBe(true);
+  });
+
+  it('switches to Feishu tab, toggles Feishu/Lark domain, saves config, and displays ok/error feedback', () => {
+    let tree = renderChannelsModal(true, sampleThreads, sampleAgents);
+    emitEnvelope('channels.status.result', {
+      feishu: { enabled: true, appId: 'cli_init', hasAppSecret: false, domain: 'feishu' },
+      channels: [{ kind: 'feishu', enabled: true, configured: true, state: 'disconnected' }],
+    });
+    tree = renderChannelsModal(true, sampleThreads, sampleAgents);
+
+    const feishuTabBtn = findAllByType(tree, 'button').find((b) => collectText(b).includes('飞书长连接'))!;
+    (feishuTabBtn.props.onClick as () => void)();
+    tree = renderChannelsModal(true, sampleThreads, sampleAgents);
+
+    let fsPanelEl = findByType<Parameters<typeof ChannelsFeishuPanel>[0]>(tree, ChannelsFeishuPanel);
+    expect(fsPanelEl).not.toBeNull();
+    let fsRendered = ChannelsFeishuPanel(fsPanelEl!.props);
+
+    // Switch domain to Lark and fill App ID & Secret
+    const larkBtn = findAllByType(fsRendered, 'button').find((b) => collectText(b).includes('Lark (Global)'))!;
+    (larkBtn.props.onClick as () => void)();
+    const inputs = findAllByType(fsRendered, 'input');
+    (inputs[0].props.onChange as (e: { target: { value: string } }) => void)({ target: { value: ' cli_new_123 ' } });
+    (inputs[1].props.onChange as (e: { target: { value: string } }) => void)({ target: { value: ' sec_xyz ' } });
+    tree = renderChannelsModal(true, sampleThreads, sampleAgents);
+
+    fsPanelEl = findByType<Parameters<typeof ChannelsFeishuPanel>[0]>(tree, ChannelsFeishuPanel)!;
+    fsRendered = ChannelsFeishuPanel(fsPanelEl.props);
+    const saveBtn = findAllByType(fsRendered, 'button').find((b) => collectText(b).includes('保存并连接飞书'))!;
+    (saveBtn.props.onClick as () => void)();
+
+    expect(
+      sentMessages.some(
+        (m) =>
+          m.type === 'channels.feishu.save' &&
+          m.body.appId === 'cli_new_123' &&
+          m.body.appSecret === 'sec_xyz' &&
+          m.body.domain === 'lark' &&
+          m.body.enabled === true,
+      ),
+    ).toBe(true);
+
+    // Error response displays server error text
+    emitEnvelope('channels.feishu.result', { ok: false, error: '无效的 App Secret' });
+    tree = renderChannelsModal(true, sampleThreads, sampleAgents);
+    fsPanelEl = findByType<Parameters<typeof ChannelsFeishuPanel>[0]>(tree, ChannelsFeishuPanel)!;
+    expect(collectText(ChannelsFeishuPanel(fsPanelEl.props))).toContain('无效的 App Secret');
+
+    // Success response clears secret and displays saved confirmation
+    emitEnvelope('channels.feishu.result', {
+      ok: true,
+      feishu: { enabled: true, appId: 'cli_new_123', hasAppSecret: true, domain: 'lark' },
+    });
+    tree = renderChannelsModal(true, sampleThreads, sampleAgents);
+    fsPanelEl = findByType<Parameters<typeof ChannelsFeishuPanel>[0]>(tree, ChannelsFeishuPanel)!;
+    expect(fsPanelEl.props.fsAppSecret).toBe('');
+    expect(collectText(ChannelsFeishuPanel(fsPanelEl.props))).toContain('飞书长连接配置已保存到本机并启动连接！');
   });
 });
