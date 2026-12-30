@@ -47,7 +47,8 @@ data class AccountPoolSheetActions(
     val onOpenArchive: () -> Unit = {},
     val onOpenChannels: () -> Unit = {},
     val skillsActions: SkillsSheetActions = SkillsSheetActions(),
-    val diagnosticsActions: HostDiagnosticsSheetActions = HostDiagnosticsSheetActions()
+    val diagnosticsActions: HostDiagnosticsSheetActions = HostDiagnosticsSheetActions(),
+    val syncVaultActions: SyncVaultSheetActions = SyncVaultSheetActions()
 )
 
 data class AccountPoolStatePayload(

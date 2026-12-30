@@ -17,6 +17,7 @@ import cc.musedesk.app.core.formatArchiveEntryTrailing
 import cc.musedesk.app.core.formatChannelsEntryTrailing
 import cc.musedesk.app.core.formatDiagnosticsEntryTrailing
 import cc.musedesk.app.core.formatSkillsEntryTrailing
+import cc.musedesk.app.core.formatSyncEntryTrailing
 import cc.musedesk.app.state.HostMaintenanceHelper
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.state.NodeUpgradeHelper
@@ -37,6 +38,7 @@ fun ProfileOwnerOpsSection(
     onOpenChannels: () -> Unit,
     onOpenSkills: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenSyncVault: () -> Unit,
     onOpenTeam: () -> Unit
 ) {
     if (state.isNonOwner) return
@@ -71,6 +73,8 @@ fun ProfileOwnerOpsSection(
     ProfileOpsRow("本机 Skill 技能库", formatSkillsEntryTrailing(state.skillsState), colors.inkSecondary, onOpenSkills)
     HairlineDivider(startIndent = 16.dp)
     ProfileOpsRow("宿主机诊断与体检", formatDiagnosticsEntryTrailing(state.diagnosticsState), colors.inkSecondary, onOpenDiagnostics)
+    HairlineDivider(startIndent = 16.dp)
+    ProfileOpsRow("端到端加密云同步", formatSyncEntryTrailing(state.syncVaultState), colors.inkSecondary, onOpenSyncVault)
     HairlineDivider(startIndent = 16.dp)
     ProfileOpsRow("团队管理中心", if (state.teamMembers.isNotEmpty()) "${state.teamMembers.size} 人 ›" else "管理 ›", colors.inkSecondary, onOpenTeam)
     HairlineDivider(startIndent = 16.dp)
