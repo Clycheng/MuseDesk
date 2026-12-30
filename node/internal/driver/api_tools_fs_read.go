@@ -76,16 +76,16 @@ func formatFSListOutput(displayRel string, entries []fsListEntry, truncated bool
 		return entries[i].rel < entries[j].rel
 	})
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Directory: %s (%d entries)\n", displayRel, len(entries)))
+	fmt.Fprintf(&sb, "Directory: %s (%d entries)\n", displayRel, len(entries))
 	for _, e := range entries {
 		if e.isDir {
-			sb.WriteString(fmt.Sprintf("[DIR]  %s/\n", e.rel))
+			fmt.Fprintf(&sb, "[DIR]  %s/\n", e.rel)
 		} else {
-			sb.WriteString(fmt.Sprintf("[FILE] %s (%s)\n", e.rel, humanBytes(int(e.size))))
+			fmt.Fprintf(&sb, "[FILE] %s (%s)\n", e.rel, humanBytes(int(e.size)))
 		}
 	}
 	if truncated {
-		sb.WriteString(fmt.Sprintf("\n[truncated at %d entries; narrow with path or max_depth]\n", apiMaxListEntries))
+		fmt.Fprintf(&sb, "\n[truncated at %d entries; narrow with path or max_depth]\n", apiMaxListEntries)
 	}
 	return sb.String()
 }
@@ -230,12 +230,12 @@ func (s *apiSession) toolFSRead(args map[string]any) (string, error) {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("File: %s (lines %d-%d of %d)\n", displayRel, startLine, endLine, totalLines))
+	fmt.Fprintf(&sb, "File: %s (lines %d-%d of %d)\n", displayRel, startLine, endLine, totalLines)
 	for i := startLine; i <= endLine; i++ {
-		sb.WriteString(fmt.Sprintf("%4d | %s\n", i, lines[i-1]))
+		fmt.Fprintf(&sb, "%4d | %s\n", i, lines[i-1])
 	}
 	if endLine < totalLines {
-		sb.WriteString(fmt.Sprintf("\n[more lines available: pass start_line=%d to continue reading]\n", endLine+1))
+		fmt.Fprintf(&sb, "\n[more lines available: pass start_line=%d to continue reading]\n", endLine+1)
 	}
 	return sb.String(), nil
 }
@@ -337,13 +337,13 @@ func (s *apiSession) toolFSSearch(ctx context.Context, args map[string]any) (str
 		return fmt.Sprintf("No matches found for %q in %s.", query, displayRel), nil
 	}
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Found %d match(es) for %q in %s:\n", len(hits), query, displayRel))
+	fmt.Fprintf(&sb, "Found %d match(es) for %q in %s:\n", len(hits), query, displayRel)
 	for _, h := range hits {
 		sb.WriteString(h)
 		sb.WriteByte('\n')
 	}
 	if truncated {
-		sb.WriteString(fmt.Sprintf("\n[truncated at %d matches; narrow query or path]\n", apiMaxSearchHits))
+		fmt.Fprintf(&sb, "\n[truncated at %d matches; narrow query or path]\n", apiMaxSearchHits)
 	}
 	return sb.String(), nil
 }

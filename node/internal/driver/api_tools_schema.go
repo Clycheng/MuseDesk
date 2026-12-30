@@ -410,19 +410,19 @@ func buildAPIToolsSystemInstruction(opts SessionOptions) string {
 	var sb strings.Builder
 	sb.WriteString("## Local Workspace Tools\n")
 	if strings.TrimSpace(opts.WorkspacePath) != "" {
-		sb.WriteString(fmt.Sprintf("- Workspace root: `%s`\n", opts.WorkspacePath))
+		fmt.Fprintf(&sb, "- Workspace root: `%s`\n", opts.WorkspacePath)
 	}
 	if len(opts.AllowedRoots) > 0 {
-		sb.WriteString(fmt.Sprintf("- Allowed workspace roots: `%s`\n", strings.Join(opts.AllowedRoots, "`, `")))
+		fmt.Fprintf(&sb, "- Allowed workspace roots: `%s`\n", strings.Join(opts.AllowedRoots, "`, `"))
 	}
 	if strings.TrimSpace(opts.GitAuthorEmail) != "" {
 		authorName := strings.TrimSpace(opts.GitAuthorName)
 		if authorName == "" {
 			authorName = "workspace-author"
 		}
-		sb.WriteString(fmt.Sprintf("- Workspace Git identity policy (STRICT): commits in this workspace MUST use `%s <%s>`.\n", authorName, strings.TrimSpace(opts.GitAuthorEmail)))
+		fmt.Fprintf(&sb, "- Workspace Git identity policy (STRICT): commits in this workspace MUST use `%s <%s>`.\n", authorName, strings.TrimSpace(opts.GitAuthorEmail))
 	}
-	sb.WriteString(fmt.Sprintf("- Permission mode: `%s`\n", perm))
+	fmt.Fprintf(&sb, "- Permission mode: `%s`\n", perm)
 	sb.WriteString("- Use `fs_list`, `fs_read`, and `fs_search` to inspect workspace files (including user-referenced documents and spreadsheets).\n")
 	sb.WriteString("- Use `skill_read` to load full `SKILL.md` instructions on demand whenever a task matches an installed skill.\n")
 	sb.WriteString("- Use `memory_search` when the user refers to prior sessions or shared documents.\n")

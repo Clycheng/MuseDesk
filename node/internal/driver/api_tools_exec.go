@@ -450,13 +450,13 @@ func (s *apiSession) toolRunCommand(ctx context.Context, turnID string, args map
 func formatToolCommandOutput(timedOut bool, timeoutSec int, waitErr error, output string, bufTruncated bool) string {
 	var sb strings.Builder
 	if timedOut {
-		sb.WriteString(fmt.Sprintf("Command timed out after %ds and its process group was terminated.\n", timeoutSec))
+		fmt.Fprintf(&sb, "Command timed out after %ds and its process group was terminated.\n", timeoutSec)
 	} else if waitErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(waitErr, &exitErr) {
-			sb.WriteString(fmt.Sprintf("Exit code: %d\n", exitErr.ExitCode()))
+			fmt.Fprintf(&sb, "Exit code: %d\n", exitErr.ExitCode())
 		} else {
-			sb.WriteString(fmt.Sprintf("Command failed: %v\n", waitErr))
+			fmt.Fprintf(&sb, "Command failed: %v\n", waitErr)
 		}
 	} else {
 		sb.WriteString("Exit code: 0\n")
