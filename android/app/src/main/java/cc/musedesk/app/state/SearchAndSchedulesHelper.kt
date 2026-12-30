@@ -63,6 +63,9 @@ object SearchAndSchedulesHelper {
         "workspace.commit.result" -> WorkspaceDiffReducer.reduceCommitResult(state, body, envThreadId)
         "accounts.state" -> AccountPoolReducer.reduceAccountsState(state, body)
         "accounts.action.result" -> AccountPoolReducer.reduceAccountActionResult(state, body)
+        "workspace.rules.list.result", "workspace.rules.upsert.result",
+        "workspace.rules.setStatus.result", "workspace.rules.delete.result" ->
+            WorkspaceRulesReducer.reduceRulesEnvelope(state, type, body)
         "thread.cleared", "engines.list.result", "host.capabilities" -> AgentControlHelper.reduceControlEnvelope(state, type, body)
         else -> null
     }
