@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Link2, ShieldAlert } from 'lucide-react';
+import { resolveWorkspaceAccentColor } from '@/components/WorkspaceIsolationBar';
+import { GENERAL_WORKSPACE_ID, isRealNamedWorkspace } from '@/features/sidebar/workspaceScope';
 import { useT } from '@/lib/i18n';
-import type { Host, TeamScopeType, Thread } from '@/types/musedesk';
+import type { CreateWorkspaceInput, CreateWorkspaceResult } from '@/stores/slices/types';
+import type { Host, TeamScopeType, Thread, WorkspaceInfo } from '@/types/musedesk';
+import { InlineQuickWorkspaceCreator } from './InlineQuickWorkspaceCreator';
 import {
   buildInviteShareUrl,
   filterActiveTeamInvites,
@@ -12,6 +16,7 @@ import {
 
 export interface TeamInvitePanelProps {
   host: Host;
+  workspaces?: WorkspaceInfo[];
   workspaceId: string;
   workspaceName: string;
   workspaceColor: string;
@@ -23,6 +28,7 @@ export interface TeamInvitePanelProps {
   onError: (msg: string | null) => void;
   onReload: () => Promise<void>;
   onInviteRevoked: (inviteId: string) => void;
+  onCreateWorkspace?: (payload: CreateWorkspaceInput) => Promise<CreateWorkspaceResult>;
 }
 
 function formatExpiry(raw?: string | number): string {
@@ -34,6 +40,7 @@ function formatExpiry(raw?: string | number): string {
 
 export function TeamInvitePanel({
   host,
+  workspaces = [],
   workspaceId,
   workspaceName,
   workspaceColor,
@@ -45,10 +52,13 @@ export function TeamInvitePanel({
   onError,
   onReload,
   onInviteRevoked,
+  onCreateWorkspace,
 }: TeamInvitePanelProps) {
   const { pick, locale } = useT();
   const isZh = locale !== 'en';
   const [scopeType, setScopeType] = useState<TeamScopeType>('workspace');
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState(workspaceId);
+  const [createdWorkspaces, setCreatedWorkspaces] = useState<WorkspaceInfo[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState('');
   const [expiresInHours, setExpiresInHours] = useState(72);
   const [maxUses, setMaxUses] = useState(1);
@@ -56,6 +66,8 @@ export function TeamInvitePanel({
   const [generatedUrl, setGeneratedUrl] = useState('');
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => { setSelectedWorkspaceId(workspaceId); }, [workspaceId]);
 
   useEffect(() => {
     return () => {
@@ -71,14 +83,29 @@ export function TeamInvitePanel({
     setSelectedGroupId(defaultGrp ? defaultGrp.rawId || defaultGrp.id : '');
   }, [activeGroup, scopedGroups]);
 
+  const workspaceOptions = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; color: string }>();
+    for (const w of [...workspaces, ...createdWorkspaces]) {
+      if (isRealNamedWorkspace(w)) map.set(w.id, { id: w.id, name: w.name, color: resolveWorkspaceAccentColor(w) });
+    }
+    if (workspaceId && workspaceId !== 'all' && workspaceId !== 'ws_shared' && !map.has(workspaceId)) {
+      map.set(workspaceId, { id: workspaceId, name: workspaceName || workspaceId, color: workspaceColor });
+    }
+    if (!map.has(GENERAL_WORKSPACE_ID)) {
+      map.set(GENERAL_WORKSPACE_ID, { id: GENERAL_WORKSPACE_ID, name: pick('通用空间', 'General Workspace'), color: '#64748B' });
+    }
+    return Array.from(map.values());
+  }, [workspaces, createdWorkspaces, workspaceId, workspaceName, workspaceColor, pick]);
+
   const activeInvites = useMemo(() => filterActiveTeamInvites(invites), [invites]);
+  const chosenWorkspace = workspaceOptions.find((w) => w.id === selectedWorkspaceId) || workspaceOptions[0];
   const chosenGroup =
     scopedGroups.find((g) => (g.rawId || g.id) === selectedGroupId) ||
     (activeGroup?.type === 'group' ? activeGroup : undefined);
 
   const handleCreateInvite = async () => {
-    const targetScopeId = scopeType === 'group' ? chosenGroup?.rawId || chosenGroup?.id || '' : workspaceId;
-    const targetScopeName = scopeType === 'group' ? chosenGroup?.name || targetScopeId : workspaceName;
+    const targetScopeId = scopeType === 'group' ? chosenGroup?.rawId || chosenGroup?.id || '' : chosenWorkspace?.id || workspaceId;
+    const targetScopeName = scopeType === 'group' ? chosenGroup?.name || targetScopeId : chosenWorkspace?.name || workspaceName;
     if (!targetScopeId) {
       onError(pick('当前工作区暂无可分享的群聊，请切回按工作区邀请或先建群。', 'No group available in this workspace.'));
       return;
@@ -138,11 +165,11 @@ export function TeamInvitePanel({
       <div className="rounded-2xl border border-[var(--sep)] bg-[var(--fill-2)]/60 p-3.5">
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[var(--ink)]">
-            {pick('生成邀请链接（默认按当前空间隔离）', 'Create Invite Link (Workspace-isolated)')}
+            {pick('生成邀请链接（按目标空间物理隔离）', 'Create Invite Link (Workspace-isolated)')}
           </span>
           <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-2)]">
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: workspaceColor }} />
-            {workspaceName}
+            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: chosenWorkspace?.color || workspaceColor }} />
+            {chosenWorkspace?.name || workspaceName}
           </span>
         </div>
 
@@ -157,7 +184,7 @@ export function TeamInvitePanel({
                 : 'border-[var(--sep)] bg-[var(--surface-solid)] text-[var(--ink-2)]'
             }`}
           >
-            {pick('按当前工作区邀请', 'Current Workspace')}
+            {pick('按工作区邀请', 'By Workspace')}
           </button>
           <button
             type="button"
@@ -172,6 +199,32 @@ export function TeamInvitePanel({
             {pick('按单个群聊邀请', 'Single Group Only')}
           </button>
         </div>
+
+        {scopeType === 'workspace' && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <select
+              aria-label={pick('目标空间', 'Target workspace')}
+              data-testid="invite-workspace-select"
+              value={chosenWorkspace?.id || ''}
+              onChange={(e) => setSelectedWorkspaceId(e.target.value)}
+              className="h-8.5 min-w-[160px] flex-1 rounded-xl border border-[var(--sep)] bg-[var(--surface-solid)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            >
+              {workspaceOptions.map((ws) => (
+                <option key={ws.id} value={ws.id}>{ws.name}</option>
+              ))}
+            </select>
+            <InlineQuickWorkspaceCreator
+              disabled={creating}
+              onCreateWorkspace={onCreateWorkspace}
+              onCreated={(ws) => {
+                setCreatedWorkspaces((prev) => (prev.some((x) => x.id === ws.id) ? prev : [...prev, ws]));
+                setSelectedWorkspaceId(ws.id);
+                setScopeType('workspace');
+                onError(null);
+              }}
+            />
+          </div>
+        )}
 
         {scopeType === 'group' && (
           <div className="mt-2.5">

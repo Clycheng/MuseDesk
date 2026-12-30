@@ -2,7 +2,7 @@ import { useI18nStore } from '@/lib/i18n';
 import { clearDebouncedHostSync, hostWS, type WsConnectionStatus } from '@/lib/ws';
 import type { ReadStateMap } from '@musedesk/core';
 import type { Agent, Thread } from '@/types/musedesk';
-import type { UploadLocalFileResult, WorkspaceStore } from '@/stores/slices/types';
+import type { CreateWorkspaceResult, UploadLocalFileResult, WorkspaceStore } from '@/stores/slices/types';
 
 export const NOTIFY_LEVEL_STORAGE_KEY = 'musedesk.notifyLevel';
 export const COMPLETION_DEBOUNCE_MS = 1800;
@@ -24,7 +24,37 @@ export interface PendingUploadSession {
 
 export const pendingUploads = new Map<string, PendingUploadSession>();
 
+export interface PendingWorkspaceCreate {
+  switchActive: boolean;
+  resolve: (res: CreateWorkspaceResult) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export const pendingWorkspaceCreates = new Map<string, PendingWorkspaceCreate>();
+
+export function settleWorkspaceCreate(
+  requestId: string | undefined,
+  res: CreateWorkspaceResult,
+): { switchActive: boolean } {
+  if (!requestId) return { switchActive: true };
+  const entry = pendingWorkspaceCreates.get(requestId);
+  if (!entry) return { switchActive: true };
+  clearTimeout(entry.timer);
+  pendingWorkspaceCreates.delete(requestId);
+  entry.resolve(res);
+  return { switchActive: entry.switchActive };
+}
+
+export function rejectAllPendingWorkspaceCreates(reason: string) {
+  for (const [reqId, entry] of pendingWorkspaceCreates.entries()) {
+    clearTimeout(entry.timer);
+    pendingWorkspaceCreates.delete(reqId);
+    entry.resolve({ ok: false, error: reason });
+  }
+}
+
 export function rejectAllPendingUploads(reason: string) {
+  rejectAllPendingWorkspaceCreates(reason);
   for (const [reqId, sess] of pendingUploads.entries()) {
     window.clearTimeout(sess.timer);
     pendingUploads.delete(reqId);

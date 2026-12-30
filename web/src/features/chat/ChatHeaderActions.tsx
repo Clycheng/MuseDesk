@@ -14,6 +14,7 @@ import { TeamCenterTrigger } from '@/features/team/TeamCenterTrigger';
 import { isSharedMemberHost } from '@/features/team/teamApi';
 import { WorkspaceToolsMenu } from '@/features/workspace/WorkspaceToolsMenu';
 import type { WsConnectionStatus } from '@/lib/ws';
+import type { CreateWorkspaceInput, CreateWorkspaceResult } from '@/stores/slices/types';
 import type { Agent, Host, Thread, ThreadMemoryState, User, WorkspaceInfo } from '@/types/musedesk';
 
 export interface ChatHeaderActionsProps {
@@ -57,16 +58,7 @@ export interface ChatHeaderActionsProps {
     gitAuthorEmail: string;
     accentColor: string;
   }) => void;
-  onCreateWorkspace: (payload: {
-    name: string;
-    rootPath: string;
-    allowedRoots: string[];
-    defaultEngine: string;
-    gitAuthorName: string;
-    gitAuthorEmail: string;
-    accentColor: string;
-    copyStyleFromWorkspaceId?: string;
-  }) => void;
+  onCreateWorkspace: (payload: CreateWorkspaceInput) => void | Promise<CreateWorkspaceResult>;
   onCopyWorkspaceStyle: (payload: {
     sourceWorkspaceId: string;
     targetWorkspaceId: string;
