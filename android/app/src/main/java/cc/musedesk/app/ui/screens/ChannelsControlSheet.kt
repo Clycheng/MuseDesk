@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.core.formatChannelStateLabel
 import cc.musedesk.app.state.ChannelsSheetActions
 import cc.musedesk.app.state.MuseDeskUiState
@@ -142,9 +143,16 @@ fun ChannelsControlSheet(
                             if (!wxStatus?.lastError.isNullOrBlank()) {
                                 Text(wxStatus!!.lastError, color = colors.danger, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
                             }
-                            if (!ch.weixin.loggedIn) {
-                                Text("尚未扫码绑定微信，请在电脑网页端「IM 通道」扫码完成首次登录。", color = colors.inkSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-                            } else {
+                            WeixinAuthSection(
+                                wxQr = ch.wxQr,
+                                loggedIn = ch.weixin.loggedIn,
+                                isNonOwner = state.isNonOwner,
+                                isConnected = state.wsState == WsConnState.CONNECTED,
+                                saving = ch.saving,
+                                onStartAuth = actions.onStartWeixinAuth,
+                                onCancelAuth = actions.onCancelWeixinAuth
+                            )
+                            if (ch.weixin.loggedIn) {
                                 Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
                                     TextButton(onClick = { confirmWxLogout = true }, enabled = !ch.saving) {
                                         Text("解除微信绑定", color = colors.danger, fontSize = 12.sp)
@@ -206,7 +214,7 @@ fun ChannelsControlSheet(
         AlertDialog(
             onDismissRequest = { confirmWxLogout = false },
             title = { Text("确认解除微信绑定？") },
-            text = { Text("解绑将清除本机微信机器人凭证并停止接收微信消息，如需恢复需在电脑端重新扫码。") },
+            text = { Text("解绑将清除本机微信机器人凭证并停止接收微信消息，后续可随时在手机端重新授权绑定。") },
             confirmButton = {
                 TextButton(onClick = { confirmWxLogout = false; actions.onToggleWeixin(false, true) }) {
                     Text("确认解绑", color = colors.danger)

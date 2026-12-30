@@ -1,6 +1,42 @@
 package cc.musedesk.app.core
 
 import org.json.JSONObject
+import java.net.URI
+
+enum class WeixinQrPhase {
+    IDLE,
+    LOADING,
+    WAIT,
+    SCANED,
+    RECOVERABLE_ERROR,
+    CONFIRMED,
+    EXPIRED,
+    ERROR
+}
+
+data class WeixinQrState(
+    val phase: WeixinQrPhase = WeixinQrPhase.IDLE,
+    val qrcode: String = "",
+    val authUrl: String = "",
+    val baseUrl: String = "",
+    val message: String = "",
+    val sessionSeq: Int = 0,
+    val qrSeq: Int = 0,
+    val pollSeq: Int = 0
+)
+
+fun isSafeWeixinAuthUrl(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.code < 0x20 }) return false
+    return try {
+        val uri = URI(trimmed)
+        uri.scheme.equals("https", ignoreCase = true) &&
+            !uri.host.isNullOrBlank() &&
+            uri.userInfo.isNullOrEmpty()
+    } catch (_: Exception) {
+        false
+    }
+}
 
 data class ChannelStatusItem(
     val kind: String,
@@ -39,7 +75,8 @@ data class ChannelsControlState(
     val weixin: WeixinConfigView = WeixinConfigView(),
     val error: String = "",
     val feishuError: String = "",
-    val feishuSavedNonce: Int = 0
+    val feishuSavedNonce: Int = 0,
+    val wxQr: WeixinQrState = WeixinQrState()
 ) {
     fun statusOf(kind: String): ChannelStatusItem? = channels.firstOrNull { it.kind.equals(kind, ignoreCase = true) }
 }
