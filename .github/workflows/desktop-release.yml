@@ -31,24 +31,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: macOS arm64 (.dmg)
+          - label: macOS universal dual-arch (.dmg)
             os: macos-latest
-            target: aarch64-apple-darwin
-            bundles: dmg
-            artifact_id: macos-arm64
-            run_checks: true
-          - label: macOS x64 (.dmg)
-            os: macos-latest
-            target: x86_64-apple-darwin
-            bundles: dmg
-            artifact_id: macos-x64
-            run_checks: false
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            check_target: aarch64-apple-darwin
+            artifact_id: macos-dual
           - label: Windows x64 (.exe + .msi)
             os: windows-latest
-            target: x86_64-pc-windows-msvc
-            bundles: nsis,msi
+            rust_targets: x86_64-pc-windows-msvc
+            check_target: x86_64-pc-windows-msvc
             artifact_id: windows-x64
-            run_checks: true
 
     steps:
       - uses: actions/checkout@v4
@@ -66,7 +58,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.rust_targets }}
           components: clippy
 
       - uses: swatinem/rust-cache@v2
@@ -77,36 +69,52 @@ jobs:
         working-directory: desktop
         run: npm ci --no-audit --no-fund
 
-      - name: Build musedesk-node sidecar (${{ matrix.target }})
+      - name: Build musedesk-node sidecars (macOS arm64 + x64)
+        if: runner.os == 'macOS'
         working-directory: desktop
-        run: node scripts/build-sidecar.mjs --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/build-sidecar.mjs --target aarch64-apple-darwin
+          node scripts/build-sidecar.mjs --target x86_64-apple-darwin
+
+      - name: Build musedesk-node sidecar (Windows x64)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: node scripts/build-sidecar.mjs --target x86_64-pc-windows-msvc
 
       - name: Run frontend typecheck & Vitest
-        if: matrix.run_checks
         working-directory: desktop
         run: npm run typecheck && npm run test
 
-      - name: Run Rust clippy (${{ matrix.target }})
-        if: matrix.run_checks
+      - name: Run Rust clippy (${{ matrix.check_target }})
         working-directory: desktop/src-tauri
-        run: cargo clippy --all-targets --target ${{ matrix.target }} -- -D warnings
+        run: cargo clippy --all-targets --target ${{ matrix.check_target }} -- -D warnings
 
-      - name: Run Rust unit tests (${{ matrix.target }})
-        if: matrix.run_checks
+      - name: Run Rust unit tests (${{ matrix.check_target }})
         working-directory: desktop/src-tauri
-        run: cargo test --target ${{ matrix.target }}
+        run: cargo test --target ${{ matrix.check_target }}
 
-      - name: Build Tauri 2 installer bundles (${{ matrix.target }})
+      - name: Build Tauri 2 macOS arm64 installer (.dmg)
+        if: runner.os == 'macOS'
         working-directory: desktop
-        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        run: npx tauri build --target aarch64-apple-darwin --bundles dmg
 
-      - name: Stage macOS installer artifact
+      - name: Build Tauri 2 macOS x64 installer (.dmg)
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        run: npx tauri build --target x86_64-apple-darwin --bundles dmg
+
+      - name: Build Tauri 2 Windows x64 installers (.exe + .msi)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi
+
+      - name: Stage macOS dual-arch installer artifacts
         if: runner.os == 'macOS'
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.release_version }}
-          TARGET_TRIPLE: ${{ matrix.target }}
-          ARTIFACT_ID: ${{ matrix.artifact_id }}
         run: |
           set -euo pipefail
           VERSION="${INPUT_VERSION}"
@@ -118,12 +126,16 @@ jobs:
             fi
           fi
           mkdir -p staged-artifacts
-          DMG_PATH="$(find "desktop/src-tauri/target/${TARGET_TRIPLE}/release/bundle/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)"
-          if [ -z "${DMG_PATH}" ]; then
-            echo "No .dmg found for ${TARGET_TRIPLE}" >&2
-            exit 1
-          fi
-          cp "${DMG_PATH}" "staged-artifacts/MuseDesk-${VERSION}-${ARTIFACT_ID}.dmg"
+          for pair in "aarch64-apple-darwin:macos-arm64" "x86_64-apple-darwin:macos-x64"; do
+            TARGET_TRIPLE="${pair%%:*}"
+            ARCH_ID="${pair##*:}"
+            DMG_PATH="$(find "desktop/src-tauri/target/${TARGET_TRIPLE}/release/bundle/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)"
+            if [ -z "${DMG_PATH}" ]; then
+              echo "No .dmg found for ${TARGET_TRIPLE}" >&2
+              exit 1
+            fi
+            cp "${DMG_PATH}" "staged-artifacts/MuseDesk-${VERSION}-${ARCH_ID}.dmg"
+          done
           ls -lh staged-artifacts
 
       - name: Stage Windows installer artifacts
@@ -131,7 +143,7 @@ jobs:
         shell: pwsh
         env:
           INPUT_VERSION: ${{ inputs.release_version }}
-          TARGET_TRIPLE: ${{ matrix.target }}
+          TARGET_TRIPLE: ${{ matrix.check_target }}
           ARTIFACT_ID: ${{ matrix.artifact_id }}
         run: |
           $ErrorActionPreference = 'Stop'
