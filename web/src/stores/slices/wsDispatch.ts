@@ -26,6 +26,7 @@ import { handleHostStateEnvelope } from '@/stores/slices/wsDispatchHostState';
 import { clearLoadingMapsForHost, handleMessagesPageEnvelope } from '@/stores/slices/wsDispatchMessagesPage';
 import { handleFsAndArchiveEnvelope } from '@/stores/slices/wsDispatchFs';
 import { handleEntityAndWorkspaceEnvelope } from '@/stores/slices/wsDispatchWorkspace';
+import { dispatchMaintenanceEnvelope } from '@/stores/slices/maintenance';
 import { handleDraftEnvelope } from '@/stores/slices/wsDispatchDrafts';
 import { handleAgentEventEnvelope } from '@/stores/slices/wsDispatchAgentEvent';
 import type { QueuedMessageItem, StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
@@ -380,6 +381,7 @@ export function createWsDispatchSlice(set: StoreSet, get: StoreGet): WsDispatchS
       if (handleFsAndArchiveEnvelope(env, hostId, b, set, get)) return;
       if (handleDraftEnvelope(env, hostId, b, set, get)) return;
       if (handleEntityAndWorkspaceEnvelope(env, hostId, b, set, get)) return;
+      if (dispatchMaintenanceEnvelope(env, hostId, b, set, get)) return;
 
       if (env.type !== 'agent.event') return;
       handleAgentEventEnvelope(env, hostId, b, set, get);

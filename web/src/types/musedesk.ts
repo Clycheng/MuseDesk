@@ -1,4 +1,5 @@
 export * from '@musedesk/core';
+export * from './maintenance';
 
 export type TeamAccessMode = 'shared_scope' | 'isolated_tenant';
 

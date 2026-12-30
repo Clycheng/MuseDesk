@@ -32,6 +32,8 @@ import type {
   GroupWorkflowCreateInput,
   Host,
   HostDiagnosticsState,
+  HostMaintenanceState,
+  MaintenanceConfigPatch,
   MemorySlot,
   MemoryStatus,
   PendingAttachment,
@@ -160,6 +162,7 @@ export interface WorkspaceStore {
   notifyLevel: NotifyLevel;
   pendingJump: { threadId: string; kind?: AttentionKind; nonce: number } | null;
   hostDiagnosticsByHostId: Record<string, HostDiagnosticsState>;
+  hostMaintenanceByHostId: Record<string, HostMaintenanceState>;
   pendingDraftsByHost: Record<string, DraftPlanItem[]>;
   draftActionBusyById: Record<string, 'approving' | 'rejecting'>;
   loadingOlderByThread: Record<string, boolean>;
@@ -237,6 +240,10 @@ export interface WorkspaceStore {
   clearRuntimeStall: (threadId: string) => boolean;
   switchGroupToExecutionAndContinue: (threadId: string) => boolean;
   requestHostDiagnostics: (hostId: string) => void;
+  requestMaintenanceStatus: (hostId: string) => void;
+  runMaintenanceDryRun: (hostId: string, includeDevCaches?: boolean) => void;
+  runMaintenanceClean: (hostId: string) => void;
+  updateMaintenanceConfig: (hostId: string, patch: MaintenanceConfigPatch) => void;
   updateGroup: (threadId: string, action: 'add' | 'remove' | 'setLead' | 'rename', agentRawId: string) => void;
   deleteGroup: (threadId: string) => void;
   clearThread: (threadId: string) => void;

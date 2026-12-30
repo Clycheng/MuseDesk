@@ -13,9 +13,10 @@ import type { UIMode } from '@/lib/uiMode';
 import { HostIcon } from '@/components/Avatar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { HostDiagnosticsSection } from '@/components/HostDiagnosticsSection';
+import { HostMaintenanceSection } from '@/components/HostMaintenanceSection';
 import { ModalShell } from '@/components/ModalShell';
 import { HostEnginesList } from '@/features/settings/modals/HostEnginesList';
-import type { Host, HostDiagnosticsState } from '@/types/musedesk';
+import type { Host, HostDiagnosticsState, HostMaintenanceState, MaintenanceConfigPatch } from '@/types/musedesk';
 
 const CLI_UPGRADE_CMD = 'musedesk-node upgrade';
 
@@ -29,8 +30,13 @@ export function HostDetailModal({
   upgradeTarget = null,
   upgradeState,
   diagnosticsState,
+  maintenanceState,
   onTriggerUpgrade,
   onRequestDiagnostics,
+  onRequestMaintenanceStatus,
+  onRunMaintenanceDryRun,
+  onRunMaintenanceClean,
+  onUpdateMaintenanceConfig,
   onAddHost,
   onOpenEngines,
   onRemoveHost,
@@ -44,8 +50,13 @@ export function HostDetailModal({
   upgradeTarget?: UpgradeTarget | null;
   upgradeState?: NodeUpgradeState;
   diagnosticsState?: HostDiagnosticsState;
+  maintenanceState?: HostMaintenanceState;
   onTriggerUpgrade?: () => void;
   onRequestDiagnostics?: () => void;
+  onRequestMaintenanceStatus?: () => void;
+  onRunMaintenanceDryRun?: (includeDevCaches?: boolean) => void;
+  onRunMaintenanceClean?: () => void;
+  onUpdateMaintenanceConfig?: (patch: MaintenanceConfigPatch) => void;
   onAddHost: () => void;
   onOpenEngines?: () => void;
   onRemoveHost: (hostId: string) => Promise<boolean>;
@@ -230,6 +241,16 @@ export function HostDetailModal({
           host={host}
           diagnosticsState={diagnosticsState}
           onRequestDiagnostics={onRequestDiagnostics}
+        />
+
+        <HostMaintenanceSection
+          open={open}
+          host={host}
+          maintenanceState={maintenanceState}
+          onRequestStatus={onRequestMaintenanceStatus}
+          onRunDryRun={onRunMaintenanceDryRun}
+          onRunClean={onRunMaintenanceClean}
+          onUpdateConfig={onUpdateMaintenanceConfig}
         />
 
         <button
