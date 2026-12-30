@@ -1,6 +1,7 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { Lock, Shield, Sparkles, Zap } from 'lucide-react';
 import {
+  getCustomApiEngines,
   getEngineInfo,
   getHostEngineList,
   getRolePreset,
@@ -12,6 +13,7 @@ import {
   ROLE_PRESETS,
   toUIEngineKey,
 } from '@/lib/constants';
+import { isIsolatedTenantHost } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
 import { AgentProfileEditor } from '@/components/AgentProfileEditor';
@@ -87,7 +89,8 @@ export function AgentEditForm({
   const matchedRolePreset = getRolePreset(roleInput);
   const canFillRoleTemplate =
     isProfileEmpty(profileDraft) && Boolean(matchedRolePreset && matchedRolePreset.key !== 'custom');
-  const allEngines = getHostEngineList(host);
+  const isIsolatedTenant = isIsolatedTenantHost(host);
+  const allEngines = isIsolatedTenant ? getCustomApiEngines(host) : getHostEngineList(host);
   const useTwoCol = allEngines.length >= 4;
 
   return (
@@ -133,49 +136,58 @@ export function AgentEditForm({
 
       {!isSimple && (
         <div>
-          <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">{pick('AI 引擎', 'AI Engine')}</label>
-          <div className={`grid ${useTwoCol ? 'grid-cols-2' : 'grid-cols-3'} gap-1 rounded-xl bg-[var(--surface-solid)] p-1`}>
-            {allEngines.map((info) => {
-              const uiKey = toUIEngineKey(info.engine);
-              const ready = isEngineReady(host, info.engine);
-              const isCustom = !isBuiltinEngine(info.engine);
-              const selected = engineInput === uiKey;
-              return (
-                <button
-                  key={info.engine}
-                  type="button"
-                  onClick={() => setEngineInput(uiKey)}
-                  className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
-                    selected
-                      ? 'bg-[var(--accent)] text-white shadow-xs'
-                      : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      ready ? (selected ? 'bg-emerald-200' : 'bg-[#34c759]') : 'bg-[var(--ink-3)]'
+          <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-2)]">
+            {isIsolatedTenant ? pick('主机代理 API 引擎', 'Host Proxy API Engine') : pick('AI 引擎', 'AI Engine')}
+          </label>
+          {allEngines.length === 0 && isIsolatedTenant ? (
+            <div data-testid="agent-edit-no-api-engine-notice" className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+              {pick('当前独立隔离区尚未分配可用的代理 API 引擎，请联系主机拥有者开启兼容 API 引擎。', 'No proxy API engine is enabled for this isolated workspace yet. Contact the host owner.')}
+            </div>
+          ) : (
+            <div data-testid="agent-edit-engine-list" className={`grid ${useTwoCol ? 'grid-cols-2' : 'grid-cols-3'} gap-1 rounded-xl bg-[var(--surface-solid)] p-1`}>
+              {allEngines.map((info) => {
+                const uiKey = toUIEngineKey(info.engine);
+                const ready = isEngineReady(host, info.engine);
+                const isCustom = !isBuiltinEngine(info.engine);
+                const selected = engineInput === uiKey;
+                return (
+                  <button
+                    key={info.engine}
+                    type="button"
+                    data-testid={`agent-edit-engine-${info.engine}`}
+                    onClick={() => setEngineInput(uiKey)}
+                    className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
+                      selected
+                        ? 'bg-[var(--accent)] text-white shadow-xs'
+                        : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
                     }`}
-                  />
-                  <span className="truncate">{info.displayName || uiKey}</span>
-                  {isCustom && (
+                  >
                     <span
-                      className={`shrink-0 rounded px-1 text-[9.5px] font-bold ${
-                        selected
-                          ? 'bg-white/20 text-white'
-                          : isClaudeCompatEngine(info)
-                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                            : isPluginCliEngine(info)
-                              ? 'bg-teal-500/14 text-[#0f766e] dark:bg-teal-500/20 dark:text-[#5eead4]'
-                              : 'bg-[var(--fill)] text-[var(--ink-2)]'
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        ready ? (selected ? 'bg-emerald-200' : 'bg-[#34c759]') : 'bg-[var(--ink-3)]'
                       }`}
-                    >
-                      {isClaudeCompatEngine(info) ? 'CC 直连' : isPluginCliEngine(info) ? 'CLI' : 'API'}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                    />
+                    <span className="truncate">{info.displayName || uiKey}</span>
+                    {isCustom && (
+                      <span
+                        className={`shrink-0 rounded px-1 text-[9.5px] font-bold ${
+                          selected
+                            ? 'bg-white/20 text-white'
+                            : isClaudeCompatEngine(info)
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : isPluginCliEngine(info)
+                                ? 'bg-teal-500/14 text-[#0f766e] dark:bg-teal-500/20 dark:text-[#5eead4]'
+                                : 'bg-[var(--fill)] text-[var(--ink-2)]'
+                        }`}
+                      >
+                        {isClaudeCompatEngine(info) ? 'CC 直连' : isPluginCliEngine(info) ? 'CLI' : 'API'}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <p className="mt-1 text-[11px] text-[var(--ink-3)]">
             {pick('切换引擎后，之前的上下文和当前代码目录都会完整保留。', 'Switching engines preserves all conversation context and workspace.')}
           </p>
@@ -276,12 +288,15 @@ export function AgentEditForm({
               </button>
             ))}
           </div>
-          <input
-            value={wsInput === '__general__' ? '' : wsInput}
-            onChange={(e) => setWsInput(e.target.value)}
-            placeholder={pick('留空为通用目录，或输入项目绝对路径…', 'Leave blank for general workspace, or enter folder path…')}
-            className="h-8.5 w-full rounded-xl bg-[var(--surface-solid)] px-2.5 font-mono text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]"
-          />
+          {!isIsolatedTenant && (
+            <input
+              data-testid="agent-edit-ws-path-input"
+              value={wsInput === '__general__' ? '' : wsInput}
+              onChange={(e) => setWsInput(e.target.value)}
+              placeholder={pick('留空为通用目录，或输入项目绝对路径…', 'Leave blank for general workspace, or enter folder path…')}
+              className="h-8.5 w-full rounded-xl bg-[var(--surface-solid)] px-2.5 font-mono text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            />
+          )}
         </div>
       )}
 
