@@ -28,7 +28,16 @@ func (o *Orchestrator) HandleIncoming(ctx context.Context, raw []byte) {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return
 	}
-	if actor := protocol.ParseTeamActor(env.Body); actor.IsMember() {
+	actor := protocol.ParseTeamActor(env.Body)
+	if env.Type == "tenant.revoke" {
+		o.handleTenantRevoke(env, actor)
+		return
+	}
+	if actor.IsIsolatedTenant() {
+		o.routeIsolatedTenantEnvelope(ctx, env, actor)
+		return
+	}
+	if actor.IsMember() {
 		o.handleIncomingMemberEnvelope(ctx, env, actor)
 		return
 	}

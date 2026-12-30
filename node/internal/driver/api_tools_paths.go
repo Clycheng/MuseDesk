@@ -99,7 +99,7 @@ func resolveAllowedWorkspaceRoots(opts SessionOptions, realWorkspace string) []s
 		seen[r] = true
 		roots = append(roots, r)
 	}
-	return filterCloudSandboxAllowedRoots(roots)
+	return filterSessionAllowedRoots(opts, filterCloudSandboxAllowedRoots(roots))
 }
 
 func matchingAllowedRoot(target string, roots []string) (string, bool) {
@@ -115,7 +115,7 @@ func resolveAttachmentReadPath(opts SessionOptions, expanded, candidate string) 
 	if !filepath.IsAbs(expanded) {
 		return "", "", false, nil
 	}
-	attDirRaw := resolveSandboxSafeAttachmentsDir(opts)
+	attDirRaw := resolveStrictSandboxAttachmentsDir(opts)
 	if attDirRaw == "" {
 		return "", "", false, nil
 	}
@@ -163,6 +163,9 @@ func resolveWorkspaceReadPath(opts SessionOptions, rawPath string, allowEmptyRoo
 		return "", "", fmt.Errorf("workspace path invalid: %w", err)
 	}
 	allowedRoots := resolveAllowedWorkspaceRoots(opts, realWorkspace)
+	if err := rejectTildeInStrictSandbox(opts, rawPath); err != nil {
+		return "", "", err
+	}
 
 	expanded := expandHomePath(rawPath)
 	if expanded == "" {
@@ -213,6 +216,9 @@ func resolveWorkspaceReadPath(opts SessionOptions, rawPath string, allowEmptyRoo
 	finalRoot, okFinal := matchingAllowedRoot(realTarget, allowedRoots)
 	if !okFinal {
 		return "", "", fmt.Errorf("access denied: symlink escapes workspace boundary")
+	}
+	if err := ensureWithinStrictSandboxRoot(opts, realTarget); err != nil {
+		return "", "", err
 	}
 	if config.IsSensitiveLocalPath(realTarget) {
 		return "", "", fmt.Errorf("access denied: sensitive path is blocked by security policy")
@@ -310,6 +316,9 @@ func resolveWorkspaceWritePath(opts SessionOptions, rawPath string) (string, str
 		return "", "", fmt.Errorf("workspace path invalid: %w", err)
 	}
 	allowedRoots := resolveAllowedWorkspaceRoots(opts, realWorkspace)
+	if err := rejectTildeInStrictSandbox(opts, rawPath); err != nil {
+		return "", "", err
+	}
 
 	expanded := expandHomePath(rawPath)
 	if expanded == "" {
@@ -342,10 +351,19 @@ func resolveWorkspaceWritePath(opts SessionOptions, rawPath string) (string, str
 		return "", "", err
 	}
 	// If the target itself already exists, inspect it directly (including symlinks).
+	var targetPath, disp string
 	if ancestor == candidate {
-		return resolveExistingWriteTarget(candidate, allowedRoots)
+		targetPath, disp, err = resolveExistingWriteTarget(candidate, allowedRoots)
+	} else {
+		targetPath, disp, err = resolveNewWriteTarget(ancestor, candidate, allowedRoots)
 	}
-	return resolveNewWriteTarget(ancestor, candidate, allowedRoots)
+	if err != nil {
+		return "", "", err
+	}
+	if err := ensureWithinStrictSandboxRoot(opts, targetPath); err != nil {
+		return "", "", err
+	}
+	return targetPath, disp, nil
 }
 
 func resolveSkillFile(skillsDir, name string) (string, error) {

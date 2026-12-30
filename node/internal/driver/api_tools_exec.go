@@ -358,6 +358,9 @@ func appendUTF8CommandEnv(goos string, baseEnv []string) []string {
 }
 
 func (s *apiSession) toolRunCommand(ctx context.Context, turnID string, args map[string]any) (string, error) {
+	if err := checkSessionRunCommand(s.opts); err != nil {
+		return "", err
+	}
 	command := strings.TrimSpace(argString(args, "command"))
 	if command == "" {
 		return "", fmt.Errorf("command is required")

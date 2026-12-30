@@ -99,6 +99,9 @@ type SessionOptions struct {
 	AdminListResources AdminListResourcesFunc
 	AdminApplyPlan     AdminApplyPlanFunc
 	TurnWatchdog       *TurnWatchdogConfig
+	DisableShell       bool
+	StrictSandboxRoot  string
+	IsolatedTenantID   string
 }
 
 // EngineSession represents one live engine conversation (backed by ACP, JSON-RPC, or stream-json).

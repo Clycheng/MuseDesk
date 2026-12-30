@@ -275,7 +275,7 @@ func (s *apiSession) executeToolCall(ctx context.Context, turnID string, call ap
 	case "fs_write":
 		out, err = s.toolFSWrite(ctx, turnID, args)
 	case "run_command":
-		if err = checkCloudSandboxRunCommand(); err == nil {
+		if err = checkSessionRunCommand(s.opts); err == nil {
 			out, err = s.toolRunCommand(ctx, turnID, args)
 		}
 	case "musedesk_list_targets":

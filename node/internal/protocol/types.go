@@ -218,6 +218,7 @@ type Envelope struct {
 	AgentID        string         `json:"agentId,omitempty"`
 	TargetClientID string         `json:"targetClientId,omitempty"`
 	WorkspaceKey   string         `json:"workspaceKey,omitempty"`
+	TenantID       string         `json:"tenantId,omitempty"`
 	TS             int64          `json:"ts"`
 	Body           map[string]any `json:"body"`
 }

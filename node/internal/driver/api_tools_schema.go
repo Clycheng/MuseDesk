@@ -428,6 +428,8 @@ func buildAPIToolsSystemInstruction(opts SessionOptions) string {
 	sb.WriteString("- Use `memory_search` when the user refers to prior sessions or shared documents.\n")
 	if perm == protocol.PermissionReadOnly {
 		sb.WriteString("- Current mode is read-only: do not attempt to modify files or execute commands.\n")
+	} else if isSessionShellDisabled(opts) {
+		sb.WriteString("- Use `fs_write` to save reports, notes, or code edits inside the workspace (shell commands are disabled in this isolated sandbox).\n")
 	} else {
 		sb.WriteString("- Use `fs_write` to save reports, notes, or code edits inside the workspace, and `run_command` for bounded workspace commands.\n")
 	}

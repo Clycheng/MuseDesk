@@ -231,6 +231,10 @@ type Orchestrator struct {
 	auto                   autonomousState
 	hostSync               hostSyncState
 	threadWSKeys           sync.Map
+	tenantMgr              *TenantManager
+	tenantID               string
+	tenantRoot             string
+	tenantQuota            *tenantQuotaTracker
 	seq                    atomic.Uint64
 	emit                   func(protocol.Envelope)
 }
@@ -331,6 +335,7 @@ func (o *Orchestrator) Close() error {
 	reaperDone := o.reaperDone
 	o.mu.Unlock()
 	o.stopHostSyncTimer()
+	o.closeTenantManager()
 	if cancel != nil {
 		cancel()
 	}

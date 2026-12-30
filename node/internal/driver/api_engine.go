@@ -414,7 +414,7 @@ func (s *apiSession) runTurnLoop(ctx context.Context, turnID string, snapshot []
 		hasRelay := s.opts.RelayListTargets != nil && s.opts.RelaySendMessage != nil
 		hasWorkflow := s.opts.WorkflowUpdate != nil
 		hasAdmin := s.opts.AdminAuthorized != nil && s.opts.AdminAuthorized() && s.opts.AdminListResources != nil && s.opts.AdminApplyPlan != nil
-		defs := builtinAPIToolDefs(perm, hasRelay, hasWorkflow, hasAdmin)
+		defs := filterSessionToolDefs(s.opts, builtinAPIToolDefs(perm, hasRelay, hasWorkflow, hasAdmin))
 		if len(defs) == 0 {
 			return nil, nil
 		}

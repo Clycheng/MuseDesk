@@ -10,10 +10,15 @@ const (
 	ActorRoleOwner  = "owner"
 	ActorRoleMember = "member"
 
+	TeamAccessModeSharedScope    = "shared_scope"
+	TeamAccessModeIsolatedTenant = "isolated_tenant"
+
 	TeamScopeWorkspace = "workspace"
 	TeamScopeGroup     = "group"
+	TeamScopeTenant    = "tenant"
 
-	CodeForbiddenForMember = "forbidden_for_member"
+	CodeForbiddenForMember  = "forbidden_for_member"
+	CodeTenantQuotaExceeded = "tenant_quota_exceeded"
 
 	// MemberOriginSafetyNote is injected on the server side for any turn triggered
 	// by an invited team collaborator (memberOrigin=true).
@@ -24,10 +29,44 @@ const (
 type TeamActor struct {
 	UserID      string `json:"userId"`
 	DisplayName string `json:"displayName,omitempty"`
-	Role        string `json:"role"`                // "owner" | "member"
-	ClientID    string `json:"clientId,omitempty"`  // Cloud WS peer ID for targeted unicast
-	ScopeType   string `json:"scopeType,omitempty"` // "workspace" | "group"
+	Role        string `json:"role"`                 // "owner" | "member"
+	ClientID    string `json:"clientId,omitempty"`   // Cloud WS peer ID for targeted unicast
+	AccessMode  string `json:"accessMode,omitempty"` // "shared_scope" | "isolated_tenant"
+	TenantID    string `json:"tenantId,omitempty"`   // "t_<memberUserId>" for isolated_tenant
+	ScopeType   string `json:"scopeType,omitempty"`  // "workspace" | "group" | "tenant"
 	ScopeID     string `json:"scopeId,omitempty"`
+}
+
+func isTenantIDByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+}
+
+// ValidateTenantID enforces strict safe tenant IDs ("t_" + [a-zA-Z0-9_-]{4,64})
+// with zero path traversal characters.
+func ValidateTenantID(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if !strings.HasPrefix(s, "t_") {
+		return false
+	}
+	rest := s[2:]
+	if len(rest) < 4 || len(rest) > 64 {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if !isTenantIDByte(rest[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// IsIsolatedTenant returns true only for member actors explicitly authorized in isolated_tenant mode
+// with a syntactically valid TenantID.
+func (a *TeamActor) IsIsolatedTenant() bool {
+	if a == nil || !a.IsMember() {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(a.AccessMode), TeamAccessModeIsolatedTenant) && ValidateTenantID(a.TenantID)
 }
 
 // IsMember returns true if an actor identity is present and is NOT the host owner.
@@ -71,6 +110,8 @@ func ParseTeamActor(body map[string]any) *TeamActor {
 			DisplayName: SanitizeActorDisplayName(actorString(v, "displayName")),
 			Role:        strings.ToLower(actorString(v, "role")),
 			ClientID:    actorString(v, "clientId"),
+			AccessMode:  strings.ToLower(actorString(v, "accessMode")),
+			TenantID:    actorString(v, "tenantId"),
 			ScopeType:   strings.ToLower(actorString(v, "scopeType")),
 			ScopeID:     actorString(v, "scopeId"),
 		}
@@ -87,6 +128,8 @@ func normalizeTeamActor(a *TeamActor) {
 	a.DisplayName = SanitizeActorDisplayName(a.DisplayName)
 	a.Role = strings.ToLower(strings.TrimSpace(a.Role))
 	a.ClientID = strings.TrimSpace(a.ClientID)
+	a.AccessMode = strings.ToLower(strings.TrimSpace(a.AccessMode))
+	a.TenantID = strings.TrimSpace(a.TenantID)
 	a.ScopeType = strings.ToLower(strings.TrimSpace(a.ScopeType))
 	a.ScopeID = strings.TrimSpace(a.ScopeID)
 }
