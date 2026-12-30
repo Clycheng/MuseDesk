@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -24,30 +23,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.ChatMessageItem
+import cc.musedesk.app.core.MessageActionHelper
 import cc.musedesk.app.core.MessageDetailsParser
 import cc.musedesk.app.core.OutgoingImageAttachment
 import cc.musedesk.app.core.ThreadSummary
@@ -57,7 +55,6 @@ import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.NativeMarkdownView
 import cc.musedesk.app.ui.components.SheetHandleBar
 import cc.musedesk.app.ui.components.WsStatusSlimBar
-import cc.musedesk.app.ui.components.formatRelativeTime
 import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,11 +77,14 @@ fun ChatScreen(
     onVoicePressDown: () -> Unit,
     onVoiceReleaseCommit: () -> Unit,
     onVoiceCancel: () -> Unit,
+    onShowToast: (String) -> Unit,
     onReconnect: () -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
     val listState = rememberLazyListState()
     var draftText by remember(thread.id) { mutableStateOf("") }
+    var focusNonce by remember(thread.id) { mutableIntStateOf(0) }
+    var actionTarget by remember(thread.id) { mutableStateOf<Pair<ChatMessageItem, String>?>(null) }
     var showMenuSheet by remember { mutableStateOf(false) }
     var detailSheetTitle by remember { mutableStateOf("") }
     var detailSheetContent by remember { mutableStateOf("") }
@@ -255,7 +255,8 @@ fun ChatScreen(
                             val spoken = MessageDetailsParser.extractSpokenSummary(msg.text)
                             val who = agentNames[msg.from] ?: "AI 员工"
                             onSpeakMessage(spoken, "$who 语音播报中")
-                        }
+                        },
+                        onLongPress = { sender -> actionTarget = msg to sender }
                     )
                 }
             }
@@ -277,7 +278,8 @@ fun ChatScreen(
                 onVoiceReleaseCommit = onVoiceReleaseCommit,
                 onVoiceCancel = onVoiceCancel,
                 onHoldingCancelChanged = { cancelVoiceZone = it },
-                onHoldingChanged = { holdingVoice = it }
+                onHoldingChanged = { holdingVoice = it },
+                focusNonce = focusNonce
             )
         }
 
@@ -286,6 +288,16 @@ fun ChatScreen(
             cancelMode = cancelVoiceZone,
             voiceState = voiceState,
             modifier = Modifier.align(Alignment.Center)
+        )
+    }
+
+    actionTarget?.let { (targetMsg, sender) ->
+        MessageActionSheet(
+            msg = targetMsg,
+            senderLabel = sender,
+            onQuoteReply = { draftText = MessageActionHelper.formatQuoteReply(sender, targetMsg, draftText); focusNonce += 1 },
+            onShowToast = onShowToast,
+            onDismiss = { actionTarget = null }
         )
     }
 

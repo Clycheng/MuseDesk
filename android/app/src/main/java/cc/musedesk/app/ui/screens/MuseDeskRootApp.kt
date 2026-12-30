@@ -139,6 +139,7 @@ fun MuseDeskRootApp(
                             onVoicePressDown = voiceController::startListening,
                             onVoiceReleaseCommit = voiceController::stopAndCommit,
                             onVoiceCancel = voiceController::cancelListening,
+                            onShowToast = controller::showToast,
                             onReconnect = controller::reconnectWs
                         )
                     } else {

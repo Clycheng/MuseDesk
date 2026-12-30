@@ -61,7 +61,7 @@ class MuseDeskController(
         onSelectHost = ::selectHost,
         onToast = ::showToast
     )
-    private val searchSchedules = SearchAndSchedulesActions(scope, wsClient, _uiState, ::showToast)
+    private val searchSchedules = SearchAndSchedulesActions(scope, wsClient::send, _uiState, ::showToast)
 
     init {
         if (_uiState.value.isLoggedIn) rest.bootstrapSession()
@@ -82,7 +82,7 @@ class MuseDeskController(
         val host = s.hosts.firstOrNull { it.id == hostId } ?: return
         prefs.setActiveHostId(host.id)
         prefs.setSelectedWorkspaceId("all")
-        searchSchedules.cancelJobs()
+        searchSchedules.cancelAllJobs()
         readSyncTracker.reset()
         val cachedSnap = prefs.getCachedHostStateJson(host.id)?.let { ProtocolParser.parseHostState(it) }
         val (hostReadIds, hostReadTs) = ReadSyncHelper.mergeReadCursors(emptyMap(), emptyMap(), cachedSnap?.readCursors.orEmpty())
@@ -118,7 +118,7 @@ class MuseDeskController(
     fun showToast(msg: String) = _uiState.update { it.copy(toastMessage = msg) }
 
     fun selectWorkspace(wsId: String) {
-        searchSchedules.cancelJobs()
+        searchSchedules.cancelSearchJobs()
         prefs.setSelectedWorkspaceId(wsId)
         _uiState.update { it.copy(selectedWorkspaceId = wsId, searchQuery = "", searchState = WorkspaceSearchState()) }
     }
@@ -255,7 +255,7 @@ class MuseDeskController(
     }
 
     fun logout() {
-        searchSchedules.cancelJobs()
+        searchSchedules.cancelAllJobs()
         wsClient.disconnect(emitIdle = true)
         readSyncTracker.reset()
         prefs.clearSession()
@@ -267,7 +267,7 @@ class MuseDeskController(
     }
 
     fun destroy() {
-        searchSchedules.cancelJobs()
+        searchSchedules.cancelAllJobs()
         wsClient.disconnect(emitIdle = false)
         scope.cancel()
     }
@@ -291,7 +291,7 @@ class MuseDeskController(
     }
 
     private fun handleWsState(conn: WsConnState, notice: String?) {
-        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else searchSchedules.cancelJobs()
+        if (conn == WsConnState.CONNECTED) readSyncTracker.onConnected() else searchSchedules.cancelAllJobs()
         _uiState.update { st -> ControllerActionHelpers.applyWsStateChange(st, conn, notice) }
     }
 

@@ -1,7 +1,9 @@
 package cc.musedesk.app.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,16 +29,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.ChatMessageItem
+import cc.musedesk.app.core.MessageActionHelper
 import cc.musedesk.app.core.MessageDetailsParser
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.NativeMarkdownView
 import cc.musedesk.app.ui.components.formatRelativeTime
 import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubbleItem(
     msg: ChatMessageItem,
@@ -44,15 +50,21 @@ fun MessageBubbleItem(
     agentName: String,
     onOpenDetailsSheet: (String, String) -> Unit,
     onRequestFullBody: () -> Unit,
-    onSpeak: () -> Unit
+    onSpeak: () -> Unit,
+    onLongPress: (String) -> Unit = {}
 ) {
     val colors = LocalMuseDeskColors.current
+    val haptic = LocalHapticFeedback.current
     val isUser = msg.from == "user"
     val isOtherMember = isUser && (
         (msg.senderUserId.isNotBlank() && currentUserId.isNotBlank() && msg.senderUserId != currentUserId) ||
             (msg.senderRole == "member" && currentUserId.isNotBlank() && msg.senderUserId != currentUserId)
     )
     val isOwnBubble = isUser && !isOtherMember
+    val senderLabel = remember(msg.from, msg.senderUserId, msg.senderName, msg.senderRole, currentUserId, agentName) {
+        MessageActionHelper.resolveSenderLabel(msg, currentUserId, agentName)
+    }
+    val canLongPress = !msg.streaming && msg.text.isNotBlank()
     val split = remember(msg.text, msg.streaming) {
         if (isUser) null else MessageDetailsParser.split(msg.text, msg.streaming)
     }
@@ -111,7 +123,17 @@ fun MessageBubbleItem(
             shape = bubbleShape,
             color = bubbleColor,
             tonalElevation = 0.dp,
-            modifier = Modifier.widthIn(max = 310.dp)
+            modifier = Modifier
+                .widthIn(max = 310.dp)
+                .clip(bubbleShape)
+                .combinedClickable(
+                    enabled = canLongPress,
+                    onClick = {},
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPress(senderLabel)
+                    }
+                )
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 if (isUser) {
