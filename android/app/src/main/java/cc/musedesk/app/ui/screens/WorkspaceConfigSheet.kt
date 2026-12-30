@@ -188,6 +188,13 @@ fun WorkspaceConfigSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            WorkspaceCopyStyleSection(
+                state = state,
+                targetWorkspaceId = workspace.id,
+                isConnected = isConnected,
+                disabled = cfg.saving
+            )
+
             Spacer(Modifier.height(4.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { actions.onClose(); onDismiss() }, enabled = !cfg.saving) {

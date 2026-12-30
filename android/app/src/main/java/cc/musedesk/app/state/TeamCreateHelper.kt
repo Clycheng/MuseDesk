@@ -154,8 +154,16 @@ object TeamCreateHelper {
                 val updated = ProtocolParser.parseSingleAgent(body.optJSONObject("agent")) ?: return EnvelopeReduction(state)
                 val nextAgents = state.agents.map { if (it.id == updated.id) updated else it }
                     .let { list -> if (list.any { it.id == updated.id }) list else list + updated }
+                val resolvedWsId = AgentAdminStyleHelper.resolveWorkspaceIdForPath(updated.workspacePath, state.workspaces)
                 val nextThreads = state.threads.map { th ->
-                    if (th.type == "dm" && (th.agentId == updated.id || th.id == "dm-${updated.id}")) th.copy(name = updated.name) else th
+                    if (th.type == "dm" && (th.agentId == updated.id || th.id == "dm-${updated.id}")) {
+                        th.copy(
+                            name = updated.name,
+                            workspacePath = updated.workspacePath,
+                            workspaceId = resolvedWsId,
+                            isPlatformSecretary = updated.isPlatformAdmin
+                        )
+                    } else th
                 }
                 EnvelopeReduction(state.copy(agents = nextAgents, threads = nextThreads))
             }
