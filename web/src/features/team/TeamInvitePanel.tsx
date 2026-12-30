@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Link2, ShieldAlert } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import type { Host, TeamScopeType, Thread } from '@/types/musedesk';
@@ -55,6 +55,16 @@ export function TeamInvitePanel({
   const [creating, setCreating] = useState(false);
   const [generatedUrl, setGeneratedUrl] = useState('');
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const defaultGrp = activeGroup?.type === 'group' ? activeGroup : scopedGroups[0];
@@ -99,7 +109,13 @@ export function TeamInvitePanel({
     try {
       await navigator.clipboard.writeText(generatedUrl);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
     } catch {
       onError(pick('复制失败，请手动选中链接复制', 'Copy failed, please copy manually'));
     }

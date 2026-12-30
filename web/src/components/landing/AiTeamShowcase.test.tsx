@@ -86,8 +86,9 @@ describe('US-03W2 showcaseData, AiTeamShowcase & DemoPage', () => {
     expect(landingHtml).toContain('data-track="cta_hero_demo"');
     expect(landingHtml).toContain('data-track="cta_hero_app"');
     expect(landingHtml).toContain('data-track="cta_hero_waitlist"');
-    expect(landingHtml).toContain('data-testid="ai-team-showcase"');
-    expect(landingHtml).toContain('采纳修改并定稿');
+    expect(landingHtml).toContain('data-testid="real-workspace-hero-stage"');
+    expect(landingHtml).toContain('data-testid="hero-approve-btn"');
+    expect(landingHtml).toContain('data-track="cta_showcase_approve"');
     expect(landingHtml).not.toContain('多端合一');
     expect(landingHtml).not.toContain('Lead 型人才');
     expect(landingHtml).not.toContain('pnpm db:migrate:prod');

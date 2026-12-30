@@ -130,7 +130,7 @@ describe('US-03O2 + US-03O3 HubShowcaseSection & LandingPage integration (AC-2, 
     }
   });
 
-  it('mounts HubShowcaseSection inside LandingPage and exposes /vs and /use-cases links in both header and footer', () => {
+  it('exposes /vs and /use-cases navigation links in both LandingPage header and footer', () => {
     useI18nStore.setState({ locale: 'zh-CN' });
     const landingHtml = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
@@ -138,11 +138,8 @@ describe('US-03O2 + US-03O3 HubShowcaseSection & LandingPage integration (AC-2, 
       </MemoryRouter>,
     );
 
-    expect(landingHtml).toContain('data-testid="landing-hub-showcase"');
-    expect(landingHtml).toContain('data-testid="hub-showcase-card-hub-ideas-inbox"');
-    expect(landingHtml).toContain('data-testid="hub-showcase-card-hub-startup-validation"');
-    expect(landingHtml).toContain('老板想法收件箱');
-    expect(landingHtml).toContain('创业选题与痛点验证群');
+    expect(landingHtml).toContain('data-testid="landing-page-v2"');
+    expect(landingHtml).toContain('data-testid="real-workspace-hero-stage"');
 
     const headerMatch = landingHtml.match(/<header[\s\S]*?<\/header>/);
     const footerMatch = landingHtml.match(/<footer[\s\S]*?<\/footer>/);
