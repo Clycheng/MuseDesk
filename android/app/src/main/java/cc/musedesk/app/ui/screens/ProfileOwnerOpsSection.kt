@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.formatAccountPoolEntryTrailing
 import cc.musedesk.app.core.formatArchiveEntryTrailing
 import cc.musedesk.app.core.formatChannelsEntryTrailing
+import cc.musedesk.app.core.formatCustomEnginesEntryTrailing
 import cc.musedesk.app.core.formatDiagnosticsEntryTrailing
 import cc.musedesk.app.core.formatSkillsEntryTrailing
 import cc.musedesk.app.core.formatSyncEntryTrailing
@@ -39,6 +40,7 @@ fun ProfileOwnerOpsSection(
     onOpenSkills: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenSyncVault: () -> Unit,
+    onOpenCustomEngines: () -> Unit,
     onOpenTeam: () -> Unit
 ) {
     if (state.isNonOwner) return
@@ -75,6 +77,8 @@ fun ProfileOwnerOpsSection(
     ProfileOpsRow("宿主机诊断与体检", formatDiagnosticsEntryTrailing(state.diagnosticsState), colors.inkSecondary, onOpenDiagnostics)
     HairlineDivider(startIndent = 16.dp)
     ProfileOpsRow("端到端加密云同步", formatSyncEntryTrailing(state.syncVaultState), colors.inkSecondary, onOpenSyncVault)
+    HairlineDivider(startIndent = 16.dp)
+    ProfileOpsRow("AI 引擎与供应商", formatCustomEnginesEntryTrailing(state.customEnginesState), colors.inkSecondary, onOpenCustomEngines)
     HairlineDivider(startIndent = 16.dp)
     ProfileOpsRow("团队管理中心", if (state.teamMembers.isNotEmpty()) "${state.teamMembers.size} 人 ›" else "管理 ›", colors.inkSecondary, onOpenTeam)
     HairlineDivider(startIndent = 16.dp)

@@ -25,11 +25,12 @@ class AccountPoolActions(
     val skills: SkillsActions = SkillsActions(scope, sendWs, uiState)
     val diagnostics: HostDiagnosticsActions = HostDiagnosticsActions(scope, sendWs, uiState)
     val syncVault: SyncVaultActions = SyncVaultActions(scope, sendWs, uiState)
+    val customEngines: CustomEnginesActions = CustomEnginesActions(scope, sendWs, uiState)
 
     fun cancelAllJobs() {
         probeTimeoutJob?.cancel(); probeTimeoutJob = null
         switchTimeoutJob?.cancel(); switchTimeoutJob = null
-        archive.cancelAllJobs(); channels.cancelAllJobs(); skills.cancelAllJobs(); diagnostics.cancelAllJobs(); syncVault.cancelAllJobs()
+        archive.cancelAllJobs(); channels.cancelAllJobs(); skills.cancelAllJobs(); diagnostics.cancelAllJobs(); syncVault.cancelAllJobs(); customEngines.cancelAllJobs()
     }
 
     fun onAccountsStateSettled() {
@@ -137,6 +138,7 @@ class AccountPoolActions(
         onOpenChannels = onOpenChannels,
         skillsActions = skills.asSheetActions(),
         diagnosticsActions = diagnostics.asSheetActions(),
-        syncVaultActions = syncVault.asSheetActions()
+        syncVaultActions = syncVault.asSheetActions(),
+        customEnginesActions = customEngines.asSheetActions()
     )
 }
