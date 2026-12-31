@@ -32,6 +32,7 @@ import cc.musedesk.app.core.TaskRunItem
 import cc.musedesk.app.core.formatTaskStatusLabel
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.state.WorkspaceTaskActions
+import cc.musedesk.app.state.WorkspaceTaskReducer
 import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 
 @Composable
@@ -44,8 +45,9 @@ fun WorkspaceTaskEditorDialog(
     if (state.isNonOwner) return
     val colors = LocalMuseDeskColors.current
     val taskState = state.teamCreateState.tasks
-    val scopedThreads = remember(state.threads, state.selectedWorkspaceId) { state.scopedThreads() }
-    val scopedAgents = remember(state.agents, state.workspaces, state.selectedWorkspaceId) { state.scopedAgents() }
+    val activeWs = taskState.workspaceId.ifBlank { WorkspaceTaskReducer.normalizeTaskWorkspaceId(state.selectedWorkspaceId) }
+    val scopedThreads = remember(state.threads, activeWs) { WorkspaceTaskReducer.filterThreadsForWorkspace(state, activeWs) }
+    val scopedAgents = remember(state.agents, state.threads, state.workspaces, activeWs) { WorkspaceTaskReducer.filterAgentsForWorkspace(state, activeWs) }
     val initialSavedSeq = remember { taskState.lastSavedSeq }
 
     var title by remember(initial?.id) { mutableStateOf(initial?.title.orEmpty()) }
@@ -145,7 +147,7 @@ fun WorkspaceTaskEditorDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { actions.upsertTask(initial?.id.orEmpty(), threadId, title, stage, ownerAgentId, status, summary) },
+                onClick = { actions.upsertTask(initial?.id.orEmpty(), threadId, title, stage, ownerAgentId, status, summary, initial) },
                 enabled = !taskState.saving && title.trim().isNotEmpty() && threadId.trim().isNotEmpty()
             ) {
                 Text(if (taskState.saving) "保存中…" else "保存", color = colors.accent, fontWeight = FontWeight.SemiBold)

@@ -171,4 +171,58 @@ class WorkspaceTaskBoardTest {
         assertFalse(cleared.tasks.saving)
         assertTrue(cleared.tasks.error.contains("断开"))
     }
+
+    @Test
+    fun editUpsertPreservesProtectedServerFieldsAndStrictWorkspaceFilterIgnoresSearchQuery() {
+        val existingJson = JSONObject()
+            .put("id", "t_keep")
+            .put("workspaceId", "ws_alpha")
+            .put("threadId", "grp_a")
+            .put("title", "核心任务")
+            .put("status", "blocked")
+            .put("qaBounces", 4)
+            .put("maxBounces", 3)
+            .put("artifactPath", "board/specs/x.md")
+            .put("anchorMsgId", "msg_99")
+            .put("createdAt", 123456L)
+        val parsed = cc.musedesk.app.core.parseTaskRunItem(existingJson)!!
+        assertEquals("msg_99", parsed.anchorMsgId)
+        assertTrue(parsed.isCircuitBroken)
+
+        val upsertBody = WorkspaceTaskReducer.buildUpsertBody(
+            id = parsed.id, workspaceId = "ws_alpha", threadId = parsed.threadId,
+            title = "更新标题", stage = "QA", ownerAgentId = "ag_1", status = "done", summary = "完成", existing = parsed
+        )!!
+        assertEquals(4, upsertBody.getInt("qaBounces"))
+        assertEquals(3, upsertBody.getInt("maxBounces"))
+        assertEquals("board/specs/x.md", upsertBody.getString("artifactPath"))
+        assertEquals("msg_99", upsertBody.getString("anchorMsgId"))
+        assertEquals(123456L, upsertBody.getLong("createdAt"))
+
+        // P1-2: when selectedWorkspaceId=="all" (normalized to __general__) AND searchQuery is active,
+        // task editor MUST only see __general__ threads/agents and NEVER leak ws_beta or get emptied by searchQuery!
+        val ui = MuseDeskUiState(
+            selectedWorkspaceId = "all",
+            searchQuery = "unmatchable_filter_text",
+            workspaces = listOf(
+                cc.musedesk.app.core.WorkspaceSummary(id = "ws_beta", name = "Beta", rootPath = "/work/beta")
+            ),
+            threads = listOf(
+                cc.musedesk.app.core.ThreadSummary(id = "grp_gen", name = "默认群", type = "group", workspaceId = ProtocolParser.GENERAL_WORKSPACE_ID),
+                cc.musedesk.app.core.ThreadSummary(id = "grp_beta", name = "Beta群", type = "group", workspaceId = "ws_beta"),
+                cc.musedesk.app.core.ThreadSummary(id = "dm-ag_gen", name = "默认员工", type = "dm", agentId = "ag_gen", workspaceId = ProtocolParser.GENERAL_WORKSPACE_ID),
+                cc.musedesk.app.core.ThreadSummary(id = "dm-ag_beta", name = "Beta员工", type = "dm", agentId = "ag_beta", workspaceId = "ws_beta")
+            ),
+            agents = listOf(
+                cc.musedesk.app.core.AgentSummary(id = "ag_gen", name = "默认员工", role = "PM", workspacePath = ""),
+                cc.musedesk.app.core.AgentSummary(id = "ag_beta", name = "Beta员工", role = "Dev", workspacePath = "/work/beta")
+            )
+        )
+        val activeWs = WorkspaceTaskReducer.normalizeTaskWorkspaceId(ui.selectedWorkspaceId)
+        assertEquals(ProtocolParser.GENERAL_WORKSPACE_ID, activeWs)
+        val filteredThreads = WorkspaceTaskReducer.filterThreadsForWorkspace(ui, activeWs)
+        assertEquals(setOf("grp_gen", "dm-ag_gen"), filteredThreads.map { it.id }.toSet())
+        val filteredAgents = WorkspaceTaskReducer.filterAgentsForWorkspace(ui, activeWs)
+        assertEquals(setOf("ag_gen"), filteredAgents.map { it.id }.toSet())
+    }
 }

@@ -1,7 +1,9 @@
 package cc.musedesk.app.state
 
+import cc.musedesk.app.core.AgentSummary
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.TaskRunItem
+import cc.musedesk.app.core.ThreadSummary
 import cc.musedesk.app.core.WorkspaceTaskUiState
 import cc.musedesk.app.core.normalizeTaskStatus
 import cc.musedesk.app.core.parseTaskRunItem
@@ -39,12 +41,13 @@ object WorkspaceTaskReducer {
         stage: String,
         ownerAgentId: String,
         status: String,
-        summary: String
+        summary: String,
+        existing: TaskRunItem? = null
     ): JSONObject? {
         val cleanTid = threadId.trim()
         val cleanTitle = title.trim()
         if (cleanTid.isEmpty() || cleanTitle.isEmpty()) return null
-        return JSONObject()
+        val obj = JSONObject()
             .put("id", id.trim())
             .put("workspaceId", normalizeTaskWorkspaceId(workspaceId))
             .put("threadId", cleanTid)
@@ -53,6 +56,34 @@ object WorkspaceTaskReducer {
             .put("ownerAgentId", ownerAgentId.trim())
             .put("status", normalizeTaskStatus(status))
             .put("summary", summary.trim().take(600))
+        if (existing != null) {
+            obj.put("qaBounces", existing.qaBounces)
+                .put("maxBounces", existing.maxBounces)
+                .put("artifactPath", existing.artifactPath)
+                .put("anchorMsgId", existing.anchorMsgId)
+            if (existing.createdAt > 0L) obj.put("createdAt", existing.createdAt)
+        }
+        return obj
+    }
+
+    fun filterThreadsForWorkspace(state: MuseDeskUiState, targetWorkspaceId: String): List<ThreadSummary> {
+        val ws = normalizeTaskWorkspaceId(targetWorkspaceId)
+        return state.threads
+            .filter { normalizeTaskWorkspaceId(it.workspaceId) == ws }
+            .sortedWith(compareByDescending<ThreadSummary> { it.type == "group" }.thenByDescending { it.lastMessageAt })
+    }
+
+    fun filterAgentsForWorkspace(state: MuseDeskUiState, targetWorkspaceId: String): List<AgentSummary> {
+        val ws = normalizeTaskWorkspaceId(targetWorkspaceId)
+        val wsRoot = state.workspaces.firstOrNull { it.id == ws }?.rootPath?.trim()?.trimEnd('/', '\\').orEmpty()
+        val dmWsByAgent = state.threads.filter { it.type == "dm" && it.agentId.isNotBlank() }
+            .associate { it.agentId to normalizeTaskWorkspaceId(it.workspaceId) }
+        return state.agents.filter { a ->
+            val aPath = a.workspacePath.trim().trimEnd('/', '\\')
+            dmWsByAgent[a.id] == ws ||
+                (ws == ProtocolParser.GENERAL_WORKSPACE_ID && (aPath.isBlank() || aPath == ProtocolParser.GENERAL_WORKSPACE_ID)) ||
+                (wsRoot.isNotBlank() && (aPath == wsRoot || aPath.startsWith("$wsRoot/") || aPath.startsWith("$wsRoot\\")))
+        }
     }
 
     fun reduceTaskEnvelope(state: MuseDeskUiState, type: String, body: JSONObject): EnvelopeReduction {

@@ -48,6 +48,7 @@ import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.core.formatTaskStatusLabel
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.state.WorkspaceTaskActions
+import cc.musedesk.app.state.WorkspaceTaskReducer
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.SheetHandleBar
 import cc.musedesk.app.ui.theme.LocalMuseDeskColors
@@ -77,9 +78,10 @@ fun WorkspaceTaskBoardSheet(
     ) {
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val activeWs = taskState.workspaceId.ifBlank { WorkspaceTaskReducer.normalizeTaskWorkspaceId(state.selectedWorkspaceId) }
                 Column(modifier = Modifier.weight(1f)) {
                     Text("工作区任务看板", color = colors.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Text("空间：${state.workspaceName(state.selectedWorkspaceId)} · 仅宿主机主人可用", color = colors.inkSecondary, fontSize = 12.sp)
+                    Text("空间：${state.workspaceName(activeWs)} · 仅宿主机主人可用", color = colors.inkSecondary, fontSize = 12.sp)
                 }
                 Text(
                     "+ 新建",
@@ -143,7 +145,7 @@ fun WorkspaceTaskBoardSheet(
                             enabled = isConnected && !taskState.saving,
                             onEdit = { editingTask = task },
                             onQuickStatus = { nextStatus ->
-                                actions.upsertTask(task.id, task.threadId, task.title, task.stage, task.ownerAgentId, nextStatus, task.summary)
+                                actions.upsertTask(task.id, task.threadId, task.title, task.stage, task.ownerAgentId, nextStatus, task.summary, task)
                             }
                         )
                     }
@@ -183,7 +185,7 @@ private fun TaskRunCard(
         "queued" -> "running" to "开始"
         "running" -> "review" to "送审"
         "review" -> "done" to "完成"
-        "blocked" -> "running" to "恢复"
+        "blocked" -> if (task.isCircuitBroken) "done" to "标记完成" else "running" to "恢复"
         else -> null
     }
     Column(

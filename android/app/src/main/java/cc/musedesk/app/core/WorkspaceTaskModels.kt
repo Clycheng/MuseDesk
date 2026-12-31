@@ -16,6 +16,7 @@ data class TaskRunItem(
     val qaBounces: Int = 0,
     val maxBounces: Int = 3,
     val artifactPath: String = "",
+    val anchorMsgId: String = "",
     val summary: String = "",
     val updatedAt: Long = 0L,
     val createdAt: Long = 0L
@@ -70,6 +71,7 @@ fun parseTaskRunItem(obj: JSONObject?): TaskRunItem? {
         qaBounces = obj.optInt("qaBounces", 0).coerceAtLeast(0),
         maxBounces = obj.optInt("maxBounces", 3).coerceAtLeast(1),
         artifactPath = obj.optString("artifactPath", "").trim(),
+        anchorMsgId = obj.optString("anchorMsgId", "").trim(),
         summary = obj.optString("summary", "").trim(),
         updatedAt = obj.optLong("updatedAt", 0L),
         createdAt = obj.optLong("createdAt", 0L)

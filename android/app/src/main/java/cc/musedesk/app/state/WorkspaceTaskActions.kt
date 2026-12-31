@@ -1,5 +1,6 @@
 package cc.musedesk.app.state
 
+import cc.musedesk.app.core.TaskRunItem
 import cc.musedesk.app.core.WsConnState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -90,13 +91,15 @@ class WorkspaceTaskActions(
         stage: String,
         ownerAgentId: String,
         status: String,
-        summary: String
+        summary: String,
+        existing: TaskRunItem? = null
     ): Boolean {
         val st = uiState.value
         val cur = st.teamCreateState.tasks
         if (st.isNonOwner || cur.saving) return false
         val wsId = cur.workspaceId.ifBlank { WorkspaceTaskReducer.normalizeTaskWorkspaceId(st.selectedWorkspaceId) }
-        val body = WorkspaceTaskReducer.buildUpsertBody(id, wsId, threadId, title, stage, ownerAgentId, status, summary)
+        val resolvedExisting = existing ?: id.trim().takeIf { it.isNotEmpty() }?.let { tid -> cur.tasks.firstOrNull { it.id == tid } }
+        val body = WorkspaceTaskReducer.buildUpsertBody(id, wsId, threadId, title, stage, ownerAgentId, status, summary, resolvedExisting)
         if (body == null) {
             setError("请填写任务标题并选择所属会话")
             return false
