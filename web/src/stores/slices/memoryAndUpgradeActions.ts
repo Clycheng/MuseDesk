@@ -2,6 +2,15 @@ import { api } from '@/lib/api';
 import { findUpgradeTarget, isUpgradeBusyPhase } from '@/lib/nodeUpgrade';
 import { hostWS } from '@/lib/ws';
 import {
+  applyInstalledSkill,
+  buildCreateWorkspaceWirePayload,
+  buildNextAutoHandoffMemory,
+  buildNodeUpgradeChecking,
+  buildNodeUpgradeError,
+  classifySkillDelete,
+  rollbackAutoHandoffMemory,
+} from '@/stores/slices/memoryAndUpgradeHelpers';
+import {
   clearHandoffTimer,
   clearUpgradeFallbackTimer,
   handoffTimers,
@@ -10,103 +19,58 @@ import {
   upgradeFallbackTimers,
 } from '@/stores/slices/storeHelpers';
 import type { CreateWorkspaceResult, StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
-import { makeDefaultContextHealth } from '@/stores/slices/wireMappers';
-import type { ThreadMemoryState } from '@/types/musedesk';
 
 export type MemoryAndUpgradeActionsSlice = Pick<
   WorkspaceStore,
-  | 'fetchThreadMemory'
-  | 'upsertMemoryItem'
-  | 'deleteMemoryItem'
-  | 'toggleMemoryLock'
-  | 'setMemoryItemStatus'
-  | 'updateWorkspaceConfig'
-  | 'createWorkspace'
-  | 'copyWorkspaceStyle'
-  | 'triggerContextHandoff'
-  | 'setAutoHandoff'
-  | 'installSkill'
-  | 'toggleSkill'
-  | 'deleteSkill'
-  | 'triggerNodeUpgrade'
-  | 'dismissNodeUpgrade'
-  | 'clearNodeUpgradeState'
+  | 'fetchThreadMemory' | 'upsertMemoryItem' | 'deleteMemoryItem'
+  | 'toggleMemoryLock' | 'setMemoryItemStatus' | 'updateWorkspaceConfig'
+  | 'createWorkspace' | 'copyWorkspaceStyle' | 'triggerContextHandoff'
+  | 'setAutoHandoff' | 'installSkill' | 'toggleSkill' | 'deleteSkill'
+  | 'triggerNodeUpgrade' | 'dismissNodeUpgrade' | 'clearNodeUpgradeState'
 >;
+
+function sendThreadMemoryOp(get: StoreGet, threadId: string, action: string, extra: Record<string, unknown>, offlineMsg?: string) {
+  if (!threadId) return;
+  const rawId = resolveRawThreadId(get().threads, threadId);
+  if (!rawId) return;
+  if (!hostWS.send(action, rawId, '', { threadId: rawId, ...extra }) && offlineMsg) get().flash(offlineMsg);
+}
 
 export function createMemoryAndUpgradeActionsSlice(set: StoreSet, get: StoreGet): MemoryAndUpgradeActionsSlice {
   return {
-    fetchThreadMemory: (threadId) => {
-      if (!threadId) return;
-      const rawId = resolveRawThreadId(get().threads, threadId);
-      if (!rawId) return;
-      hostWS.send('memory.get', rawId, '', { threadId: rawId });
-    },
+    fetchThreadMemory: (threadId) => sendThreadMemoryOp(get, threadId, 'memory.get', {}),
 
     upsertMemoryItem: (threadId, payload) => {
-      if (!threadId) return;
       const content = payload.content.trim();
       if (!content) return;
-      const rawId = resolveRawThreadId(get().threads, threadId);
-      if (!rawId) return;
-      const sent = hostWS.send('memory.upsert', rawId, '', {
-        threadId: rawId,
-        ...(payload.id ? { id: payload.id } : {}),
-        slot: payload.slot,
-        content,
-        ...(payload.locked !== undefined ? { locked: payload.locked } : {}),
-      });
-      if (!sent) get().flash('主机当前未在线，无法保存工作记忆');
+      sendThreadMemoryOp(
+        get,
+        threadId,
+        'memory.upsert',
+        { ...(payload.id ? { id: payload.id } : {}), slot: payload.slot, content, ...(payload.locked !== undefined ? { locked: payload.locked } : {}) },
+        '主机当前未在线，无法保存工作记忆',
+      );
     },
 
     deleteMemoryItem: (threadId, id) => {
-      if (!threadId || !id) return;
-      const rawId = resolveRawThreadId(get().threads, threadId);
-      if (!rawId) return;
-      const sent = hostWS.send('memory.delete', rawId, '', { threadId: rawId, id });
-      if (!sent) get().flash('主机当前未在线，无法删除工作记忆');
+      if (id) sendThreadMemoryOp(get, threadId, 'memory.delete', { id }, '主机当前未在线，无法删除工作记忆');
     },
-
     toggleMemoryLock: (threadId, id, locked) => {
-      if (!threadId || !id) return;
-      const rawId = resolveRawThreadId(get().threads, threadId);
-      if (!rawId) return;
-      const sent = hostWS.send('memory.toggleLock', rawId, '', { threadId: rawId, id, locked });
-      if (!sent) get().flash('主机当前未在线，无法修改锁定状态');
+      if (id) sendThreadMemoryOp(get, threadId, 'memory.toggleLock', { id, locked }, '主机当前未在线，无法修改锁定状态');
     },
-
     setMemoryItemStatus: (threadId, id, status) => {
-      if (!threadId || !id) return;
-      const rawId = resolveRawThreadId(get().threads, threadId);
-      if (!rawId) return;
-      const sent = hostWS.send('memory.setStatus', rawId, '', { threadId: rawId, id, status });
-      if (!sent) get().flash('主机当前未在线，无法更新记忆状态');
+      if (id) sendThreadMemoryOp(get, threadId, 'memory.setStatus', { id, status }, '主机当前未在线，无法更新记忆状态');
     },
-
     updateWorkspaceConfig: (payload) => {
-      if (!payload.workspaceId) return;
-      const sent = hostWS.send('workspace.updateConfig', '', '', payload as unknown as Record<string, unknown>);
-      if (!sent) get().flash('主机当前未在线，无法保存空间隔离配置');
+      if (payload.workspaceId && !hostWS.send('workspace.updateConfig', '', '', payload as unknown as Record<string, unknown>)) {
+        get().flash('主机当前未在线，无法保存空间隔离配置');
+      }
     },
 
     createWorkspace: (payload) => {
-      const cleanName = (payload.name || '').trim();
-      const cleanRoot = (payload.rootPath || '').trim();
-      if (!cleanName && !cleanRoot) {
-        return Promise.resolve({ ok: false, error: '请输入空间名称' });
-      }
-      const reqId = payload.requestId?.trim() || `wsc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const switchActive = payload.switchActive !== false;
-      const wireBody: Record<string, unknown> = {
-        name: cleanName,
-        rootPath: cleanRoot,
-        allowedRoots: payload.allowedRoots ?? [],
-        defaultEngine: payload.defaultEngine ?? '',
-        gitAuthorName: payload.gitAuthorName ?? '',
-        gitAuthorEmail: payload.gitAuthorEmail ?? '',
-        accentColor: payload.accentColor ?? '',
-        requestId: reqId,
-        ...(payload.copyStyleFromWorkspaceId ? { copyStyleFromWorkspaceId: payload.copyStyleFromWorkspaceId } : {}),
-      };
+      const prepared = buildCreateWorkspaceWirePayload(payload);
+      if (!prepared.ok) return Promise.resolve({ ok: false, error: prepared.error });
+      const { reqId, switchActive, wireBody } = prepared;
       return new Promise<CreateWorkspaceResult>((resolve) => {
         const timer = setTimeout(() => {
           if (pendingWorkspaceCreates.has(reqId)) {
@@ -115,8 +79,7 @@ export function createMemoryAndUpgradeActionsSlice(set: StoreSet, get: StoreGet)
           }
         }, 10_000);
         pendingWorkspaceCreates.set(reqId, { switchActive, resolve, timer });
-        const sent = hostWS.send('workspace.create', '', '', wireBody);
-        if (!sent) {
+        if (!hostWS.send('workspace.create', '', '', wireBody)) {
           clearTimeout(timer);
           pendingWorkspaceCreates.delete(reqId);
           const err = '主机当前未在线，无法创建空间';
@@ -127,9 +90,9 @@ export function createMemoryAndUpgradeActionsSlice(set: StoreSet, get: StoreGet)
     },
 
     copyWorkspaceStyle: (payload) => {
-      if (!payload.sourceWorkspaceId || !payload.targetWorkspaceId) return;
-      const sent = hostWS.send('workspace.copyStyle', '', '', payload as unknown as Record<string, unknown>);
-      if (!sent) get().flash('主机当前未在线，无法复制风格快照');
+      if (payload.sourceWorkspaceId && payload.targetWorkspaceId && !hostWS.send('workspace.copyStyle', '', '', payload as unknown as Record<string, unknown>)) {
+        get().flash('主机当前未在线，无法复制风格快照');
+      }
     },
 
     triggerContextHandoff: (threadId) => {
@@ -138,8 +101,7 @@ export function createMemoryAndUpgradeActionsSlice(set: StoreSet, get: StoreGet)
       if (!rawId) return;
       clearHandoffTimer(threadId);
       set({ handoffLoading: { ...get().handoffLoading, [threadId]: true } });
-      const sent = hostWS.send('memory.handoff', rawId, '', { threadId: rawId, reason: 'manual' });
-      if (!sent) {
+      if (!hostWS.send('memory.handoff', rawId, '', { threadId: rawId, reason: 'manual' })) {
         set({ handoffLoading: { ...get().handoffLoading, [threadId]: false } });
         get().flash('主机当前未在线，暂时无法整理对话记忆');
         return;
@@ -156,18 +118,10 @@ export function createMemoryAndUpgradeActionsSlice(set: StoreSet, get: StoreGet)
       if (!threadId) return false;
       const rawId = resolveRawThreadId(get().threads, threadId);
       if (!rawId) return false;
-      const prevMemories = get().threadMemories;
-      const existing = prevMemories[threadId];
-      const nextState: ThreadMemoryState = existing
-        ? { ...existing, health: { ...existing.health, autoHandoff: enabled } }
-        : { threadId: rawId, items: [], epochs: [], health: { ...makeDefaultContextHealth(rawId), autoHandoff: enabled } };
-      set({ threadMemories: { ...prevMemories, [threadId]: nextState } });
-      const sent = hostWS.send('memory.setAutoHandoff', rawId, '', { threadId: rawId, enabled });
-      if (!sent) {
-        const rolledBack = { ...get().threadMemories };
-        if (existing) rolledBack[threadId] = existing;
-        else delete rolledBack[threadId];
-        set({ threadMemories: rolledBack });
+      const { existing, nextMemories } = buildNextAutoHandoffMemory(get().threadMemories, threadId, rawId, enabled);
+      set({ threadMemories: nextMemories });
+      if (!hostWS.send('memory.setAutoHandoff', rawId, '', { threadId: rawId, enabled })) {
+        set({ threadMemories: rollbackAutoHandoffMemory(get().threadMemories, threadId, existing) });
         get().flash('主机当前未在线，暂时无法修改自动整理设置');
         return false;
       }
@@ -182,14 +136,8 @@ export function createMemoryAndUpgradeActionsSlice(set: StoreSet, get: StoreGet)
         get().flash(r.data.message || '安装失败');
         return false;
       }
-      const sk = r.data.skill;
-      set({
-        skills: [
-          { name: sk.name, source: sk.source, description: sk.description, enabled: sk.enabled !== false },
-          ...get().skills.filter((x) => x.name !== sk.name),
-        ],
-      });
-      get().flash(`已安装并同步 ${sk.name}`);
+      set({ skills: applyInstalledSkill(get().skills, r.data.skill) });
+      get().flash(`已安装并同步 ${r.data.skill.name}`);
       return true;
     },
 
@@ -203,8 +151,7 @@ export function createMemoryAndUpgradeActionsSlice(set: StoreSet, get: StoreGet)
     },
 
     deleteSkill: async (name) => {
-      const target = get().skills.find((s) => s.name === name && s.source !== 'official' && !s.readonly);
-      const officialOnly = !target && get().skills.some((s) => s.name === name && (s.source === 'official' || s.readonly));
+      const { target, officialOnly } = classifySkillDelete(get().skills, name);
       if (officialOnly) {
         get().flash('官方内置技能为只读资源，仅支持关闭，无法删除');
         return;
@@ -224,49 +171,28 @@ export function createMemoryAndUpgradeActionsSlice(set: StoreSet, get: StoreGet)
       if (prev && isUpgradeBusyPhase(prev.phase)) return;
       const target = findUpgradeTarget(host, get().downloadsManifest);
       const targetVersion = target?.targetVersion || get().downloadsManifest?.version || '';
-      const sent = hostWS.send('node.upgrade', '', '', {});
-      if (!sent) {
-        set({
-          nodeUpgrades: {
-            ...get().nodeUpgrades,
-            [hostId]: {
-              phase: 'error',
-              targetVersion,
-              currentVersion: host.nodeVersion,
-              code: 'host_offline',
-              message: 'Host is offline',
-              updatedAt: Date.now(),
-            },
-          },
+      if (!hostWS.send('node.upgrade', '', '', {})) {
+        const errState = buildNodeUpgradeError({
+          targetVersion, currentVersion: host.nodeVersion, code: 'host_offline', message: 'Host is offline',
         });
+        set({ nodeUpgrades: { ...get().nodeUpgrades, [hostId]: errState } });
         return;
       }
       const nextDismissed = { ...get().dismissedUpgrades };
       delete nextDismissed[hostId];
       set({
         dismissedUpgrades: nextDismissed,
-        nodeUpgrades: {
-          ...get().nodeUpgrades,
-          [hostId]: { phase: 'checking', targetVersion, currentVersion: host.nodeVersion, percent: 0, updatedAt: Date.now() },
-        },
+        nodeUpgrades: { ...get().nodeUpgrades, [hostId]: buildNodeUpgradeChecking(targetVersion, host.nodeVersion) },
       });
       clearUpgradeFallbackTimer(hostId);
       upgradeFallbackTimers[hostId] = window.setTimeout(() => {
         delete upgradeFallbackTimers[hostId];
         const cur = get().nodeUpgrades[hostId];
         if (cur && cur.phase === 'checking') {
-          set({
-            nodeUpgrades: {
-              ...get().nodeUpgrades,
-              [hostId]: {
-                ...cur,
-                phase: 'error',
-                code: 'unsupported',
-                message: 'Node did not respond to node.upgrade (legacy version)',
-                updatedAt: Date.now(),
-              },
-            },
+          const timeoutErr = buildNodeUpgradeError({
+            prev: cur, code: 'unsupported', message: 'Node did not respond to node.upgrade (legacy version)',
           });
+          set({ nodeUpgrades: { ...get().nodeUpgrades, [hostId]: timeoutErr } });
         }
       }, 12000);
     },
