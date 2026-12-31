@@ -74,7 +74,7 @@ func isPathWithinChannelRoots(realPath string, allowedRoots []string) bool {
 	return false
 }
 
-func extractPrioritizedChannelMedia(text string, existing []outboundMediaItem, allowedRoots []string, enforceRoots bool) []outboundMediaItem {
+func collectChannelMediaCandidates(text string, existing []outboundMediaItem) []outboundMediaItem {
 	candidates := append(append([]outboundMediaItem(nil), existing...), extractFileLinksFromText(text)...)
 	for _, m := range reChannelMarkdownImg.FindAllStringSubmatch(text, -1) {
 		if p := decodeChannelPath(m[2]); filepath.IsAbs(p) && isChannelImageExt(p, "") {
@@ -86,28 +86,47 @@ func extractPrioritizedChannelMedia(text string, existing []outboundMediaItem, a
 			candidates = append(candidates, outboundMediaItem{Path: p, Name: filepath.Base(p)})
 		}
 	}
+	return candidates
+}
+
+func resolveSafeChannelMediaItem(it outboundMediaItem, seen map[string]bool, allowedRoots []string, enforceRoots bool) (outboundMediaItem, bool, bool) {
+	p := decodeChannelPath(it.Path)
+	if p == "" || strings.ContainsRune(p, '\x00') || !filepath.IsAbs(p) {
+		return outboundMediaItem{}, false, false
+	}
+	cleanP := filepath.Clean(p)
+	realP, err := filepath.EvalSymlinks(cleanP)
+	if err != nil || seen[realP] || isBlockedChannelFilePath(cleanP) || isBlockedChannelFilePath(realP) {
+		return outboundMediaItem{}, false, false
+	}
+	if enforceRoots && !isPathWithinChannelRoots(realP, allowedRoots) {
+		return outboundMediaItem{}, false, false
+	}
+	if st, err := os.Stat(realP); err != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > maxChannelMediaBytes {
+		return outboundMediaItem{}, false, false
+	}
+	seen[realP] = true
+	name := strings.TrimSpace(it.Name)
+	if name == "" || !strings.EqualFold(filepath.Ext(name), filepath.Ext(realP)) {
+		name = filepath.Base(realP)
+	}
+	item := outboundMediaItem{Path: realP, Name: name, MimeType: it.MimeType}
+	if isChannelImageExt(realP, "") {
+		return item, true, true
+	}
+	return item, false, isChannelDeliverableExt(filepath.Ext(realP))
+}
+
+func extractPrioritizedChannelMedia(text string, existing []outboundMediaItem, allowedRoots []string, enforceRoots bool) []outboundMediaItem {
 	seen, images, docs := map[string]bool{}, make([]outboundMediaItem, 0, 4), make([]outboundMediaItem, 0, 2)
-	for _, it := range candidates {
-		p := decodeChannelPath(it.Path)
-		cleanP := filepath.Clean(p)
-		realP, err := filepath.EvalSymlinks(cleanP)
-		if p == "" || strings.ContainsRune(p, '\x00') || !filepath.IsAbs(p) || err != nil || seen[realP] ||
-			isBlockedChannelFilePath(cleanP) || isBlockedChannelFilePath(realP) ||
-			(enforceRoots && !isPathWithinChannelRoots(realP, allowedRoots)) {
+	for _, it := range collectChannelMediaCandidates(text, existing) {
+		item, isImg, ok := resolveSafeChannelMediaItem(it, seen, allowedRoots, enforceRoots)
+		if !ok {
 			continue
 		}
-		if st, err := os.Stat(realP); err != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > maxChannelMediaBytes {
-			continue
-		}
-		seen[realP] = true
-		name := strings.TrimSpace(it.Name)
-		if name == "" || !strings.EqualFold(filepath.Ext(name), filepath.Ext(realP)) {
-			name = filepath.Base(realP)
-		}
-		item := outboundMediaItem{Path: realP, Name: name, MimeType: it.MimeType}
-		if isChannelImageExt(realP, "") {
+		if isImg {
 			images = append(images, item)
-		} else if isChannelDeliverableExt(filepath.Ext(realP)) {
+		} else {
 			docs = append(docs, item)
 		}
 	}

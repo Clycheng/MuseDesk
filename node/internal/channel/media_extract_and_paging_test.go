@@ -37,7 +37,7 @@ func TestChannelMediaExtractionBeyond8LinksAndAllowlist(t *testing.T) {
 
 	var sb strings.Builder
 	for i := 1; i <= 10; i++ {
-		sb.WriteString(fmt.Sprintf("[src%d.go](file://%s/src%d.go)\n", i, wsDir, i))
+		fmt.Fprintf(&sb, "[src%d.go](file://%s/src%d.go)\n", i, wsDir, i)
 	}
 	cnShot := filepath.Join(wsDir, "验收 截图", "图1.png")
 	writeTestPNG(t, cnShot)
@@ -76,7 +76,7 @@ func TestGroupConcludedUnreadFallbackAndViewImagePaging(t *testing.T) {
 	for i := 1; i <= 6; i++ {
 		p := filepath.Join(wsDir, fmt.Sprintf("shot-%d.png", i))
 		writeTestPNG(t, p)
-		sb.WriteString(fmt.Sprintf("[shot-%d.png](file://%s)\n", i, p))
+		fmt.Fprintf(&sb, "[shot-%d.png](file://%s)\n", i, p)
 	}
 	report := sb.String()
 
