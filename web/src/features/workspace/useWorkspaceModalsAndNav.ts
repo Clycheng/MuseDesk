@@ -19,7 +19,19 @@ export function useWorkspaceModalsAndNav() {
   } = store;
 
   const [search, setSearch] = useState('');
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ url: string; urls: string[]; index: number } | null>(null);
+  const lightboxUrl = lightbox?.url ?? null;
+  const openLightbox = (url: string, urls?: string[], activeIndex?: number) => {
+    const list = urls && urls.length > 0 ? urls : [url];
+    const idx =
+      typeof activeIndex === 'number' && activeIndex >= 0 && activeIndex < list.length
+        ? activeIndex
+        : Math.max(0, list.indexOf(url));
+    setLightbox({ url: list[idx] || url, urls: list, index: idx });
+  };
+  const setLightboxUrl = (url: string | null) => (url ? openLightbox(url) : setLightbox(null));
+  const selectLightboxIndex = (idx: number) =>
+    setLightbox((cur) => (cur && idx >= 0 && idx < cur.urls.length ? { ...cur, url: cur.urls[idx], index: idx } : cur));
   const [sbOpen, setSbOpen] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
   const [hostMenuOpen, setHostMenuOpen] = useState(false);
@@ -55,13 +67,6 @@ export function useWorkspaceModalsAndNav() {
   const [highlightedStepId, setHighlightedStepId] = useState<string | null>(null);
   const [workflowPromptMode, setWorkflowPromptMode] = useState<Record<string, 'revise' | 'supplement'>>({});
   const isSimple = uiMode === 'simple';
-
-  useEffect(() => {
-    if (!lightboxUrl) return;
-    const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') setLightboxUrl(null); };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightboxUrl]);
 
   useEffect(() => {
     if (!mobileMoreOpen) return;
@@ -214,7 +219,9 @@ export function useWorkspaceModalsAndNav() {
   };
 
   return {
-    search, setSearch, lightboxUrl, setLightboxUrl, sbOpen, setSbOpen, plusOpen, setPlusOpen,
+    search, setSearch, lightboxUrl, setLightboxUrl, openLightbox,
+    lightboxUrls: lightbox?.urls ?? [], lightboxIndex: lightbox?.index ?? 0, selectLightboxIndex,
+    sbOpen, setSbOpen, plusOpen, setPlusOpen,
     hostMenuOpen, setHostMenuOpen, mobileMoreOpen, setMobileMoreOpen, agentModal, setAgentModal,
     talentStudioOpen, setTalentStudioOpen, groupModal, setGroupModal, archiveModal, setArchiveModal,
     docsOpen, setDocsOpen, showMemory, setShowMemory, mediaOpen, setMediaOpen, channelsOpen, setChannelsOpen,

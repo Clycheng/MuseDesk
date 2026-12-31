@@ -48,7 +48,7 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
   useEffect(() => () => clearCopiedStartTimer(copiedStartTimerRef), []);
   const {
     user, agents, threads, skills, flashText, wsStatus, probingEngines, creatingGroup,
-    createGroupError, workspaces, archiveStats, archiveSessions, attachmentCache,
+    createGroupError, workspaces, archiveStats, archiveSessions, attachmentCache, localImageCache,
     attachmentTextCache, attachmentLoading, queuedMessages, notifyLevel,
     syncServer, selectThread, flash, sendMessage, removeQueuedMessage, clearThreadQueue,
     steerThreadNow, createAgent, switchAgentEngine, setAgentPermission, createGroup,
@@ -274,15 +274,15 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
               highlightedStepId={nav.highlightedStepId}
               expandedApprovals={nav.expandedApprovals}
               setExpandedApprovals={nav.setExpandedApprovals}
-              attachmentCache={attachmentCache}
+              attachmentCache={attachmentCache} localImageCache={localImageCache}
               attachmentTextCache={attachmentTextCache}
               attachmentLoading={attachmentLoading}
               agentById={nav.agentById}
               isHiddenCompletedApproval={isHiddenCompletedApproval}
               onRequestAttachmentPreview={requestAttachmentPreview}
-              onOpenLightbox={nav.setLightboxUrl}
+              onOpenLightbox={nav.openLightbox}
               onOpenInlineFilePreview={openInlineFilePreview}
-              onOpenLocalImage={(p) => openLocalImage(p)}
+              onOpenLocalImage={(p, list) => openLocalImage(p, list)}
               onOpenLocalFile={(p) => openLocalFile(p)}
               onDownloadLocalFile={(p, name) => downloadLocalFile(p, name)}
               onOpenMemory={() => { fetchThreadMemory(activeThread.id); nav.setShowMemory(true); }}
@@ -338,7 +338,7 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
           onSetAgentPermission={setAgentPermission}
           onSwitchAgentEngine={switchAgentEngine}
           onOpenEnginesModal={() => nav.setEnginesModal(true)}
-          onOpenLightbox={nav.setLightboxUrl}
+          onOpenLightbox={nav.openLightbox}
         />
       )}
     </main>
