@@ -1,12 +1,92 @@
-// @vitest-environment jsdom
-import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/lib/i18n', () => ({
+  useT: () => ({
+    locale: 'zh-CN' as const,
+    setLocale: vi.fn(),
+    t: (k: string) => k,
+    pick: (zh: string, _en: string) => zh,
+  }),
+}));
+
+vi.mock('framer-motion', () => ({
+  motion: {
+    div: (props: Record<string, unknown>) => ({ $$typeof: Symbol.for('react.transitional.element'), type: 'div', key: null, props }),
+  },
+}));
+
+vi.mock('react', async () => {
+  const actual = await vi.importActual<typeof import('react')>('react');
+  return {
+    ...actual,
+    useState: (initial: unknown) => [typeof initial === 'function' ? (initial as () => unknown)() : initial, vi.fn()],
+    useRef: (initial: unknown) => ({ current: initial }),
+    useMemo: <T,>(fn: () => T) => fn(),
+    useCallback: <T,>(fn: T) => fn,
+    useEffect: () => {},
+  };
+});
+
+const mockStoreState = {
+  loadingOlderByThread: {} as Record<string, boolean>,
+  fetchThreadMessages: vi.fn(),
+  runtimeRecoveryByThread: {} as Record<string, unknown>,
+  sendRuntimeResume: vi.fn(),
+  clearRuntimeStall: vi.fn(),
+  switchGroupToExecutionAndContinue: vi.fn(),
+  pendingDraftsByHost: {} as Record<string, unknown[]>,
+  draftActionBusyById: {} as Record<string, boolean>,
+  approveDraftPlan: vi.fn(),
+  rejectDraftPlan: vi.fn(),
+};
+
+vi.mock('@/stores/useWorkspaceStore', () => ({
+  useWorkspaceStore: <T,>(selector: (s: typeof mockStoreState) => T) => selector(mockStoreState),
+}));
+
 import { ChatMessageFeed, type ChatMessageFeedProps } from '@/features/chat/ChatMessageFeed';
-import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Agent, ChatMessage, Host, Thread, WorkflowState } from '@/types/musedesk';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+type AnyEl = ReactElement<Record<string, unknown>>;
+
+function expand(node: ReactNode): ReactNode {
+  if (node == null || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') return node;
+  if (Array.isArray(node)) return node.map(expand);
+  if (!isValidElement(node)) return node;
+  const el = node as AnyEl;
+  if (typeof el.type === 'function') {
+    const rendered = (el.type as (p: Record<string, unknown>) => ReactNode)(el.props);
+    return expand(rendered);
+  }
+  const children = el.props?.children as ReactNode;
+  return children !== undefined ? { ...el, props: { ...el.props, children: expand(children) } } : el;
+}
+
+function findAll(node: ReactNode, pred: (el: AnyEl) => boolean): AnyEl[] {
+  const out: AnyEl[] = [];
+  const walk = (n: ReactNode) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) {
+      n.forEach(walk);
+      return;
+    }
+    if (isValidElement(n)) {
+      const el = n as AnyEl;
+      if (pred(el)) out.push(el);
+      if (el.props?.children !== undefined) walk(el.props.children as ReactNode);
+    }
+  };
+  walk(node);
+  return out;
+}
+
+function textOf(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (isValidElement(node)) return textOf((node as AnyEl).props?.children as ReactNode);
+  return '';
+}
 
 const OWNER_HOST: Host = {
   id: 'h1',
@@ -20,11 +100,7 @@ const OWNER_HOST: Host = {
   usage: {},
 };
 
-const SHARED_HOST: Host = {
-  ...OWNER_HOST,
-  id: 'h2',
-  accessRole: 'member',
-};
+const SHARED_HOST: Host = { ...OWNER_HOST, id: 'h2', accessRole: 'member' };
 
 const AGENT_A: Agent = {
   id: 'h1:a1',
@@ -95,43 +171,32 @@ function makeBaseProps(overrides: Partial<ChatMessageFeedProps> = {}): ChatMessa
   };
 }
 
-describe('ChatMessageFeed', () => {
-  let container: HTMLDivElement;
-  let root: Root;
-  let origFetchThreadMessages: ReturnType<typeof useWorkspaceStore.getState>['fetchThreadMessages'];
+function renderFeed(props: ChatMessageFeedProps): ReactNode {
+  return expand(<ChatMessageFeed {...props} />);
+}
 
+describe('ChatMessageFeed (pure Node Vitest)', () => {
   beforeEach(() => {
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-    origFetchThreadMessages = useWorkspaceStore.getState().fetchThreadMessages;
-    useWorkspaceStore.setState({ loadingOlderByThread: {} });
+    vi.stubGlobal('window', { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout });
+    mockStoreState.loadingOlderByThread = {};
+    mockStoreState.fetchThreadMessages = vi.fn();
   });
 
   afterEach(() => {
-    act(() => {
-      root.unmount();
-    });
-    container.remove();
-    useWorkspaceStore.setState({ fetchThreadMessages: origFetchThreadMessages, loadingOlderByThread: {} });
+    vi.unstubAllGlobals();
+    mockStoreState.loadingOlderByThread = {};
   });
 
   it('renders all 6 data-testids, routes file-ref clicks, handles pin-constraint visibility, and loads older messages by oldestDbId', () => {
     const fetchSpy = vi.fn();
-    useWorkspaceStore.setState({ fetchThreadMessages: fetchSpy });
+    mockStoreState.fetchThreadMessages = fetchSpy;
 
     const onOpenLocalImage = vi.fn();
     const onOpenLocalFile = vi.fn();
     const onPinConstraint = vi.fn();
 
     const messages: ChatMessage[] = [
-      {
-        id: 'sys_tools',
-        dbId: 101,
-        from: 'system',
-        text: '当前模型不支持工具调用，已降级为纯文本模式',
-        ts: 1000,
-      },
+      { id: 'sys_tools', dbId: 101, from: 'system', text: '当前模型不支持工具调用，已降级为纯文本模式', ts: 1000 },
       {
         id: 'u_msg_1',
         dbId: 102,
@@ -152,55 +217,41 @@ describe('ChatMessageFeed', () => {
       onPinConstraint,
     });
 
-    act(() => {
-      root.render(<ChatMessageFeed {...props} />);
-    });
+    const tree = renderFeed(props);
+    const byTestId = (id: string) => findAll(tree, (el) => el.props['data-testid'] === id);
 
-    expect(container.querySelector('[data-testid="load-older-messages-btn"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="tools-degraded-notice"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="new-messages-divider"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="user-sender-badge"]')).not.toBeNull();
+    expect(byTestId('load-older-messages-btn')).toHaveLength(1);
+    expect(byTestId('tools-degraded-notice')).toHaveLength(1);
+    expect(byTestId('new-messages-divider')).toHaveLength(1);
+    expect(byTestId('user-sender-badge')).toHaveLength(1);
 
-    const userRow = container.querySelector('[data-testid="chat-user-message"]') as HTMLElement | null;
-    expect(userRow).not.toBeNull();
-    expect(userRow?.getAttribute('data-message-id')).toBe('u_msg_1');
-    expect(userRow?.getAttribute('data-message-db-id')).toBe('102');
-    expect(userRow?.getAttribute('data-sender-role')).toBe('member');
-    expect(userRow?.getAttribute('data-client-msg-id')).toBe('cid-99');
+    const userRow = byTestId('chat-user-message')[0];
+    expect(userRow).toBeDefined();
+    expect(userRow.props['data-message-id']).toBe('u_msg_1');
+    expect(userRow.props['data-message-db-id']).toBe(102);
+    expect(userRow.props['data-sender-role']).toBe('member');
+    expect(userRow.props['data-client-msg-id']).toBe('cid-99');
 
-    const pills = Array.from(container.querySelectorAll('[data-testid="message-file-ref-pill"]')) as HTMLButtonElement[];
+    const pills = byTestId('message-file-ref-pill');
     expect(pills).toHaveLength(2);
-    act(() => {
-      pills[0].click();
-      pills[1].click();
-    });
+    (pills[0].props.onClick as () => void)();
+    (pills[1].props.onClick as () => void)();
     expect(onOpenLocalImage).toHaveBeenCalledWith('/tmp/design.png');
     expect(onOpenLocalFile).toHaveBeenCalledWith('/tmp/spec.md');
 
-    const pinBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('固定记忆'));
+    const pinBtn = findAll(tree, (el) => el.type === 'button' && textOf(el).includes('固定记忆'))[0];
     expect(pinBtn).toBeDefined();
-    act(() => {
-      pinBtn?.click();
-    });
+    (pinBtn.props.onClick as () => void)();
     expect(onPinConstraint).toHaveBeenCalledWith('请 @前端工程师 核对');
 
-    const loadOlderBtn = container.querySelector('[data-testid="load-older-messages-btn"]') as HTMLButtonElement;
-    act(() => {
-      loadOlderBtn.click();
-    });
+    (byTestId('load-older-messages-btn')[0].props.onClick as () => void)();
     expect(fetchSpy).toHaveBeenCalledWith('h1:g1', { beforeId: 101, limit: 30 });
 
-    // isSimple hides pin button
-    act(() => {
-      root.render(<ChatMessageFeed {...props} isSimple uiMode="simple" />);
-    });
-    expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent?.includes('固定记忆'))).toBe(false);
+    const simpleTree = renderFeed({ ...props, isSimple: true, uiMode: 'simple' });
+    expect(findAll(simpleTree, (el) => el.type === 'button' && textOf(el).includes('固定记忆'))).toHaveLength(0);
 
-    // isSharedMemberHost also hides pin button in geek mode
-    act(() => {
-      root.render(<ChatMessageFeed {...props} activeHost={SHARED_HOST} isSimple={false} uiMode="geek" />);
-    });
-    expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent?.includes('固定记忆'))).toBe(false);
+    const sharedTree = renderFeed({ ...props, activeHost: SHARED_HOST, isSimple: false, uiMode: 'geek' });
+    expect(findAll(sharedTree, (el) => el.type === 'button' && textOf(el).includes('固定记忆'))).toHaveLength(0);
   });
 
   it('marks trailing relay-paused pill as active red and clears red state after a follow-up user message', () => {
@@ -212,18 +263,12 @@ describe('ChatMessageFeed', () => {
       ts: 1000,
     };
 
-    act(() => {
-      root.render(<ChatMessageFeed {...makeBaseProps({ activeThread: makeThread([relayPauseMsg]) })} />);
-    });
-    expect(container.querySelector('[data-relay-paused-card="true"]')).not.toBeNull();
+    const redTree = renderFeed(makeBaseProps({ activeThread: makeThread([relayPauseMsg]) }));
+    expect(findAll(redTree, (el) => el.props['data-relay-paused-card'] === 'true')).toHaveLength(1);
 
     const followUpUser: ChatMessage = { id: 'u_after', from: 'user', text: '继续执行', ts: 2000 };
-    act(() => {
-      root.render(
-        <ChatMessageFeed {...makeBaseProps({ activeThread: makeThread([relayPauseMsg, followUpUser]) })} />,
-      );
-    });
-    expect(container.querySelector('[data-relay-paused-card="true"]')).toBeNull();
+    const clearedTree = renderFeed(makeBaseProps({ activeThread: makeThread([relayPauseMsg, followUpUser]) }));
+    expect(findAll(clearedTree, (el) => el.props['data-relay-paused-card'] === 'true')).toHaveLength(0);
   });
 
   it('folds consecutive workflow process messages with in-batch unread divider and wires deliverable approval actions', () => {
@@ -267,48 +312,32 @@ describe('ChatMessageFeed', () => {
     const messages: ChatMessage[] = [
       { id: 'p1', from: AGENT_A.id, text: '步骤一进行中', ts: 1100, workflowMeta: { kind: 'process', stepId: 'step1', runRound: 1, stepIndex: 0, stepTitle: '需求确认' } },
       { id: 'p2', from: AGENT_A.id, text: '补充修订', ts: 1200, workflowMeta: { kind: 'review_reject', stepId: 'step1', runRound: 1, stepIndex: 0, stepTitle: '需求确认' } },
-      {
-        id: 'd1',
-        from: AGENT_A.id,
-        text: '交付物已提交',
-        ts: 1500,
-        workflowMeta: { kind: 'deliverable', stepId: 'step1', deliverableId: 'deliv1', runRound: 1, stepIndex: 0, stepTitle: '需求确认' },
-      },
+      { id: 'd1', from: AGENT_A.id, text: '交付物已提交', ts: 1500, workflowMeta: { kind: 'deliverable', stepId: 'step1', deliverableId: 'deliv1', runRound: 1, stepIndex: 0, stepTitle: '需求确认' } },
     ];
 
-    act(() => {
-      root.render(
-        <ChatMessageFeed
-          {...makeBaseProps({
-            activeThread: makeThread(messages, { workflow }),
-            isSimple: true,
-            uiMode: 'simple',
-            sessionDividerAnchor: { threadId: 'h1:g1', firstUnreadMsgId: 'p2' },
-            onWorkflowAction,
-            onSetWorkflowPromptMode,
-          })}
-        />,
-      );
-    });
+    const tree = renderFeed(
+      makeBaseProps({
+        activeThread: makeThread(messages, { workflow }),
+        isSimple: true,
+        uiMode: 'simple',
+        sessionDividerAnchor: { threadId: 'h1:g1', firstUnreadMsgId: 'p2' },
+        onWorkflowAction,
+        onSetWorkflowPromptMode,
+      }),
+    );
 
-    // Unread divider surfaced right before the folded process batch
-    expect(container.querySelector('[data-testid="new-messages-divider"]')).not.toBeNull();
-    // Deliverable card rendered with approval card actions
-    expect(container.textContent).toContain('PRD 终稿');
+    expect(findAll(tree, (el) => el.props['data-testid'] === 'new-messages-divider')).toHaveLength(1);
+    expect(textOf(tree)).toContain('PRD 终稿');
 
-    const approveBtn = container.querySelector('[data-testid="workflow-approve-btn"]') as HTMLButtonElement | null;
-    const reviseBtn = container.querySelector('[data-testid="workflow-revise-btn"]') as HTMLButtonElement | null;
-    expect(approveBtn).not.toBeNull();
-    expect(reviseBtn).not.toBeNull();
+    const approveBtn = findAll(tree, (el) => el.props['data-testid'] === 'workflow-approve-btn')[0];
+    const reviseBtn = findAll(tree, (el) => el.props['data-testid'] === 'workflow-revise-btn')[0];
+    expect(approveBtn).toBeDefined();
+    expect(reviseBtn).toBeDefined();
 
-    act(() => {
-      reviseBtn?.click();
-    });
+    (reviseBtn.props.onClick as () => void)();
     expect(onSetWorkflowPromptMode).toHaveBeenCalledWith('revise');
 
-    act(() => {
-      approveBtn?.click();
-    });
+    (approveBtn.props.onClick as () => void)();
     expect(onSetWorkflowPromptMode).toHaveBeenCalledWith(null);
     expect(onWorkflowAction).toHaveBeenCalledWith('h1:g1', 'approve');
   });
