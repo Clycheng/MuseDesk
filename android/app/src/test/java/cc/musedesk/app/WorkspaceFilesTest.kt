@@ -145,7 +145,7 @@ class WorkspaceFilesTest {
 
             val isoActions = WorkspaceFilesActions(scope, { t, _, _, _ -> isoSent.add(t); true }, MutableStateFlow(isolated))
             assertTrue(isoActions.openBrowser("/tenants/t1"))
-            assertEquals(listOf("fs.list"), isoSent)
+            assertEquals(listOf("fs.list", "fs.shortcuts"), isoSent)
         } finally {
             scope.cancel()
         }

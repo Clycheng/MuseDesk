@@ -1,7 +1,10 @@
 package cc.musedesk.app.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,11 +38,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.AgentGenesisPhase
+import cc.musedesk.app.core.GENESIS_MAX_FILES
 import cc.musedesk.app.core.WsConnState
+import cc.musedesk.app.core.formatFileSizeBytes
 import cc.musedesk.app.core.formatGenesisActLabel
 import cc.musedesk.app.state.AgentGenesisActions
 import cc.musedesk.app.state.MuseDeskUiState
@@ -59,9 +66,13 @@ fun AgentGenesisSheet(
 ) {
     if (state.isNonOwner) return
     val colors = LocalMuseDeskColors.current
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val g = state.teamCreateState.genesis
     val isConnected = state.wsState == WsConnState.CONNECTED
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) actions.uploadMaterialFromUri(context, uri)
+    }
 
     val initialSeq = remember { g.lastConfirmedSeq }
 
@@ -133,9 +144,36 @@ fun AgentGenesisSheet(
                             }
                         }
                     }
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("参考资料（${g.uploadedFiles.size}/$GENESIS_MAX_FILES，支持 md/txt/pdf/docx 等）", color = colors.inkSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        TextButton(
+                            onClick = { filePicker.launch(arrayOf("*/*")) },
+                            enabled = isConnected && !g.uploading && g.uploadedFiles.size < GENESIS_MAX_FILES
+                        ) { Text(if (g.uploading) "上传中…" else "+ 添加资料", color = colors.accent, fontSize = 12.sp) }
+                    }
+                    if (g.uploadError.isNotBlank()) {
+                        Text(g.uploadError, color = colors.danger, fontSize = 11.sp)
+                    }
+                    if (g.uploadedFiles.isNotEmpty()) {
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            g.uploadedFiles.forEach { f ->
+                                val statusTag = if (f.done) formatFileSizeBytes(f.totalSize) else "上传中…"
+                                Row(
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(colors.bgSecondaryFill).padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text("${f.fileName} ($statusTag)", color = colors.inkPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (!g.uploading) {
+                                        Text("×", color = colors.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { actions.removeUploadedFile(f.fileId) })
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Button(
                         onClick = { actions.startGenesis(g.prompt, g.selectedEngine) },
-                        enabled = isConnected && g.prompt.trim().isNotEmpty(),
+                        enabled = isConnected && !g.uploading && (g.prompt.trim().isNotEmpty() || g.uploadedFiles.any { it.done }),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
                         modifier = Modifier.fillMaxWidth().height(46.dp)

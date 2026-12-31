@@ -16,6 +16,7 @@ object WorkspaceFilesReducer {
     fun isFilesEnvelope(type: String): Boolean =
         type == "fs.list.result" ||
             type == "fs.readFile.result" ||
+            type == "fs.shortcuts.result" ||
             type == "fs.readImage.result" ||
             type == "attachment.read.result" ||
             type == "message.steps.result" ||
@@ -42,8 +43,15 @@ object WorkspaceFilesReducer {
         return when (type) {
             "fs.list.result" -> reduceListResult(state, cur, body)
             "fs.readFile.result" -> reduceReadFileResult(state, cur, body)
+            "fs.shortcuts.result" -> reduceShortcutsResult(state, cur, body)
             else -> EnvelopeReduction(state)
         }
+    }
+
+    private fun reduceShortcutsResult(state: MuseDeskUiState, cur: WorkspaceFilesState, body: JSONObject): EnvelopeReduction {
+        val parsed = parseFsListResult(body)
+        if (!parsed.ok || parsed.shortcuts.isEmpty()) return EnvelopeReduction(state)
+        return EnvelopeReduction(state.copy(filesState = cur.copy(shortcuts = parsed.shortcuts)))
     }
 
     private fun reduceListResult(
