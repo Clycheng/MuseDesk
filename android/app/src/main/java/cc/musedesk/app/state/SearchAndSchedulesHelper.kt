@@ -68,6 +68,9 @@ object SearchAndSchedulesHelper {
         "eval.list.result", "eval.get.result", "eval.start.result",
         "eval.started", "eval.completed" ->
             EvalCenterReducer.reduceEvalEnvelope(state, type, body)
+        "factpack.result", "org.whitelist.list.result",
+        "org.whitelist.updated", "org.whitelist.set.result" ->
+            OrgGovernanceReducer.reduceOrgGovEnvelope(state, type, body)
         "agent.updated", "agent.deleted", "group.updated", "group.deleted" -> TeamCreateHelper.reduceTeamManageEnvelope(state, type, body)
         "memory.state", "memory.handoff.result" -> ThreadMemoryHelper.reduceMemoryEnvelope(state, type, body)
         "workspace.diff.result" -> WorkspaceDiffReducer.reduceDiffResult(state, body, envThreadId)
