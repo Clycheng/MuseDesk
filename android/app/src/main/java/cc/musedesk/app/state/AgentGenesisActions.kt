@@ -157,7 +157,7 @@ class AgentGenesisActions(
         if (st.wsState != WsConnState.CONNECTED) {
             cancelAllJobs()
             uiState.update {
-                it.copy(teamCreateState = it.teamCreateState.copy(genesis = AgentGenesisUiState(sheetOpen = cur.sheetOpen, prompt = cur.prompt)))
+                it.copy(teamCreateState = it.teamCreateState.copy(genesis = AgentGenesisUiState(sheetOpen = cur.sheetOpen, prompt = cur.prompt, selectedEngine = cur.selectedEngine, lastConfirmedThreadId = cur.lastConfirmedThreadId, lastConfirmedSeq = cur.lastConfirmedSeq)))
             }
             return true
         }
@@ -174,7 +174,7 @@ class AgentGenesisActions(
             delay(10_000L)
             uiState.update {
                 val g = it.teamCreateState.genesis
-                if (!g.cancelling) it else it.copy(teamCreateState = it.teamCreateState.copy(genesis = AgentGenesisUiState(sheetOpen = g.sheetOpen, prompt = g.prompt)))
+                if (!g.cancelling) it else it.copy(teamCreateState = it.teamCreateState.copy(genesis = AgentGenesisUiState(sheetOpen = g.sheetOpen, prompt = g.prompt, selectedEngine = g.selectedEngine, lastConfirmedThreadId = g.lastConfirmedThreadId, lastConfirmedSeq = g.lastConfirmedSeq)))
             }
         }
         return true

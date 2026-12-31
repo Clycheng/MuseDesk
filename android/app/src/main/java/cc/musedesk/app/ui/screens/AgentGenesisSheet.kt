@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,8 +63,10 @@ fun AgentGenesisSheet(
     val g = state.teamCreateState.genesis
     val isConnected = state.wsState == WsConnState.CONNECTED
 
+    val initialSeq = remember { g.lastConfirmedSeq }
+
     LaunchedEffect(g.lastConfirmedSeq) {
-        if (g.lastConfirmedSeq > 0L && g.lastConfirmedThreadId.isNotBlank()) {
+        if (g.lastConfirmedSeq > initialSeq && g.lastConfirmedThreadId.isNotBlank()) {
             onDismiss()
             onConfirmedOpenThread(g.lastConfirmedThreadId)
         }

@@ -155,6 +155,7 @@ object AgentGenesisReducer {
         val tid = thread?.id ?: agent?.let { "dm-${it.id}" }.orEmpty()
         val msg = agent?.let { "已孵化并入职「${it.name}」" } ?: "定制 AI 员工已入职"
         val reset = AgentGenesisUiState(
+            sheetOpen = cur.sheetOpen,
             lastConfirmedThreadId = tid,
             lastConfirmedSeq = cur.lastConfirmedSeq + 1L
         )
@@ -171,7 +172,13 @@ object AgentGenesisReducer {
 
     private fun reduceGenesisCancelled(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
         val cur = state.teamCreateState.genesis
-        val next = AgentGenesisUiState(sheetOpen = cur.sheetOpen, prompt = cur.prompt, selectedEngine = cur.selectedEngine)
+        val next = AgentGenesisUiState(
+            sheetOpen = cur.sheetOpen,
+            prompt = cur.prompt,
+            selectedEngine = cur.selectedEngine,
+            lastConfirmedThreadId = cur.lastConfirmedThreadId,
+            lastConfirmedSeq = cur.lastConfirmedSeq
+        )
         return EnvelopeReduction(
             state.copy(
                 teamCreateState = state.teamCreateState.copy(genesis = next),

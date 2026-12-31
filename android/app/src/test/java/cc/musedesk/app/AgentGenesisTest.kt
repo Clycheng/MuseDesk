@@ -145,12 +145,17 @@ class AgentGenesisTest {
             stateFlow.value = rConf.state
             assertTrue(WorkspaceFilesReducer.isFilesEnvelope("agent.genesis.confirmed"))
             assertEquals(AgentGenesisPhase.IDLE, stateFlow.value.teamCreateState.genesis.phase)
+            // Keep sheetOpen=true until AgentGenesisSheet's LaunchedEffect consumes lastConfirmedSeq & invokes onDismiss()
+            assertTrue(stateFlow.value.teamCreateState.genesis.sheetOpen)
             assertEquals("dm-ag_price_1", stateFlow.value.teamCreateState.genesis.lastConfirmedThreadId)
             assertEquals(1L, stateFlow.value.teamCreateState.genesis.lastConfirmedSeq)
             assertTrue(stateFlow.value.agents.any { it.id == "ag_price_1" })
             assertTrue(stateFlow.value.threads.any { it.id == "dm-ag_price_1" })
+            actions.closeSheet()
+            assertFalse(stateFlow.value.teamCreateState.genesis.sheetOpen)
 
-            // Cancel flow
+            // Re-open sheet a 2nd time & cancel: lastConfirmedSeq stays strictly monotonic (never reset to 0)
+            assertTrue(actions.openSheet())
             assertTrue(actions.startGenesis("第二个员工"))
             assertTrue(actions.cancelGenesis())
             assertEquals("agent.genesis.cancel", sent.last().first)
@@ -158,6 +163,12 @@ class AgentGenesisTest {
             stateFlow.value = rCancel.state
             assertEquals(AgentGenesisPhase.IDLE, stateFlow.value.teamCreateState.genesis.phase)
             assertFalse(stateFlow.value.teamCreateState.genesis.cancelling)
+            assertEquals(1L, stateFlow.value.teamCreateState.genesis.lastConfirmedSeq)
+
+            // Offline cancel also preserves monotonic lastConfirmedSeq
+            stateFlow.value = stateFlow.value.copy(wsState = WsConnState.IDLE)
+            assertTrue(actions.cancelGenesis())
+            assertEquals(1L, stateFlow.value.teamCreateState.genesis.lastConfirmedSeq)
         } finally {
             scope.cancel()
         }
