@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Copy, Download, ExternalLink, Github, ShieldCheck, Smartphone, Terminal } from 'lucide-react';
+import type { SeoLocale } from '@/content/seoRegistry';
 import { copyTextWithFallback } from '@/lib/contact';
 import { useT } from '@/lib/i18n';
 import { buildFallbackWindowsCommand, detectDefaultInstallPlatform, type InstallPlatform } from '@/lib/installPlatform';
@@ -13,11 +14,14 @@ import {
 } from './landingStageData';
 
 export interface TrustAndStartSectionsProps {
+  locale?: SeoLocale;
   onOpenWaitlist: (scene?: 'cloud_managed' | 'enterprise' | 'extra_hosts') => void;
 }
 
-export function TrustAndStartSections({ onOpenWaitlist }: TrustAndStartSectionsProps) {
-  const { pick } = useT();
+export function TrustAndStartSections({ locale, onOpenWaitlist }: TrustAndStartSectionsProps) {
+  const { locale: storeLocale } = useT();
+  const isZh = (locale ?? (storeLocale === 'zh-CN' ? 'zh-CN' : 'en')) === 'zh-CN';
+  const pick = (zh: string, en: string) => (isZh ? zh : en);
   const [platform, setPlatform] = useState<InstallPlatform>(() => detectDefaultInstallPlatform());
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -117,7 +121,10 @@ export function TrustAndStartSections({ onOpenWaitlist }: TrustAndStartSectionsP
               {pick('连上已有 AI 账号，立即开始', 'Connect your AI accounts and start')}
             </h2>
             <p className="mt-3 text-[15.5px] text-[var(--ink-2)]">
-              {pick('电脑一条命令配对，手机装好 App 就能随时审批。', 'Pair your computer in one command and manage approvals on Android.')}
+              {pick(
+                '电脑一条命令配对，手机装好 App 或用网页/微信就能随时审批。',
+                'Pair your computer in one command and approve runs from Android, iPhone Safari Web/PWA, or WeChat.',
+              )}
             </p>
           </div>
 
@@ -196,12 +203,12 @@ export function TrustAndStartSections({ onOpenWaitlist }: TrustAndStartSectionsP
                   className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3.5 text-[var(--ink)] transition hover:bg-[var(--fill-strong)]"
                 >
                   <Github size={14} />
-                  <span>{pick('查看开源仓', 'GitHub Repo')}</span>
+                  <span>{pick('查看 GitHub 源码', 'GitHub Repo')}</span>
                 </a>
               </div>
             </div>
 
-            {/* Right Card: Mobile Android App Download */}
+            {/* Right Card: Mobile Access (ZH keeps Android APK; EN stays platform-honest without APK push) */}
             <div
               data-testid="start-card-mobile"
               className="flex flex-col justify-between rounded-[22px] border border-[var(--sep)] bg-[var(--surface-solid)] p-6 shadow-xs"
@@ -209,26 +216,36 @@ export function TrustAndStartSections({ onOpenWaitlist }: TrustAndStartSectionsP
               <div>
                 <div className="inline-flex items-center gap-2 text-base font-bold text-[var(--ink)]">
                   <Smartphone size={17} className="text-[#0055E5]" />
-                  <span>{pick('手机随时管团队', 'Manage your team on Android')}</span>
+                  <span>{pick('手机随时管团队', 'Approve from your phone')}</span>
                 </div>
                 <p className="mt-2 text-xs leading-relaxed text-[var(--ink-2)]">
                   {pick(
-                    '原生安装包，装完扫码连上电脑即用。语音给秘书派活，关键步骤弹卡点确认。',
-                    'Lightweight native APK. Pair with your computer for voice dispatch and tap-to-approve alerts.',
+                    '支持 Android APK、iPhone Safari 网页/PWA 与微信语音；暂无原生 iOS App。',
+                    'Android APK · iPhone Safari Web/PWA · WeChat. No native iOS app yet.',
                   )}
                 </p>
 
                 <div className="mt-5 flex flex-wrap items-center gap-3">
-                  <a
-                    href={ANDROID_APK_URL}
-                    download="MuseDesk-android.apk"
-                    data-testid="landing-start-apk-download"
-                    data-track="cta_start_android_apk"
-                    className="inline-flex h-11 items-center gap-2 rounded-full bg-[#0055E5] px-5 text-sm font-semibold text-white shadow-sm transition hover:brightness-110"
-                  >
-                    <Download size={15} />
-                    <span>{pick('下载 Android App', 'Download Android App')}</span>
-                  </a>
+                  {isZh ? (
+                    <a
+                      href={ANDROID_APK_URL}
+                      download="MuseDesk-android.apk"
+                      data-testid="landing-start-apk-download"
+                      data-track="cta_start_android_apk"
+                      className="inline-flex h-11 items-center gap-2 rounded-full bg-[#0055E5] px-5 text-sm font-semibold text-white shadow-sm transition hover:brightness-110"
+                    >
+                      <Download size={15} />
+                      <span>下载 Android App</span>
+                    </a>
+                  ) : (
+                    <Link
+                      to="/app"
+                      data-testid="landing-start-web-app"
+                      className="inline-flex h-11 items-center gap-2 rounded-full bg-[#0055E5] px-5 text-sm font-semibold text-white shadow-sm transition hover:brightness-110"
+                    >
+                      <span>Open Web Workbench</span>
+                    </Link>
+                  )}
                   <a
                     href={GITHUB_RELEASES_URL}
                     target="_blank"
@@ -236,7 +253,7 @@ export function TrustAndStartSections({ onOpenWaitlist }: TrustAndStartSectionsP
                     data-testid="landing-github-release-link"
                     className="inline-flex h-11 items-center gap-1.5 rounded-full border border-[var(--sep)] bg-[var(--bg)]/60 px-4 text-xs font-semibold text-[var(--ink)] transition hover:border-[var(--ink-3)]"
                   >
-                    <span>{pick('GitHub Release 备用镜像', 'GitHub Releases Mirror')}</span>
+                    <span>{pick('GitHub Release 备用镜像', 'GitHub Releases')}</span>
                     <ExternalLink size={12} />
                   </a>
                 </div>

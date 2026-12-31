@@ -6,15 +6,49 @@ export const OG_DEFAULT_IMAGE = `${SITE_ORIGIN}/og-default.png`;
 export const HOME_SEO_META: Record<'/' | '/zh', { locale: SeoLocale; title: string; description: string }> = {
   '/': {
     locale: 'en',
-    title: 'MuseDesk — Local-First Workspace for Claude Code & Codex',
+    title: 'MuseDesk — One Local Workspace for Claude Code & Codex',
     description:
-      'Local-first workspace for Claude Code, Codex, and Antigravity. Hand off mid-task on 5-hour rate limits, keep work and personal accounts in separate local databases, and approve runs from mobile.',
+      'Switch mid-task when you hit a 5-hour rate limit, and keep work & personal accounts in separate local databases. Source-available (PolyForm NC 1.0), local-first.',
   },
   '/zh': {
     locale: 'zh-CN',
-    title: 'MuseDesk — 本地常驻的多引擎 AI 编程工作台（Claude Code / Codex）',
+    title: 'MuseDesk — 出门发微信改代码，公司私活不串号',
     description:
-      '代码、密钥与会话历史留在你的本机：Claude Code 撞 5 小时限流同对话切 Codex 不丢上下文，一台电脑公司与个人项目独立分库隔离，手机与微信远程审批。',
+      '装在自己电脑上，Claude 撞限流随时切 Codex 接着写；公司与个人项目独立本地库隔离，手机与微信远程审批，代码和记录不上传。',
+  },
+};
+
+export const SHOWCASE_SEO_META: Record<
+  '/use-cases' | '/zh/use-cases' | '/vs' | '/zh/vs',
+  { locale: SeoLocale; alternatePath: string; title: string; description: string }
+> = {
+  '/use-cases': {
+    locale: 'en',
+    alternatePath: '/zh/use-cases',
+    title: 'MuseDesk Use Cases: Rate-Limit Handoff, Work/Personal DB Isolation & Mobile Approvals',
+    description:
+      '3 daily local-first AI coding workflows shown directly: switch Claude Code to Codex mid-thread, isolate work and personal SQLite databases, and approve diffs from your phone.',
+  },
+  '/zh/use-cases': {
+    locale: 'zh-CN',
+    alternatePath: '/use-cases',
+    title: 'MuseDesk 真实使用场景：限流切 Codex、双号独立库与微信手机审批',
+    description:
+      '3 个高频实战场景直接看画面：撞 5 小时限流同对话切 Codex、公司号与私活独立分库防串号、出门发微信语音改代码并手机一键确认。',
+  },
+  '/vs': {
+    locale: 'en',
+    alternatePath: '/zh/vs',
+    title: 'MuseDesk Comparison: vs Official /rc, claude-swap, cc-haha & amux (2026)',
+    description:
+      'Honest 5-row side-by-side comparison of MuseDesk against Official /rc, claude-swap, cc-haha, and amux across mid-thread handoff, local DB isolation, cache cleanup, mobile, and API keys.',
+  },
+  '/zh/vs': {
+    locale: 'zh-CN',
+    alternatePath: '/vs',
+    title: 'MuseDesk 方案对比：与官方 /rc、claude-swap、cc-haha、amux 实测对照',
+    description:
+      '5 个核心维度客观对照 MuseDesk 与官方 /rc、claude-swap、cc-haha、amux：限流换模型、双号独立库、防膨胀清缓存、手机与微信及 API 代理支持。',
   },
 };
 
@@ -26,9 +60,11 @@ export const SITEMAP_STATIC_ROUTES: Array<{
 }> = [
   { path: '/', locale: 'en', alternatePath: '/zh', lastModified: '2026-12-30' },
   { path: '/zh', locale: 'zh-CN', alternatePath: '/', lastModified: '2026-12-30' },
+  { path: '/use-cases', locale: 'en', alternatePath: '/zh/use-cases', lastModified: '2026-12-30' },
+  { path: '/zh/use-cases', locale: 'zh-CN', alternatePath: '/use-cases', lastModified: '2026-12-30' },
+  { path: '/vs', locale: 'en', alternatePath: '/zh/vs', lastModified: '2026-12-30' },
+  { path: '/zh/vs', locale: 'zh-CN', alternatePath: '/vs', lastModified: '2026-12-30' },
   { path: '/demo', locale: 'en', alternatePath: null, lastModified: '2026-12-30' },
-  { path: '/vs', locale: 'en', alternatePath: null, lastModified: '2026-12-30' },
-  { path: '/use-cases', locale: 'en', alternatePath: null, lastModified: '2026-12-30' },
 ];
 
 function stripInlineMarkdown(text: string): string {
@@ -179,7 +215,9 @@ export function buildJsonLdGraphs(route: SeoRouteMeta, markdown: string): Record
         '@type': 'ListItem',
         position: 2,
         name: route.kind === 'vs' ? (isZh ? '对比' : 'Compare') : isZh ? '指南' : 'Guides',
-        item: route.kind === 'vs' ? `${SITE_ORIGIN}/vs` : `${SITE_ORIGIN}${isZh ? '/zh/guides' : '/guides'}`,
+        item: route.kind === 'vs'
+          ? `${SITE_ORIGIN}${isZh ? '/zh/vs' : '/vs'}`
+          : `${SITE_ORIGIN}${isZh ? '/zh/guides' : '/guides'}`,
       });
     }
     items.push({ '@type': 'ListItem', position: items.length + 1, name: route.title, item: url });

@@ -185,7 +185,7 @@ describe('US-03O1 InteractiveScenarioReplay SSR', () => {
 
     expect(landingHtml).toContain('data-testid="landing-page-v2"');
     expect(landingHtml).toContain('data-testid="real-workspace-hero-stage"');
-    expect(landingHtml).toContain('href="/use-cases"');
+    expect(landingHtml).toContain('href="/zh/use-cases"');
     expect(landingHtml).toContain('href="/demo"');
   });
 });

@@ -130,18 +130,21 @@ async function main() {
   const ssrMod = await import(pathToFileURL(ssrEntryPath).href);
   const wave = process.env.SEO_RELEASE_WAVE === 'W1' ? 'W1' : 'all';
 
-  // 1. Enrich root / (dist/index.html) while keeping /assets/index-*.js intact
-  const rootPage = ssrMod.renderSeoRoute('/');
-  writeFileEnsureDir(templatePath, applyTemplate(baseTemplate, rootPage, ssrMod.serializeJsonLdSafe));
+  // 1. Render all 6 public showcase entry points (/, /zh, /use-cases, /zh/use-cases, /vs, /zh/vs)
+  //    with real SSR HTML while keeping /assets/index-*.js intact.
+  const showcasePaths = ['/', '/zh', '/use-cases', '/zh/use-cases', '/vs', '/zh/vs'];
+  for (const showcasePath of showcasePaths) {
+    const rendered = ssrMod.renderSeoRoute(showcasePath);
+    if (!rendered.html || rendered.html.trim().length < 200) {
+      throw new Error(`[prerender] Empty SSR HTML for showcase route: ${showcasePath}`);
+    }
+    const outPath = showcasePath === '/'
+      ? templatePath
+      : path.join(distDir, showcasePath.replace(/^\/+/, ''), 'index.html');
+    writeFileEnsureDir(outPath, applyTemplate(baseTemplate, rendered, ssrMod.serializeJsonLdSafe));
+  }
 
-  // 2. Render /zh home shell with zh-CN metadata and hreflang
-  const zhHome = ssrMod.renderSeoRoute('/zh');
-  writeFileEnsureDir(
-    path.join(distDir, 'zh', 'index.html'),
-    applyTemplate(baseTemplate, zhHome, ssrMod.serializeJsonLdSafe),
-  );
-
-  // 3. Render all public SEO doc & guides index routes
+  // 2. Render all public SEO doc & guides index routes
   const seoRoutes = ssrMod.getPrerenderRoutes(wave);
   for (const route of seoRoutes) {
     const rendered = ssrMod.renderSeoRoute(route.path);
@@ -177,7 +180,7 @@ async function main() {
     }
   }
   fs.rmSync(ssrDir, { recursive: true, force: true });
-  console.log(`[prerender] Generated ${seoRoutes.length + 2} public pages + app/index.html + 404.html + sitemap.xml + llms-full.txt (wave=${wave})`);
+  console.log(`[prerender] Generated ${seoRoutes.length + showcasePaths.length} public pages + app/index.html + 404.html + sitemap.xml + llms-full.txt (wave=${wave})`);
 }
 
 main().catch((err) => {

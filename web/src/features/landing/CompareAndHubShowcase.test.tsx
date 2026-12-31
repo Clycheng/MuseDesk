@@ -18,9 +18,7 @@ vi.mock('@/lib/i18n', async (importOriginal) => {
       const t = (key: string, vars?: Record<string, string>) => {
         let out = dict[key] ?? actual.MESSAGES.en[key] ?? key;
         if (vars) {
-          for (const [k, v] of Object.entries(vars)) {
-            out = out.replace(`{${k}}`, v);
-          }
+          for (const [k, v] of Object.entries(vars)) out = out.replace(`{${k}}`, v);
         }
         return out;
       };
@@ -41,58 +39,52 @@ afterEach(() => {
   useI18nStore.setState({ locale: INITIAL_LOCALE });
 });
 
-describe('US-03O2 /vs ComparePage & public routing (AC-2)', () => {
-  it('routes /vs publicly through App and renders all 4 objective architecture dimensions in zh-CN', () => {
-    useI18nStore.setState({ locale: 'zh-CN' });
+describe('Wave 7V-2 /vs & /zh/vs ComparePage routing & 5x5 verified matrix', () => {
+  it('routes /zh/vs publicly through App and renders the locked 5x5 Chinese comparison table with zero banned jargon', () => {
     const html = renderToStaticMarkup(
-      <MemoryRouter initialEntries={['/vs']}>
+      <MemoryRouter initialEntries={['/zh/vs']}>
         <App />
       </MemoryRouter>,
     );
 
     expect(html).toContain('data-testid="compare-page"');
+    expect(html).toContain('data-seo-locale="zh-CN"');
     expect(html).toContain('data-testid="compare-matrix"');
-    expect(html).toContain('data-testid="compare-dim-privacy"');
-    expect(html).toContain('data-testid="compare-dim-memory"');
-    expect(html).toContain('data-testid="compare-dim-mobile"');
-    expect(html).toContain('data-testid="compare-dim-collab"');
-    expect(html).toContain('为什么选 MuseDesk');
-    expect(html).toContain('隐私与可审计');
-    expect(html).toContain('多引擎防失忆');
-    expect(html).toContain('极简上手与移动端');
-    expect(html).toContain('轻量协作与资产复用');
-    expect(html).toContain('0600');
-    expect(html).toContain('FTS5');
-    expect(html).toContain('1.4M');
-    expect(html).toContain(`${HUB_SQUAD_RECIPES.length} 套配方`);
-    expect(html).toContain('href="/use-cases"');
-    expect(html).toContain('href="/app"');
-    expect(html).toContain('href="/demo"');
-    expect(html).toContain('href="https://github.com/Clycheng/MuseDesk"');
-    expect(html).toContain('href="/"');
+    expect(html).toContain('限流换模型');
+    expect(html).toContain('双号独立库');
+    expect(html).toContain('防膨胀清缓存');
+    expect(html).toContain('手机与微信');
+    expect(html).toContain('API / 代理');
+    expect(html).toContain('PolyForm NC 1.0');
+    expect(html).toContain('暂无原生 iOS App');
+    expect(html).toContain('href="/zh/vs/cc-haha"');
+    expect(html).not.toContain('0600');
+    expect(html).not.toContain('1.4M');
+    expect(html).not.toContain('Open-Source');
   });
 
-  it('renders ComparePage in English cleanly with all 4 dimensions and CTAs', () => {
-    useI18nStore.setState({ locale: 'en' });
+  it('renders /vs in English with locked 5x5 matrix, visual cards, and Wave 7V-1 deep comparison links', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/vs']}>
-        <ComparePage />
+        <ComparePage locale="en" />
       </MemoryRouter>,
     );
 
-    expect(html).toContain('Why choose MuseDesk?');
-    expect(html).toContain('Privacy &amp; Auditability');
-    expect(html).toContain('Multi-Engine &amp; Anti-Amnesia');
-    expect(html).toContain('Effortless UX &amp; Mobile');
-    expect(html).toContain('Lightweight Collab &amp; Reuse');
-    expect(html).toContain(`${HUB_SQUAD_RECIPES.length} one-click squad recipes`);
-    expect(html).toContain('Open Workbench');
-    expect(html).toContain('Try Live Demo');
-    expect(html).toContain('View GitHub Source');
+    expect(html).toContain('Rate-limit handoff');
+    expect(html).toContain('Separate local DBs');
+    expect(html).toContain('Auto cache cleanup');
+    expect(html).toContain('Mobile &amp; WeChat');
+    expect(html).toContain('API keys &amp; proxies');
+    expect(html).toContain('data-testid="compare-visual-handoff"');
+    expect(html).toContain('data-testid="compare-visual-mobile"');
+    expect(html).toContain('href="/vs/amux"');
+    expect(html).toContain('href="/vs/claude-code-remote-control"');
+    expect(html).toContain('href="/vs/claude-swap"');
+    expect(html).toContain('href="/vs/tailscale-tmux-ssh"');
   });
 });
 
-describe('US-03O2 + US-03O3 HubShowcaseSection & LandingPage integration (AC-2, AC-4)', () => {
+describe('HubShowcaseSection & LandingPage header/footer navigation integration', () => {
   it('renders all 7 HUB_SQUAD_RECIPES dynamically from hubCatalog in both zh-CN and en', () => {
     expect(HUB_SQUAD_RECIPES).toHaveLength(7);
 
@@ -109,12 +101,6 @@ describe('US-03O2 + US-03O3 HubShowcaseSection & LandingPage integration (AC-2, 
     for (const recipe of HUB_SQUAD_RECIPES) {
       expect(zhHtml).toContain(`data-testid="hub-showcase-card-${recipe.recipeId}"`);
       expect(zhHtml).toContain(recipe.nameZh);
-      for (const step of recipe.steps) {
-        expect(zhHtml).toContain(step.titleZh);
-      }
-      for (const slug of recipe.skillIds) {
-        expect(zhHtml).toContain(slug);
-      }
     }
 
     const escapeHtml = (s: string) => s.replaceAll('&', '&amp;');
@@ -130,11 +116,10 @@ describe('US-03O2 + US-03O3 HubShowcaseSection & LandingPage integration (AC-2, 
     }
   });
 
-  it('exposes /vs and /use-cases navigation links in both LandingPage header and footer', () => {
-    useI18nStore.setState({ locale: 'zh-CN' });
+  it('exposes /vs, /use-cases, and /guides navigation links in both LandingPage header and footer', () => {
     const landingHtml = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
-        <LandingPage />
+        <LandingPage locale="en" />
       </MemoryRouter>,
     );
 
@@ -147,5 +132,8 @@ describe('US-03O2 + US-03O3 HubShowcaseSection & LandingPage integration (AC-2, 
     expect(footerMatch?.[0]).toContain('href="/vs"');
     expect(headerMatch?.[0]).toContain('href="/use-cases"');
     expect(footerMatch?.[0]).toContain('href="/use-cases"');
+    expect(headerMatch?.[0]).toContain('href="/guides"');
+    expect(footerMatch?.[0]).toContain('href="/guides"');
+    expect(footerMatch?.[0]).toContain('href="/faq"');
   });
 });

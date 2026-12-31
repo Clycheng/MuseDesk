@@ -34,15 +34,17 @@ export function App() {
   return (
     <>
       <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/zh" element={<LandingPage />} />
+        <Route path="/" element={<LandingPage locale="en" />} />
+        <Route path="/zh" element={<LandingPage locale="zh-CN" />} />
         <Route path="/app/*" element={<WorkspacePage />} />
         <Route path="/invite/:token" element={<InviteAcceptPage />} />
         <Route path="/demo" element={<DemoPage />} />
-        <Route path="/vs" element={<ComparePage />} />
+        <Route path="/vs" element={<ComparePage locale="en" />} />
+        <Route path="/zh/vs" element={<ComparePage locale="zh-CN" />} />
         <Route path="/vs/:slug" element={<SeoDocPage locale="en" />} />
         <Route path="/zh/vs/:slug" element={<SeoDocPage locale="zh-CN" />} />
-        <Route path="/use-cases" element={<UseCasesPage />} />
+        <Route path="/use-cases" element={<UseCasesPage locale="en" />} />
+        <Route path="/zh/use-cases" element={<UseCasesPage locale="zh-CN" />} />
         <Route path="/faq" element={<SeoDocPage path="/faq" locale="en" />} />
         <Route path="/zh/faq" element={<SeoDocPage path="/zh/faq" locale="zh-CN" />} />
         <Route path="/guides" element={<GuidesIndexPage locale="en" />} />

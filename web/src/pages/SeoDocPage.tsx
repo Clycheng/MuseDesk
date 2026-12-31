@@ -36,6 +36,7 @@ export function SeoDocPage({ path, locale }: SeoDocPageProps) {
   const homePath = isZh ? '/zh' : '/';
   const guidesPath = isZh ? '/zh/guides' : '/guides';
   const faqPath = isZh ? '/zh/faq' : '/faq';
+  const vsPath = isZh ? '/zh/vs' : '/vs';
   const related = getSeoDocRoutes()
     .filter((r) => r.locale === effectiveLocale && r.path !== route.path)
     .slice(0, 4);
@@ -54,7 +55,7 @@ export function SeoDocPage({ path, locale }: SeoDocPageProps) {
             <Link to={guidesPath} className="hover:text-[var(--ink)]">
               {isZh ? '指南' : 'Guides'}
             </Link>
-            <Link to="/vs" className="hover:text-[var(--ink)]">
+            <Link to={vsPath} className="hover:text-[var(--ink)]">
               {isZh ? '对比' : 'Compare'}
             </Link>
             {route.alternatePath && (
@@ -85,7 +86,7 @@ export function SeoDocPage({ path, locale }: SeoDocPageProps) {
           <span>/</span>
           {route.kind !== 'faq' && (
             <>
-              <Link to={route.kind === 'vs' ? '/vs' : guidesPath} className="hover:text-[var(--ink)]">
+              <Link to={route.kind === 'vs' ? vsPath : guidesPath} className="hover:text-[var(--ink)]">
                 {route.kind === 'vs' ? (isZh ? '对比' : 'Compare') : isZh ? '指南' : 'Guides'}
               </Link>
               <span>/</span>
@@ -157,7 +158,7 @@ export function SeoDocPage({ path, locale }: SeoDocPageProps) {
           <Link to={homePath} className="hover:text-[var(--ink)]">MuseDesk</Link>
           <Link to={faqPath} className="hover:text-[var(--ink)]">{isZh ? '常见问题' : 'FAQ'}</Link>
           <Link to={guidesPath} className="hover:text-[var(--ink)]">{isZh ? '实战指南' : 'Guides'}</Link>
-          <Link to="/vs" className="hover:text-[var(--ink)]">{isZh ? '方案对比' : 'Compare'}</Link>
+          <Link to={vsPath} className="hover:text-[var(--ink)]">{isZh ? '方案对比' : 'Compare'}</Link>
           <a href="/llms.txt" className="hover:text-[var(--ink)]">llms.txt</a>
           <span>PolyForm Noncommercial 1.0.0 · Updated {route.lastModified}</span>
         </div>

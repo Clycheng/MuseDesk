@@ -3,6 +3,13 @@ import { create } from 'zustand';
 
 export type Locale = 'en' | 'zh-CN' | 'ja' | 'ko';
 
+let ssrLocaleOverride: Locale | null = null;
+export function setSsrLocaleOverride(locale: Locale | null): Locale | null {
+  const prev = ssrLocaleOverride;
+  ssrLocaleOverride = locale;
+  return prev;
+}
+
 export const LOCALES: Array<{ code: Locale; label: string; short: string }> = [
   { code: 'en', label: 'English', short: 'EN' },
   { code: 'zh-CN', label: '简体中文', short: '中文' },
@@ -391,7 +398,11 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
 };
 
 export function useT() {
-  const locale = useI18nStore((s) => s.locale);
+  const storeLocale = useI18nStore((s) => s.locale);
+  const locale =
+    typeof window === 'undefined'
+      ? (ssrLocaleOverride ?? useI18nStore.getState().locale)
+      : storeLocale;
   const setLocale = useI18nStore((s) => s.setLocale);
   const t = useCallback(
     (key: string, vars?: Record<string, string>) => {

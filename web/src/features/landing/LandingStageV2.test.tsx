@@ -35,7 +35,7 @@ vi.mock('@/lib/i18n', async (importOriginal) => {
 const INITIAL_LOCALE: Locale = useI18nStore.getState().locale;
 
 const P0_BANNED_JARGON_RE =
-  /沉淀|留存|赋能|方法论|核验|归档|入库|拉起|交棒|采纳|交付物|全链路|闭环|抓手|拆解|0600|worktree|老板派活|毒舌主编|不吹牛|割韭菜|神器|没有套路|绝不标假价|不说天书|不讲虚概念|绝不坑你|一站式|全面升级/;
+  /沉淀|留存|赋能|方法论|核验|归档|入库|拉起|交棒|采纳|交付物|全链路|闭环|抓手|拆解|0600|1\.4M|Open-Source|worktree|老板派活|毒舌主编|不吹牛|割韭菜|神器|没有套路|绝不标假价|不说天书|不讲虚概念|绝不坑你|一站式|全面升级/;
 
 function stripHtmlTags(html: string): string {
   return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -45,23 +45,22 @@ afterEach(() => {
   useI18nStore.setState({ locale: INITIAL_LOCALE });
 });
 
-describe('Wave 6J US-03O4 + US-03O5 Stage-First Real-UI Landing & Logo v4 (AC-1, AC-2)', () => {
-  it('AC-1: renders all 5 Owner-locked verbatim headlines, real MuseDesk UI markers, APK + GitHub Release links, and zero P0 banned jargon', () => {
+describe('Wave 7V-2 Stage-First Real-UI Landing G1 Alignment & Logo v4', () => {
+  it('AC-1: renders Chinese /zh LandingPage with G1 locked Hero, 5 screens, Android APK link, and zero banned jargon', () => {
     useI18nStore.setState({ locale: 'zh-CN' });
     const html = renderToStaticMarkup(
-      <MemoryRouter initialEntries={['/']}>
-        <LandingPage />
+      <MemoryRouter initialEntries={['/zh']}>
+        <LandingPage locale="zh-CN" />
       </MemoryRouter>,
     );
 
-    // 5 Owner-locked headlines verbatim
-    expect(html).toContain('随时随地，管好你的 AI 团队');
+    expect(html).toContain('出门发微信改代码，公司私活不串号');
+    expect(html).toContain('装在自己电脑上，Claude 撞限流随时切 Codex 接着写。');
     expect(html).toContain('不用打字，跟秘书说一声就行');
     expect(html).toContain('带一群 AI员工，像拉微信群一样顺手');
     expect(html).toContain('代码和聊天，一个字都不上云');
     expect(html).toContain('连上已有 AI 账号，立即开始');
 
-    // Strictly 5 screens + real MuseDesk UI components (AgentAvatar circle, GroupAvatar squircle, EnginePill, MarkdownBody table)
     expect(html).toContain('data-testid="landing-screen-1"');
     expect(html).toContain('data-testid="landing-screen-2"');
     expect(html).toContain('data-testid="landing-screen-3"');
@@ -74,43 +73,52 @@ describe('Wave 6J US-03O4 + US-03O5 Stage-First Real-UI Landing & Logo v4 (AC-1,
     expect(html).toContain('data-testid="mobile-secretary-stage"');
     expect(html).toContain('data-testid="mobile-android-4tabs"');
     expect(html).toContain('data-testid="team-capabilities-stage"');
-    expect(html).toContain('data-testid="cap-tab-group"');
-    expect(html).toContain('data-testid="cap-tab-swap"');
-    expect(html).toContain('data-testid="cap-tab-cron"');
     expect(html).toContain('data-testid="privacy-fact-table"');
 
-    // Prominent Android APK direct link + GitHub Release mirror
+    // Chinese landing keeps Android APK download & honest iOS disclosure
     expect(html).toContain('/downloads/MuseDesk-android.apk');
     expect(html).toContain('https://github.com/Clycheng/MuseDesk/releases/latest');
+    expect(html).toContain('href="/zh/guides"');
+    expect(html).toContain('href="/zh/faq"');
+    expect(html).toContain('href="/zh/use-cases"');
+    expect(html).toContain('href="/zh/vs"');
 
-    // Zero scroll-jacking rail or giant ambient orbs
     expect(html).not.toContain('animate-orb-a');
     expect(html).not.toContain('ScrollRulerRail');
 
-    // P0 copy-gate regex on rendered visible text: ZERO banned corporate/AI jargon
     const visibleText = stripHtmlTags(html);
-    const match = visibleText.match(P0_BANNED_JARGON_RE);
-    expect(match).toBeNull();
+    expect(visibleText.match(P0_BANNED_JARGON_RE)).toBeNull();
   });
 
-  it('AC-1: renders English LandingPage cleanly with all 5 screens and links', () => {
+  it('AC-1: renders English / LandingPage with G1 Hero, PolyForm NC 1.0, Guides link, and ZERO Android APK push', () => {
     useI18nStore.setState({ locale: 'en' });
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
-        <LandingPage />
+        <LandingPage locale="en" />
       </MemoryRouter>,
     );
 
-    expect(html).toContain('Manage your AI team anywhere');
+    expect(html).toContain('One local workspace for Claude Code &amp; Codex.');
+    expect(html).toContain('Switch mid-task when you hit a 5-hour rate limit');
+    expect(html).toContain('PolyForm NC 1.0');
+    expect(html).toContain('Android APK · iPhone Safari Web/PWA · WeChat. No native iOS app yet.');
     expect(html).toContain('Just speak to your secretary');
     expect(html).toContain('Lead AI agents like a group chat');
     expect(html).toContain('Code and chats never leave your machine');
     expect(html).toContain('Connect your AI accounts and start');
-    expect(html).toContain('/downloads/MuseDesk-android.apk');
+
+    // English landing strictly removes Android APK download links from topbar, Hero, and start card
+    expect(html).not.toContain('/downloads/MuseDesk-android.apk');
     expect(html).toContain('href="/demo"');
     expect(html).toContain('href="/use-cases"');
     expect(html).toContain('href="/vs"');
+    expect(html).toContain('href="/guides"');
+    expect(html).toContain('href="/faq"');
+    expect(html).toContain('href="/zh"');
     expect(html).toContain('href="/app"');
+
+    const visibleText = stripHtmlTags(html);
+    expect(visibleText.match(P0_BANNED_JARGON_RE)).toBeNull();
   });
 
   it('AC-2: ships Scheme 4 dual-ribbon brand SVG logo and adaptive favicon in web/public', () => {

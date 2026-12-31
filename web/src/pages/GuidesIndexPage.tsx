@@ -35,7 +35,7 @@ export function GuidesIndexPage({ locale }: GuidesIndexPageProps) {
             <Link to={faqPath} className="hover:text-[var(--ink)]">
               {isZh ? '常见问题' : 'FAQ'}
             </Link>
-            <Link to="/vs" className="hover:text-[var(--ink)]">
+            <Link to={isZh ? '/zh/vs' : '/vs'} className="hover:text-[var(--ink)]">
               {isZh ? '总览对比' : 'Compare'}
             </Link>
             <Link

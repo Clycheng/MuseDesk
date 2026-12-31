@@ -4,6 +4,7 @@ import { SITE_ORIGIN } from '@/content/seoSchema';
 export {
   HOME_SEO_META,
   OG_DEFAULT_IMAGE,
+  SHOWCASE_SEO_META,
   SITE_ORIGIN,
   SITEMAP_STATIC_ROUTES,
   buildAlternateLinks,

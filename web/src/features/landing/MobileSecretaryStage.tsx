@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { CheckCircle2, ClipboardCheck, Download, MessageSquare, Mic, ShieldAlert, User, Users, XCircle } from 'lucide-react';
 import { AgentAvatar } from '@/components/Avatar';
 import { useT } from '@/lib/i18n';
@@ -7,7 +8,8 @@ import { ANDROID_APK_URL, VOICE_PRESETS } from './landingStageData';
 type PhoneDecision = 'pending' | 'approved' | 'rejected';
 
 export function MobileSecretaryStage() {
-  const { pick } = useT();
+  const { locale, pick } = useT();
+  const isZh = locale === 'zh-CN';
   const [presetId, setPresetId] = useState(VOICE_PRESETS[0].id);
   const [decisions, setDecisions] = useState<Record<string, PhoneDecision>>({});
 
@@ -75,15 +77,25 @@ export function MobileSecretaryStage() {
           </div>
 
           <div className="mt-6">
-            <a
-              href={ANDROID_APK_URL}
-              download="MuseDesk-android.apk"
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--accent)] hover:underline underline-offset-4"
-            >
-              <Download size={15} />
-              <span>{pick('下载 Android App', 'Download Android App')}</span>
-              <span aria-hidden="true">→</span>
-            </a>
+            {isZh ? (
+              <a
+                href={ANDROID_APK_URL}
+                download="MuseDesk-android.apk"
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--accent)] hover:underline underline-offset-4"
+              >
+                <Download size={15} />
+                <span>下载 Android App</span>
+                <span aria-hidden="true">→</span>
+              </a>
+            ) : (
+              <Link
+                to="/guides/control-claude-code-codex-from-phone-without-ssh"
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--accent)] hover:underline underline-offset-4"
+              >
+                <span>See phone &amp; WeChat workflow</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+            )}
           </div>
         </div>
 
