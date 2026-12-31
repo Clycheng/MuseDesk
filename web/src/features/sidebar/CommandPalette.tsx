@@ -21,6 +21,7 @@ import { useSidebarPins } from '@/features/sidebar/useSidebarPins';
 import { GENERAL_WORKSPACE_ID } from '@/features/sidebar/workspaceScope';
 import { isSharedMemberHost } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
+import { useImeGuard } from '@/lib/imeGuard';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Agent, Host, Thread, WorkspaceInfo } from '@/types/musedesk';
 
@@ -48,6 +49,7 @@ export function CommandPalette({
   selectedWorkspaceId, activeThreadId, attentionByThreadId, onSelectThread,
 }: CommandPaletteProps) {
   const { pick } = useT();
+  const ime = useImeGuard();
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [remote, setRemote] = useState<{
@@ -190,8 +192,10 @@ export function CommandPalette({
             data-testid="command-palette-input"
             value={query}
             onChange={(e) => { setQuery(e.target.value); setSelectedIndex(0); }}
+            onCompositionStart={ime.onCompositionStart}
+            onCompositionEnd={ime.onCompositionEnd}
             onKeyDown={(e) => {
-              if (shouldIgnorePaletteKeyEvent(e)) return;
+              if (shouldIgnorePaletteKeyEvent(e) || ime.shouldSuppressConfirmKey(e)) return;
               if (e.key === 'ArrowDown') { e.preventDefault(); setSelectedIndex((prev) => stepPaletteIndex(prev, 1, items.length)); }
               else if (e.key === 'ArrowUp') { e.preventDefault(); setSelectedIndex((prev) => stepPaletteIndex(prev, -1, items.length)); }
               else if (e.key === 'Enter' && items[selectedIndex]) { e.preventDefault(); selectAndClose(items[selectedIndex].threadId); }

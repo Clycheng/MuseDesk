@@ -1,5 +1,6 @@
 import type { ThreadAttentionInfo } from '@musedesk/core';
 import { filterWorkspaceAgents, filterWorkspaceGroups } from '@/features/sidebar/workspaceScope';
+import { isImeComposingKeyEvent } from '@/lib/imeGuard';
 import type { Agent, Thread, WorkspaceInfo } from '@/types/musedesk';
 
 export interface CommandPaletteItem {
@@ -24,10 +25,14 @@ export interface PaletteKeyLike {
   altKey?: boolean;
   isComposing?: boolean;
   keyCode?: number;
+  nativeEvent?: {
+    isComposing?: boolean;
+    keyCode?: number;
+  };
 }
 
 export function shouldIgnorePaletteKeyEvent(e: PaletteKeyLike): boolean {
-  return Boolean(e.isComposing || e.keyCode === 229);
+  return isImeComposingKeyEvent(e);
 }
 
 export function isCommandPaletteShortcut(e: PaletteKeyLike): boolean {

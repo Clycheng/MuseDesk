@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { PROFILE_LIMITS } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
+import { useImeGuard } from '@/lib/imeGuard';
 
 export const codePointLen = (s: string) => Array.from(s).length;
 export const truncateCodePoints = (s: string, maxLen: number) => {
@@ -25,6 +26,7 @@ export function AgentProfilePromptsSection({
   onChangeExamplePrompts: (next: string[]) => void;
 }) {
   const { pick } = useT();
+  const ime = useImeGuard();
   const [tagDraft, setTagDraft] = useState('');
   const [dupHint, setDupHint] = useState(false);
   const dupTimerRef = useRef<number | null>(null);
@@ -87,7 +89,15 @@ export function AgentProfilePromptsSection({
                 if (raw.includes(',') || raw.includes('，')) commitStrengths(raw);
                 else setTagDraft(truncateCodePoints(raw, PROFILE_LIMITS.strengthMaxLength));
               }}
-              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitStrengths(tagDraft); } }}
+              onCompositionStart={ime.onCompositionStart}
+              onCompositionEnd={ime.onCompositionEnd}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  if (ime.shouldSuppressConfirmKey(e)) return;
+                  e.preventDefault();
+                  commitStrengths(tagDraft);
+                }
+              }}
               placeholder={pick('输入标签后按回车，如：竞品对比', 'Type a strength and press Enter')}
               className={`h-9 min-w-0 flex-1 rounded-xl px-3 text-xs outline-none transition ${inputBg}`}
             />

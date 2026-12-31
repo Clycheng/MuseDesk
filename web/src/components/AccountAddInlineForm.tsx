@@ -1,5 +1,6 @@
 import { Plus } from 'lucide-react';
 import { useT } from '@/lib/i18n';
+import { useImeGuard } from '@/lib/imeGuard';
 
 const NAME_PRESETS = [
   { zh: '备用号', en: 'Backup' },
@@ -27,6 +28,7 @@ export function AccountAddInlineForm({
   onCreate,
 }: AccountAddInlineFormProps) {
   const { pick } = useT();
+  const ime = useImeGuard();
 
   if (!adding) {
     return (
@@ -63,8 +65,13 @@ export function AccountAddInlineForm({
           autoFocus
           value={newName}
           onChange={(e) => onChangeName(e.target.value)}
+          onCompositionStart={ime.onCompositionStart}
+          onCompositionEnd={ime.onCompositionEnd}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') onCreate();
+            if (e.key === 'Enter') {
+              if (ime.shouldSuppressConfirmKey(e)) return;
+              onCreate();
+            }
           }}
           placeholder={pick('输入账号别名（如：公司 Plus 号、备用号 2）', 'Nickname (e.g. Work Pro, Backup #2)')}
           className="h-9.5 min-w-0 flex-1 rounded-xl bg-[var(--surface-solid)] px-3 text-sm outline-none ring-1 ring-black/6 focus:ring-2 focus:ring-[var(--accent)] dark:ring-white/10"

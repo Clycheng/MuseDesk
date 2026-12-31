@@ -15,51 +15,23 @@ import {
   findMentionRanges,
 } from '@/features/chat/mentionComposer';
 
+import {
+  isImeComposingKeyEvent,
+  shouldSuppressImeConfirmKey,
+} from '@/lib/imeGuard';
+
+export {
+  IME_POST_COMPOSITION_GUARD_MS,
+  type ImeConfirmKeyCheck,
+  type ImeKeyEventLike,
+  isImeComposingKeyEvent,
+  shouldSuppressImeConfirmKey,
+} from '@/lib/imeGuard';
+
 const SHARED_TEXT_CLASSES =
   'w-full px-2 py-1 text-[16px] leading-relaxed sm:text-[15px] whitespace-pre-wrap break-words';
 
 const ATOMIC_KEYS = new Set<AtomicMentionKey>(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight']);
-
-export const IME_POST_COMPOSITION_GUARD_MS = 120;
-
-export interface ImeKeyEventLike {
-  key: string;
-  keyCode?: number;
-  isComposing?: boolean;
-  nativeEvent?: {
-    keyCode?: number;
-    isComposing?: boolean;
-  };
-}
-
-export interface ImeConfirmKeyCheck {
-  key: string;
-  keyCode?: number;
-  isComposing?: boolean;
-  composingRef: boolean;
-  lastCompositionEndAt: number;
-  now: number;
-}
-
-export function isImeComposingKeyEvent(e: ImeKeyEventLike): boolean {
-  const isComposing = e.nativeEvent?.isComposing ?? e.isComposing;
-  const keyCode = e.nativeEvent?.keyCode ?? e.keyCode;
-  return isComposing === true || keyCode === 229 || e.key === 'Process';
-}
-
-export function shouldSuppressImeConfirmKey(check: ImeConfirmKeyCheck): boolean {
-  if (check.composingRef) return true;
-  if (isImeComposingKeyEvent(check)) return true;
-  if (
-    (check.key === 'Enter' || check.key === 'Tab') &&
-    check.lastCompositionEndAt > 0 &&
-    check.now - check.lastCompositionEndAt >= 0 &&
-    check.now - check.lastCompositionEndAt < IME_POST_COMPOSITION_GUARD_MS
-  ) {
-    return true;
-  }
-  return false;
-}
 
 export interface MentionMirrorTextareaProps {
   textareaRef: RefObject<HTMLTextAreaElement | null>;

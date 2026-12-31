@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Loader2, Pencil, Plus, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import { useT } from '@/lib/i18n';
+import { useImeGuard } from '@/lib/imeGuard';
 import { hostWS } from '@/lib/ws';
 import type { MemoryItem, WsEnvelope } from '@/types/musedesk';
 
@@ -34,6 +35,7 @@ export function WorkspaceRulesModal({
   onFlash,
 }: WorkspaceRulesModalProps) {
   const { pick } = useT();
+  const ime = useImeGuard();
   const [items, setItems] = useState<MemoryItem[]>(initialItems ?? []);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -182,8 +184,13 @@ export function WorkspaceRulesModal({
               value={draft}
               maxLength={300}
               onChange={(e) => setDraft(e.target.value)}
+              onCompositionStart={ime.onCompositionStart}
+              onCompositionEnd={ime.onCompositionEnd}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && draft.trim()) submitRule(draft);
+                if (e.key === 'Enter' && draft.trim()) {
+                  if (ime.shouldSuppressConfirmKey(e)) return;
+                  submitRule(draft);
+                }
               }}
               placeholder={pick('输入一条本空间规矩（例如：周报只给结果和阻塞，不写流水账）', 'Add a rule for this workspace (<= 300 chars)')}
               className="h-9 min-w-0 flex-1 rounded-xl bg-[var(--fill-2)] px-3 text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]"
