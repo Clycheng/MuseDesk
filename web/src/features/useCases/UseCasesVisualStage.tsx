@@ -29,7 +29,7 @@ function HandoffCanvas({ step, isZh }: { step: number; isZh: boolean }) {
           <div className="flex items-center justify-between gap-2 font-semibold">
             <span>{isZh ? '切换引擎：Claude Code → Codex' : 'Engine switch: Claude Code → Codex'}</span>
             <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] text-emerald-700 dark:text-emerald-300">
-              {isZh ? '本地 FTS5 已同步' : 'Local FTS5 synced'}
+              {isZh ? '本地历史已同步' : 'Local history synced'}
             </span>
           </div>
         </div>
@@ -153,7 +153,9 @@ export function UseCasesVisualStage({ stage, locale }: { stage: VisualStageSpec;
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.85fr_1fr] lg:items-stretch">
         <div
           data-testid={`use-case-canvas-${stage.id}`}
-          className="aspect-[16/10] w-full overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--bg)] sm:aspect-[16/9]"
+          className={`w-full overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--bg)] ${
+            stage.videoSrc ? 'aspect-[16/10] sm:aspect-[16/9]' : 'flex min-h-[250px] flex-col justify-center'
+          }`}
         >
           {stage.videoSrc ? (
             <video autoPlay muted loop playsInline poster={stage.posterSrc} className="h-full w-full object-cover">

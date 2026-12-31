@@ -76,7 +76,7 @@ export function LandingPage({ locale }: LandingPageProps = {}) {
             </h1>
             <p
               className={`mx-auto mt-4 text-[16px] leading-relaxed text-[var(--ink-2)] sm:text-[17px] ${
-                isZh ? 'max-w-[38ch]' : 'max-w-[56ch]'
+                isZh ? 'max-w-[44ch]' : 'max-w-[56ch]'
               }`}
             >
               {isZh

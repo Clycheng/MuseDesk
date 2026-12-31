@@ -13,7 +13,7 @@ export function CompareVisualCards({ locale }: { locale: SeoLocale }) {
         data-testid="compare-visual-handoff"
         className="overflow-hidden rounded-3xl border border-[var(--sep)] bg-[var(--surface-solid)] p-5 shadow-xs"
       >
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="flex flex-col justify-between rounded-2xl border border-[var(--sep)] bg-[#14161f] p-3.5 text-slate-200">
             <div className="flex items-center gap-1.5 font-mono text-[10.5px] text-rose-400">
               <Terminal size={12} />
@@ -35,7 +35,7 @@ export function CompareVisualCards({ locale }: { locale: SeoLocale }) {
             <div className="flex items-center justify-between gap-1">
               <EnginePill engine="Codex" info={HERO_ENGINE_INFO.Codex} />
               <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                FTS5
+                {isZh ? '已同步' : 'Synced'}
               </span>
             </div>
             <div className="my-3 rounded-xl border border-emerald-500/30 bg-[var(--surface-solid)] px-2.5 py-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
@@ -56,7 +56,7 @@ export function CompareVisualCards({ locale }: { locale: SeoLocale }) {
         data-testid="compare-visual-mobile"
         className="overflow-hidden rounded-3xl border border-[var(--sep)] bg-[var(--surface-solid)] p-5 shadow-xs"
       >
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="flex flex-col justify-between rounded-2xl border border-[var(--sep)] bg-[#14161f] p-3.5 text-slate-200">
             <div className="font-mono text-[10px] text-amber-400">ssh dev@mac · tmux [0]</div>
             <div className="my-3 space-y-1 font-mono text-[9.5px] leading-tight text-slate-400">
