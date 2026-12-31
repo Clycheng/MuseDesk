@@ -58,6 +58,8 @@ object SearchAndSchedulesHelper {
         "maintenance.config.result" -> HostMaintenanceHelper.reduceMaintenanceEnvelope(state, type, body)
         "node.upgrade.progress" -> NodeUpgradeHelper.reduceNodeUpgradeProgress(state, body)
         "agent.created", "group.created", "group.create.failed" -> TeamCreateHelper.reduceTeamCreateEnvelope(state, type, body)
+        "agent.genesis.event", "agent.genesis.confirmed", "agent.genesis.cancelled" ->
+            AgentGenesisReducer.reduceGenesisEnvelope(state, type, body)
         "agent.updated", "agent.deleted", "group.updated", "group.deleted" -> TeamCreateHelper.reduceTeamManageEnvelope(state, type, body)
         "memory.state", "memory.handoff.result" -> ThreadMemoryHelper.reduceMemoryEnvelope(state, type, body)
         "workspace.diff.result" -> WorkspaceDiffReducer.reduceDiffResult(state, body, envThreadId)

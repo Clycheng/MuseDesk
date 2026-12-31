@@ -26,6 +26,7 @@ class MediaAndStepsActions(
     private val sendWs: (String, String, String, JSONObject) -> Boolean,
     private val uiState: MutableStateFlow<MuseDeskUiState>
 ) {
+    val genesis: AgentGenesisActions = AgentGenesisActions(scope, sendWs, uiState)
     private val stepJobs = mutableMapOf<String, Job>()
     private var previewTimeoutJob: Job? = null
 
@@ -33,6 +34,7 @@ class MediaAndStepsActions(
         stepJobs.values.forEach { it.cancel() }
         stepJobs.clear()
         previewTimeoutJob?.cancel(); previewTimeoutJob = null
+        genesis.cancelAllJobs()
     }
 
     fun onSettled(type: String) {
@@ -41,6 +43,8 @@ class MediaAndStepsActions(
         } else if (type == "message.steps.result") {
             val active = uiState.value.filesState.messageSteps.loadingKeys
             stepJobs.keys.filter { it !in active }.forEach { k -> stepJobs.remove(k)?.cancel() }
+        } else {
+            genesis.onSettled(type)
         }
     }
 
