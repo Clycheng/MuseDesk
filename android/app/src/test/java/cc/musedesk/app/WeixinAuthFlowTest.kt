@@ -20,6 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 
 class WeixinAuthFlowTest {
 
@@ -97,7 +98,7 @@ class WeixinAuthFlowTest {
     @Test
     fun singleFlightLoopHandlesWaitScanedRecoverableStaleAndConfirmedSnapshot() {
         val flow = MutableStateFlow(MuseDeskUiState(wsState = WsConnState.CONNECTED, accessRole = "owner"))
-        val sent = mutableListOf<Pair<String, JSONObject>>()
+        val sent = CopyOnWriteArrayList<Pair<String, JSONObject>>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val actions = ChannelsControlActions(
@@ -177,7 +178,7 @@ class WeixinAuthFlowTest {
     @Test
     fun expiredDisconnectAndCloseSheetStopPollingCleanly() {
         val flow = MutableStateFlow(MuseDeskUiState(wsState = WsConnState.CONNECTED, accessRole = "owner"))
-        val sent = mutableListOf<String>()
+        val sent = CopyOnWriteArrayList<String>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val actions = ChannelsControlActions(

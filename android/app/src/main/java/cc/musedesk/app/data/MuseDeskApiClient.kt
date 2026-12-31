@@ -1,9 +1,11 @@
 package cc.musedesk.app.data
 
 import cc.musedesk.app.ServerUrlValidator
+import cc.musedesk.app.core.AcceptInviteResult
 import cc.musedesk.app.core.HostManageHelpers
 import cc.musedesk.app.core.HostSummary
 import cc.musedesk.app.core.PairCodeInfo
+import cc.musedesk.app.core.TeamInvitePreview
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.TeamInviteItem
 import cc.musedesk.app.core.TeamManagementHelper
@@ -101,6 +103,34 @@ class MuseDeskApiClient(
         val enc = URLEncoder.encode(hostId, Charsets.UTF_8.name())
         val res = executeJson(serverUrl, "/api/hosts/$enc", "DELETE", token, null)
         return ApiCallResult(res.ok, res.statusCode, res.ok, res.rawJson, res.error)
+    }
+
+    suspend fun previewTeamInvite(serverUrl: String, token: String, inviteToken: String): ApiCallResult<TeamInvitePreview> {
+        val enc = URLEncoder.encode(inviteToken.trim(), Charsets.UTF_8.name())
+        val res = executeJson(serverUrl, "/api/team/invites/$enc", "GET", token, null)
+        if (!res.ok || res.rawJson == null) {
+            val code = res.rawJson?.optString("error", "").orEmpty()
+            return ApiCallResult(false, res.statusCode, rawJson = res.rawJson, error = HostManageHelpers.formatInviteJoinError(res.statusCode, code, res.error))
+        }
+        val pv = HostManageHelpers.parseInvitePreview(res.rawJson)
+            ?: return ApiCallResult(false, res.statusCode, rawJson = res.rawJson, error = "邀请链接无效或格式不受支持")
+        return ApiCallResult(true, res.statusCode, pv, res.rawJson)
+    }
+
+    suspend fun acceptTeamInvite(serverUrl: String, token: String, inviteToken: String): ApiCallResult<AcceptInviteResult> {
+        val enc = URLEncoder.encode(inviteToken.trim(), Charsets.UTF_8.name())
+        val res = executeJson(serverUrl, "/api/team/invites/$enc/accept", "POST", token, JSONObject())
+        if (!res.ok || res.rawJson == null) {
+            val code = res.rawJson?.optString("error", "").orEmpty()
+            return ApiCallResult(false, res.statusCode, rawJson = res.rawJson, error = HostManageHelpers.formatInviteJoinError(res.statusCode, code, res.error))
+        }
+        val shared = res.rawJson.optJSONObject("sharedHost")
+        val mem = res.rawJson.optJSONObject("membership")
+        val hostId = shared?.optString("id", "").orEmpty().trim()
+            .ifEmpty { res.rawJson.optString("hostId", "").trim() }
+            .ifEmpty { mem?.optString("hostId", "").orEmpty().trim() }
+        val hostName = shared?.optString("name", "").orEmpty().trim()
+        return ApiCallResult(true, res.statusCode, AcceptInviteResult(hostId, hostName), res.rawJson)
     }
 
     suspend fun fetchLatestVersion(serverUrl: String): ApiCallResult<String> {

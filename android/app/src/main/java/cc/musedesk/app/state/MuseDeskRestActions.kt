@@ -27,7 +27,9 @@ class MuseDeskRestActions(
     val hostManage = HostManageActions(
         scope, uiState, api::createPairCode, api::listHosts, api::deleteHost,
         prefs::saveCachedHostsJson, prefs::clearHostCache, prefs::setActiveHostId,
-        onSelectHost, onClearActiveHost, onToast
+        onSelectHost, onClearActiveHost, onToast,
+        previewInviteCall = api::previewTeamInvite,
+        acceptInviteCall = api::acceptTeamInvite
     )
     fun cancelHostManageJobs() = hostManage.cancelPairPolling()
 
