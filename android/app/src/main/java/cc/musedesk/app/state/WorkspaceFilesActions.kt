@@ -25,17 +25,20 @@ class WorkspaceFilesActions(
     private var listTimeoutJob: Job? = null
     private var readTimeoutJob: Job? = null
     val mediaSteps: MediaAndStepsActions = MediaAndStepsActions(scope, sendWs, uiState)
+    val upload: WorkspaceUploadActions = WorkspaceUploadActions(scope, sendWs, uiState, onUploadSucceeded = { refresh() })
 
     fun cancelAllJobs() {
         listTimeoutJob?.cancel(); listTimeoutJob = null
         readTimeoutJob?.cancel(); readTimeoutJob = null
         mediaSteps.cancelAllJobs()
+        upload.cancelAllJobs()
     }
 
     fun onSettled(type: String, stillLoading: Boolean, stillReading: Boolean) {
         if (type == "fs.list.result" && !stillLoading) { listTimeoutJob?.cancel(); listTimeoutJob = null }
         if (type == "fs.readFile.result" && !stillReading) { readTimeoutJob?.cancel(); readTimeoutJob = null }
         mediaSteps.onSettled(type)
+        upload.onEnvelopeSettled(type)
     }
 
     fun openBrowser(workspaceRootPath: String): Boolean {
@@ -43,6 +46,7 @@ class WorkspaceFilesActions(
         val cleanRoot = workspaceRootPath.trim()
         listTimeoutJob?.cancel(); listTimeoutJob = null
         readTimeoutJob?.cancel(); readTimeoutJob = null
+        upload.cancelAllJobs()
         uiState.update {
             it.copy(
                 filesState = WorkspaceFilesState(
@@ -130,6 +134,7 @@ class WorkspaceFilesActions(
         listTimeoutJob?.cancel(); listTimeoutJob = null
         readTimeoutJob?.cancel(); readTimeoutJob = null
         mediaSteps.closeImagePreview()
+        upload.cancelAllJobs()
         uiState.update { it.copy(filesState = WorkspaceFilesState(messageSteps = it.filesState.messageSteps)) }
     }
 
@@ -161,6 +166,8 @@ class WorkspaceFilesActions(
         onOpen = { openBrowser(it) }, onOpenDir = { openDir(it) }, onNavigateUp = { navigateUp() },
         onToggleHidden = { toggleHidden() }, onRefresh = { refresh() }, onReadFile = { readFile(it) },
         onReadImage = { mediaSteps.openWorkspaceImage(it.path, it.name) },
+        onUploadUri = { ctx, uri -> upload.uploadFromUri(ctx, uri) },
+        onCancelUpload = { upload.cancelUpload() },
         onClosePreview = ::closePreview, onCloseBrowser = ::closeBrowser
     )
 }

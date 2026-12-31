@@ -19,6 +19,7 @@ object WorkspaceFilesReducer {
             type == "fs.readImage.result" ||
             type == "attachment.read.result" ||
             type == "message.steps.result" ||
+            WorkspaceUploadReducer.isUploadEnvelope(type) ||
             AgentGenesisReducer.isGenesisEnvelope(type)
 
     fun buildListBody(path: String, workspacePath: String, showHidden: Boolean): JSONObject = JSONObject()
@@ -137,9 +138,10 @@ object WorkspaceFilesReducer {
     fun clearOnDisconnect(state: MuseDeskUiState): WorkspaceFilesState {
         val cur = state.filesState
         val clearedSteps = MediaAndStepsReducer.clearInFlightSteps(cur.messageSteps)
-        if (!cur.sheetOpen && !cur.loading && !cur.reading && !cur.imagePreview.open && cur.imagePreview.dataUrl.isEmpty() && clearedSteps == cur.messageSteps) {
+        val clearedUpload = WorkspaceUploadReducer.clearOnDisconnect(cur.upload)
+        if (!cur.sheetOpen && !cur.loading && !cur.reading && !cur.imagePreview.open && cur.imagePreview.dataUrl.isEmpty() && clearedSteps == cur.messageSteps && clearedUpload == cur.upload) {
             return cur
         }
-        return WorkspaceFilesState(messageSteps = clearedSteps)
+        return WorkspaceFilesState(messageSteps = clearedSteps, upload = clearedUpload)
     }
 }
