@@ -11,8 +11,11 @@ import { PlatformAdminPlanCard, PlatformAdminReceiptCard } from '@/components/Pl
 import { parseLegacySteps, WorkLogCard } from '@/components/WorkLogCard';
 import { ApprovalMessageCard } from '@/features/chat/ApprovalMessageCard';
 import { CollapsibleMessageBody } from '@/features/chat/CollapsibleMessageBody';
+import { InlineLocalImageStrip, type InlineLocalImageItem } from '@/features/chat/InlineLocalImageStrip';
 import { extractRulePinText } from '@/features/chat/messageDetails';
 import { RelayReceiptList } from '@/features/chat/RelayMessageCard';
+import { isSharedMemberHost } from '@/features/team/teamApi';
+import type { LocalImageCacheItem } from '@/stores/slices/types';
 import { messageLazyKey } from '@/stores/slices/wsDispatchMessagesPage';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Agent, ChatMessage, Host, Thread } from '@/types/musedesk';
@@ -46,11 +49,12 @@ export interface AgentMessageRowProps {
   attachmentCache: Record<string, string>;
   attachmentTextCache: Record<string, string>;
   attachmentLoading: Record<string, boolean>;
+  localImageCache?: Record<string, LocalImageCacheItem>;
   onToggleApprovalExpand: () => void;
   onRequestAttachmentPreview: (attachmentId: string) => void;
-  onOpenLightbox: (url: string) => void;
+  onOpenLightbox: (url: string, urls?: string[], activeIndex?: number) => void;
   onOpenInlineFilePreview: (file: { name: string; mimeType?: string; size?: number; textContent?: string; dataUrl: string }) => void;
-  onOpenLocalImage: (path: string) => void;
+  onOpenLocalImage: (path: string, gallery?: InlineLocalImageItem[]) => void;
   onOpenLocalFile: (path: string) => void;
   onPinConstraint: (text: string) => void;
   onJumpThread: (threadId: string) => void;
@@ -74,6 +78,7 @@ export function AgentMessageRow({
   attachmentCache,
   attachmentTextCache,
   attachmentLoading,
+  localImageCache = {},
   onToggleApprovalExpand,
   onRequestAttachmentPreview,
   onOpenLightbox,
@@ -245,6 +250,13 @@ export function AgentMessageRow({
               </div>
             )}
           </div>
+        )}
+        {hasText && !m.streaming && onOpenLocalImage && !isSharedMemberHost(activeHost) && (
+          <InlineLocalImageStrip
+            text={m.text}
+            localImageCache={localImageCache}
+            onOpenLocalImage={onOpenLocalImage}
+          />
         )}
         {m.relayReceipts && m.relayReceipts.length > 0 && (
           <RelayReceiptList receipts={m.relayReceipts} threads={threads} isSimple={isSimple} onJumpThread={onJumpThread} />

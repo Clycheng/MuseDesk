@@ -7,7 +7,9 @@ import { ChatFeedTrailingCards } from '@/features/chat/ChatFeedTrailingCards';
 import { ChatSystemMessageRow } from '@/features/chat/ChatSystemMessageRow';
 import { ChatUserMessageRow } from '@/features/chat/ChatUserMessageRow';
 import { RelayIncomingMessageCard } from '@/features/chat/RelayMessageCard';
+import type { InlineLocalImageItem } from '@/features/chat/InlineLocalImageStrip';
 import { renderRefFileIcon } from '@/features/chat/chatHelpers';
+import type { LocalImageCacheItem } from '@/stores/slices/types';
 import { getMinDbId } from '@/stores/slices/wsDispatchMessagesPage';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Agent, ChatMessage, Host, Thread } from '@/types/musedesk';
@@ -27,12 +29,13 @@ export interface ChatMessageFeedProps {
   attachmentCache: Record<string, string>;
   attachmentTextCache: Record<string, string>;
   attachmentLoading: Record<string, boolean>;
+  localImageCache?: Record<string, LocalImageCacheItem>;
   agentById: (id?: string) => Agent | undefined;
   isHiddenCompletedApproval: (m: ChatMessage) => boolean;
   onRequestAttachmentPreview: (attachmentId: string) => void;
-  onOpenLightbox: (url: string) => void;
+  onOpenLightbox: (url: string, urls?: string[], activeIndex?: number) => void;
   onOpenInlineFilePreview: (file: { name: string; mimeType?: string; size?: number; textContent?: string; dataUrl: string }) => void;
-  onOpenLocalImage: (path: string) => void;
+  onOpenLocalImage: (path: string, gallery?: InlineLocalImageItem[]) => void;
   onOpenLocalFile: (path: string) => void;
   onDownloadLocalFile: (path: string, fileName?: string) => void;
   onOpenMemory: () => void;
@@ -50,7 +53,7 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
   const {
     activeHost, activeThread, agents, hostAgents, threads, uiMode, isSimple,
     sessionDividerAnchor, highlightedStepId, expandedApprovals, setExpandedApprovals,
-    attachmentCache, attachmentTextCache, attachmentLoading, agentById, isHiddenCompletedApproval,
+    attachmentCache, attachmentTextCache, attachmentLoading, localImageCache, agentById, isHiddenCompletedApproval,
     onRequestAttachmentPreview, onOpenLightbox, onOpenInlineFilePreview, onOpenLocalImage,
     onOpenLocalFile, onDownloadLocalFile, onOpenMemory, onPinConstraint, onJumpThread,
     onJumpToAttentionThread, onSwitchToGeek, onAnswerPermission, onWorkflowAction,
@@ -190,6 +193,7 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
         sender={agentById(m.from)} activeHost={activeHost} activeThread={activeThread} hostAgentNames={hostAgentNames}
         threads={threads} uiMode={uiMode} isSimple={isSimple} isApprovalExpanded={Boolean(expandedApprovals[m.id])}
         attachmentCache={attachmentCache} attachmentTextCache={attachmentTextCache} attachmentLoading={attachmentLoading}
+        localImageCache={localImageCache}
         onToggleApprovalExpand={() => setExpandedApprovals((p) => ({ ...p, [m.id]: !p[m.id] }))}
         onRequestAttachmentPreview={onRequestAttachmentPreview} onOpenLightbox={onOpenLightbox}
         onOpenInlineFilePreview={onOpenInlineFilePreview} onOpenLocalImage={onOpenLocalImage}

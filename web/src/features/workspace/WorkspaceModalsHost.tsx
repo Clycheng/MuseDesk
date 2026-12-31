@@ -28,7 +28,13 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
 
   return (
     <>
-      <ImageLightbox url={nav.lightboxUrl} onClose={() => nav.setLightboxUrl(null)} />
+      <ImageLightbox
+        url={nav.lightboxUrl}
+        urls={nav.lightboxUrls}
+        activeIndex={nav.lightboxIndex}
+        onSelectIndex={nav.selectLightboxIndex}
+        onClose={() => nav.setLightboxUrl(null)}
+      />
 
       {s.booted && !s.user && (
         <AccessGateModal

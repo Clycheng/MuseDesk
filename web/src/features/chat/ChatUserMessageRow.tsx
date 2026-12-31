@@ -16,7 +16,7 @@ export interface ChatUserMessageRowProps {
   attachmentTextCache: Record<string, string>;
   attachmentLoading: Record<string, boolean>;
   onRequestAttachmentPreview: (attachmentId: string) => void;
-  onOpenLightbox: (url: string) => void;
+  onOpenLightbox: (url: string, urls?: string[], activeIndex?: number) => void;
   onOpenInlineFilePreview: (file: { name: string; mimeType?: string; size?: number; textContent?: string; dataUrl: string }) => void;
   onOpenLocalImage: (path: string) => void;
   onOpenLocalFile: (path: string) => void;
