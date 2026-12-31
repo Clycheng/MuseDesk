@@ -81,6 +81,7 @@ type Bridge struct {
 	approvals           map[string]*pendingApproval     // chatKey -> pending approval prompt
 	webURL              string                          // normalized web console URL for summary footers
 	cachedDetails       map[string]detailsCacheEntry    // chatKey -> latest collapsed details (in-memory, bounded)
+	cachedMedia         map[string]mediaPageCacheEntry  // chatKey -> latest outbound media list for "看图 N" (in-memory, TTL 30m)
 	lastDetailThreadID  map[string]string               // chatKey -> threadID of cachedDetails entry
 	lastPauseNotify     map[string]time.Time            // threadID:code -> last auto-pause push timestamp
 	unreadTimers        map[string]*unreadFallbackEntry // threadID -> single armed unread fallback timer
@@ -108,6 +109,7 @@ func NewBridge(baseDir string, backend HostBackend, onStatusPush func(map[string
 		pending:            map[string]*pendingReply{},
 		approvals:          map[string]*pendingApproval{},
 		cachedDetails:      map[string]detailsCacheEntry{},
+		cachedMedia:        map[string]mediaPageCacheEntry{},
 		lastDetailThreadID: map[string]string{},
 		lastPauseNotify:    map[string]time.Time{},
 		unreadTimers:       map[string]*unreadFallbackEntry{},
@@ -384,7 +386,7 @@ func isBlockedChannelFilePath(cleanPath string) bool {
 }
 
 func extractFileLinksFromText(text string) []outboundMediaItem {
-	matches := fileLinkRe.FindAllStringSubmatch(text, 8)
+	matches := fileLinkRe.FindAllStringSubmatch(text, -1)
 	if len(matches) == 0 {
 		return nil
 	}
@@ -393,17 +395,11 @@ func extractFileLinksFromText(text string) []outboundMediaItem {
 		if len(m) < 2 {
 			continue
 		}
-		p := strings.SplitN(strings.TrimSpace(m[1]), "#", 2)[0]
-		if !filepath.IsAbs(p) {
+		p := decodeChannelPath(m[1])
+		if !filepath.IsAbs(p) || !isChannelDeliverableExt(filepath.Ext(p)) {
 			continue
 		}
-		// Only auto-echo images, rendered HTML previews, and common deliverable documents
-		// (avoid echoing every .go/.ts source link in prose!)
-		ext := strings.ToLower(filepath.Ext(p))
-		switch ext {
-		case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".html", ".htm", ".pdf", ".zip", ".csv", ".xlsx", ".docx", ".pptx":
-			out = append(out, outboundMediaItem{Path: p, Name: filepath.Base(p)})
-		}
+		out = append(out, outboundMediaItem{Path: p, Name: filepath.Base(p)})
 	}
 	return out
 }
@@ -494,7 +490,7 @@ func (b *Bridge) handleInbound(msg InboundMessage) {
 			b.handleMoreCommand(target, key)
 			return
 		}
-		if b.handleVoiceReplyCommand(target, key, text) {
+		if b.handleVoiceReplyCommand(target, key, text) || b.handleMediaPageCommand(target, key, text) {
 			return
 		}
 	}
@@ -601,6 +597,7 @@ func (b *Bridge) handleSlashCommand(target OutboundTarget, key, text string) {
 		b.mu.Lock()
 		b.cfg.ChatBindings[key] = matched.ID
 		delete(b.cachedDetails, key)
+		delete(b.cachedMedia, key)
 		delete(b.lastDetailThreadID, key)
 		_ = b.store.Save(b.cfg)
 		b.mu.Unlock()

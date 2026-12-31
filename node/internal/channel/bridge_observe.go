@@ -161,7 +161,6 @@ func (b *Bridge) handleTurnCompletedLocked(env protocol.Envelope, p *pendingRepl
 	isGroup := p.isGroup
 	voiceOrigin := p.voiceOrigin
 	mediaItems := append([]outboundMediaItem(nil), p.media...)
-	mediaItems = append(mediaItems, extractFileLinksFromText(replyText)...)
 	if isGroup && time.Since(p.lastActiveAt) < 5*time.Minute {
 		p.buf.Reset()
 		p.media = nil
@@ -176,14 +175,14 @@ func (b *Bridge) handleTurnCompletedLocked(env protocol.Envelope, p *pendingRepl
 		title = b.resolveAgentName(env.AgentID, title)
 	}
 	go func() {
+		ck := chatKey(target.Channel, target.ChatID)
+		outText := ""
 		if replyText != "" {
-			b.sendReply(target, title, b.prepareOutboundTextForThread(chatKey(target.Channel, target.ChatID), env.ThreadID, replyText))
-			if b.shouldSendVoiceReply(target, voiceOrigin) {
-				go b.sendVoiceSummaryReply(target, replyText)
-			}
+			outText = b.prepareOutboundTextForThread(ck, env.ThreadID, replyText)
 		}
-		if len(mediaItems) > 0 {
-			b.sendMediaItems(target, mediaItems)
+		b.sendReplyWithPagedMedia(target, env.ThreadID, title, replyText, outText, mediaItems)
+		if replyText != "" && b.shouldSendVoiceReply(target, voiceOrigin) {
+			go b.sendVoiceSummaryReply(target, replyText)
 		}
 	}()
 }
@@ -439,7 +438,7 @@ func (b *Bridge) dispatchGroupTerminalPush(threadID, code, rawHint string, targe
 			if rawSummary != "" {
 				summaryBlock = "\n\n" + b.prepareOutboundTextForThread(ck, threadID, rawSummary)
 			}
-			b.sendReply(target, title, fmt.Sprintf("%s%s\n\n%s", header, summaryBlock, tip))
+			b.sendReplyWithPagedMedia(target, threadID, title, rawSummary, fmt.Sprintf("%s%s\n\n%s", header, summaryBlock, tip), nil)
 		}(tg)
 	}
 }
@@ -453,17 +452,10 @@ func (b *Bridge) NotifyScheduledResult(title, text string) {
 	b.mu.Lock()
 	targets := b.collectActiveLastTargetsLocked()
 	b.mu.Unlock()
-
-	if len(targets) == 0 {
-		return
-	}
-	mediaItems := extractFileLinksFromText(text)
 	for _, target := range targets {
 		go func(tg OutboundTarget) {
-			b.sendReply(tg, title, b.prepareOutboundText(chatKey(tg.Channel, tg.ChatID), text))
-			if len(mediaItems) > 0 {
-				b.sendMediaItems(tg, mediaItems)
-			}
+			outText := b.prepareOutboundText(chatKey(tg.Channel, tg.ChatID), text)
+			b.sendReplyWithPagedMedia(tg, "", title, text, outText, nil)
 		}(target)
 	}
 }

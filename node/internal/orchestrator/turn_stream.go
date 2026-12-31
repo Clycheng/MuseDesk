@@ -36,12 +36,12 @@ type turnStreamResult struct {
 	turnSteps         []turnStepRecord
 }
 
-func (o *Orchestrator) discoverTurnImages(replyText string, engineID protocol.EngineID, sess driver.EngineSession, turnStartedAt time.Time) []protocol.Attachment {
+func (o *Orchestrator) discoverTurnImages(threadID, wsPath, replyText string, engineID protocol.EngineID, sess driver.EngineSession, turnStartedAt time.Time) []protocol.Attachment {
 	var discovered []protocol.Attachment
-	for _, p := range extractLocalImagePaths(replyText) {
+	for _, p := range o.extractSafeTurnImagePaths(threadID, wsPath, replyText) {
 		discovered = append(discovered, protocol.Attachment{Path: p, Name: filepath.Base(p), MimeType: imageMimeFromExt(p)})
 	}
-	if engineID == protocol.EngineCodex {
+	if engineID == protocol.EngineCodex && strings.TrimSpace(o.tenantRoot) == "" {
 		for _, p := range discoverRecentCodexImages(sess.NativeID(), turnStartedAt) {
 			discovered = append(discovered, protocol.Attachment{Path: p, Name: filepath.Base(p), MimeType: imageMimeFromExt(p)})
 		}
@@ -156,7 +156,7 @@ eventLoop:
 		}
 		o.handleTurnEventMeta(threadID, wsID, wsPath, agentID, engineID, sess, ev, liveSnap, &reply, &res, seenCitKey, recordStep, onSideEffect)
 		if ev.Kind == "turn.completed" {
-			if discovered := o.discoverTurnImages(reply.String(), engineID, sess, turnStartedAt); len(discovered) > 0 {
+			if discovered := o.discoverTurnImages(threadID, wsPath, reply.String(), engineID, sess, turnStartedAt); len(discovered) > 0 {
 				o.registerTurnOutgoingAttachments(threadID, agentID, discovered, seenImgSources, &res.turnAttachments)
 			}
 		}
@@ -180,7 +180,7 @@ eventLoop:
 		}
 	}
 	if !res.completedEmitted {
-		if discovered := o.discoverTurnImages(reply.String(), engineID, sess, turnStartedAt); len(discovered) > 0 {
+		if discovered := o.discoverTurnImages(threadID, wsPath, reply.String(), engineID, sess, turnStartedAt); len(discovered) > 0 {
 			o.registerTurnOutgoingAttachments(threadID, agentID, discovered, seenImgSources, &res.turnAttachments)
 		}
 		endStatus := "completed"
