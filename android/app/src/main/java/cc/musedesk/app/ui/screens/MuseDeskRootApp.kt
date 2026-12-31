@@ -189,7 +189,8 @@ fun MuseDeskRootApp(
                     ImagePreviewDialog(
                         preview = state.filesState.imagePreview,
                         onShowToast = controller::showToast,
-                        onDismiss = { controller.filesActions.mediaSteps.closeImagePreview() }
+                        onDismiss = { controller.filesActions.mediaSteps.closeImagePreview() },
+                        onNavigateIndex = { idx -> controller.filesActions.mediaSteps.openGalleryEntry(idx) }
                     )
                 }
             }

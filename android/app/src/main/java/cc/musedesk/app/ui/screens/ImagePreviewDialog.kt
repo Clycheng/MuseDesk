@@ -3,7 +3,6 @@ package cc.musedesk.app.ui.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -62,7 +60,7 @@ internal fun computeSampleSize(width: Int, height: Int, maxEdge: Int = MAX_PREVI
     return sample
 }
 
-private fun decodeSampledBitmapFromDataUrl(dataUrl: String): Bitmap? {
+internal fun decodeSampledBitmapFromDataUrl(dataUrl: String, maxEdge: Int = MAX_PREVIEW_EDGE_PX): Bitmap? {
     val comma = dataUrl.indexOf(',')
     if (comma < 0 || comma >= dataUrl.length - 1) return null
     val b64 = dataUrl.substring(comma + 1)
@@ -74,7 +72,7 @@ private fun decodeSampledBitmapFromDataUrl(dataUrl: String): Bitmap? {
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
     val decodeOpts = BitmapFactory.Options().apply {
-        inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, MAX_PREVIEW_EDGE_PX)
+        inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
         inPreferredConfig = Bitmap.Config.RGB_565
     }
     return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) }.getOrNull()
@@ -91,7 +89,8 @@ private sealed interface DecodedPreview {
 fun ImagePreviewDialog(
     preview: ImagePreviewState,
     onShowToast: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onNavigateIndex: ((Int) -> Unit)? = null
 ) {
     val colors = LocalMuseDeskColors.current
     val clipboard = LocalClipboardManager.current
@@ -194,17 +193,19 @@ fun ImagePreviewDialog(
                         }
                     }
                     decoded is DecodedPreview.Ready -> {
-                        Image(
+                        ZoomablePreviewImage(
                             bitmap = (decoded as DecodedPreview.Ready).bitmap,
                             contentDescription = preview.title,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
+                            resetKey = "${preview.currentIndex}:${preview.dataUrl.hashCode()}"
                         )
                     }
                     decoded is DecodedPreview.Unsupported -> {
                         Text((decoded as DecodedPreview.Unsupported).message, color = subFg, fontSize = 13.sp)
                     }
                 }
+            }
+            if (!preview.isText && preview.gallery.size > 1 && onNavigateIndex != null) {
+                PreviewGalleryNavBar(preview.currentIndex, preview.gallery.size, onNavigateIndex)
             }
         }
     }

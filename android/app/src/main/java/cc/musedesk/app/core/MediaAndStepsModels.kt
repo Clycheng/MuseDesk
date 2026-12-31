@@ -7,6 +7,16 @@ private val SAFE_ATTACHMENT_ID_RE = Regex("^att_[A-Za-z0-9_-]{4,76}$")
 
 enum class ImagePreviewSource { WORKSPACE_FILE, CHAT_ATTACHMENT }
 
+data class ImagePreviewEntry(
+    val source: ImagePreviewSource,
+    val title: String,
+    val attachmentId: String = "",
+    val mimeType: String = "",
+    val path: String = "",
+    val previewUrl: String = "",
+    val threadId: String = ""
+)
+
 data class StepLogEntry(val id: String, val name: String, val summary: String, val status: String = "")
 
 data class MessageStepsState(
@@ -29,7 +39,9 @@ data class ImagePreviewState(
     val isText: Boolean = false,
     val textContent: String = "",
     val loading: Boolean = false,
-    val error: String = ""
+    val error: String = "",
+    val gallery: List<ImagePreviewEntry> = emptyList(),
+    val currentIndex: Int = 0
 )
 
 data class MessageStepsResultPayload(

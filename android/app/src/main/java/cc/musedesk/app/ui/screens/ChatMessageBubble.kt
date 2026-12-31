@@ -45,7 +45,8 @@ fun MessageBubbleItem(
     onSpeak: () -> Unit,
     onLongPress: (String) -> Unit = {},
     threadId: String = "",
-    stepsState: MessageStepsState = MessageStepsState()
+    stepsState: MessageStepsState = MessageStepsState(),
+    isSharedMember: Boolean = false
 ) {
     val colors = LocalMuseDeskColors.current
     val haptic = LocalHapticFeedback.current
@@ -62,6 +63,11 @@ fun MessageBubbleItem(
         if (isUser) null else MessageDetailsParser.split(msg.text, msg.streaming)
     }
     var inlineExpanded by remember(msg.id) { mutableStateOf(false) }
+    val imageAttachments = remember(msg.attachments) { msg.attachments.filter(::isImageAttachment) }
+    val otherAttachments = remember(msg.attachments) { msg.attachments.filterNot(::isImageAttachment) }
+    val inlineImages = remember(msg.text, msg.streaming, msg.attachments, isSharedMember, isUser) {
+        if (isUser || msg.streaming || isSharedMember) emptyList() else resolveBubbleInlineImages(msg.text, msg.attachments, isSharedMember)
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -142,9 +148,17 @@ fun MessageBubbleItem(
                         modifier = Modifier.clickable(onClick = onRequestFullBody)
                     )
                 }
-                if (msg.attachments.isNotEmpty() && threadId.isNotBlank()) {
+                if ((imageAttachments.isNotEmpty() && threadId.isNotBlank()) || inlineImages.isNotEmpty()) {
+                    MessageImageGrid(
+                        threadId = threadId, imageAttachments = if (threadId.isNotBlank()) imageAttachments else emptyList(),
+                        inlineImages = inlineImages, isOwnBubble = isOwnBubble, isSharedMember = isSharedMember,
+                        onOpenAttachment = { att, gal, idx -> mediaSteps?.openChatAttachment(threadId, att, gal, idx) },
+                        onOpenWorkspaceImage = { ref, gal, idx -> mediaSteps?.openWorkspaceImage(ref.path, ref.name, gal, idx) }
+                    )
+                }
+                if (otherAttachments.isNotEmpty() && threadId.isNotBlank()) {
                     MessageAttachmentsSection(
-                        attachments = msg.attachments, isOwnBubble = isOwnBubble,
+                        attachments = otherAttachments, isOwnBubble = isOwnBubble,
                         onOpenAttachment = { att -> mediaSteps?.openChatAttachment(threadId, att) }
                     )
                 }

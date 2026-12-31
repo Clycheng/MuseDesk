@@ -2,6 +2,7 @@ package cc.musedesk.app.state
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import cc.musedesk.app.core.ChatMessageItem
+import cc.musedesk.app.core.ImagePreviewEntry
 import cc.musedesk.app.core.ImagePreviewSource
 import cc.musedesk.app.core.ImagePreviewState
 import cc.musedesk.app.core.MessageAttachmentItem
@@ -117,7 +118,7 @@ class MediaAndStepsActions(
         return true
     }
 
-    fun openWorkspaceImage(path: String, name: String): Boolean {
+    fun openWorkspaceImage(path: String, name: String, gallery: List<ImagePreviewEntry> = emptyList(), index: Int = 0): Boolean {
         val st = uiState.value
         if (st.isSharedMember) return false
         val cleanPath = path.trim()
@@ -128,9 +129,10 @@ class MediaAndStepsActions(
         }
         val reqId = "img_${UUID.randomUUID().toString().take(10)}"
         val body = MediaAndStepsReducer.buildFsReadImageBody(cleanPath, reqId) ?: return false
+        val safeIdx = if (gallery.isEmpty()) 0 else index.coerceIn(0, gallery.lastIndex)
         previewTimeoutJob?.cancel()
         uiState.update {
-            it.copy(filesState = it.filesState.copy(imagePreview = ImagePreviewState(open = true, source = ImagePreviewSource.WORKSPACE_FILE, requestId = reqId, title = name.trim().ifEmpty { cleanPath.substringAfterLast('/') }, loading = true)))
+            it.copy(filesState = it.filesState.copy(imagePreview = ImagePreviewState(open = true, source = ImagePreviewSource.WORKSPACE_FILE, requestId = reqId, title = name.trim().ifEmpty { cleanPath.substringAfterLast('/') }, loading = true, gallery = gallery, currentIndex = safeIdx)))
         }
         if (!sendWs("fs.readImage", "", "", body)) {
             uiState.update { it.copy(filesState = it.filesState.copy(imagePreview = it.filesState.imagePreview.copy(loading = false, error = "主机未连接，图片请求未发出"))) }
@@ -143,12 +145,21 @@ class MediaAndStepsActions(
         return true
     }
 
-    fun openChatAttachment(threadId: String, attachment: MessageAttachmentItem): Boolean {
+    fun openChatAttachment(threadId: String, attachment: MessageAttachmentItem, gallery: List<ImagePreviewEntry> = emptyList(), index: Int = 0): Boolean {
         val st = uiState.value
         val cleanId = attachment.id.trim()
         if (!isSafeAttachmentId(cleanId)) return false
         val thread = st.threads.firstOrNull { it.id == threadId.trim() } ?: return false
         if (thread.messages.none { m -> m.attachments.any { it.id.trim() == cleanId } }) return false
+        val safeIdx = if (gallery.isEmpty()) 0 else index.coerceIn(0, gallery.lastIndex)
+        val inlineDataUrl = attachment.previewUrl.trim()
+        if (inlineDataUrl.startsWith("data:image/", ignoreCase = true)) {
+            previewTimeoutJob?.cancel(); previewTimeoutJob = null
+            uiState.update {
+                it.copy(filesState = it.filesState.copy(imagePreview = ImagePreviewState(open = true, source = ImagePreviewSource.CHAT_ATTACHMENT, attachmentId = cleanId, title = attachment.name.trim().ifEmpty { cleanId }, mimeType = attachment.mimeType.trim(), dataUrl = inlineDataUrl, loading = false, gallery = gallery, currentIndex = safeIdx)))
+            }
+            return true
+        }
         if (st.wsState != WsConnState.CONNECTED) {
             uiState.update { it.copy(toastMessage = "主机未连接，无法加载附件") }
             return false
@@ -156,7 +167,7 @@ class MediaAndStepsActions(
         val body = MediaAndStepsReducer.buildAttachmentReadBody(cleanId) ?: return false
         previewTimeoutJob?.cancel()
         uiState.update {
-            it.copy(filesState = it.filesState.copy(imagePreview = ImagePreviewState(open = true, source = ImagePreviewSource.CHAT_ATTACHMENT, attachmentId = cleanId, title = attachment.name.trim().ifEmpty { cleanId }, mimeType = attachment.mimeType.trim(), loading = true)))
+            it.copy(filesState = it.filesState.copy(imagePreview = ImagePreviewState(open = true, source = ImagePreviewSource.CHAT_ATTACHMENT, attachmentId = cleanId, title = attachment.name.trim().ifEmpty { cleanId }, mimeType = attachment.mimeType.trim(), loading = true, gallery = gallery, currentIndex = safeIdx)))
         }
         if (!sendWs("attachment.read", "", "", body)) {
             uiState.update { it.copy(filesState = it.filesState.copy(imagePreview = it.filesState.imagePreview.copy(loading = false, error = "主机未连接，附件请求未发出"))) }
@@ -167,6 +178,17 @@ class MediaAndStepsActions(
             uiState.update { MediaAndStepsReducer.applyImagePreviewTimeout(it, expectedAttachmentId = cleanId) }
         }
         return true
+    }
+
+    fun openGalleryEntry(index: Int): Boolean {
+        val preview = uiState.value.filesState.imagePreview
+        val gallery = preview.gallery
+        if (!preview.open || index !in gallery.indices) return false
+        val entry = gallery[index]
+        return when (entry.source) {
+            ImagePreviewSource.WORKSPACE_FILE -> if (uiState.value.isSharedMember) false else openWorkspaceImage(entry.path, entry.title, gallery, index)
+            ImagePreviewSource.CHAT_ATTACHMENT -> openChatAttachment(entry.threadId, MessageAttachmentItem(entry.attachmentId, entry.title, entry.mimeType, entry.previewUrl), gallery, index)
+        }
     }
 
     fun closeImagePreview() {

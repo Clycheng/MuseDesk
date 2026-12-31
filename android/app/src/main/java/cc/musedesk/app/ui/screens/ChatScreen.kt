@@ -134,7 +134,8 @@ fun ChatScreen(
                         },
                         onLongPress = { sender -> actionTarget = msg to sender },
                         threadId = thread.id,
-                        stepsState = state.filesState.messageSteps
+                        stepsState = state.filesState.messageSteps,
+                        isSharedMember = state.isSharedMember
                     )
                 }
             }
