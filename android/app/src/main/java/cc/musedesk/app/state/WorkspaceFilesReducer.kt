@@ -18,7 +18,8 @@ object WorkspaceFilesReducer {
             type == "fs.readFile.result" ||
             type == "fs.readImage.result" ||
             type == "attachment.read.result" ||
-            type == "message.steps.result"
+            type == "message.steps.result" ||
+            AgentGenesisReducer.isGenesisEnvelope(type)
 
     fun buildListBody(path: String, workspacePath: String, showHidden: Boolean): JSONObject = JSONObject()
         .put("path", path.trim())

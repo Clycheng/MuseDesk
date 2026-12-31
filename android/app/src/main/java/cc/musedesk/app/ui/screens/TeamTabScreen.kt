@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.AgentSummary
 import cc.musedesk.app.state.AgentControlActions
+import cc.musedesk.app.state.LocalMediaAndStepsActions
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.InsetGroupedCard
@@ -64,6 +65,7 @@ fun TeamTabScreen(
     onDeleteGroup: (String) -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
+    val genesisActions = LocalMediaAndStepsActions.current?.genesis
     var segment by remember { mutableIntStateOf(0) } // 0 = groups, 1 = agents
     var inspectingAgent by remember { mutableStateOf<AgentSummary?>(null) }
     var editingAgentId by remember { mutableStateOf<String?>(null) }
@@ -96,6 +98,10 @@ fun TeamTabScreen(
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.weight(1f))
+            if (!state.isNonOwner) {
+                Text("✨ 孵化", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(colors.accent.copy(alpha = 0.14f)).clickable { genesisActions?.openSheet() }.padding(horizontal = 9.dp, vertical = 5.dp))
+                Spacer(Modifier.width(6.dp))
+            }
             if (!state.isSharedMember) {
                 Text(
                     text = if (segment == 0) "+ 拉群" else "+ 雇员工",
@@ -300,6 +306,9 @@ fun TeamTabScreen(
 
     if (showHubSheet && !state.isSharedMember) {
         HubSheet(state = state, onImportBundle = onImportHubBundle, onDismiss = { showHubSheet = false })
+    }
+    if (!state.isNonOwner && state.teamCreateState.genesis.sheetOpen && genesisActions != null) {
+        AgentGenesisSheet(state = state, actions = genesisActions, onConfirmedOpenThread = onOpenGroupThread, onDismiss = { genesisActions.closeSheet() })
     }
     if (showCreateAgentSheet && !state.isSharedMember) {
         CreateAgentSheet(

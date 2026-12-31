@@ -1,5 +1,6 @@
 package cc.musedesk.app.state
 
+import cc.musedesk.app.core.AgentGenesisUiState
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.WorkspaceSummary
 import org.json.JSONArray
@@ -10,7 +11,8 @@ data class TeamCreateUiState(
     val creatingGroup: Boolean = false,
     val error: String = "",
     val lastCreatedThreadId: String = "",
-    val lastCreatedSeq: Long = 0L
+    val lastCreatedSeq: Long = 0L,
+    val genesis: AgentGenesisUiState = AgentGenesisUiState()
 ) {
     val isBusy: Boolean get() = creatingAgent || creatingGroup
 }
@@ -205,7 +207,13 @@ object TeamCreateHelper {
 
     fun clearPendingOnDisconnect(state: MuseDeskUiState): TeamCreateUiState {
         val cur = state.teamCreateState
-        if (!cur.isBusy) return cur
-        return cur.copy(creatingAgent = false, creatingGroup = false, error = "主机连接已断开，请重连后重试")
+        val clearedGenesis = AgentGenesisReducer.clearOnDisconnect(cur.genesis)
+        if (!cur.isBusy && clearedGenesis == cur.genesis) return cur
+        return cur.copy(
+            creatingAgent = false,
+            creatingGroup = false,
+            error = if (cur.isBusy) "主机连接已断开，请重连后重试" else cur.error,
+            genesis = clearedGenesis
+        )
     }
 }
