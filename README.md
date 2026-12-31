@@ -1,33 +1,27 @@
 <div align="center">
 
 <a href="https://musedesk.cc">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-banner-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/hero-banner-light.svg" />
-    <img alt="MuseDesk — End AI Agent Amnesia · Open-Source Shared Context Engine" src="assets/hero-banner-light.svg" width="100%" />
-  </picture>
+  <img src="assets/logo.svg" alt="MuseDesk" width="76" height="76" />
 </a>
 
-<br />
-<br />
+<h1>MuseDesk</h1>
 
-<h3>End AI Agent Amnesia — One Shared Context for Claude Code, Codex &amp; Antigravity.</h3>
+<h3>One local workspace for Claude Code &amp; Codex.</h3>
 
 <p>
-  <strong>Open-source, local-first Shared Context Engine &amp; remote workbench.</strong><br />
-  Hot-swap AI coding CLIs mid-thread when you hit a rate limit, share cross-engine memory at <strong>$0 extra API cost</strong>, and steer your home machine from any browser or phone.
+  Switch mid-task when you hit a 5-hour rate limit, and keep work &amp; personal accounts in separate local databases.
 </p>
 
 <p>
-  <a href="https://musedesk.cc"><strong>🌐 Website</strong></a>
+  <a href="https://musedesk.cc"><strong>Website</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://musedesk.cc/demo"><strong>✨ Interactive Demo (No Login)</strong></a>
+  <a href="https://musedesk.cc/demo"><strong>Live Demo (No Login)</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://musedesk.cc/app"><strong>🚀 Launch Workbench</strong></a>
+  <a href="https://github.com/Clycheng/MuseDesk/releases/latest"><strong>Releases &amp; Android APK</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Clycheng/MuseDesk/releases"><strong>📦 Releases</strong></a>
+  <a href="#quick-start"><strong>Quick Start</strong></a>
   &nbsp;·&nbsp;
-  <a href="./COMMERCIAL.md"><strong>📄 Commercial License</strong></a>
+  <a href="#license"><strong>License (PolyForm NC)</strong></a>
 </p>
 
 <p>
@@ -37,113 +31,149 @@
 <p>
   <a href="https://github.com/Clycheng/MuseDesk/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Clycheng/MuseDesk/ci.yml?style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI Status" /></a>
   <a href="https://github.com/Clycheng/MuseDesk/releases/latest"><img src="https://img.shields.io/github/v/release/Clycheng/MuseDesk?style=flat-square&color=0071e3&logo=github&label=Release" alt="Latest Release" /></a>
-  <a href="https://github.com/Clycheng/MuseDesk/stargazers"><img src="https://img.shields.io/github/stars/Clycheng/MuseDesk?style=flat-square&color=f59e0b&logo=github" alt="GitHub Stars" /></a>
-  <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=111827" alt="React 19" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-PolyForm_NC_1.0-6d5ce7?style=flat-square" alt="PolyForm Noncommercial 1.0.0" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/Source--Available-PolyForm_NC_1.0-6d5ce7?style=flat-square" alt="Source-Available PolyForm NC 1.0" /></a>
+  <img src="https://img.shields.io/badge/Platforms-macOS_%C2%B7_Linux_%C2%B7_Windows_%C2%B7_Android-1f2937?style=flat-square" alt="Supported Platforms" />
+</p>
+
+<p>
+  <sub>Source-available (PolyForm NC 1.0) · Free for personal use (BYO accounts) · Code stays local</sub>
 </p>
 
 </div>
 
 ---
 
-## 🎬 76-Second Product Demo
+## 15-Second Walkthrough
+
+<!--
+VIDEO_PLACEHOLDER: Replace the linked poster block below with a raw GitHub user-attachments MP4 URL
+(drag a 15s silent H.264 MP4 into any GitHub Issue/PR comment, copy the https://github.com/user-attachments/assets/... link,
+and paste it on its own line so GitHub renders an inline auto-playable player).
+Shot list (15s):
+  0-5s: Claude Code hits 5h limit -> switch to Codex in the same thread without re-explaining.
+  5-10s: Switch from Work workspace to Personal workspace (showing separate local SQLite DB paths).
+  10-15s: Approve a pending tool call from the Android app / mobile browser.
+-->
 
 <p align="center">
-  <a href="https://www.youtube.com/watch?v=6AN70Ioj3js" title="Watch the 76s MuseDesk Shared Context Engine Demo on YouTube">
-    <img src="assets/demo-video-poster.png" alt="Watch MuseDesk 76-Second Shared Context Demo" width="92%" />
+  <a href="https://musedesk.cc/demo" title="Try the interactive MuseDesk demo in your browser">
+    <img src="assets/preview-demo.png" alt="MuseDesk local workspace: mid-task handoff between Claude Code and Codex, separate local databases, and remote approval" width="92%" />
   </a>
   <br />
   <sub>
-    ▶ Click above to watch the 76-second English walkthrough on YouTube · Or <a href="https://musedesk.cc/demo"><strong>try the live interactive workbench in your browser →</strong></a>
+    Click above to try the interactive browser demo (no login) · <a href="https://www.youtube.com/watch?v=6AN70Ioj3js">Watch the full video walkthrough on YouTube</a>
   </sub>
 </p>
 
 ---
 
-## 🧠 Why MuseDesk? The Shared Context Engine
+## Why Developers Use MuseDesk
 
-Every AI coding CLI traps conversation state inside its own silo. The moment Claude Code hits a 5-hour rate limit—or you switch to Codex for fast test runs or Antigravity for UI verification—**the next AI wakes up with complete amnesia.**
+If you run multiple AI coding CLIs on the same laptop, you usually end up duct-taping separate scripts for switching accounts, copying terminal logs across tools, cleaning bloated caches, and approving commands over SSH. MuseDesk puts those four workflows into one local workspace on your own machine.
 
-MuseDesk flips the architecture: **sessions and working memory live in one local Shared Context Engine**, and your local CLIs become **hot-swappable brains** plugged into that same unbroken timeline.
+### 1. Mid-task handoff when you hit a 5-hour rate limit
+- Keep **Claude Code**, **OpenAI Codex**, **Antigravity**, and compatible APIs in the same conversation timeline.
+- When Claude hits a 5-hour quota window mid-bug, switch to Codex inside the same thread and continue coding—no copying terminal logs or re-explaining your repo.
+- A built-in local SQLite + FTS5 index exposes cross-engine session history over local MCP at **$0 extra API cost**, so the active tool fetches only the 1–3 past turns it actually needs.
 
-| Real Developer Pain Point | ❌ Before MuseDesk | ✅ With MuseDesk (Shared Context) |
-| --- | --- | --- |
-| **Switching AI Engines Mid-Task** | Re-explaining the repo, bug, and constraints every time you switch from Claude to Codex | **Hot-swap + Delta Watermarks** — per-engine `synced_seq` watermarks + safe-point handoff inject *only* missed delta turns |
-| **Cross-Engine Amnesia** | Yesterday's decision in Codex is invisible to Claude; stuffing `CLAUDE.md` bloats tokens | **Anti-Amnesia Working Memory + Local MCP ($0 Extra Cost)** — SQLite FTS5 indexes all 3 CLIs locally; active agent pulls only 1–3 relevant turns on demand |
-| **Hit a Rate Limit Mid-Build** | Work stops cold until the 5-hour quota window resets | **Visual Quota Monitor + Instant Relay** — see remaining capacity in the Dynamic Island and hand off mid-thread without starting over |
-| **Multi-Agent Worktree Chaos** | 80+ orphaned git worktrees and merge conflicts across parallel terminal windows | **Shared Group Context + `WriteLease`** — Frontend (Claude), Backend (Codex), and QA (Antigravity) share one context & one clean repo directory |
-| **Stepping Away From Desk** | Long tasks stall on a single permission prompt; SSH/TTY on a phone is painful | **Outbound `:443` Relay + Mobile Web/PWA** — live work logs, 1-tap approvals, screenshot paste, Git diffs & stop button |
-| **Fragmented Agent Skills** | Copying `SKILL.md` into three hidden CLI directories on every machine | **Global Skill Hub (`~/.agents/skills`)** — install once, synced & auto-invoked across all 3 engines |
+### 2. Separate local databases for work and personal accounts
+- Run company, personal, and client workspaces on one computer without signing out or maintaining fragile `CLAUDE_CONFIG_DIR` shell aliases.
+- Each account/workspace gets its own local SQLite database, directory boundary, credentials, and Git identity—preventing the cross-account memory bleed seen when tools share `~/.claude/projects/`.
 
----
+### 3. Code stays local, with automatic cache & process cleanup
+- Your source code, API keys, CLI logins, and conversation databases stay 100% on your own machine.
+- Built-in automatic cache & process cleanup tracks runaway disk growth (such as multi-GB `vm_bundles` or bloated JSON history files) and reclaims orphaned processes before your laptop slows down.
 
-## ⚖️ How MuseDesk Compares
-
-| Capability | **MuseDesk** | Official `claude remote-control` | VibeTunnel / Happy Coder | Conductor / Orca |
-| --- | :---: | :---: | :---: | :---: |
-| **Shared Context across Claude + Codex + Antigravity** | ✅ Live ledger + delta sync | ❌ Claude-only | ❌ Raw TTY stream | ⚠️ Separate agent chats |
-| **Hot-Swap AI Mid-Thread on Rate Limits** | ✅ Same thread, zero amnesia | ❌ Stalls on Claude quota | ❌ Manual copy-paste | ❌ Separate sessions |
-| **Cross-Engine Local Memory MCP ($0 Extra API Cost)** | ✅ Built-in SQLite + FTS5 + Working Memory | ❌ None | ❌ None | ❌ None |
-| **Structured Mobile UI (Approvals, Diffs, Logs, Stop)** | ✅ Web, PWA & Expo Mobile | ✅ Official Claude App | ⚠️ Terminal viewport | ❌ Desktop only |
-| **Zero Worktree Explosion** | ✅ Shared repo + `WriteLease` | ✅ Single session | ✅ Single terminal | ❌ Spawns many worktrees |
-| **100% Local Code & Keys + Self-Hostable** | ✅ 6MB Go daemon + Docker | ⚠️ Anthropic cloud relay | ✅ Local / Tailscale | ✅ Desktop local |
+### 4. Remote approvals from your phone (without fighting SSH/tmux)
+- Step away during long builds and inspect live logs, review Git diffs, or approve pending tool calls from the **native Kotlin Android app**, **mobile Web/PWA (including iPhone Safari)**, or **WeChat voice**.
+- The local host daemon (single `~17 MB` Go binary) dials outbound over `:443` TLS—no open inbound ports or public IP required.
 
 ---
 
-## ✨ Visual Tour
+## Honest Comparison
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <a href="https://musedesk.cc/#pain-points">
-        <img src="assets/preview-painpoints.png" alt="Before vs After MuseDesk Shared Context Contrast" width="100%" />
-      </a>
-      <br />
-      <strong>Before vs. After — Ending AI Agent Amnesia</strong>
-      <br />
-      <sub>Interactive contrast of mid-thread engine handoff, local MCP recall, and remote control.</sub>
-    </td>
-    <td width="50%" align="center">
-      <a href="https://musedesk.cc/demo">
-        <img src="assets/preview-demo.png" alt="Multi-Agent Group Chat & Remote Approval" width="100%" />
-      </a>
-      <br />
-      <strong>Shared-Context Group Chat &amp; 1-Tap Approvals</strong>
-      <br />
-      <sub><code>@mention</code> Claude, Codex, and Antigravity in one thread with live quota, Git diffs, and phone approvals.</sub>
-    </td>
-  </tr>
-</table>
+Every tool below has real strengths. Pick the one that fits your setup:
+
+| Capability | **MuseDesk** | Official `claude remote-control` | `claude-swap` | `amux` |
+| :--- | :--- | :--- | :--- | :--- |
+| **Core focus** | Multi-engine local workspace + per-account local DBs | Native remote access for Claude Code | Lightweight CLI to rotate Claude accounts | Parallel multi-CLI control plane |
+| **Mid-task handoff (Claude ↔ Codex)** | Yes (same thread + local SQLite MCP) | No (Claude only) | No (Claude only) | Parallel sessions; no shared thread handoff |
+| **Work & personal local DB separation** | Separate SQLite DB, directory & Git identity per workspace | Single local `~/.claude` tree | Swaps on-disk credentials | Git worktrees (shared runtime/DB layer) |
+| **API keys & custom proxies** | Yes (BYO CLI subscriptions or API keys) | No (Pro/Max/Ultra/Team/Enterprise subscriptions only; no API keys, Bedrock, or custom proxies) | Claude subscriptions | Yes |
+| **Host OS** | macOS & Linux binaries live (Windows via WSL2 today; Tauri 2 Windows app on `main`) | macOS, Linux, Windows | macOS, Linux, Windows | macOS, Linux (no Windows host) |
+| **Mobile access** | **Native Android APK** + Web/PWA (iPhone Safari) + WeChat (**no native iOS app yet**) | **Native iOS & Android Claude app** + `claude.ai/code` | None (CLI / macOS menu bar) | **Native iPhone, iPad & Mac apps** + Web (via Tailscale) |
+| **License** | Source-available (`PolyForm NC 1.0`) | Proprietary | `MIT` | Source-available (`MIT + Commons Clause`) |
+
+**When MuseDesk is NOT the right fit:**
+- You need a **native iOS app** today (use `amux` or the official Claude app; iPhone users on MuseDesk currently use Safari Web/PWA or WeChat).
+- You only run one Claude account, never hit rate limits, and prefer staying strictly inside one terminal.
+- Your company requires code and agent state to run inside a hosted cloud sandbox.
 
 ---
 
-## 🧭 Architecture at a Glance
+## Quick Start
 
-Your source code, API keys, CLI logins, and the entire Shared Context SQLite vault **never leave your dev machine**. `musedesk-node` is a single ~6 MB static Go binary that connects outbound over `:443` WSS — zero open inbound ports, zero cloud database storage for prompts or code.
+> **Current release status:** Prebuilt macOS & Linux host binaries, the native Kotlin Android APK (`~1.6 MB`), Web/PWA, WeChat bridge, and Docker self-hosting are live on GitHub Releases today (Windows works via WSL2). The Tauri 2 macOS/Windows desktop app (`desktop/`) is merged on `main`, and signed `.dmg` / `.exe` installers are rolling out next.
+
+### Option 1 — Connect your Mac or Linux machine (30 seconds)
+
+Sign in at **[musedesk.cc](https://musedesk.cc)**, copy your 8-character pairing code, and run:
+
+```bash
+curl -fsSL https://musedesk.cc/install.sh | sh -s -- --pair YOUR_PAIR_CODE
+```
+
+### Option 2 — Native Android App
+
+Download the latest `MuseDesk-v*-android.apk` (with `SHA256SUMS.txt`) directly from **[GitHub Releases](https://github.com/Clycheng/MuseDesk/releases/latest)**.
+
+### Option 3 — Self-Host Locally with Docker (No `musedesk.cc` Account Required)
+
+Run the full self-hosted stack (`relay` + `web` + automatic HTTPS via Caddy) on your own machine or VPS in 3 minutes:
+
+```bash
+git clone https://github.com/Clycheng/MuseDesk.git
+cd MuseDesk/deploy
+cp .env.example .env
+# Set MUSEDESK_DOMAIN and MUSEDESK_ACCESS_TOKEN in .env
+docker compose up -d
+```
+
+### Option 4 — Prebuilt Static Binaries
+
+Download checksum-verified `musedesk-node` binaries (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`) from **[GitHub Releases](https://github.com/Clycheng/MuseDesk/releases/latest)**.
+
+---
+
+## Architecture & Repository Details
+
+<details>
+<summary><strong>Architecture diagram (100% local code, keys & SQLite databases)</strong></summary>
+
+<br />
 
 ```mermaid
 flowchart LR
-    subgraph Clients["📱 Anywhere Clients (Web · PWA · Expo Mobile)"]
-        UI["React 19 / Expo UI<br/>White-Box Memory Drawer · Context Health Pill"]
+    subgraph Clients["Clients (Web · Safari PWA · Native Android · Tauri Desktop · WeChat)"]
+        UI["Workspace UI<br/>Approvals · Live Logs · Git Diffs · Memory Drawer"]
     end
 
-    subgraph Relay["☁️ Stateless WSS Relay (:443 TLS)"]
+    subgraph Relay["Stateless WSS Relay (:443 TLS)"]
         WS["musedesk-relay<br/>Zero Prompt Storage · Strict Origin Check"]
     end
 
-    subgraph Host["💻 Your Mac / Linux Dev Machine (100% Local Data)"]
-        Node["musedesk-node (~6 MB Go)<br/>Shared Context Engine · Delta Watermarks · WriteLease"]
-        DB[("SQLite + FTS5<br/>Working Memory & History")]
-        MCP["Local Virtual Memory & Skill MCP<br/>$0 Extra LLM Cost"]
+    subgraph Host["Your Machine (100% Local Data)"]
+        Node["musedesk-node (~17 MB Go)<br/>Session Orchestrator · Cleanup · Single-Writer Lock"]
+        DB[("Per-Workspace SQLite + FTS5<br/>Separate Local Databases")]
+        MCP["Local Memory & Skill MCP<br/>$0 Extra API Cost"]
         Node --- DB
         Node --- MCP
     end
 
-    subgraph Engines["🤖 Local AI Terminals (Hot-Swappable Brains)"]
+    subgraph Engines["Local AI CLIs & APIs"]
         CC["Claude Code<br/>(stream-json)"]
         CX["OpenAI Codex<br/>(app-server)"]
-        AG["Antigravity<br/>(ACP native)"]
+        AG["Antigravity / APIs<br/>(ACP native)"]
     end
 
     UI <-->|"WSS / TLS"| WS
@@ -153,122 +183,53 @@ flowchart LR
     Node <--> AG
 ```
 
----
-
-## ⚡ 30-Second Quick Start
-
-### Option A — Official Managed Relay (Fastest)
-
-Sign in at **[musedesk.cc](https://musedesk.cc)**, copy your 8-character pairing code, and run one command on your Mac or Linux dev machine:
-
-```bash
-curl -fsSL https://musedesk.cc/install.sh | sh -s -- --pair YOUR_PAIR_CODE
-```
-
-### Option B — Self-Host with Docker (3 Minutes)
-
-Run the complete open-source stack (`relay` + `web` + automatic HTTPS via Caddy) on your own server:
-
-```bash
-git clone https://github.com/Clycheng/MuseDesk.git
-cd MuseDesk/deploy
-cp .env.example .env
-# Edit .env to set MUSEDESK_DOMAIN and MUSEDESK_ACCESS_TOKEN
-docker compose up -d
-```
-
-### Option C — Prebuilt Static Binaries
-
-Download signed-checksum release binaries (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`) directly from **[GitHub Releases](https://github.com/Clycheng/MuseDesk/releases/latest)**.
-
----
-
-## 🔍 Deep Dive
+</details>
 
 <details>
-<summary><strong>🧠 Anti-Amnesia Working Memory &amp; Core Engineering Highlights</strong></summary>
+<summary><strong>Repository layout &amp; tech stack</strong></summary>
 
 <br />
 
-1. **Shared Context Ledger &amp; Delta Watermarks** — MuseDesk owns the conversation timeline instead of locking threads to a single CLI. Each engine tracks a `synced_seq` watermark + safe-point handoff so switching `Claude → Codex → Claude` injects *only* the delta turns missed while away.
-2. **Anti-Amnesia Working Memory &amp; White-Box UI (`v0.5.7+`)** — Inspect context health live via `ContextHealthPill` and edit/audit pinned decisions in `MemoryDrawer`. Virtual memory MCP lets the active agent query exact past sessions without bloating the prompt window.
-3. **Zero-Extra-LLM-Cost Cross-Engine History** — `musedesk-node` non-destructively indexes existing local Claude Code, Codex, and Antigravity sessions into SQLite + FTS5 and registers a local MCP server (`musedesk-node mcp-memory`).
-4. **Live Agent Work Logs &amp; Bidirectional Images** — Stream live reasoning/tool steps into a collapsible timeline, paste screenshots (`Cmd+V`) directly to any engine, and view local project images on demand with zero cloud copies.
-5. **Global Multi-Language UI** — Built-in **English, 简体中文, 日本語, and 한국어** across Web, PWA, and Demo.
+| Directory | Stack &amp; Purpose |
+| :--- | :--- |
+| `node/` | Go 1.26 · Cobra CLI · Pure-Go SQLite + FTS5 · Per-workspace local DBs · Local MCP · Automatic cache &amp; process cleanup · Claude / Codex / Antigravity drivers |
+| `desktop/` | Tauri 2 · Rust + React · macOS &amp; Windows desktop app (merged on `main`; signed installers rolling out) |
+| `android/` | Native Kotlin Android companion app (APK published on GitHub Releases) |
+| `web/` | React 19 · TypeScript · Vite 6 · Tailwind CSS v4 · Web console, landing site &amp; mobile PWA |
+| `relay/` | Go 1.26 · Gin · Gorilla WebSocket · Self-hosted single-user WSS relay |
+| `packages/core/` | Shared TypeScript protocol types, WS client, quota tracker &amp; plugin interfaces |
+| `protocol/` | Single-source-of-truth JSON Schema |
+| `deploy/` | Multi-stage Dockerfile + Docker Compose + Caddy for self-hosting |
 
 </details>
 
 <details>
-<summary><strong>🧱 Tech Stack &amp; Repository Layout</strong></summary>
+<summary><strong>Security &amp; privacy boundaries</strong></summary>
 
 <br />
 
-| Layer | Technologies |
-| --- | --- |
-| **Shared Core (`packages/core/`)** | Pure TypeScript · Protocol Types · Cross-Platform WS Client · Quota Engine · Pluggable `AuthAdapter` &amp; `BillingAdapter` |
-| **Web Console &amp; PWA (`web/`)** | React 19 · TypeScript (Strict) · Vite 6 · Tailwind CSS v4 · Framer Motion · React Router v7 · Zustand · 4-Language i18n |
-| **Mobile App (`mobile/`)** | Expo SDK 52 · React Native · TypeScript · Zustand · `expo-secure-store` · `expo-notifications` · Haptics |
-| **Self-Hosted Relay (`relay/`)** | Go 1.26 · Gin · Gorilla WebSocket (16 MiB frames) · Pure-Go SQLite · Single-User Token Auth |
-| **Host Daemon (`node/`)** | Go 1.26 · Cobra CLI · Pure-Go SQLite + FTS5 · Anti-Amnesia Memory Engine · Local MCP · 3-Engine Harvester · Official ACP / `codex app-server` / Claude `stream-json` Drivers |
-
-```text
-MuseDesk/
-├── assets/              # Dark/light SVG banners, video poster & HD previews
-├── protocol/            # Single-source-of-truth JSON Schema
-├── packages/core/       # Shared TypeScript protocol, WS client, quota engine & plugin slots
-├── web/                 # React 19 + Tailwind v4 Web Console, Official Landing & Mobile PWA
-├── mobile/              # Open-source Expo React Native iOS & Android companion app
-├── relay/               # Pure self-hosted Go + Gin single-user WSS relay (zero billing/user tables)
-├── node/                # Go + Cobra + SQLite host daemon (memory engine, local MCP, drivers, orchestrator)
-└── deploy/              # Multi-stage Dockerfile + Docker Compose + Caddy for 3-minute self-hosting
-```
-
-</details>
-
-<details>
-<summary><strong>🛡️ Security, Privacy &amp; Open-Core Boundary</strong></summary>
-
-<br />
-
-- **100% Local Code, Memory &amp; Credentials**: Repositories, git state, local SQLite working-memory indexes, and CLI OAuth/API keys stay strictly on your own machine.
-- **Outbound-Only `:443` Transport**: `musedesk-node` dials out over TLS (`wss://`) — no inbound firewall holes, no public IP required.
-- **Hardened WebSocket Origin Checks**: Strict `url.Parse` host/origin validation prevents Cross-Site WebSocket Hijacking (CSWSH).
-- **Clean Open-Core Architecture**: This repository contains the complete, functional self-hosted stack with zero multi-tenant billing or telemetry lock-in. Optional browser-to-host application-layer E2EE is on the roadmap.
+- **Local-only storage**: Repositories, Git state, SQLite workspace databases, and CLI OAuth/API keys stay on your own machine.
+- **Outbound-only `:443` transport**: `musedesk-node` dials out over TLS (`wss://`) with no inbound firewall ports required.
+- **Strict origin validation**: WebSocket handshakes enforce `url.Parse` host/origin checks to prevent Cross-Site WebSocket Hijacking (CSWSH).
+- **Auditable source code**: The full host daemon, self-hosted relay, desktop shell, web console, and Android client are readable in this repository.
 
 </details>
 
 ---
 
-## 🧩 Ecosystem &amp; Integrations
+## Guides & Comparisons
 
-- **Global Skills (`~/.agents/skills`)**: Install any open-source `SKILL.md` repo once (e.g. `coreyhaines31/marketingskills`, `content-designer/ux-writing-skill`) or distill custom Chinese domain skills with **[CNskill](https://cnskill.org)** — synced automatically across Claude Code, Codex, and Antigravity.
-- **Always-On Cloud Host**: Don't have a 24/7 Mac mini at home? Run `musedesk-node` on any Linux VPS or dedicated cloud Mac mini (such as **[KeepBuild](https://keepbuild.net)**) to keep your AI dev team reachable from your phone 24/7.
-
----
-
-## ⭐ Star History
-
-<div align="center">
-  <a href="https://star-history.com/#Clycheng/MuseDesk&Date">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Clycheng/MuseDesk&type=Date&theme=dark" />
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Clycheng/MuseDesk&type=Date" />
-      <img alt="MuseDesk Star History Chart" src="https://api.star-history.com/svg?repos=Clycheng/MuseDesk&type=Date" width="100%" />
-    </picture>
-  </a>
-</div>
+- [FAQ: Privacy, Multi-Account Databases &amp; Platform Support](https://musedesk.cc/faq)
+- [Guide: Switch from Claude Code to Codex Mid-Task on Rate Limits](https://musedesk.cc/guides/claude-code-rate-limit-switch-codex)
+- [Guide: Run Work &amp; Personal Claude Code Accounts on One Machine Safely](https://musedesk.cc/guides/multiple-claude-code-accounts-work-personal)
+- [MuseDesk vs Claude Code Remote Control](https://musedesk.cc/vs/claude-code-remote-control) · [vs `claude-swap`](https://musedesk.cc/vs/claude-swap) · [vs `amux`](https://musedesk.cc/vs/amux)
 
 ---
 
-## 📄 License &amp; Commercial Use
+## License
 
-MuseDesk is dual-licensed under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)** and a **[Commercial License](./COMMERCIAL.md)**.
+MuseDesk is **source-available** (not an OSI-approved license), dual-licensed under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)** and a **[Commercial License](./COMMERCIAL.md)**.
 
-- **Personal &amp; Noncommercial Self-Hosting**: Free to use, modify, and self-host under `PolyForm-Noncommercial-1.0.0` (must retain [NOTICE](./NOTICE)).
-- **Commercial / Company Internal Use / Hosted SaaS / White-Labeling**: Requires a commercial license — see [COMMERCIAL.md](./COMMERCIAL.md), visit **[musedesk.cc](https://musedesk.cc)**, or email **[support@musedesk.cc](mailto:support@musedesk.cc)**.
-- **Contributing**: Pull requests are welcome and subject to the CLA in [CONTRIBUTING.md](./CONTRIBUTING.md).
-
-<div align="center">
-  <br />
-  <strong>If MuseDesk ends your AI agent amnesia, consider giving it a ⭐ on GitHub!</strong>
-</div>
+- **Personal &amp; noncommercial use**: Free to use, inspect, modify, and self-host under `PolyForm-Noncommercial-1.0.0` (retain [NOTICE](./NOTICE)). Bring your own AI subscriptions or API keys.
+- **Company internal use, commercial teams, hosted services &amp; white-labeling**: Requires a commercial license—see [COMMERCIAL.md](./COMMERCIAL.md), visit **[musedesk.cc](https://musedesk.cc)**, or email **[support@musedesk.cc](mailto:support@musedesk.cc)**.
+- **Contributing**: Pull requests are welcome under the CLA in [CONTRIBUTING.md](./CONTRIBUTING.md). Questions or feature requests? Open a thread in **[GitHub Discussions](https://github.com/Clycheng/MuseDesk/discussions)**.

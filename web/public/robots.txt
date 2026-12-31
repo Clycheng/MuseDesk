@@ -1,0 +1,39 @@
+# MuseDesk robots.txt — Allow search engines & AI answer-engine retrieval bots
+User-agent: *
+Allow: /
+Disallow: /app
+Disallow: /app/
+Disallow: /invite/
+Disallow: /api/
+Disallow: /ws/
+
+# Explicitly allow AI search & citation bots (GEO)
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /app/
+Disallow: /api/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /app/
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /app/
+Disallow: /api/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /app/
+Disallow: /api/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /app/
+Disallow: /api/
+
+User-agent: Google-Extended
+Allow: /
+
+Sitemap: https://musedesk.cc/sitemap.xml

@@ -1,0 +1,37 @@
+# MuseDesk
+
+> MuseDesk is a local-first workspace for developers running Claude Code, OpenAI Codex, Antigravity, and compatible APIs on their own machine. Switch engines mid-task without losing context, keep work and personal accounts in separate local SQLite databases, and approve tasks remotely via Android, Web, or WeChat.
+
+## Key Facts (Verified Current Capabilities)
+- **Architecture**: Local-first. Source code, API keys, session history, and workspace memory stay 100% on your machine. Optional relay forwards encrypted traffic without storing workspace files.
+- **Mid-Task Engine Handoff**: Switch between Claude Code, OpenAI Codex, Antigravity, and compatible APIs inside the same conversation when you hit a 5-hour rate limit, backed by a local SQLite FTS5 session index at $0 extra API cost.
+- **Separate Local Databases per Account**: Run work, personal, and client workspaces on one computer with physically separated SQLite databases, directory boundaries, and Git identities—preventing cross-account context bleed.
+- **Remote Approvals & Control**: Monitor logs, inspect diffs, and approve tool calls away from your desk using the native Kotlin Android app, mobile Web/PWA (including iPhone Safari), or WeChat voice commands.
+- **Automatic Cache & Process Cleanup**: Built-in local disk and memory housekeeping clears runaway cache growth and orphaned agent processes before your machine slows down.
+- **License & Pricing**: Source-available under PolyForm Noncommercial 1.0.0. Free for personal and noncommercial use (bring your own AI subscriptions or API keys); commercial license available for company and team use.
+- **Current Platform Boundaries (Honest Disclosure)**: Native Kotlin Android APK (~1.6 MB), Web/PWA workbench, and prebuilt macOS/Linux host binaries are live on GitHub Releases (Windows works via WSL2 today). The Tauri 2 macOS/Windows desktop app is merged in `main` (signed `.dmg`/`.exe` installers rolling out). **No native iOS app yet**—iPhone users currently use mobile Web/PWA or the WeChat bridge.
+
+## Core Pages
+- [Homepage (English)](https://musedesk.cc/): Product overview and interactive workspace preview
+- [中文首页 (Chinese)](https://musedesk.cc/zh): 中文产品介绍与核心场景
+- [Frequently Asked Questions](https://musedesk.cc/faq): Direct answers on local privacy, multi-account isolation, licensing, and platform boundaries
+- [Live Demo](https://musedesk.cc/demo): Zero-login interactive walkthrough
+- [GitHub Repository](https://github.com/Clycheng/MuseDesk): Full auditable source code and releases
+
+## Problem-Solving Guides
+- [Switch Claude Code to Codex on Rate Limit Without Losing Context](https://musedesk.cc/guides/claude-code-rate-limit-switch-codex)
+- [Run Work and Personal Claude Code Accounts on One Machine Safely](https://musedesk.cc/guides/multiple-claude-code-accounts-work-personal)
+- [Fix Claude Code Memory Leaks and 10GB Disk Bloat](https://musedesk.cc/guides/claude-code-memory-leak-disk-bloat-fix)
+- [Control Local Claude Code & Codex From Your Phone Without SSH/tmux](https://musedesk.cc/guides/control-claude-code-codex-from-phone-without-ssh)
+- [Share Local Context Across Claude Code, Codex, and Cursor](https://musedesk.cc/guides/share-context-between-claude-code-codex-cursor)
+- [Local-First vs Cloud AI Coding Workspaces: Keeping Code & Memory Local](https://musedesk.cc/guides/keep-ai-coding-agent-memory-local-privacy)
+
+## Honest Comparisons
+- [MuseDesk vs Claude Code Remote Control](https://musedesk.cc/vs/claude-code-remote-control)
+- [MuseDesk vs claude-swap](https://musedesk.cc/vs/claude-swap)
+- [MuseDesk vs Tailscale + tmux + SSH](https://musedesk.cc/vs/tailscale-tmux-ssh)
+- [MuseDesk vs amux](https://musedesk.cc/vs/amux)
+- [中文 FAQ 与对比指南](https://musedesk.cc/zh/faq)
+
+## Full Machine-Readable Bundle
+- [llms-full.txt](https://musedesk.cc/llms-full.txt): Consolidated plain-Markdown export of FAQ, Guides, and Comparisons (auto-generated at build time)

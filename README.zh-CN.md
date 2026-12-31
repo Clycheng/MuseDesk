@@ -1,33 +1,27 @@
 <div align="center">
 
-<a href="https://musedesk.cc">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-banner-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/hero-banner-light.svg" />
-    <img alt="MuseDesk — 消除换 AI 失忆 · 开源公有上下文引擎" src="assets/hero-banner-light.svg" width="100%" />
-  </picture>
+<a href="https://musedesk.cc/zh">
+  <img src="assets/logo.svg" alt="MuseDesk" width="76" height="76" />
 </a>
 
-<br />
-<br />
+<h1>MuseDesk</h1>
 
-<h3>消除换 AI 失忆 — Claude Code、Codex 与 Antigravity 的公有上下文引擎</h3>
+<h3>出门发微信改代码，公司私活不串号</h3>
 
 <p>
-  <strong>开源、100% 本地优先的公有上下文工作台（Shared Context Engine）。</strong><br />
-  限流或卡壳时在同对话无缝热切换 AI 不丢上下文，<strong>零额外模型费</strong>互通三端历史记忆，随时用电脑或手机指挥你的本机 AI 开发团队。
+  装在自己电脑上，Claude 撞限流随时切 Codex 接着写。
 </p>
 
 <p>
-  <a href="https://musedesk.cc"><strong>🌐 官方网站</strong></a>
+  <a href="https://musedesk.cc/zh"><strong>中文官网</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://musedesk.cc/demo"><strong>✨ 免登录在线演示</strong></a>
+  <a href="https://musedesk.cc/demo"><strong>在线体验（免登录）</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://musedesk.cc/app"><strong>🚀 进入工作台</strong></a>
+  <a href="https://github.com/Clycheng/MuseDesk/releases/latest"><strong>版本与安卓 APK 下载</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Clycheng/MuseDesk/releases"><strong>📦 版本下载</strong></a>
+  <a href="#30-秒快速开始"><strong>快速开始</strong></a>
   &nbsp;·&nbsp;
-  <a href="./COMMERCIAL.md"><strong>📄 商业授权</strong></a>
+  <a href="#许可与商业授权"><strong>许可说明</strong></a>
 </p>
 
 <p>
@@ -37,113 +31,139 @@
 <p>
   <a href="https://github.com/Clycheng/MuseDesk/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Clycheng/MuseDesk/ci.yml?style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI Status" /></a>
   <a href="https://github.com/Clycheng/MuseDesk/releases/latest"><img src="https://img.shields.io/github/v/release/Clycheng/MuseDesk?style=flat-square&color=0071e3&logo=github&label=Release" alt="Latest Release" /></a>
-  <a href="https://github.com/Clycheng/MuseDesk/stargazers"><img src="https://img.shields.io/github/stars/Clycheng/MuseDesk?style=flat-square&color=f59e0b&logo=github" alt="GitHub Stars" /></a>
-  <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=111827" alt="React 19" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-PolyForm_NC_1.0-6d5ce7?style=flat-square" alt="PolyForm Noncommercial 1.0.0" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/源码公开-PolyForm_NC_1.0-6d5ce7?style=flat-square" alt="源码公开 PolyForm NC 1.0" /></a>
+  <img src="https://img.shields.io/badge/支持平台-macOS_%C2%B7_Linux_%C2%B7_Windows_%C2%B7_Android-1f2937?style=flat-square" alt="支持平台" />
+</p>
+
+<p>
+  <sub>源码公开 · 个人免费（自带模型账号）· 代码和记录不上传</sub>
 </p>
 
 </div>
 
 ---
 
-## 🎬 76 秒产品实录演示
+## 15 秒实录演示
+
+<!--
+VIDEO_PLACEHOLDER: 上传 15 秒无声循环 MP4 到 GitHub Issue/PR 评论区获取 user-attachments 链接后，
+直接用该 URL 替换下方图片块，GitHub 将在 README 首屏内联自动播放。
+15 秒分镜：
+  0-5s：出门发微信语音继续改代码并一键确认改动；
+  5-10s：同电脑切换“公司项目”与“个人项目”独立本地库（互相看不见）；
+  10-15s：Claude Code 撞 5 小时限流，同对话直接切 Codex 接着写。
+-->
 
 <p align="center">
-  <a href="https://www.youtube.com/watch?v=6AN70Ioj3js" title="在 YouTube 观看 76 秒 MuseDesk 公有上下文引擎实录演示">
-    <img src="assets/demo-video-poster.png" alt="MuseDesk 76 秒英文实录演示" width="92%" />
+  <a href="https://musedesk.cc/demo" title="免登录体验 MuseDesk 交互工作台">
+    <img src="assets/preview-demo.png" alt="MuseDesk 本地工作台：微信与手机远程指挥、双号独立本地库、Claude 撞限流切 Codex" width="92%" />
   </a>
   <br />
   <sub>
-    ▶ 点击上方在 YouTube 观看 76 秒实录演示（英文版）· 或 <a href="https://musedesk.cc/demo"><strong>免登录在浏览器直接体验交互工作台 →</strong></a>
+    点击上方免登录体验浏览器工作台 · <a href="https://www.youtube.com/watch?v=6AN70Ioj3js">观看完整演示视频（YouTube）</a>
   </sub>
 </p>
 
 ---
 
-## 🧠 为什么做 MuseDesk？核心壁垒：公有上下文机制
+## 解决哪 4 个具体麻烦？
 
-传统 AI 编程终端把上下文锁死在各自的工具里——一旦 Claude Code 触发 5 小时限流，或者你想切到 Codex 跑测试、切到 Antigravity 验收界面，**新接手的 AI 瞬间彻底失忆**，只能一遍遍重新复制背景和报错。
+MuseDesk 是一个**装在自己电脑上的多引擎 AI 工作台**，把你平时东拼西凑的微信桥接、切号脚本、跨工具抄上下文和定时清缓存放进一套本地工具里：
 
-MuseDesk 反转了这套架构：**会话与工作记忆归属本地「公有上下文引擎」**，Claude Code、Codex 与 Antigravity 只是插在同一条连续时间线上的**可热插拔大脑**。
-
-| 真实痛点 | ❌ 使用 MuseDesk 之前 | ✅ 使用 MuseDesk（公有上下文） |
-| --- | --- | --- |
-| **换 AI Agent 就失忆** | Claude 切到 Codex，得重新粘贴半个项目背景和报错日志 | **同对话热切换 + 增量游标** — 分引擎 `synced_seq` 游标与安全交接点，切走再切回**只补发漏掉的增量轮次** |
-| **跨端历史记忆割裂** | 昨天在 Codex 定好的方案，今天 Claude 完全不知道；全塞 `CLAUDE.md` 又费 Token 又降智 | **防失忆工作记忆 + 本地 MCP（0 额外模型费）** — SQLite + FTS5 本地全量索引三端历史，按需精读最相关 1～3 条 |
-| **写到一半触发限流** | 触发 5 小时配额限制，任务被迫中断 | **灵动岛实时额度 + 无缝接力** — 一眼看清三端余量，同对话直接切另一个引擎接着干 |
-| **多 Agent 把目录搞炸** | 跑出 80+ 失控 Git Worktree，分支冲突清理不完 | **共享群聊上下文 + `WriteLease`** — 前端（Claude）、后端（Codex）、测试（Antigravity）共享同一上下文与代码目录 |
-| **离开电脑任务就停** | 出门后卡在一条命令授权，手机连 SSH / 远程桌面极其难用 | **443 主动外连 + 手机网页/PWA** — 实时干活日志、一键审批、查看 Git Diff、双向发图与随时中断 |
-| **技能要装三遍** | Claude、Codex、Antigravity 各自维护一套 `SKILL.md` | **全局技能中心（`~/.agents/skills`）** — 装一次，三端自动同步与智能按需触发 |
+1. **出门发条语音接着干**  
+   离开电脑也能用微信语音或手机端看改动、点确认，常用操作自动放行，不卡在确认框。支持原生 Kotlin 安卓 App、手机浏览器（含 iPhone Safari）与微信直接连回自己的电脑，告别手机小屏敲 SSH 和 tmux。
+2. **公司号和个人号彻底分开**  
+   工作项目和个人项目各自建库、分开管目录和 Git 身份，互相看不见，绝不串记忆。切换空间免退出重登，省去手写易出错的 `CLAUDE_CONFIG_DIR` 环境变量别名。
+3. **换模型不重讲**  
+   Claude 撞上 5 小时限流，同对话直接切 Codex（或 Antigravity、兼容 API）接着改，不用复制日志重头交代。内置本地 SQLite + FTS5 索引与本地 MCP，零额外模型费按需查回最相关的 1～3 段历史记录。
+4. **自动清缓存防卡死**  
+   代码、密钥和聊天记录全留在自己电脑上，不上传第三方云库；定时清理膨胀缓存、回收僵尸进程，不让机器越跑越卡。
 
 ---
 
-## ⚖️ 与同类方案对比
+## 实话对比：怎么选更适合你？
 
-| 核心能力 | **MuseDesk** | 官方 `claude remote-control` | VibeTunnel / Happy Coder | Conductor / Orca |
-| --- | :---: | :---: | :---: | :---: |
-| **Claude + Codex + Antigravity 公有上下文** | ✅ 统一账本 + 增量游标 | ❌ 仅限 Claude | ❌ 仅终端串流 | ⚠️ 各 Agent 独立会话 |
-| **限流同对话热切换不失忆** | ✅ 零重复解释 | ❌ Claude 限流即卡死 | ❌ 需手动复制 | ❌ 需新开会话 |
-| **跨端本地 MCP 记忆（0 额外 API 费）** | ✅ 内置 SQLite FTS5 + 工作记忆 | ❌ 无 | ❌ 无 | ❌ 无 |
-| **手机结构化界面（审批 / Diff / 日志 / 中断）** | ✅ Web / PWA / Expo App | ✅ 官方 App | ⚠️ 手机看终端黑框 | ❌ 仅桌面端 |
-| **零 Worktree 爆炸** | ✅ 共享目录 + `WriteLease` | ✅ 单会话 | ✅ 单终端 | ❌ 大量孤儿 Worktree |
-| **代码与 Key 100% 留本机 + 支持开源自建** | ✅ 6MB Go 进程 + Docker | ⚠️ 依赖官方云中继 | ✅ 本地 / Tailscale | ✅ 本地桌面 |
+每款工具都有各自擅长的场景，这里如实列出双方长短板：
 
----
+| 对比项 | **MuseDesk** | `NanmiCoder/cc-haha` | Anthropic 官方 `/rc` | `realiti4/claude-swap` |
+| :--- | :--- | :--- | :--- | :--- |
+| **核心定位** | 装在自己电脑上的多引擎工作台 + 双号独立本地库 | 功能齐全的桌面与多 IM 远程工作台 | 官方自带的 Claude 远程访问 | 轻量多 Claude 账号额度轮转 CLI |
+| **限流换模型接着写** | 支持（同对话切 Claude / Codex / Antigravity） | 支持多引擎与 Antigravity ACP | 仅限 Claude 单引擎 | 仅限 Claude 账号轮转 |
+| **公司/个人双号分开建库** | 每个空间独立 SQLite 库、目录边界与 Git 身份 | 单工作区架构，非按双号分库设计 | 共享本机 `~/.claude` 目录 | 覆盖磁盘凭据切号，不隔离记忆库 |
+| **远程指挥与移动端** | 微信语音 + **原生安卓 APK** + 手机浏览器/PWA（**暂无原生 iOS App**） | 微信/飞书/钉钉 + **安卓与 iPhone App** + H5 | **官方 iOS/安卓 App**（不支持 API Key 与自定义代理，断网 10 分钟退出） | 仅命令行 / macOS 菜单栏 |
+| **体积与防卡死** | 单个 Go 二进制（约 17 MB）+ Tauri 2 桌面 + 自动清缓存回收进程 | Electron 桌面端，数据目录长期增长需手动迁移 | 轻，但依赖常开终端 | 极轻 Python CLI |
+| **许可方式** | 源码公开（`PolyForm NC 1.0`） | 社区源码协议（非 OSI） | 闭源官方功能 | `MIT` |
 
-## ✨ 界面一览
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <a href="https://musedesk.cc/#pain-points">
-        <img src="assets/preview-painpoints.png" alt="MuseDesk 使用前后痛点对比动画" width="100%" />
-      </a>
-      <br />
-      <strong>使用前后对比 — 彻底告别换 AI 失忆</strong>
-      <br />
-      <sub>直观对比三端上下文孤岛、跨端记忆检索与离开电脑后的远程协同体验。</sub>
-    </td>
-    <td width="50%" align="center">
-      <a href="https://musedesk.cc/demo">
-        <img src="assets/preview-demo.png" alt="多 Agent 群聊与远程审批" width="100%" />
-      </a>
-      <br />
-      <strong>共享上下文群聊 &amp; 手机端一键审批</strong>
-      <br />
-      <sub>在同一个群里 <code>@</code> Claude、Codex、Antigravity 分工干活，实时看额度、审 Diff 并远程授权。</sub>
-    </td>
-  </tr>
-</table>
+**什么情况不建议装 MuseDesk？**
+- 你把**原生 iOS App** 当硬前提（目前暂无原生 iOS 客户端，iPhone 用户通过 Safari 网页/PWA 或微信使用；若必须用原生 iPhone App，建议直接看 `cc-haha`、`amux` 或官方 App）。
+- 你平时只登一个 Claude 账号、很少撞限流，直接在终端里用官方 CLI 更轻。
+- 你只需要网页问答，不需要改本地代码仓库。
 
 ---
 
-## 🧭 架构一览
+## 30 秒快速开始
 
-你的源代码、API Key、CLI 登录态与完整公有上下文数据库**永远不出本机**。`musedesk-node` 是仅约 6 MB 的纯 Go 静态守护进程，通过 `:443` 主动外连 WSS 中继，无需公网 IP，无需开放入站端口。
+> **当前版本实况**：macOS / Linux 主机守护进程、原生 Kotlin 安卓 APK（约 1.6 MB）、Web/PWA、微信语音远程和 Docker 私有部署已全部上线（Windows 目前可通过 WSL2 运行）。Tauri 2 版 macOS / Windows 桌面客户端源码已合入 `main`，完成代码签名后的 `.dmg` / `.exe` 安装包即将挂上 Releases。
+
+### 方式一：Mac / Linux 一行命令上线
+
+访问 **[musedesk.cc/zh](https://musedesk.cc/zh)** 登录并复制 8 位配对码，在自己的电脑运行：
+
+```bash
+curl -fsSL https://musedesk.cc/install.sh | sh -s -- --pair YOUR_PAIR_CODE
+```
+
+### 方式二：下载原生安卓 App
+
+直接前往 **[GitHub Releases](https://github.com/Clycheng/MuseDesk/releases/latest)** 下载最新 `MuseDesk-v*-android.apk`（附 `SHA256SUMS.txt` 校验文件）。
+
+### 方式三：Docker 3 分钟完全私有部署（无需注册官网账号）
+
+在自己的机器或 VPS 上启动完整自建栈（`relay` + `web` + Caddy 自动 HTTPS）：
+
+```bash
+git clone https://github.com/Clycheng/MuseDesk.git
+cd MuseDesk/deploy
+cp .env.example .env
+# 在 .env 中填入 MUSEDESK_DOMAIN 与 MUSEDESK_ACCESS_TOKEN
+docker compose up -d
+```
+
+### 方式四：直接下载预编译二进制
+
+在 **[GitHub Releases](https://github.com/Clycheng/MuseDesk/releases/latest)** 获取带校验和的 `musedesk-node` 静态文件（`darwin/arm64`、`darwin/amd64`、`linux/amd64`、`linux/arm64`）。
+
+---
+
+## 架构与代码目录
+
+<details>
+<summary><strong>架构图（代码、密钥与本地库 100% 留在本机）</strong></summary>
+
+<br />
 
 ```mermaid
 flowchart LR
-    subgraph Clients["📱 多端客户端（Web · PWA · Expo 手机 App）"]
-        UI["React 19 / Expo 工作台<br/>白盒记忆抽屉 · 上下文健康度胶囊"]
+    subgraph Clients["多端入口（Web · 手机 PWA · 原生安卓 · Tauri 桌面 · 微信）"]
+        UI["工作台界面<br/>实时日志 · Git Diff · 审批确认 · 记忆抽屉"]
     end
 
-    subgraph Relay["☁️ 无状态 WSS 中继（:443 TLS）"]
-        WS["musedesk-relay<br/>零对话落盘 · 严格 Origin 校验"]
+    subgraph Relay["无状态 WSS 中继（:443 TLS）"]
+        WS["musedesk-relay<br/>不落盘聊天与代码 · 严格 Origin 校验"]
     end
 
-    subgraph Host["💻 你的 Mac / Linux 开发机（数据 100% 本地）"]
-        Node["musedesk-node (~6 MB Go)<br/>公有上下文引擎 · 增量游标 · WriteLease"]
-        DB[("SQLite + FTS5<br/>工作记忆与历史索引")]
-        MCP["本地虚拟记忆 &amp; Skill MCP<br/>零额外大模型费用"]
+    subgraph Host["你的电脑（数据 100% 本地）"]
+        Node["musedesk-node (~17 MB Go)<br/>会话编排 · 自动清缓存 · 单写防冲突锁"]
+        DB[("按空间分立的 SQLite + FTS5<br/>独立本地库")]
+        MCP["本地历史与技能 MCP<br/>零额外模型费"]
         Node --- DB
         Node --- MCP
     end
 
-    subgraph Engines["🤖 本机三端 AI 终端（可热插拔大脑）"]
+    subgraph Engines["本机 AI CLI 与兼容 API"]
         CC["Claude Code<br/>(stream-json)"]
         CX["OpenAI Codex<br/>(app-server)"]
-        AG["Antigravity<br/>(ACP native)"]
+        AG["Antigravity / API<br/>(ACP native)"]
     end
 
     UI <-->|"WSS / TLS"| WS
@@ -153,122 +173,53 @@ flowchart LR
     Node <--> AG
 ```
 
----
-
-## ⚡ 30 秒快速开始
-
-### 方式一：官方托管中继（最快体验）
-
-访问 **[musedesk.cc](https://musedesk.cc)** 登录并复制 8 位配对码，在你的 Mac / Linux 开发机运行一行命令即可上线：
-
-```bash
-curl -fsSL https://musedesk.cc/install.sh | sh -s -- --pair YOUR_PAIR_CODE
-```
-
-### 方式二：Docker 3 分钟私有自建
-
-在自己的服务器上运行完整开源栈（`relay` + `web` + Caddy 自动 HTTPS）：
-
-```bash
-git clone https://github.com/Clycheng/MuseDesk.git
-cd MuseDesk/deploy
-cp .env.example .env
-# 在 .env 中配置 MUSEDESK_DOMAIN 与 MUSEDESK_ACCESS_TOKEN
-docker compose up -d
-```
-
-### 方式三：下载预编译静态二进制
-
-直接从 **[GitHub Releases](https://github.com/Clycheng/MuseDesk/releases/latest)** 下载带 SHA256 校验的各平台二进制（`darwin/arm64`、`darwin/amd64`、`linux/amd64`、`linux/arm64`）。
-
----
-
-## 🔍 展开查看更多技术细节
+</details>
 
 <details>
-<summary><strong>🧠 防失忆工作记忆与核心工程亮点</strong></summary>
+<summary><strong>仓库目录与技术栈</strong></summary>
 
 <br />
 
-1. **公有上下文账本 &amp; 分引擎增量游标**：对话归属 MuseDesk 而非绑定单一终端；切走再切回只补发漏掉的轮次，既不断层也不重复塞历史。
-2. **Anti-Amnesia 工作记忆与白盒 UI（`v0.5.7+`）**：顶部 `ContextHealthPill` 实时可视化上下文健康度，`MemoryDrawer` 支持人工审阅和编辑工作记忆，安全交接点确保引擎切换不丢失关键决策。
-3. **零额外模型费的跨端历史记忆**：`musedesk-node` 纯只读汇总三端历史到 SQLite + FTS5，并自动挂载本地 MCP 服务，按需精读最相关的 1～3 条历史会话。
-4. **实时干活日志 &amp; 双向图片收发**：实时流式展示工具执行步骤，支持 `Cmd+V` 贴图派活，也支持按需零云存储浏览本机图片。
-5. **全站 4 语言国际化**：内置 **English / 简体中文 / 日本語 / 한국어**。
+| 目录 | 技术栈与职责 |
+| :--- | :--- |
+| `node/` | Go 1.26 · Cobra CLI · 纯 Go SQLite + FTS5 · 独立本地库 · 本地 MCP · 自动清缓存与进程回收 · Claude / Codex / Antigravity 驱动 |
+| `desktop/` | Tauri 2 · Rust + React · macOS / Windows 桌面客户端（已合入 `main`，签名安装包准备中） |
+| `android/` | 原生 Kotlin 安卓客户端（APK 随版本发布在 Releases） |
+| `web/` | React 19 · TypeScript · Vite 6 · Tailwind CSS v4 · Web 工作台、官网与手机 PWA |
+| `relay/` | Go 1.26 · Gin · Gorilla WebSocket · 私有部署单用户 WSS 中继 |
+| `packages/core/` | 跨端共享 TypeScript 协议类型、WS 客户端与额度计算 |
+| `protocol/` | 唯一协议定义 JSON Schema |
+| `deploy/` | 多阶段 Dockerfile + Docker Compose + Caddy 自建模板 |
 
 </details>
 
 <details>
-<summary><strong>🧱 技术栈与仓库结构</strong></summary>
+<summary><strong>安全与隐私边界</strong></summary>
 
 <br />
 
-| 层级 | 技术栈 |
-| --- | --- |
-| **跨端核心 (`packages/core/`)** | Pure TypeScript · 统一协议类型 · 跨端 WSS 客户端 · 额度引擎 · 可插拔 `AuthAdapter` / `BillingAdapter` |
-| **Web 工作台 &amp; PWA (`web/`)** | React 19 · TypeScript (Strict) · Vite 6 · Tailwind CSS v4 · Framer Motion · React Router v7 · Zustand · 4 语言 i18n |
-| **开源手机 App (`mobile/`)** | Expo SDK 52 · React Native · TypeScript · Zustand · `expo-secure-store` · `expo-notifications` · 触觉反馈 |
-| **自建中继 (`relay/`)** | Go 1.26 · Gin · Gorilla WebSocket（16 MiB 帧）· 纯 Go SQLite · 单用户 Token 鉴权 |
-| **主机守护进程 (`node/`)** | Go 1.26 · Cobra CLI · 纯 Go SQLite + FTS5 · 防失忆记忆引擎 · 本地 MCP · 三端原生驱动与编排器 |
-
-```text
-MuseDesk/
-├── assets/              # 深浅双色 SVG Banner、演示视频封面与高清预览图
-├── protocol/            # 唯一协议真相源 JSON Schema
-├── packages/core/       # 跨端共享 TypeScript 协议、WS 客户端、额度引擎与插件接口
-├── web/                 # React 19 + Tailwind v4 Web 工作台、官方网站与移动 PWA
-├── mobile/              # 开源 Expo React Native iOS / Android 客户端
-├── relay/               # 纯净自建 Go + Gin 单用户 WSS 中继（零账号与计费表）
-├── node/                # Go + Cobra + SQLite 主机守护进程（记忆引擎、本地 MCP、三端驱动与编排器）
-└── deploy/              # 多阶段 Dockerfile + Docker Compose + Caddy 3 分钟自建模板
-```
-
-</details>
-
-<details>
-<summary><strong>🛡️ 安全、隐私与 Open-Core 边界</strong></summary>
-
-<br />
-
-- **代码、记忆与凭证 100% 留在本机**：代码库、Git 状态、本地 SQLite 记忆索引与 CLI OAuth/API Key 严格保留在你的电脑上。
-- **仅 443 主动外连**：`musedesk-node` 通过 TLS 主动外连中继，无需开放防火墙端口或公网 IP。
-- **严格 WebSocket Origin 校验**：防范跨站 WebSocket 劫持（CSWSH）。
-- **纯净 Open-Core 边界**：本开源仓包含完整可用的私有自建栈，无多租户计费或遥测锁定；端到端应用层加密（E2EE）正在路线图中。
+- **本地存盘**：代码库、Git 状态、各独立空间的 SQLite 数据库以及 CLI 登录态/API Key 全部保存在你的电脑上。
+- **仅 443 主动外连**：`musedesk-node` 通过 TLS 主动连接中继，无需开放入站端口或配置公网 IP。
+- **防跨站劫持**：WebSocket 握手执行严格的 `url.Parse` 域名与 Origin 校验，防范 CSWSH。
+- **源码公开可审计**：主机节点、自建中继、桌面外壳、前端工作台与安卓客户端全部在本仓可见。
 
 </details>
 
 ---
 
-## 🧩 生态联动
+## 常见问题与实战指南
 
-- **全局技能生态（`~/.agents/skills`）**：支持一键安装开源 `SKILL.md` 仓库（如 `coreyhaines31/marketingskills`、`content-designer/ux-writing-skill`），也可配合 **[CNskill](https://cnskill.org)** 将书籍与文档蒸馏为中文技能，一次安装三端自动同步。
-- **7×24 云端真机底座**：如果家里没有常开 Mac mini 或需要稳定的海外网络，可将 `musedesk-node` 部署在 Linux VPS 或 **[KeepBuild](https://keepbuild.net)** 独享云端 Mac mini 上，随时用手机指挥全天候在线的 AI 团队。
-
----
-
-## ⭐ Star 趋势
-
-<div align="center">
-  <a href="https://star-history.com/#Clycheng/MuseDesk&Date">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Clycheng/MuseDesk&type=Date&theme=dark" />
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Clycheng/MuseDesk&type=Date" />
-      <img alt="MuseDesk Star History Chart" src="https://api.star-history.com/svg?repos=Clycheng/MuseDesk&type=Date" width="100%" />
-    </picture>
-  </a>
-</div>
+- [常见问题 FAQ：隐私安全、双号分库与平台边界](https://musedesk.cc/zh/faq)
+- [指南：Claude Code 5 小时限流怎么切 Codex 接着写不重讲？](https://musedesk.cc/zh/guides/claude-code-xianliu-qiehuan-codex)
+- [指南：一台电脑跑公司项目和个人副业，怎么防 Claude Code 串记忆与混 Git 邮箱？](https://musedesk.cc/zh/guides/yiji-duozhanghao-claude-code-geli)
+- [实测对比：MuseDesk vs `cc-haha`](https://musedesk.cc/zh/vs/cc-haha)
 
 ---
 
-## 📄 开源许可与商业授权
+## 许可与商业授权
 
-MuseDesk 采用 **[PolyForm Noncommercial 1.0.0](./LICENSE)** 与 **[商业授权](./COMMERCIAL.md)** 双重许可模式：
+MuseDesk 为**源码公开（Source-Available，非 OSI 开源协议）**项目，采用 **[PolyForm Noncommercial 1.0.0](./LICENSE)** 与 **[商业授权](./COMMERCIAL.md)** 双重许可：
 
-- **个人及非商业自建**：可在 `PolyForm-Noncommercial-1.0.0` 下免费使用、修改和私有部署（需保留 [NOTICE](./NOTICE)）。
-- **商业用途 / 企业内部部署 / 托管 SaaS / 白标合作**：需获取商业授权，详见 [COMMERCIAL.md](./COMMERCIAL.md)、访问 **[musedesk.cc](https://musedesk.cc)** 或联系 **[support@musedesk.cc](mailto:support@musedesk.cc)**。
-- **贡献代码**：欢迎提交 PR，贡献受 [CONTRIBUTING.md](./CONTRIBUTING.md) 中的 CLA 协议约束。
-
-<div align="center">
-  <br />
-  <strong>如果 MuseDesk 帮你告别了换 AI 失忆，欢迎在 GitHub 点一颗 ⭐！</strong>
-</div>
+- **个人与非商业使用**：可按 `PolyForm-Noncommercial-1.0.0` 免费使用、阅读源码、修改和私有部署（需保留 [NOTICE](./NOTICE)），自带个人模型订阅或 API Key。
+- **公司内部使用、商业团队、对外托管服务或白标定制**：需获取书面商业授权，详见 [COMMERCIAL.md](./COMMERCIAL.md)、访问 **[musedesk.cc/zh](https://musedesk.cc/zh)** 或发送邮件至 **[support@musedesk.cc](mailto:support@musedesk.cc)**。
+- **交流与贡献**：代码贡献遵循 [CONTRIBUTING.md](./CONTRIBUTING.md) 中的 CLA；安装问题或建议欢迎到 **[GitHub Discussions](https://github.com/Clycheng/MuseDesk/discussions)** 留言。

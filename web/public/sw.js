@@ -1,4 +1,4 @@
-const CACHE_NAME = 'musedesk-shell-v1';
+const CACHE_NAME = 'musedesk-shell-v2';
 const SHELL_ASSETS = ['/logo.svg', '/favicon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -24,12 +24,16 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  // Never intercept live API, WS, or health routes
+  // Never intercept live API, WS, health, or SEO/GEO crawler files
   if (
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/ws/') ||
     url.pathname.startsWith('/downloads/') ||
-    url.pathname === '/healthz'
+    url.pathname === '/healthz' ||
+    url.pathname === '/robots.txt' ||
+    url.pathname === '/sitemap.xml' ||
+    url.pathname === '/llms.txt' ||
+    url.pathname === '/llms-full.txt'
   ) {
     return;
   }
