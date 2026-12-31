@@ -32,8 +32,8 @@ android {
         applicationId = "cc.musedesk.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 673
-        versionName = "0.6.73"
+        versionCode = 674
+        versionName = "0.6.74"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

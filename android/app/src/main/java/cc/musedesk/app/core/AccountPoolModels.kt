@@ -29,11 +29,23 @@ data class AccountPoolItem(
         get() = if (!hasQuota) null else (100.0 - usedPercent).roundToInt().coerceIn(0, 100)
 }
 
+enum class AccountPoolActionKind {
+    SWITCH,
+    ADD,
+    RENAME,
+    DELETE
+}
+
 data class AccountPoolUiState(
     val loaded: Boolean = false,
     val loading: Boolean = false,
     val probing: Boolean = false,
+    val mutating: Boolean = false,
+    val refreshingQuotas: Boolean = false,
     val switchingKey: String = "",
+    val pendingAction: AccountPoolActionKind? = null,
+    val latestLoginCmd: String = "",
+    val latestAddedName: String = "",
     val autoRotate: Boolean = false,
     val accounts: List<AccountPoolItem> = emptyList(),
     val error: String = ""
@@ -44,6 +56,11 @@ data class AccountPoolSheetActions(
     val onProbe: (engine: String, accountId: String) -> Unit,
     val onSetActive: (engine: String, accountId: String) -> Unit,
     val onSetAutoRotate: (Boolean) -> Unit,
+    val onAddAccount: (engine: String, name: String) -> Unit = { _, _ -> },
+    val onRenameAccount: (accountId: String, name: String) -> Unit = { _, _ -> },
+    val onDeleteAccount: (accountId: String) -> Unit = {},
+    val onRefreshGlobalQuotas: () -> Unit = {},
+    val onDismissLoginCmd: () -> Unit = {},
     val onOpenArchive: () -> Unit = {},
     val onOpenChannels: () -> Unit = {},
     val skillsActions: SkillsSheetActions = SkillsSheetActions(),
@@ -59,7 +76,9 @@ data class AccountPoolStatePayload(
 
 data class AccountPoolActionResult(
     val ok: Boolean,
-    val error: String
+    val error: String,
+    val loginCmd: String = "",
+    val accountName: String = ""
 )
 
 fun parseAccountPoolState(body: JSONObject): AccountPoolStatePayload {
@@ -97,7 +116,9 @@ fun parseAccountPoolState(body: JSONObject): AccountPoolStatePayload {
 
 fun parseAccountPoolActionResult(body: JSONObject): AccountPoolActionResult = AccountPoolActionResult(
     ok = body.optBoolean("ok", false),
-    error = body.optString("error", "").trim()
+    error = body.optString("error", "").trim(),
+    loginCmd = body.optString("loginCmd", "").trim(),
+    accountName = body.optJSONObject("account")?.optString("name", "")?.trim().orEmpty()
 )
 
 fun formatAccountPoolEntryTrailing(state: AccountPoolUiState): String {

@@ -1,5 +1,6 @@
 package cc.musedesk.app.state
 
+import cc.musedesk.app.core.AccountPoolActionKind
 import cc.musedesk.app.core.AccountPoolSheetActions
 import cc.musedesk.app.core.WsConnState
 import kotlinx.coroutines.CoroutineScope
@@ -11,7 +12,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * Owner-only coordinator for `accounts.list`, `accounts.probe` (12s), `accounts.setActive` (10s), and `accounts.setAutoRotate`.
+ * Owner-only coordinator for `accounts.*` (`list`, `probe`, `setActive`, `setAutoRotate`, `add`, `rename`, `delete`)
+ * and global `quota.refresh` (`US-03A21` + `US-03A38`).
  */
 class AccountPoolActions(
     private val scope: CoroutineScope,
@@ -20,6 +22,8 @@ class AccountPoolActions(
 ) {
     private var probeTimeoutJob: Job? = null
     private var switchTimeoutJob: Job? = null
+    private var mutationTimeoutJob: Job? = null
+    private var quotaRefreshJob: Job? = null
     val archive: ArchiveSessionsActions = ArchiveSessionsActions(scope, sendWs, uiState)
     val channels: ChannelsControlActions = ChannelsControlActions(scope, sendWs, uiState)
     val skills: SkillsActions = SkillsActions(scope, sendWs, uiState)
@@ -30,16 +34,21 @@ class AccountPoolActions(
     fun cancelAllJobs() {
         probeTimeoutJob?.cancel(); probeTimeoutJob = null
         switchTimeoutJob?.cancel(); switchTimeoutJob = null
-        archive.cancelAllJobs(); channels.cancelAllJobs(); skills.cancelAllJobs(); diagnostics.cancelAllJobs(); syncVault.cancelAllJobs(); customEngines.cancelAllJobs()
+        mutationTimeoutJob?.cancel(); mutationTimeoutJob = null
+        quotaRefreshJob?.cancel(); quotaRefreshJob = null
+        archive.cancelAllJobs(); channels.cancelAllJobs(); skills.cancelAllJobs()
+        diagnostics.cancelAllJobs(); syncVault.cancelAllJobs(); customEngines.cancelAllJobs()
     }
 
     fun onAccountsStateSettled() {
         probeTimeoutJob?.cancel(); probeTimeoutJob = null
         switchTimeoutJob?.cancel(); switchTimeoutJob = null
+        mutationTimeoutJob?.cancel(); mutationTimeoutJob = null
     }
 
     fun onActionResultSettled() {
         switchTimeoutJob?.cancel(); switchTimeoutJob = null
+        mutationTimeoutJob?.cancel(); mutationTimeoutJob = null
     }
 
     fun loadAccounts(): Boolean {
@@ -88,7 +97,7 @@ class AccountPoolActions(
         val cleanEng = engine.trim().lowercase()
         val cleanId = accountId.trim()
         val st = uiState.value
-        if (st.isNonOwner || cleanEng.isEmpty() || cleanId.isEmpty() || st.accountPool.switchingKey.isNotEmpty()) return false
+        if (st.isNonOwner || cleanEng.isEmpty() || cleanId.isEmpty() || st.accountPool.switchingKey.isNotEmpty() || st.accountPool.mutating) return false
         if (st.wsState != WsConnState.CONNECTED) {
             uiState.update { it.copy(toastMessage = "主机未连接，无法切换账号") }
             return false
@@ -100,7 +109,15 @@ class AccountPoolActions(
         }
         val key = "$cleanEng:$cleanId"
         switchTimeoutJob?.cancel()
-        uiState.update { it.copy(accountPool = it.accountPool.copy(switchingKey = key, error = "")) }
+        uiState.update {
+            it.copy(
+                accountPool = it.accountPool.copy(
+                    switchingKey = key,
+                    pendingAction = AccountPoolActionKind.SWITCH,
+                    error = ""
+                )
+            )
+        }
         switchTimeoutJob = scope.launch {
             delay(10_000L)
             uiState.update { AccountPoolReducer.applySwitchTimeout(it, key) }
@@ -129,11 +146,103 @@ class AccountPoolActions(
         return true
     }
 
+    fun addAccount(engine: String, name: String): Boolean {
+        val body = AccountPoolReducer.buildAddBody(engine, name) ?: return false
+        return sendMutation("accounts.add", body, AccountPoolActionKind.ADD, "新增账号槽位")
+    }
+
+    fun renameAccount(accountId: String, name: String): Boolean {
+        val body = AccountPoolReducer.buildRenameBody(accountId, name) ?: return false
+        return sendMutation("accounts.rename", body, AccountPoolActionKind.RENAME, "重命名账号")
+    }
+
+    fun deleteAccount(accountId: String): Boolean {
+        val st = uiState.value
+        if (st.isNonOwner) return false
+        val cleanId = accountId.trim()
+        val target = st.accountPool.accounts.firstOrNull { it.id == cleanId }
+        if (target?.isDefault == true) {
+            uiState.update { it.copy(toastMessage = "默认账号槽位不可删除") }
+            return false
+        }
+        val body = AccountPoolReducer.buildDeleteBody(cleanId) ?: return false
+        return sendMutation("accounts.delete", body, AccountPoolActionKind.DELETE, "删除账号")
+    }
+
+    fun refreshGlobalQuotas(): Boolean {
+        val st = uiState.value
+        if (st.isNonOwner || st.accountPool.refreshingQuotas) return false
+        if (st.wsState != WsConnState.CONNECTED) {
+            uiState.update { it.copy(toastMessage = "主机未连接，无法刷新全局额度") }
+            return false
+        }
+        val sent = sendWs("quota.refresh", "", "", JSONObject())
+        if (!sent) {
+            uiState.update { it.copy(toastMessage = "主机未连接，全局刷新请求未发出") }
+            return false
+        }
+        quotaRefreshJob?.cancel()
+        uiState.update {
+            it.copy(
+                accountPool = it.accountPool.copy(refreshingQuotas = true, error = ""),
+                toastMessage = "已触发全引擎额度刷新"
+            )
+        }
+        quotaRefreshJob = scope.launch {
+            delay(3_000L)
+            uiState.update { it.copy(accountPool = it.accountPool.copy(refreshingQuotas = false)) }
+        }
+        return true
+    }
+
+    fun dismissLoginCmd() {
+        uiState.update { AccountPoolReducer.dismissLoginCmd(it) }
+    }
+
+    private fun sendMutation(
+        type: String,
+        body: JSONObject,
+        kind: AccountPoolActionKind,
+        label: String
+    ): Boolean {
+        val st = uiState.value
+        if (st.isNonOwner || st.accountPool.mutating || st.accountPool.switchingKey.isNotEmpty()) return false
+        if (st.wsState != WsConnState.CONNECTED) {
+            uiState.update { it.copy(toastMessage = "主机未连接，无法$label") }
+            return false
+        }
+        val sent = sendWs(type, "", "", body)
+        if (!sent) {
+            uiState.update { it.copy(toastMessage = "主机未连接，${label}请求未发出") }
+            return false
+        }
+        mutationTimeoutJob?.cancel()
+        uiState.update {
+            it.copy(
+                accountPool = it.accountPool.copy(
+                    mutating = true,
+                    pendingAction = kind,
+                    error = ""
+                )
+            )
+        }
+        mutationTimeoutJob = scope.launch {
+            delay(10_000L)
+            uiState.update { AccountPoolReducer.applyMutationTimeout(it, kind) }
+        }
+        return true
+    }
+
     fun asSheetActions(onOpenArchive: () -> Unit = {}, onOpenChannels: () -> Unit = {}): AccountPoolSheetActions = AccountPoolSheetActions(
         onRefresh = { loadAccounts() },
         onProbe = { eng, aid -> probeAccounts(eng, aid) },
         onSetActive = { eng, aid -> setActiveAccount(eng, aid) },
         onSetAutoRotate = { en -> setAutoRotate(en) },
+        onAddAccount = { eng, name -> addAccount(eng, name) },
+        onRenameAccount = { aid, name -> renameAccount(aid, name) },
+        onDeleteAccount = { aid -> deleteAccount(aid) },
+        onRefreshGlobalQuotas = { refreshGlobalQuotas() },
+        onDismissLoginCmd = { dismissLoginCmd() },
         onOpenArchive = onOpenArchive,
         onOpenChannels = onOpenChannels,
         skillsActions = skills.asSheetActions(),

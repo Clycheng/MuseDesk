@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
@@ -73,6 +74,9 @@ fun AccountPoolSheet(
     val pool = state.accountPool
     val isConnected = state.wsState == WsConnState.CONNECTED
     var selectedEngine by remember { mutableStateOf("codex") }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var renamingItem by remember { mutableStateOf<AccountPoolItem?>(null) }
+    var deletingItem by remember { mutableStateOf<AccountPoolItem?>(null) }
 
     LaunchedEffect(state.activeHostId) { actions.onRefresh() }
 
@@ -93,7 +97,13 @@ fun AccountPoolSheet(
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("AI 多账号池与额度", color = colors.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Text("查看各引擎真实余量、一键切号或开启 0% 自动轮换", color = colors.inkSecondary, fontSize = 12.sp)
+                    Text("管理备号槽位、探测真实余量或开启 0% 自动轮换", color = colors.inkSecondary, fontSize = 12.sp)
+                }
+                TextButton(onClick = { actions.onRefreshGlobalQuotas() }, enabled = isConnected && !pool.refreshingQuotas) {
+                    Text(if (pool.refreshingQuotas) "刷新中" else "刷新额度", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                IconButton(onClick = { showAddDialog = true }, enabled = isConnected && !pool.mutating) {
+                    Icon(Icons.Rounded.Add, contentDescription = "新增账号槽位", tint = colors.accent, modifier = Modifier.size(21.dp))
                 }
                 IconButton(onClick = { actions.onProbe(selectedEngine, "") }, enabled = isConnected && !pool.probing) {
                     if (pool.probing) {
@@ -118,6 +128,18 @@ fun AccountPoolSheet(
                     enabled = isConnected && !pool.loading,
                     onCheckedChange = actions.onSetAutoRotate,
                     colors = SwitchDefaults.colors(checkedTrackColor = colors.success)
+                )
+            }
+
+            if (pool.latestLoginCmd.isNotBlank()) {
+                LatestLoginCmdBanner(
+                    accountName = pool.latestAddedName,
+                    loginCmd = pool.latestLoginCmd,
+                    onCopy = {
+                        clipboard.setText(AnnotatedString(pool.latestLoginCmd))
+                        onShowToast("已复制登录命令，请在宿主机终端执行")
+                    },
+                    onDismiss = actions.onDismissLoginCmd
                 )
             }
 
@@ -167,10 +189,13 @@ fun AccountPoolSheet(
                             item = item,
                             isConnected = isConnected,
                             probing = pool.probing,
+                            mutating = pool.mutating,
                             switching = pool.switchingKey == "${item.engine}:${item.id}",
                             anySwitching = pool.switchingKey.isNotEmpty(),
                             onActivate = { actions.onSetActive(item.engine, item.id) },
                             onProbeOne = { actions.onProbe(item.engine, item.id) },
+                            onRename = { renamingItem = item },
+                            onDelete = { deletingItem = item },
                             onCopyLoginCmd = {
                                 clipboard.setText(AnnotatedString(item.loginCmd))
                                 onShowToast("已复制登录命令，请在宿主机终端执行")
@@ -181,6 +206,22 @@ fun AccountPoolSheet(
             }
         }
     }
+
+    if (showAddDialog) {
+        AddAccountSlotDialog(selectedEngine, pool.mutating, { showAddDialog = false }) { eng, name ->
+            selectedEngine = eng; actions.onAddAccount(eng, name); showAddDialog = false
+        }
+    }
+    renamingItem?.let { item ->
+        RenameAccountSlotDialog(item, pool.mutating, { renamingItem = null }) { aid, name ->
+            actions.onRenameAccount(aid, name); renamingItem = null
+        }
+    }
+    deletingItem?.let { item ->
+        DeleteAccountSlotConfirmDialog(item, pool.mutating, { deletingItem = null }) { aid ->
+            actions.onDeleteAccount(aid); deletingItem = null
+        }
+    }
 }
 
 @Composable
@@ -188,10 +229,13 @@ private fun AccountPoolCard(
     item: AccountPoolItem,
     isConnected: Boolean,
     probing: Boolean,
+    mutating: Boolean,
     switching: Boolean,
     anySwitching: Boolean,
     onActivate: () -> Unit,
     onProbeOne: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
     onCopyLoginCmd: () -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
@@ -244,27 +288,26 @@ private fun AccountPoolCard(
             Text("待探测 / 无配额数据", color = colors.inkTertiary, fontSize = 11.sp)
         }
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onProbeOne, enabled = isConnected && !probing) {
-                Text("探测余量", color = colors.inkSecondary, fontSize = 12.sp)
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onRename, enabled = isConnected && !mutating && !anySwitching) { Text("改名", color = colors.inkSecondary, fontSize = 12.sp) }
+            if (!item.isDefault) {
+                TextButton(onClick = onDelete, enabled = isConnected && !mutating && !anySwitching) { Text("删除", color = colors.danger, fontSize = 12.sp) }
             }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onProbeOne, enabled = isConnected && !probing) { Text("探测", color = colors.inkSecondary, fontSize = 12.sp) }
             if (!item.loggedIn && item.loginCmd.isNotBlank()) {
-                Spacer(Modifier.width(4.dp))
                 TextButton(onClick = onCopyLoginCmd) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("复制登录命令", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("复制命令", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             } else if (!item.active && item.loggedIn) {
-                Spacer(Modifier.width(6.dp))
                 Button(
                     onClick = onActivate,
-                    enabled = isConnected && !anySwitching,
+                    enabled = isConnected && !anySwitching && !mutating,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
                     modifier = Modifier.height(34.dp)
-                ) {
-                    Text(if (switching) "切换中…" else "切换生效", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
+                ) { Text(if (switching) "切换中…" else "切换生效", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
             }
         }
     }
