@@ -1,6 +1,8 @@
+use tauri::Url;
+
 use crate::window_state::{
-    validate_restore_bounds, MonitorWorkArea, WindowBounds, MAX_MAIN_HEIGHT, MAX_MAIN_WIDTH,
-    MIN_MAIN_HEIGHT, MIN_MAIN_WIDTH,
+    is_allowed_workbench_navigation, validate_restore_bounds, MonitorWorkArea, WindowBounds,
+    MAX_MAIN_HEIGHT, MAX_MAIN_WIDTH, MIN_MAIN_HEIGHT, MIN_MAIN_WIDTH,
 };
 
 fn primary_monitor() -> MonitorWorkArea {
@@ -95,4 +97,41 @@ fn falls_back_to_center_when_external_monitor_is_unplugged() {
     };
     assert!(validate_restore_bounds(&above_menubar, &[primary_monitor()]).is_none());
     assert!(validate_restore_bounds(&on_left, &[]).is_none());
+}
+
+#[test]
+fn workbench_navigation_allows_about_srcdoc_and_same_origin_blob_only() {
+    let server = "https://musedesk.cc";
+
+    // Core allowed cases: initial blank doc, sandboxed HTML preview iframe, same-origin pages, same-origin blob previews.
+    for allowed in [
+        "about:blank",
+        "about:srcdoc",
+        "https://musedesk.cc/app",
+        "https://musedesk.cc/app/chat/123",
+        "blob:https://musedesk.cc/12345678-1234-1234-1234-1234567890ab",
+    ] {
+        let u = Url::parse(allowed).expect("valid url");
+        assert!(
+            is_allowed_workbench_navigation(&u, server),
+            "expected {allowed} to be allowed in workbench window"
+        );
+    }
+
+    // Rejected cases: external origins, cross-origin blobs, file/data/javascript schemes.
+    for blocked in [
+        "https://evil.example/phish",
+        "http://musedesk.cc/app",
+        "blob:https://evil.example/12345678-1234-1234-1234-1234567890ab",
+        "blob:null/12345678-1234-1234-1234-1234567890ab",
+        "data:text/html,<script>alert(1)</script>",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+    ] {
+        let u = Url::parse(blocked).expect("valid url");
+        assert!(
+            !is_allowed_workbench_navigation(&u, server),
+            "expected {blocked} to be blocked in workbench window"
+        );
+    }
 }

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Window};
+use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, Window};
 use tauri_plugin_opener::OpenerExt;
 
 pub const DEFAULT_MAIN_WIDTH: u32 = 1280;
@@ -242,6 +242,30 @@ pub fn show_control_window(app: &AppHandle) {
     }
 }
 
+/// Returns true when a navigation inside the remote workbench window should be
+/// allowed in-place rather than blocked or bounced to the system browser.
+///
+/// Permits:
+/// - `about:blank` (initial empty document)
+/// - `about:srcdoc` (sandboxed `<iframe srcDoc={...}>` HTML file previews)
+/// - same-origin URLs matching `current_server`
+/// - `blob:` URLs whose embedded origin matches `current_server` (e.g. PDF/media previews)
+pub(crate) fn is_allowed_workbench_navigation(url: &Url, current_server: &str) -> bool {
+    let raw = url.as_str();
+    if raw == "about:blank" || raw == "about:srcdoc" {
+        return true;
+    }
+    if config::is_same_origin(url, current_server) {
+        return true;
+    }
+    if url.scheme() == "blob" {
+        if let Ok(inner) = Url::parse(url.path()) {
+            return config::is_same_origin(&inner, current_server);
+        }
+    }
+    false
+}
+
 pub fn open_workbench_window(app: &AppHandle, state: &AppState) -> Result<(), String> {
     let server_url = state.current_server_url();
     let target = config::workbench_url(&server_url)?;
@@ -272,14 +296,11 @@ pub fn open_workbench_window(app: &AppHandle, state: &AppState) -> Result<(), St
         .title("MuseDesk 工作台")
         .min_inner_size(MIN_MAIN_WIDTH as f64, MIN_MAIN_HEIGHT as f64)
         .on_navigation(move |url| {
-            if url.as_str() == "about:blank" {
-                return true;
-            }
             let current_server = allowed_origin
                 .read()
                 .map(|g| g.clone())
                 .unwrap_or_else(|_| config::DEFAULT_SERVER_URL.to_string());
-            if config::is_same_origin(url, &current_server) {
+            if is_allowed_workbench_navigation(url, &current_server) {
                 return true;
             }
             if config::is_safe_external_url(url) {
