@@ -1,5 +1,12 @@
-const CACHE_NAME = 'musedesk-shell-v3';
-const SHELL_ASSETS = ['/logo.svg', '/favicon.svg?v=2', '/manifest.webmanifest'];
+const CACHE_NAME = 'musedesk-shell-v4';
+const SHELL_ASSETS = [
+  '/logo.svg',
+  '/favicon.svg?v=2',
+  '/apple-touch-icon.png',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/manifest.webmanifest',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -57,15 +64,25 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Navigation & manifest: network-first with cache fallback
+  // Only cache /app/* navigation responses under '/app' so public SEO/marketing pages never pollute the PWA shell cache.
+  const isAppNavigation = url.pathname === '/app' || url.pathname.startsWith('/app/');
   event.respondWith(
     fetch(req)
       .then((res) => {
-        if (res.ok && req.mode === 'navigate') {
+        if (res.ok && req.mode === 'navigate' && isAppNavigation) {
           const cp = res.clone();
           caches.open(CACHE_NAME).then((c) => c.put('/app', cp));
         }
         return res;
       })
-      .catch(() => caches.match(req).then((r) => r || caches.match('/app'))),
+      .catch(async () => {
+        const cached = await caches.match(req);
+        if (cached) return cached;
+        if (isAppNavigation) {
+          const appShell = await caches.match('/app');
+          if (appShell) return appShell;
+        }
+        return new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      }),
   );
 });

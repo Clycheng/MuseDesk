@@ -38,7 +38,7 @@ export function GuidesIndexPage({ locale }: GuidesIndexPageProps) {
         </nav>
 
         <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
-          {isZh ? '本地 AI 编程实战指南与客观对比' : 'Local AI Coding Guides & Honest Comparisons'}
+          {isZh ? 'Claude Code 与 Codex 实战指南与客观对比' : 'Claude Code & Codex Field Guides'}
         </h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[var(--ink-2)]">
           {isZh

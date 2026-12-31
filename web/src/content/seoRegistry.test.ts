@@ -93,23 +93,27 @@ describe('seoRegistry & pure-Node SSR prerender (Wave 7V-1)', () => {
     expect(enFaq.lang).toBe('en');
     expect(enFaq.canonical).toBe('https://musedesk.cc/faq');
     expect(enFaq.alternates.some((a) => a.hreflang === 'zh-Hans' && a.href === 'https://musedesk.cc/zh/faq')).toBe(true);
+    expect(enFaq.title).toBe('MuseDesk FAQ: Engines, Local Privacy, iOS Status & Licensing');
     expect(enFaq.html).toContain('MuseDesk FAQ');
     expect(enFaq.html).toContain('data-testid="faq-accordion-section"');
     expect(enFaq.html).toContain('data-testid="faq-group-pills"');
-    expect(enFaq.html).toContain('Switching &amp; Models');
+    expect(enFaq.html).toContain('Engines &amp; Mid-Task Handoff');
     expect(enFaq.html).toContain('5-hour rate limit');
     expect(enFaq.html).not.toContain('Group 1');
+    expect(enFaq.html).not.toContain('1. Which');
     expect(enFaq.html).not.toContain('GEO Writing Rule');
     expect(enFaq.html).not.toContain('中文版');
     expect(enFaq.html).toContain('data-testid="faq-q-16"');
 
     expect(zhFaq.lang).toBe('zh-CN');
     expect(zhFaq.canonical).toBe('https://musedesk.cc/zh/faq');
+    expect(zhFaq.title).toBe('MuseDesk 常见问题：多引擎、本地隐私、iOS 现状与授权边界');
     expect(zhFaq.alternates.some((a) => a.hreflang === 'en' && a.href === 'https://musedesk.cc/faq')).toBe(true);
     expect(zhFaq.html).toContain('MuseDesk 常见问题');
-    expect(zhFaq.html).toContain('换模型与兼容');
+    expect(zhFaq.html).toContain('多引擎与换模型');
     expect(zhFaq.html).toContain('5 小时限流');
     expect(zhFaq.html).not.toContain('一、限流换模型');
+    expect(zhFaq.html).not.toContain('1. MuseDesk');
     expect(zhFaq.html).not.toContain('English Version');
     expect(zhFaq.html).toContain('data-testid="faq-q-16"');
 
@@ -145,8 +149,10 @@ describe('seoRegistry & pure-Node SSR prerender (Wave 7V-1)', () => {
     const guidesEn = renderSeoRoute('/guides');
     const guidesZh = renderSeoRoute('/zh/guides');
     expect(guidesEn.lang).toBe('en');
+    expect(guidesEn.html).toContain('Claude Code &amp; Codex Field Guides');
     expect(guidesEn.html).toContain('Problem-Solving Guides');
     expect(guidesZh.lang).toBe('zh-CN');
+    expect(guidesZh.html).toContain('Claude Code 与 Codex 实战指南与客观对比');
     expect(guidesZh.html).toContain('问题解决指南');
 
     const notFound = renderSeoRoute('/guides/non-existent-404-check');

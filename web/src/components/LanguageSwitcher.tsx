@@ -39,7 +39,7 @@ export function LanguageSwitcher({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        title={`语言 / Language: ${current.label}`}
+        title={locale === 'zh-CN' ? `语言：${current.label}` : `Language: ${current.label}`}
         aria-label={`Switch Language (${current.label})`}
         className={`inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--fill)] text-xs font-semibold whitespace-nowrap text-[var(--ink)] transition hover:bg-[var(--fill-strong)] ${
           iconOnly

@@ -12,13 +12,13 @@
       "path": "/faq",
       "locale": "en",
       "alternatePath": "/zh/faq",
-      "title": "MuseDesk FAQ: Multi-Engine Handoff, Local Isolation & Licensing",
-      "description": "Direct answers on switching Claude Code to Codex mid-task, keeping work and personal accounts in separate local SQLite databases, iOS status, and PolyForm NC 1.0 licensing.",
+      "title": "MuseDesk FAQ: Engines, Local Privacy, iOS Status & Licensing",
+      "description": "Answers to common questions about MuseDesk: switching Claude Code to Codex mid-task, separate work and personal local databases, iOS status, and PolyForm NC 1.0 licensing.",
       "schemaTypes": [
         "FAQPage",
         "BreadcrumbList"
       ],
-      "lastModified": "2026-12-30",
+      "lastModified": "2026-12-31",
       "sourceFile": "faq-en-zh.md",
       "reviewStatus": "REVIEW_PASS",
       "releaseWave": "W1"
@@ -27,13 +27,13 @@
       "path": "/zh/faq",
       "locale": "zh-CN",
       "alternatePath": "/faq",
-      "title": "MuseDesk 常见问题：限流换模型、双号分库、iOS 现状与协议说明",
-      "description": "集中回答 Claude Code 撞限流切 Codex、一台电脑公司与个人项目分库隔离、数据留本机、iOS 端现状、微信远程指挥及 PolyForm NC 1.0 免费边界。",
+      "title": "MuseDesk 常见问题：多引擎、本地隐私、iOS 现状与授权边界",
+      "description": "集中回答关于 MuseDesk 自身的常见问题：支持哪些编程工具、公司与个人项目如何分库、数据存哪、有没有 iOS App、微信远程怎么用及 PolyForm NC 1.0 免费边界。",
       "schemaTypes": [
         "FAQPage",
         "BreadcrumbList"
       ],
-      "lastModified": "2026-12-30",
+      "lastModified": "2026-12-31",
       "sourceFile": "faq-en-zh.md",
       "reviewStatus": "REVIEW_PASS",
       "releaseWave": "W1"

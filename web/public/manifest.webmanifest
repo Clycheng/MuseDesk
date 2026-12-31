@@ -1,22 +1,40 @@
 {
-  "name": "MuseDesk — 远程 AI 开发工作台",
+  "name": "MuseDesk — Local AI Workspace",
   "short_name": "MuseDesk",
-  "description": "在手机与桌面浏览器中，统一远程指挥本机 Claude Code、Codex 与 Antigravity。",
+  "description": "Local-first workspace for Claude Code, Codex, and Antigravity. Switch models mid-task and approve runs from mobile.",
   "start_url": "/app",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#0d132b",
-  "theme_color": "#0d132b",
+  "theme_color": "#0055E5",
   "icons": [
     {
-      "src": "/logo.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
     },
     {
-      "src": "/favicon.svg",
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/favicon.svg?v=2",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

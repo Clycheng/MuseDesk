@@ -1,11 +1,18 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { useI18nStore, type Locale } from '@/lib/i18n';
 import { AiTeamShowcase } from './AiTeamShowcase';
 import { SHOWCASE_SCENARIOS } from './showcaseData';
 import { getDemoScenarioSeed } from '@/pages/demoScenarioData';
 import { DemoPage } from '@/pages/DemoPage';
 import { LandingPage } from '@/pages/LandingPage';
+
+const INITIAL_LOCALE: Locale = useI18nStore.getState().locale;
+
+afterEach(() => {
+  useI18nStore.setState({ locale: INITIAL_LOCALE });
+});
 
 describe('US-03W2 showcaseData, AiTeamShowcase & DemoPage', () => {
   it('renders Tab A business scenario by default with zero coding jargon and valid tracking hooks', () => {
@@ -65,18 +72,32 @@ describe('US-03W2 showcaseData, AiTeamShowcase & DemoPage', () => {
     expect(engSeed.threads[0].name).toBe('研发多项目交付组');
     expect(engSeed.agents).toHaveLength(3);
 
-    const demoHtml = renderToStaticMarkup(
+    useI18nStore.setState({ locale: 'zh-CN' });
+    const zhDemoHtml = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/demo']}>
         <DemoPage />
       </MemoryRouter>,
     );
-    expect(demoHtml).toContain('Business &amp; Content Team');
-    expect(demoHtml).toContain('data-track="cta_showcase_tab_a"');
-    expect(demoHtml).toContain('data-track="cta_showcase_tab_b"');
-    expect(demoHtml).toContain('data-track="cta_showcase_approve"');
-    expect(demoHtml).toContain('采纳修改并定稿');
-    expect(demoHtml).not.toContain('src/auth/totp.ts');
-    expect(demoHtml).not.toContain('pnpm db:migrate:test');
+    expect(zhDemoHtml).toContain('商业决策与内容交付组');
+    expect(zhDemoHtml).toContain('data-track="cta_showcase_tab_a"');
+    expect(zhDemoHtml).toContain('data-track="cta_showcase_tab_b"');
+    expect(zhDemoHtml).toContain('data-track="cta_showcase_approve"');
+    expect(zhDemoHtml).toContain('采纳修改并定稿');
+    expect(zhDemoHtml).not.toContain('src/auth/totp.ts');
+    expect(zhDemoHtml).not.toContain('pnpm db:migrate:test');
+
+    useI18nStore.setState({ locale: 'en' });
+    const enDemoHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/demo']}>
+        <DemoPage />
+      </MemoryRouter>,
+    );
+    expect(enDemoHtml).toContain('Engineering Delivery Squad');
+    expect(enDemoHtml).toContain('data-track="cta_showcase_tab_a"');
+    expect(enDemoHtml).toContain('data-track="cta_showcase_tab_b"');
+    expect(enDemoHtml).toContain('data-track="cta_showcase_approve"');
+    expect(enDemoHtml).toContain('Approve &amp; Apply');
+    expect(enDemoHtml).not.toMatch(/[\u4e00-\u9fff]/);
 
     const landingHtml = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>

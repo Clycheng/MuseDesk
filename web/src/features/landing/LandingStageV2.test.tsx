@@ -139,8 +139,10 @@ describe('Wave 7V-2 Stage-First Real-UI Landing G1 Alignment & Logo v4', () => {
     expect(faviconSvg).toContain('md-v4-mask-fav');
     expect(faviconSvg).not.toContain('#0B0D12');
     expect(indexHtml).toContain('href="/favicon.svg?v=2"');
-    expect(swJs).toContain('musedesk-shell-v3');
+    expect(indexHtml).toContain('href="/apple-touch-icon.png"');
+    expect(swJs).toContain('musedesk-shell-v4');
     expect(swJs).toContain('/favicon.svg?v=2');
+    expect(swJs).toContain('/apple-touch-icon.png');
   });
 
   it('Wave 6K P2-2: exposes ARIA tablist/tabpanel associations and supports Arrow/Home/End keyboard navigation', () => {

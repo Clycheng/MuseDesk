@@ -1,5 +1,6 @@
 import type { Agent, Host, Skill, Thread } from '@/types/musedesk';
 import { SHOWCASE_SCENARIOS, type ShowcaseTabId } from '@/components/landing/showcaseData';
+import { getEnglishDemoScenarioSeed } from './demoScenarioEn';
 
 export interface DemoDiffData {
   branch: string;
@@ -44,7 +45,7 @@ function makeDm(agentId: string, workspace: string, messages: Thread['messages']
 export function getDemoScenarioSeed(scenario: ShowcaseTabId, isZh: boolean): DemoScenarioSeed {
   const host: Host = {
     id: 'demo-h1',
-    name: isZh ? '我的 Mac mini（本机演示）' : 'My Mac mini (Demo Host)',
+    name: isZh ? '我的 Mac mini（本机演示）' : 'My Mac mini (Local Demo)',
     kind: 'mac',
     os: 'macOS 15',
     arch: 'arm64',
@@ -55,26 +56,24 @@ export function getDemoScenarioSeed(scenario: ShowcaseTabId, isZh: boolean): Dem
       Antigravity: { logged: true, account: 'demo@gmail.com' },
     },
     usage: {
-      Claude: { plan: isZh ? '已就绪' : 'Ready', used: 38, reset: isZh ? '2 小时后重置' : 'Resets in 2h', today: 64 },
-      Codex: { plan: isZh ? '已就绪' : 'Ready', used: 52, reset: isZh ? '47 分钟后重置' : 'Resets in 47m', today: 91 },
+      Claude: { plan: isZh ? '已就绪' : 'Ready', used: isZh ? 38 : 96, reset: isZh ? '2 小时后重置' : 'Resets in 2h', today: 64 },
+      Codex: { plan: isZh ? '已就绪' : 'Ready', used: 28, reset: isZh ? '47 分钟后重置' : 'Resets in 47m', today: 91 },
       Antigravity: { plan: isZh ? '已就绪' : 'Ready', used: 19, reset: isZh ? '明天 08:00 重置' : 'Resets tomorrow 08:00', today: 28 },
     },
   };
 
+  if (!isZh) {
+    return getEnglishDemoScenarioSeed(scenario, host);
+  }
+
   if (scenario === 'business') {
     const biz = SHOWCASE_SCENARIOS.business;
     const ws = '~/workspaces/growth-content';
-    const agents: Agent[] = isZh
-      ? [
-          { id: 'a1', rawId: 'a1', hostId: 'demo-h1', name: '商业调研员', role: '竞品与定价分析', engine: 'Claude', grad: 0, workspace: ws, status: 'idle' },
-          { id: 'a2', rawId: 'a2', hostId: 'demo-h1', name: '毒舌主编', role: '审稿与去空话改写', engine: 'Antigravity', grad: 1, workspace: ws, status: 'waiting' },
-          { id: 'a3', rawId: 'a3', hostId: 'demo-h1', name: '运营交付助手', role: '排版与分发整理', engine: 'Codex', grad: 2, workspace: ws, status: 'idle' },
-        ]
-      : [
-          { id: 'a1', rawId: 'a1', hostId: 'demo-h1', name: 'Market Researcher', role: 'Pricing & Competitors', engine: 'Claude', grad: 0, workspace: ws, status: 'idle' },
-          { id: 'a2', rawId: 'a2', hostId: 'demo-h1', name: 'Sharp Editor', role: 'Copy Critique & Rewrite', engine: 'Antigravity', grad: 1, workspace: ws, status: 'waiting' },
-          { id: 'a3', rawId: 'a3', hostId: 'demo-h1', name: 'Launch Ops', role: 'Distribution & Packaging', engine: 'Codex', grad: 2, workspace: ws, status: 'idle' },
-        ];
+    const agents: Agent[] = [
+      { id: 'a1', rawId: 'a1', hostId: 'demo-h1', name: '商业调研员', role: '竞品与定价分析', engine: 'Claude', grad: 0, workspace: ws, status: 'idle' },
+      { id: 'a2', rawId: 'a2', hostId: 'demo-h1', name: '毒舌主编', role: '审稿与去空话改写', engine: 'Antigravity', grad: 1, workspace: ws, status: 'waiting' },
+      { id: 'a3', rawId: 'a3', hostId: 'demo-h1', name: '运营交付助手', role: '排版与分发整理', engine: 'Codex', grad: 2, workspace: ws, status: 'idle' },
+    ];
 
     const threads: Thread[] = [
       {
@@ -82,7 +81,7 @@ export function getDemoScenarioSeed(scenario: ShowcaseTabId, isZh: boolean): Dem
         rawId: 'g1',
         hostId: 'demo-h1',
         type: 'group',
-        name: isZh ? '商业决策与内容交付组' : 'Business & Content Team',
+        name: '商业决策与内容交付组',
         agentId: '',
         members: ['a1', 'a2', 'a3'],
         lead: 'a1',
@@ -92,9 +91,9 @@ export function getDemoScenarioSeed(scenario: ShowcaseTabId, isZh: boolean): Dem
         typing: [],
         messages: [
           { id: 'm1', from: 'user', text: biz.messages[0].text },
-          { id: 'm2', from: 'a1', steps: isZh ? '已核完 5 家同类服务并整理价格带' : 'Reviewed 5 comparable offers', text: biz.messages[1].text },
-          { id: 'm3', from: 'system', text: isZh ? '毒舌主编 接手审稿，其余成员同步当前定稿上下文' : 'Sharp Editor took over copy review' },
-          { id: 'm4', from: 'a2', steps: isZh ? '已调用审稿技能并标注 2 处空话' : 'Applied editorial critique', text: biz.messages[2].text, approval: { cmd: biz.approval.summary, done: false } },
+          { id: 'm2', from: 'a1', steps: '已核完 5 家同类服务并整理价格带', text: biz.messages[1].text },
+          { id: 'm3', from: 'system', text: '毒舌主编 接手审稿，其余成员同步当前定稿上下文' },
+          { id: 'm4', from: 'a2', steps: '已调用审稿技能并标注 2 处空话', text: biz.messages[2].text, approval: { cmd: biz.approval.summary, done: false } },
         ],
       },
       makeDm('a1', ws, [
@@ -128,26 +127,20 @@ export function getDemoScenarioSeed(scenario: ShowcaseTabId, isZh: boolean): Dem
       approvalMeta: {
         title: biz.approval.title,
         approveLabel: biz.approval.approveLabel,
-        rejectLabel: isZh ? '再改一版' : 'Revise again',
-        approvedSteps: isZh ? '已生成可复制终稿并归档到当前独立空间' : 'Final copy generated in workspace',
+        rejectLabel: '再改一版',
+        approvedSteps: '已生成可复制终稿并归档到当前独立空间',
         approvedText: biz.approval.resultText,
-        rejectedText: isZh ? '收到，已退回草稿，告诉我你想调整的语气或定价口径。' : 'Got it, returned to draft for revision.',
+        rejectedText: '收到，已退回草稿，告诉我你想调整的语气或定价口径。',
       },
     };
   }
 
   const ws = '~/projects/musedesk';
-  const agents: Agent[] = isZh
-    ? [
-        { id: 'a1', rawId: 'a1', hostId: 'demo-h1', name: '前端助手', role: '前端工程师', engine: 'Claude', grad: 0, workspace: ws, status: 'idle' },
-        { id: 'a2', rawId: 'a2', hostId: 'demo-h1', name: '后端老张', role: '后端工程师', engine: 'Codex', grad: 1, workspace: ws, status: 'waiting' },
-        { id: 'a3', rawId: 'a3', hostId: 'demo-h1', name: '验收小王', role: '测试验收', engine: 'Antigravity', grad: 2, workspace: ws, status: 'idle' },
-      ]
-    : [
-        { id: 'a1', rawId: 'a1', hostId: 'demo-h1', name: 'Frontend AI', role: 'Frontend Engineer', engine: 'Claude', grad: 0, workspace: ws, status: 'idle' },
-        { id: 'a2', rawId: 'a2', hostId: 'demo-h1', name: 'Backend AI', role: 'Backend Engineer', engine: 'Codex', grad: 1, workspace: ws, status: 'waiting' },
-        { id: 'a3', rawId: 'a3', hostId: 'demo-h1', name: 'QA Reviewer', role: 'QA & E2E', engine: 'Antigravity', grad: 2, workspace: ws, status: 'idle' },
-      ];
+  const agents: Agent[] = [
+    { id: 'a1', rawId: 'a1', hostId: 'demo-h1', name: '前端助手', role: '前端工程师', engine: 'Claude', grad: 0, workspace: ws, status: 'idle' },
+    { id: 'a2', rawId: 'a2', hostId: 'demo-h1', name: '后端老张', role: '后端工程师', engine: 'Codex', grad: 1, workspace: ws, status: 'waiting' },
+    { id: 'a3', rawId: 'a3', hostId: 'demo-h1', name: '验收小王', role: '测试验收', engine: 'Antigravity', grad: 2, workspace: ws, status: 'idle' },
+  ];
 
   const threads: Thread[] = [
     {
@@ -155,7 +148,7 @@ export function getDemoScenarioSeed(scenario: ShowcaseTabId, isZh: boolean): Dem
       rawId: 'g1',
       hostId: 'demo-h1',
       type: 'group',
-      name: isZh ? '研发多项目交付组' : 'Engineering Delivery Squad',
+      name: '研发多项目交付组',
       agentId: '',
       members: ['a1', 'a2', 'a3'],
       lead: 'a1',
@@ -196,12 +189,12 @@ export function getDemoScenarioSeed(scenario: ShowcaseTabId, isZh: boolean): Dem
       diffText: '@@ 登录验证码校验\n+ 自动过滤输入首尾空格\n+ 严格校验 6 位数字并限制重试频率\n+ 补充 18 项回归用例并全部通过',
     },
     approvalMeta: {
-      title: isZh ? '需要你拍板确认' : 'Approval required',
-      approveLabel: isZh ? '允许执行' : 'Approve',
-      rejectLabel: isZh ? '拦截' : 'Reject',
-      approvedSteps: isZh ? '已完成测试库迁移与 18 项回归验证' : 'Completed staging migration & tests',
-      approvedText: isZh ? '测试库迁移与 18 项回归全部通过！@验收小王 可以复核最终效果了。' : 'Migration and 18 regression checks passed!',
-      rejectedText: isZh ? '好的，已拦截本次变更操作。' : 'Cancelled the action.',
+      title: '需要你拍板确认',
+      approveLabel: '允许执行',
+      rejectLabel: '拦截',
+      approvedSteps: '已完成测试库迁移与 18 项回归验证',
+      approvedText: '测试库迁移与 18 项回归全部通过！@验收小王 可以复核最终效果了。',
+      rejectedText: '好的，已拦截本次变更操作。',
     },
   };
 }
