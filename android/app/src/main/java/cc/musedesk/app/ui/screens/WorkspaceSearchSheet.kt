@@ -1,7 +1,6 @@
 package cc.musedesk.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,11 +17,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,14 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cc.musedesk.app.core.ThreadSummary
-import cc.musedesk.app.core.WorkspaceSearchDocHit
-import cc.musedesk.app.core.WorkspaceSearchMessageHit
 import cc.musedesk.app.state.MuseDeskUiState
-import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.SheetHandleBar
-import cc.musedesk.app.ui.components.SquircleAvatar
-import cc.musedesk.app.ui.components.formatRelativeTime
 import cc.musedesk.app.ui.theme.LocalMuseDeskColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,21 +63,14 @@ fun WorkspaceSearchSheet(
     val cleanQuery = search.query.trim()
 
     val matchedThreads = remember(state.threads, state.selectedWorkspaceId, cleanQuery) {
-        if (cleanQuery.isEmpty()) emptyList()
-        else {
-            val qLower = cleanQuery.lowercase()
-            state.threads.filter { t ->
-                val wsOk = state.selectedWorkspaceId == "all" || t.workspaceId == state.selectedWorkspaceId
-                wsOk && (t.name.lowercase().contains(qLower) || t.lastMessagePreview.lowercase().contains(qLower))
-            }.sortedByDescending { it.lastMessageAt }.take(12)
-        }
+        filterLocalMatchedThreads(state.threads, state.selectedWorkspaceId, cleanQuery)
     }
 
-    val scopeLabel = if (state.isSharedMember) {
-        "已授权范围 · ${state.sharedScope?.scopeName.orEmpty().ifBlank { "受邀协作" }}"
-    } else {
-        "仅搜：${state.workspaceName(state.selectedWorkspaceId)}"
-    }
+    val scopeLabel = formatSearchScopeBadge(
+        isSharedMember = state.isSharedMember,
+        sharedScopeName = state.sharedScope?.scopeName.orEmpty(),
+        workspaceName = state.workspaceName(state.selectedWorkspaceId)
+    )
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.bgElevated, dragHandle = { SheetHandleBar() }) {
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.86f).padding(horizontal = 16.dp)) {
@@ -190,78 +171,6 @@ fun WorkspaceSearchSheet(
                     }
                     item(key = "spacer") { Spacer(Modifier.height(24.dp)) }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SearchSectionHeader(title: String, count: Int) {
-    val colors = LocalMuseDeskColors.current
-    Text("$title ($count)", color = colors.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
-}
-
-@Composable
-private fun SearchThreadHitRow(thread: ThreadSummary, onClick: () -> Unit) {
-    val colors = LocalMuseDeskColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.bgCanvas).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        SquircleAvatar(label = thread.name, seed = thread.id, size = 34.dp, cornerRadius = 9.dp, isGroup = thread.type == "group", isSecretary = thread.isPlatformSecretary)
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(thread.name, color = colors.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (thread.lastMessagePreview.isNotBlank()) {
-                Text(thread.lastMessagePreview.replace("<!--MUSEDESK_DETAILS-->", " ").trim(), color = colors.inkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SearchMessageHitRow(hit: WorkspaceSearchMessageHit, onClick: () -> Unit) {
-    val colors = LocalMuseDeskColors.current
-    Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.bgCanvas).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Forum, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(hit.threadName, color = colors.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (hit.ts > 0L) Text(formatRelativeTime(hit.ts), color = colors.inkSecondary, fontSize = 11.sp)
-        }
-        val line = if (hit.sender.isNotBlank()) "${hit.sender}: ${hit.snippet}" else hit.snippet
-        Text(line, color = colors.inkSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun SearchDocHitCard(doc: WorkspaceSearchDocHit, expanded: Boolean, onToggleExpand: () -> Unit, onCopySummary: () -> Unit) {
-    val colors = LocalMuseDeskColors.current
-    Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.bgCanvas).clickable(onClick = onToggleExpand).padding(horizontal = 12.dp, vertical = 10.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Description, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(doc.title, color = colors.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val meta = listOf(doc.sourceEngine.ifBlank { "共享文档" }, formatRelativeTime(doc.updatedAt)).filter { it.isNotBlank() }.joinToString(" · ")
-                Text(meta, color = colors.inkSecondary, fontSize = 11.sp)
-            }
-            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = colors.inkSecondary, modifier = Modifier.size(18.dp))
-        }
-        if (expanded) {
-            Spacer(Modifier.height(8.dp)); HairlineDivider(); Spacer(Modifier.height(8.dp))
-            Text(doc.summary.ifBlank { "暂无摘要内容" }, color = colors.inkPrimary, fontSize = 13.sp, lineHeight = 19.sp)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(colors.accent.copy(alpha = 0.12f)).clickable(onClick = onCopySummary).padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = colors.accent, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(5.dp))
-                Text("复制摘要", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
