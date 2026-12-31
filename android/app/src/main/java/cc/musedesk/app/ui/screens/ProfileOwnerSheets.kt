@@ -74,4 +74,7 @@ fun ProfileOwnerSheets(
     mediaActions?.evals?.takeIf { state.teamCreateState.evals.sheetOpen }?.let {
         EvalCenterSheet(state = state, actions = it, onDismiss = { it.closeCenter() })
     }
+    mediaActions?.orgGov?.takeIf { state.teamCreateState.orgGov.sheetOpen }?.let {
+        OrgGovernanceSheet(state = state, actions = it, onDismiss = { it.closeCenter() })
+    }
 }

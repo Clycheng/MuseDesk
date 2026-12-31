@@ -240,6 +240,7 @@ fun ProfileTabScreen(
                         onOpenTaskBoard = { mediaActions?.tasks?.openBoard(state.selectedWorkspaceId) },
                         onOpenDraftPlans = { mediaActions?.drafts?.openCenter(state.selectedWorkspaceId) },
                         onOpenEvalCenter = { mediaActions?.evals?.openCenter(state.selectedWorkspaceId) },
+                        onOpenOrgGovernance = { mediaActions?.orgGov?.openCenter(state.selectedWorkspaceId) },
                         onOpenTeam = { showTeamSheet = true }
                     )
                     SettingRow("重新连接当前主机", if (state.wsState == WsConnState.CONNECTED) "在线" else "重连", onClick = onReconnect)

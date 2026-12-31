@@ -3,6 +3,7 @@ package cc.musedesk.app.state
 import cc.musedesk.app.core.AgentGenesisUiState
 import cc.musedesk.app.core.DraftPlanUiState
 import cc.musedesk.app.core.EvalCenterUiState
+import cc.musedesk.app.core.OrgGovernanceUiState
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.WorkspaceSummary
 import cc.musedesk.app.core.WorkspaceTaskUiState
@@ -18,7 +19,8 @@ data class TeamCreateUiState(
     val genesis: AgentGenesisUiState = AgentGenesisUiState(),
     val tasks: WorkspaceTaskUiState = WorkspaceTaskUiState(),
     val drafts: DraftPlanUiState = DraftPlanUiState(),
-    val evals: EvalCenterUiState = EvalCenterUiState()
+    val evals: EvalCenterUiState = EvalCenterUiState(),
+    val orgGov: OrgGovernanceUiState = OrgGovernanceUiState()
 ) {
     val isBusy: Boolean get() = creatingAgent || creatingGroup
 }
@@ -217,7 +219,8 @@ object TeamCreateHelper {
         val clearedTasks = WorkspaceTaskReducer.clearOnDisconnect(cur.tasks)
         val clearedDrafts = DraftPlanReducer.clearOnDisconnect(cur.drafts)
         val clearedEvals = EvalCenterReducer.clearOnDisconnect(cur.evals)
-        if (!cur.isBusy && clearedGenesis == cur.genesis && clearedTasks == cur.tasks && clearedDrafts == cur.drafts && clearedEvals == cur.evals) return cur
+        val clearedGov = OrgGovernanceReducer.clearOnDisconnect(cur.orgGov)
+        if (!cur.isBusy && clearedGenesis == cur.genesis && clearedTasks == cur.tasks && clearedDrafts == cur.drafts && clearedEvals == cur.evals && clearedGov == cur.orgGov) return cur
         return cur.copy(
             creatingAgent = false,
             creatingGroup = false,
@@ -225,7 +228,8 @@ object TeamCreateHelper {
             genesis = clearedGenesis,
             tasks = clearedTasks,
             drafts = clearedDrafts,
-            evals = clearedEvals
+            evals = clearedEvals,
+            orgGov = clearedGov
         )
     }
 }
