@@ -1,53 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Radio, ShieldCheck, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { useRef } from 'react';
+import { Mic, MicOff, ShieldCheck, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { useT } from '@/lib/i18n';
-import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
-import { useVoiceSummaryTTS } from '@/features/voice/useVoiceSummaryTTS';
-import { useWalkieTalkie } from '@/features/voice/useWalkieTalkie';
-import {
-  detectNewlyCompletedAgentMessage,
-  extractVoiceSummary,
-  type ThreadTailSnapshot,
-} from '@/features/voice/voiceSummary';
-import type { Thread } from '@/types/musedesk';
 
-export interface WalkieTalkieToolbarButtonProps {
-  active: boolean;
-  recording: boolean;
-  speaking: boolean;
-  onToggle: () => void;
-}
-
-export function WalkieTalkieToolbarButton({
-  active,
-  recording,
-  speaking,
-  onToggle,
-}: WalkieTalkieToolbarButtonProps) {
-  const { pick } = useT();
-  return (
-    <button
-      type="button"
-      data-testid="walkie-mode-toggle"
-      aria-pressed={active}
-      onClick={onToggle}
-      title={pick(
-        active ? '退出对讲模式' : '开启语音对讲模式（按住说话，高危操作需点击确认）',
-        active ? 'Exit walkie-talkie mode' : 'Open walkie-talkie mode (hold to talk, confirmations required)',
-      )}
-      className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1 rounded-full px-2.5 text-xs font-semibold transition sm:min-h-[34px] sm:min-w-0 ${
-        recording
-          ? 'bg-red-500 text-white shadow-sm'
-          : active || speaking
-            ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]/35'
-            : 'bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]'
-      }`}
-    >
-      {recording ? <Radio size={14} className="animate-pulse" /> : <Mic size={14} />}
-      <span className="hidden sm:inline">{pick('对讲', 'Voice')}</span>
-    </button>
-  );
-}
+export { useComposerWalkieTalkie } from './useComposerWalkieTalkie';
+export { WalkieTalkieToolbarButton, type WalkieTalkieToolbarButtonProps } from './WalkieTalkieToolbarButton';
 
 export interface WalkieTalkieButtonProps {
   modeActive: boolean;
@@ -69,31 +25,16 @@ export interface WalkieTalkieButtonProps {
   onCloseMode: () => void;
 }
 
-export function WalkieTalkieButton({
-  modeActive,
-  supported,
-  recording,
-  cancelling,
-  interimTranscript,
-  error,
-  ttsSupported,
-  ttsSpeaking,
-  autoReadEnabled,
-  onToggleAutoRead,
-  onStopTTS,
-  onStartTalking,
-  onUpdatePointerY,
-  onStopTalking,
-  onCancelTalking,
-  onToggleTalking,
-  onCloseMode,
-}: WalkieTalkieButtonProps) {
+export function WalkieTalkieButton(props: WalkieTalkieButtonProps) {
+  const {
+    modeActive, supported, recording, cancelling, interimTranscript, error, ttsSupported,
+    ttsSpeaking, autoReadEnabled, onToggleAutoRead, onStopTTS, onStartTalking, onUpdatePointerY,
+    onStopTalking, onCancelTalking, onToggleTalking, onCloseMode,
+  } = props;
   const { pick } = useT();
   const pointerActiveRef = useRef(false);
 
-  if (!modeActive && !ttsSpeaking) {
-    return null;
-  }
+  if (!modeActive && !ttsSpeaking) return null;
 
   return (
     <div
@@ -123,12 +64,7 @@ export function WalkieTalkieButton({
               className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/18 dark:text-emerald-300"
             >
               <ShieldCheck size={12} />
-              <span>
-                {pick(
-                  '语音安全保护中（高危操作需点击确认）',
-                  'Voice safety active (confirmations required)',
-                )}
-              </span>
+              <span>{pick('语音安全保护中（高危操作需点击确认）', 'Voice safety active (confirmations required)')}</span>
             </span>
 
             <div className="flex items-center gap-1.5">
@@ -269,88 +205,4 @@ export function WalkieTalkieButton({
       )}
     </div>
   );
-}
-
-export function useComposerWalkieTalkie(activeThread: Thread, onSendVoiceOverride?: (text: string) => void) {
-  const [modeActive, setModeActive] = useState(false);
-  const tts = useVoiceSummaryTTS(activeThread.id);
-
-  const handleSendVoice = useCallback(
-    (transcript: string) => {
-      const clean = transcript.trim();
-      if (!clean) return;
-      if (onSendVoiceOverride) {
-        onSendVoiceOverride(clean);
-        return;
-      }
-      useWorkspaceStore.getState().sendMessage(clean, { voiceOrigin: true });
-    },
-    [onSendVoiceOverride],
-  );
-
-  const walkie = useWalkieTalkie({
-    threadId: activeThread.id,
-    onSendVoice: handleSendVoice,
-    onInterruptTTS: tts.stop,
-  });
-
-  // Watch activeThread.messages for newly completed agent replies (never historical replay).
-  const tailSnapRef = useRef<ThreadTailSnapshot>({
-    threadId: activeThread.id,
-    tailId: activeThread.messages.length > 0 ? activeThread.messages[activeThread.messages.length - 1].id : null,
-    tailStreaming: Boolean(
-      activeThread.messages.length > 0 && activeThread.messages[activeThread.messages.length - 1].streaming,
-    ),
-    count: activeThread.messages.length,
-    enteredAtMs: Date.now(),
-  });
-  const lastSpokenMsgIdRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    const { message, nextSnapshot } = detectNewlyCompletedAgentMessage(
-      tailSnapRef.current,
-      activeThread.id,
-      activeThread.messages,
-      lastSpokenMsgIdRef.current,
-    );
-    tailSnapRef.current = nextSnapshot;
-
-    if (message && tts.autoReadEnabled && !walkie.recording) {
-      const summary = extractVoiceSummary(message.text);
-      if (summary) {
-        lastSpokenMsgIdRef.current = message.id;
-        tts.speak(summary);
-      }
-    }
-  }, [activeThread.id, activeThread.messages, tts.autoReadEnabled, tts.speak, walkie.recording]);
-
-  // Tap/click anywhere while TTS is speaking immediately interrupts playback.
-  useEffect(() => {
-    if (!tts.speaking || typeof window === 'undefined') return;
-    const interrupt = () => tts.stop();
-    window.addEventListener('pointerdown', interrupt, { capture: true });
-    return () => window.removeEventListener('pointerdown', interrupt, { capture: true });
-  }, [tts.speaking, tts.stop]);
-
-  const toggleMode = useCallback(() => {
-    setModeActive((prev) => {
-      if (prev) {
-        walkie.cancelTalking();
-      }
-      return !prev;
-    });
-  }, [walkie.cancelTalking]);
-
-  const closeMode = useCallback(() => {
-    walkie.cancelTalking();
-    setModeActive(false);
-  }, [walkie.cancelTalking]);
-
-  return {
-    modeActive,
-    toggleMode,
-    closeMode,
-    walkie,
-    tts,
-  };
 }
