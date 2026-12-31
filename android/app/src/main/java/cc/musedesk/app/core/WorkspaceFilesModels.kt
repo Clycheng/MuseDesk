@@ -30,13 +30,16 @@ data class WorkspaceFilesState(
     val previewName: String = "", val previewExt: String = "", val previewSize: Long = 0L,
     val previewContent: String = "", val reading: Boolean = false, val readError: String = "",
     val imagePreview: ImagePreviewState = ImagePreviewState(),
-    val messageSteps: MessageStepsState = MessageStepsState()
+    val messageSteps: MessageStepsState = MessageStepsState(),
+    val upload: WorkspaceUploadState = WorkspaceUploadState()
 )
 
 data class WorkspaceFilesSheetActions(
     val onOpen: (String) -> Unit, val onOpenDir: (String) -> Unit, val onNavigateUp: () -> Unit,
     val onToggleHidden: () -> Unit, val onRefresh: () -> Unit, val onReadFile: (FsEntryItem) -> Unit,
     val onReadImage: (FsEntryItem) -> Unit = {},
+    val onUploadUri: (android.content.Context, android.net.Uri) -> Unit = { _, _ -> },
+    val onCancelUpload: () -> Unit = {},
     val onClosePreview: () -> Unit, val onCloseBrowser: () -> Unit
 )
 

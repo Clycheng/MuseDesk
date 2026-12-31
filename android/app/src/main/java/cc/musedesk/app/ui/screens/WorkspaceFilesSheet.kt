@@ -1,5 +1,7 @@
 package cc.musedesk.app.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -32,6 +34,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +75,10 @@ fun WorkspaceFilesSheet(
     if (state.isSharedMember) return
     val colors = LocalMuseDeskColors.current
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val uploadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) actions.onUploadUri(context, uri)
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val fs = state.filesState
     val isConnected = state.wsState == WsConnState.CONNECTED
@@ -108,6 +116,12 @@ fun WorkspaceFilesSheet(
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(colors.accent.copy(alpha = 0.12f)).padding(horizontal = 7.dp, vertical = 2.dp)
                         )
+                    }
+                    TextButton(
+                        onClick = { uploadPicker.launch(arrayOf("*/*")) },
+                        enabled = isConnected && !fs.loading && !fs.upload.uploading
+                    ) {
+                        Text("上传", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     TextButton(onClick = actions.onToggleHidden, enabled = isConnected && !fs.loading) {
                         Text(if (fs.showHidden) "隐藏点文件" else "显示隐藏", color = colors.inkSecondary, fontSize = 12.sp)
@@ -158,6 +172,28 @@ fun WorkspaceFilesSheet(
                     }
                 }
 
+                if (fs.upload.uploading) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(10.dp)).background(colors.bgCanvas).padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "上传中：${fs.upload.fileName} (${formatFileSizeBytes(fs.upload.sentBytes)} / ${formatFileSizeBytes(fs.upload.totalBytes)})",
+                                color = colors.inkPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                            )
+                            Text("取消", color = colors.danger, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { actions.onCancelUpload() }.padding(start = 8.dp))
+                        }
+                        LinearProgressIndicator(
+                            progress = { fs.upload.progressFraction.coerceAtLeast(0.05f) },
+                            color = colors.accent, trackColor = colors.bgSecondaryFill,
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                        )
+                    }
+                } else if (fs.upload.error.isNotBlank()) {
+                    Text(fs.upload.error, color = colors.danger, fontSize = 11.sp, modifier = Modifier.padding(vertical = 3.dp))
+                }
                 if (fs.truncated) {
                     Text("当前目录条目较多，仅展示前 200 项", color = colors.warn, fontSize = 11.sp, modifier = Modifier.padding(vertical = 3.dp))
                 }
