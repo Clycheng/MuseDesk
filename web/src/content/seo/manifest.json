@@ -1,0 +1,331 @@
+{
+  "generatedAt": "2026-12-30",
+  "totalRoutes": 19,
+  "reviewPassedRoutes": 19,
+  "inReviewRoutes": 0,
+  "staticFiles": [
+    "robots.txt",
+    "llms.txt"
+  ],
+  "routes": [
+    {
+      "path": "/faq",
+      "locale": "en",
+      "alternatePath": "/zh/faq",
+      "title": "MuseDesk FAQ: Multi-Engine Handoff, Local Isolation & Licensing",
+      "description": "Direct answers on switching Claude Code to Codex mid-task, keeping work and personal accounts in separate local SQLite databases, iOS status, and PolyForm NC 1.0 licensing.",
+      "schemaTypes": [
+        "FAQPage",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "faq-en-zh.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    },
+    {
+      "path": "/zh/faq",
+      "locale": "zh-CN",
+      "alternatePath": "/faq",
+      "title": "MuseDesk 常见问题：限流换模型、双号分库、iOS 现状与协议说明",
+      "description": "集中回答 Claude Code 撞限流切 Codex、一台电脑公司与个人项目分库隔离、数据留本机、iOS 端现状、微信远程指挥及 PolyForm NC 1.0 免费边界。",
+      "schemaTypes": [
+        "FAQPage",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "faq-en-zh.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    },
+    {
+      "path": "/guides/claude-code-memory-leak-disk-bloat-fix",
+      "locale": "en",
+      "alternatePath": "/zh/guides/claude-code-neicun-xielou-cipan-baozha",
+      "title": "How to Fix Claude Code Memory Leaks, 10GB vm_bundles Bloat & Slow Startup",
+      "description": "Diagnose and reclaim 10GB+ Claude Code vm_bundles caches, oversized .claude.json files, and runaway RAM usage with safe terminal commands, memory caps, and automated local cleanup.",
+      "primaryQuery": "claude code memory leak 10gb vm_bundles cleanup",
+      "schemaTypes": [
+        "TechArticle",
+        "HowTo",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "guides/en/claude-code-memory-leak-disk-bloat-fix.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    },
+    {
+      "path": "/guides/claude-code-rate-limit-switch-codex",
+      "locale": "en",
+      "alternatePath": "/zh/guides/claude-code-xianliu-qiehuan-codex",
+      "title": "Claude Code 5-Hour Rate Limit? How to Switch to Codex Without Losing Context",
+      "description": "Practical ways to hand off a live coding session from Claude Code to OpenAI Codex when you hit a 5-hour usage limit—comparing manual context dumps, CLI bridges, and local session indexing.",
+      "primaryQuery": "claude code 5 hour limit switch codex keep context",
+      "schemaTypes": [
+        "TechArticle",
+        "HowTo",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "guides/en/claude-code-rate-limit-switch-codex.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    },
+    {
+      "path": "/guides/control-claude-code-codex-from-phone-without-ssh",
+      "locale": "en",
+      "alternatePath": "/zh/guides/weixin-yuancheng-kongzhi-claude-code",
+      "title": "How to Control Local Claude Code & Codex From Your Phone Without SSH or tmux (2026)",
+      "description": "Compare 4 real ways to approve and steer local Claude Code and Codex sessions from your phone—official Claude Remote Control, amux, Tailscale + tmux + push hooks, and MuseDesk—with honest iOS/Android trade-offs.",
+      "primaryQuery": "control claude code codex from phone without ssh tmux",
+      "schemaTypes": [
+        "TechArticle",
+        "HowTo",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "guides/en/control-claude-code-codex-from-phone-without-ssh.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W2"
+    },
+    {
+      "path": "/guides/keep-ai-coding-agent-memory-local-privacy",
+      "locale": "en",
+      "alternatePath": "/zh/guides/bendi-ai-gongzuotai-vs-yunduan-agent",
+      "title": "Local-First vs. Cloud AI Coding Workspaces: Keeping Code, Keys & Agent Memory on Your Machine",
+      "description": "Why senior developers resist moving repos and credentials into hosted cloud AI sandboxes, how to audit local agent storage and secrets today, and when a local-first workspace beats cloud hosting.",
+      "primaryQuery": "local first ai coding agent workspace vs cloud",
+      "schemaTypes": [
+        "TechArticle",
+        "HowTo",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "guides/en/keep-ai-coding-agent-memory-local-privacy.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W2"
+    },
+    {
+      "path": "/guides/multiple-claude-code-accounts-work-personal",
+      "locale": "en",
+      "alternatePath": "/zh/guides/yiji-duozhanghao-claude-code-geli",
+      "title": "How to Run Work and Personal Claude Code Accounts on One Machine Safely",
+      "description": "Why CLAUDE_CONFIG_DIR alone can still mix project memory across work and personal Claude Code accounts, how to isolate credentials and Git identities with DIY shell rules, and when separate local databases make sense.",
+      "primaryQuery": "multiple claude code accounts work personal separate memory",
+      "schemaTypes": [
+        "TechArticle",
+        "HowTo",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "guides/en/multiple-claude-code-accounts-work-personal.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    },
+    {
+      "path": "/guides/share-context-between-claude-code-codex-cursor",
+      "locale": "en",
+      "alternatePath": "/zh/guides/duoge-ai-cli-shangxiawen-tongbu",
+      "title": "How to Share Context Between Claude Code, Codex & Cursor (CLAUDE.md vs AGENTS.md)",
+      "description": "Stop maintaining duplicate CLAUDE.md, AGENTS.md, and Cursor rule files—and bridge live session context across Claude Code, OpenAI Codex, and Cursor using symlinks, decision logs, and local FTS5 indexing.",
+      "primaryQuery": "share context between claude code codex cursor agents.md",
+      "schemaTypes": [
+        "TechArticle",
+        "HowTo",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "guides/en/share-context-between-claude-code-codex-cursor.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W2"
+    },
+    {
+      "path": "/zh/guides/bendi-ai-gongzuotai-vs-yunduan-agent",
+      "locale": "zh-CN",
+      "alternatePath": "/guides/keep-ai-coding-agent-memory-local-privacy",
+      "title": "为什么重度开发者不愿把代码搬上云？本地常驻编程工作台与云端 Agent 选型指南",
+      "description": "从隐私边界、内网工具链与合规成本出发，客观对比云端托管 Agent 沙盒、Docker 隔离、纯本机 CLI 与本地常驻工作台，附 4 步零依赖本机隐私自查命令。",
+      "primaryQuery": "本地 ai agent 工作台 云端 隐私 对比",
+      "schemaTypes": [
+        "TechArticle",
+        "HowTo",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "guides/zh/bendi-ai-gongzuotai-vs-yunduan-agent.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W2"
+    },
+    {
+      "path": "/zh/guides/claude-code-neicun-xielou-cipan-baozha",
+      "locale": "zh-CN",
+      "alternatePath": "/guides/claude-code-memory-leak-disk-bloat-fix",
+      "title": "Claude Code 吃爆内存、10GB 缓存炸盘、启动越来越慢怎么治？（2026 实测清理指南）",
+      "description": "针对 Claude Code 10GB vm_bundles 膨胀（#22543）、长跑内存泄漏 OOM（#4953）与 .claude.json 拖慢启动（#5024），提供先查后删的免费安全清理命令、Node 内存上限配置与本地分库自动清理方案。",
+      "primaryQuery": "claude code 内存泄漏 缓存10G 清理",
+      "schemaTypes": [
+        "TechArticle",
+        "HowTo",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "guides/zh/claude-code-neicun-xielou-cipan-baozha.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W2"
+    },
+    {
+      "path": "/zh/guides/claude-code-xianliu-qiehuan-codex",
+      "locale": "zh-CN",
+      "alternatePath": "/guides/claude-code-rate-limit-switch-codex",
+      "title": "Claude Code 撞上 5 小时限流，怎么切到 Codex 接着写还不丢上下文？",
+      "description": "实测对比 Claude Code 触发 5 小时额度上限后切 Codex 的 4 种做法：零依赖 Git 交接脚本、第三方导出工具、多号轮转与本地工作台同对话切换，附可直接复制执行的命令与适用边界。",
+      "primaryQuery": "claude code 5小时限流 切换 codex 不丢上下文",
+      "schemaTypes": [
+        "TechArticle",
+        "HowTo",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "guides/zh/claude-code-xianliu-qiehuan-codex.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    },
+    {
+      "path": "/zh/guides/duoge-ai-cli-shangxiawen-tongbu",
+      "locale": "zh-CN",
+      "alternatePath": "/guides/share-context-between-claude-code-codex-cursor",
+      "title": "同时用 Claude Code、Codex 和 Cursor，怎么告别“人肉复制上下文”？（AGENTS.md 与本地索引指南）",
+      "description": "解决 CLAUDE.md、AGENTS.md 与 Cursor 规则三处重复维护、以及多工具对话记忆互不相通的问题：给齐免费单一规范源配置、实时现场草稿法与本地跨引擎 SQLite 检索对比。",
+      "primaryQuery": "claude code codex cursor 共享上下文 agents.md",
+      "schemaTypes": [
+        "TechArticle",
+        "HowTo",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "guides/zh/duoge-ai-cli-shangxiawen-tongbu.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W2"
+    },
+    {
+      "path": "/zh/guides/weixin-yuancheng-kongzhi-claude-code",
+      "locale": "zh-CN",
+      "alternatePath": "/guides/control-claude-code-codex-from-phone-without-ssh",
+      "title": "微信语音远程指挥本地 Claude Code / Codex：4 种实测方案横评与防卡死指南（2026）",
+      "description": "实测对比微信/手机远程指挥本机 Claude Code 与 Codex 的 4 种方案：Anthropic 官方 /rc、cc-haha、Tailscale+tmux+SSH 与 MuseDesk，附免费自建提醒命令与诚实选型边界。",
+      "primaryQuery": "微信远程控制 claude code 语音 方案对比",
+      "schemaTypes": [
+        "TechArticle",
+        "HowTo",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "guides/zh/weixin-yuancheng-kongzhi-claude-code.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    },
+    {
+      "path": "/zh/guides/yiji-duozhanghao-claude-code-geli",
+      "locale": "zh-CN",
+      "alternatePath": "/guides/multiple-claude-code-accounts-work-personal",
+      "title": "一台电脑同时跑公司项目和个人副业：怎么防 Claude Code 串记忆、混 Git 身份？",
+      "description": "讲清一台电脑跑多个 Claude Code 账号静默串记忆的底层原因（含 #101264 实锤路径），给出零依赖 CLAUDE_CONFIG_DIR + Git includeIf 完整防呆脚本，以及独立本地库隔离方案对比。",
+      "primaryQuery": "一台电脑 多个 claude code 账号 隔离 防串记忆",
+      "schemaTypes": [
+        "TechArticle",
+        "HowTo",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "guides/zh/yiji-duozhanghao-claude-code-geli.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    },
+    {
+      "path": "/vs/amux",
+      "locale": "en",
+      "alternatePath": null,
+      "title": "MuseDesk vs amux: Honest Comparison for Local Multi-Agent Workflows (2026)",
+      "description": "Comparing mixpeek/amux (Rust + native Apple apps) with MuseDesk across Windows host support, work/personal database isolation, native iOS availability, WeChat voice control, and licensing.",
+      "primaryQuery": "amux alternative",
+      "schemaTypes": [
+        "Article",
+        "FAQPage",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "vs/en/amux.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    },
+    {
+      "path": "/vs/claude-code-remote-control",
+      "locale": "en",
+      "alternatePath": null,
+      "title": "MuseDesk vs Claude Code Remote Control (/rc): Honest Comparison (2026)",
+      "description": "Comparing Anthropic's official Claude Code Remote Control with MuseDesk across API key & Bedrock support, reconnect stability, multi-engine Codex handoff, iOS app availability, and multi-account isolation.",
+      "primaryQuery": "claude code remote control alternative",
+      "schemaTypes": [
+        "Article",
+        "FAQPage",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "vs/en/claude-code-remote-control.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    },
+    {
+      "path": "/vs/claude-swap",
+      "locale": "en",
+      "alternatePath": null,
+      "title": "MuseDesk vs claude-swap: Account Rotation vs. Multi-Engine Local Workspaces",
+      "description": "Objective comparison of realiti4/claude-swap (MIT CLI switcher) and MuseDesk across Codex handoff, work/personal database isolation, credential side effects, and remote approvals.",
+      "primaryQuery": "claude-swap alternative",
+      "schemaTypes": [
+        "Article",
+        "FAQPage",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "vs/en/claude-swap.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    },
+    {
+      "path": "/vs/tailscale-tmux-ssh",
+      "locale": "en",
+      "alternatePath": null,
+      "title": "MuseDesk vs Tailscale + tmux + SSH: Driving Local AI Coding Agents From Your Phone",
+      "description": "Comparing the DIY Tailscale + tmux + Termius/SSH stack against MuseDesk for steering local Claude Code and Codex sessions from a phone—covering UX, diffs, approvals, and multi-engine handoff.",
+      "primaryQuery": "control claude code from phone without ssh tmux",
+      "schemaTypes": [
+        "Article",
+        "FAQPage",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "vs/en/tailscale-tmux-ssh.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    },
+    {
+      "path": "/zh/vs/cc-haha",
+      "locale": "zh-CN",
+      "alternatePath": null,
+      "title": "MuseDesk vs cc-haha 实测对比：功能全栈和双号分库隔离怎么选？（2026）",
+      "description": "基于 2026-12-30 实时核验，客观对比 NanmiCoder/cc-haha（15.9k Stars）与 MuseDesk：如实列出对方多端与飞书钉钉优势，同时对比 Electron 占用、C 盘膨胀、多代理稳定性与公司/个人分库隔离差异。",
+      "primaryQuery": "cc-haha 替代 微信控制 claude code 对比",
+      "schemaTypes": [
+        "Article",
+        "FAQPage",
+        "BreadcrumbList"
+      ],
+      "lastModified": "2026-12-30",
+      "sourceFile": "vs/zh/cc-haha.md",
+      "reviewStatus": "REVIEW_PASS",
+      "releaseWave": "W1"
+    }
+  ]
+}

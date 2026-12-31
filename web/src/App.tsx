@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router-dom';
 import { AppUpdateBanner } from '@/components/AppUpdateBanner';
 import { installAndroidBridgeLifecycle } from '@/lib/androidBridge';
 import { LandingPage } from '@/pages/LandingPage';
@@ -7,6 +7,9 @@ import { ComparePage } from '@/pages/ComparePage';
 import { UseCasesPage } from '@/pages/UseCasesPage';
 import { WorkspacePage } from '@/pages/WorkspacePage';
 import { DemoPage } from '@/pages/DemoPage';
+import { SeoDocPage } from '@/pages/SeoDocPage';
+import { GuidesIndexPage } from '@/pages/GuidesIndexPage';
+import { NotFoundPage } from '@/pages/NotFoundPage';
 import { InviteAcceptPage } from '@/features/team/InviteAcceptPage';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 
@@ -32,12 +35,21 @@ export function App() {
     <>
       <Routes>
         <Route path="/" element={<LandingPage />} />
+        <Route path="/zh" element={<LandingPage />} />
         <Route path="/app/*" element={<WorkspacePage />} />
         <Route path="/invite/:token" element={<InviteAcceptPage />} />
         <Route path="/demo" element={<DemoPage />} />
         <Route path="/vs" element={<ComparePage />} />
+        <Route path="/vs/:slug" element={<SeoDocPage locale="en" />} />
+        <Route path="/zh/vs/:slug" element={<SeoDocPage locale="zh-CN" />} />
         <Route path="/use-cases" element={<UseCasesPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="/faq" element={<SeoDocPage path="/faq" locale="en" />} />
+        <Route path="/zh/faq" element={<SeoDocPage path="/zh/faq" locale="zh-CN" />} />
+        <Route path="/guides" element={<GuidesIndexPage locale="en" />} />
+        <Route path="/zh/guides" element={<GuidesIndexPage locale="zh-CN" />} />
+        <Route path="/guides/:slug" element={<SeoDocPage locale="en" />} />
+        <Route path="/zh/guides/:slug" element={<SeoDocPage locale="zh-CN" />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
       <AppUpdateBanner />
     </>
