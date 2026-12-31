@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Shield } from 'lucide-react';
+import { Shield } from 'lucide-react';
 import { getCuratedEmployeeCopy, type CuratedEmployee } from '@/lib/curatedEmployees';
 import type { GenesisPendingFile } from '@/lib/genesisDraft';
 import { useT } from '@/lib/i18n';
@@ -11,6 +11,7 @@ import { GenesisAstralCore } from './GenesisAstralCore';
 import { GenesisErrorPanel } from './GenesisErrorPanel';
 import { GenesisParticleCanvas } from './GenesisParticleCanvas';
 import { deriveGenesisStageState, resolveNarrativePool } from './GenesisStageConstants';
+import { advanceMonotonicProgress, GenesisStageHeaderBar, type MonotonicProgressRef, resolveNodeVersionLabel } from './GenesisStageHeaderBar';
 import { computeAsymptoticProgress, extractIntentKeywords, resolveStageAuroraPalette } from './genesisStageHelpers';
 
 export interface GenesisTheaterStageProps {
@@ -41,29 +42,10 @@ export interface GenesisTheaterStageProps {
 }
 
 export function GenesisTheaterStage({
-  session,
-  prompt,
-  pendingFiles,
-  selectedPreset,
-  host,
-  uiMode,
-  convergingStep,
-  elapsedSec,
-  reducedMotion,
-  cancelConfirmOpen,
-  canOnlineUpgrade,
-  dismissedInProgressGid,
-  onRequestCancel,
-  onConfirmCancel,
-  onDismissCancel,
-  onMinimize,
-  onRetry,
-  onBackToBrowse,
-  onOpenEngines,
-  onOpenWizard,
-  onTriggerNodeUpgrade,
-  onResumeInProgress,
-  resolveSkillTitle,
+  session, prompt, pendingFiles, selectedPreset, host, uiMode, convergingStep, elapsedSec,
+  reducedMotion, cancelConfirmOpen, canOnlineUpgrade, dismissedInProgressGid, onRequestCancel,
+  onConfirmCancel, onDismissCancel, onMinimize, onRetry, onBackToBrowse, onOpenEngines,
+  onOpenWizard, onTriggerNodeUpgrade, onResumeInProgress, resolveSkillTitle,
 }: GenesisTheaterStageProps) {
   const { pick, locale } = useT();
   const isSimple = uiMode === 'simple';
@@ -71,7 +53,7 @@ export function GenesisTheaterStage({
   const [narrativeIdx, setNarrativeIdx] = useState(0);
   const [shockwaveKey, setShockwaveKey] = useState(0);
   const prevIdentityLockedRef = useRef(false);
-  const maxProgressRef = useRef<{ gid: string; value: number }>({ gid: '', value: 0 });
+  const maxProgressRef = useRef<MonotonicProgressRef>({ gid: '', value: 0 });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -95,16 +77,10 @@ export function GenesisTheaterStage({
   );
   const coreName = identityData?.name || (isSpec ? presetCopy?.name || session?.basePresetName || 'AI' : 'AI');
   const coreGrad =
-    typeof identityData?.grad === 'number'
-      ? identityData.grad
-      : isSpec && selectedPreset
-        ? selectedPreset.grad
-        : undefined;
+    typeof identityData?.grad === 'number' ? identityData.grad : isSpec && selectedPreset ? selectedPreset.grad : undefined;
 
   useEffect(() => {
-    if (identityLocked && !prevIdentityLockedRef.current && !reducedMotion) {
-      setShockwaveKey((k) => k + 1);
-    }
+    if (identityLocked && !prevIdentityLockedRef.current && !reducedMotion) setShockwaveKey((k) => k + 1);
     prevIdentityLockedRef.current = identityLocked;
   }, [identityLocked, reducedMotion]);
 
@@ -123,12 +99,8 @@ export function GenesisTheaterStage({
   });
 
   const gid = session?.genesisId || 'pending';
-  if (maxProgressRef.current.gid !== gid) {
-    maxProgressRef.current = { gid, value: rawProgress };
-  } else if (rawProgress > maxProgressRef.current.value) {
-    maxProgressRef.current.value = rawProgress;
-  }
-  const displayProgress = convergingStep >= 4 ? 100 : maxProgressRef.current.value;
+  const { nextRef, displayProgress } = advanceMonotonicProgress(maxProgressRef.current, gid, rawProgress, convergingStep);
+  maxProgressRef.current = nextRef;
   const litTicks = Math.round((displayProgress / 100) * 60);
   const palette = resolveStageAuroraPalette(act, isError, identityLocked ? coreGrad : undefined);
 
@@ -144,109 +116,26 @@ export function GenesisTheaterStage({
 
   const narrativePool = useMemo(() => resolveNarrativePool(isSpec, activeTrackKey, pick), [activeTrackKey, isSpec, pick]);
   const currentNarrative = narrativePool[narrativeIdx % narrativePool.length];
-  const nodeVerLabel = host?.nodeVersion
-    ? host.nodeVersion.startsWith('v')
-      ? host.nodeVersion
-      : `v${host.nodeVersion}`
-    : pick('旧版本', 'Legacy');
+  const nodeVerLabel = resolveNodeVersionLabel(host?.nodeVersion, pick('旧版本', 'Legacy'));
 
   return (
     <div data-testid="genesis-stage" data-genesis-act={act} aria-live="polite" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-          {tracks.map((tr, i) => {
-            const active = tr.key === activeTrackKey && !isError;
-            return (
-              <div key={tr.key} className="flex items-center gap-1.5 text-xs">
-                <span
-                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10.5px] font-bold ${
-                    tr.done
-                      ? 'bg-emerald-500 text-white'
-                      : active
-                        ? 'bg-[var(--accent)] text-white dark:bg-[#0068d6]'
-                        : 'bg-[var(--fill)] text-[var(--ink-3)]'
-                  }`}
-                >
-                  {tr.done ? <Check size={11} strokeWidth={3} /> : i + 1}
-                </span>
-                <span
-                  className={`${
-                    active ? 'inline' : 'hidden sm:inline'
-                  } truncate ${active || tr.done ? 'font-semibold text-[var(--ink)]' : 'text-[var(--ink-3)]'}`}
-                >
-                  {tr.label}
-                </span>
-                {i < tracks.length - 1 && <span className="h-px w-2.5 bg-[var(--sep)] sm:mx-0.5 sm:w-4" />}
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {!isError && (
-            <button
-              type="button"
-              data-testid="genesis-bg-btn"
-              onClick={onMinimize}
-              className="inline-flex h-8 items-center rounded-full bg-[var(--fill)] px-3 text-xs font-semibold whitespace-nowrap text-[var(--ink)] transition hover:bg-[var(--fill-strong)]"
-            >
-              {isMobile ? pick('后台继续', 'Background') : pick('后台继续创生', 'Continue in Background')}
-            </button>
-          )}
-          <button
-            type="button"
-            data-testid="genesis-cancel-btn"
-            onClick={onRequestCancel}
-            className="inline-flex h-8 items-center rounded-full bg-red-500/10 px-3 text-xs font-semibold whitespace-nowrap text-red-600 transition hover:bg-red-500/18 dark:text-red-400"
-          >
-            {isMobile ? pick('取消', 'Cancel') : pick('取消创生', 'Cancel')}
-          </button>
-        </div>
-      </div>
-
-      {cancelConfirmOpen && (
-        <div className="rounded-2xl border border-amber-500/30 bg-[#fef3c7] p-4 text-xs text-[#92400e] dark:border-amber-400/25 dark:bg-[#2e2412] dark:text-[#fcd34d]">
-          <div className="font-bold">{pick('取消本次创生？', 'Cancel creation?')}</div>
-          <p className="mt-1 leading-relaxed">
-            {pick(
-              '取消后会立即停止本机分析并清理临时资料，不会创建多余员工或文件。',
-              'Local analysis will stop immediately and temporary files will be cleaned up.',
-            )}
-          </p>
-          <div className="mt-3 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={onDismissCancel}
-              className="h-8 rounded-full bg-black/8 px-3.5 font-semibold text-[#92400e] dark:bg-white/10 dark:text-[#fcd34d]"
-            >
-              {pick('继续创生', 'Keep Going')}
-            </button>
-            <button
-              type="button"
-              data-testid="genesis-confirm-cancel"
-              onClick={onConfirmCancel}
-              className="h-8 rounded-full bg-red-600 px-3.5 font-semibold text-white"
-            >
-              {pick('确认取消', 'Confirm Cancel')}
-            </button>
-          </div>
-        </div>
-      )}
+      <GenesisStageHeaderBar
+        tracks={tracks} activeTrackKey={activeTrackKey} isError={isError} isMobile={isMobile}
+        cancelConfirmOpen={cancelConfirmOpen} onMinimize={onMinimize} onRequestCancel={onRequestCancel}
+        onDismissCancel={onDismissCancel} onConfirmCancel={onConfirmCancel}
+      />
 
       <div className="genesis-theater relative overflow-hidden rounded-[26px] px-3.5 py-5 sm:px-6 sm:py-6">
         <div
           aria-hidden="true"
           style={{ backgroundColor: palette.blobA, transition: 'background-color 900ms cubic-bezier(0.22, 1, 0.36, 1)' }}
-          className={`genesis-aurora-a pointer-events-none absolute -top-20 -left-16 h-64 w-64 rounded-full opacity-28 blur-[72px] ${
-            isError ? 'genesis-paused' : ''
-          }`}
+          className={`genesis-aurora-a pointer-events-none absolute -top-20 -left-16 h-64 w-64 rounded-full opacity-28 blur-[72px] ${isError ? 'genesis-paused' : ''}`}
         />
         <div
           aria-hidden="true"
           style={{ backgroundColor: palette.blobB, transition: 'background-color 900ms cubic-bezier(0.22, 1, 0.36, 1)' }}
-          className={`genesis-aurora-b pointer-events-none absolute -right-16 -bottom-24 h-72 w-72 rounded-full opacity-24 blur-[80px] ${
-            isError ? 'genesis-paused' : ''
-          }`}
+          className={`genesis-aurora-b pointer-events-none absolute -right-16 -bottom-24 h-72 w-72 rounded-full opacity-24 blur-[80px] ${isError ? 'genesis-paused' : ''}`}
         />
 
         <GenesisParticleCanvas active={!isError} accentColor={palette.ring} reducedMotion={reducedMotion} isMobile={isMobile} />
@@ -270,49 +159,24 @@ export function GenesisTheaterStage({
 
         {isError ? (
           <GenesisErrorPanel
-            errorCategory={errorCategory}
-            sessionMessage={session?.message}
-            nodeVerLabel={nodeVerLabel}
-            canOnlineUpgrade={canOnlineUpgrade}
-            isSimple={isSimple}
-            reducedMotion={reducedMotion}
-            onRetry={onRetry}
-            onBackToBrowse={onBackToBrowse}
-            onOpenEngines={onOpenEngines}
-            onOpenWizard={onOpenWizard}
-            onTriggerNodeUpgrade={onTriggerNodeUpgrade}
-            onResumeInProgress={onResumeInProgress}
-            pick={pick}
+            errorCategory={errorCategory} sessionMessage={session?.message} nodeVerLabel={nodeVerLabel}
+            canOnlineUpgrade={canOnlineUpgrade} isSimple={isSimple} reducedMotion={reducedMotion}
+            onRetry={onRetry} onBackToBrowse={onBackToBrowse} onOpenEngines={onOpenEngines}
+            onOpenWizard={onOpenWizard} onTriggerNodeUpgrade={onTriggerNodeUpgrade}
+            onResumeInProgress={onResumeInProgress} pick={pick}
           />
         ) : (
           <div className="relative z-10 mt-3 flex flex-col items-center text-center">
             <GenesisAstralCore
-              phase={phase}
-              identityLocked={identityLocked}
-              coreName={coreName}
-              coreGrad={coreGrad}
-              shockwaveKey={shockwaveKey}
-              litTicks={litTicks}
-              displayProgress={displayProgress}
-              palette={palette}
-              intentKeywords={intentKeywords}
-              stageHeadline={stageHeadline}
-              currentNarrative={currentNarrative}
-              isMobile={isMobile}
-              reducedMotion={reducedMotion}
+              phase={phase} identityLocked={identityLocked} coreName={coreName} coreGrad={coreGrad}
+              shockwaveKey={shockwaveKey} litTicks={litTicks} displayProgress={displayProgress}
+              palette={palette} intentKeywords={intentKeywords} stageHeadline={stageHeadline}
+              currentNarrative={currentNarrative} isMobile={isMobile} reducedMotion={reducedMotion}
             />
             <GenesisArtifactSlots
-              session={session}
-              presetCopy={presetCopy}
-              isSpec={isSpec}
-              isMobile={isMobile}
-              reducedMotion={reducedMotion}
-              slot1State={slot1State}
-              slot2State={slot2State}
-              slot3State={slot3State}
-              slot3Done={slot3Done}
-              resolveSkillTitle={resolveSkillTitle}
-              pick={pick}
+              session={session} presetCopy={presetCopy} isSpec={isSpec} isMobile={isMobile}
+              reducedMotion={reducedMotion} slot1State={slot1State} slot2State={slot2State}
+              slot3State={slot3State} slot3Done={slot3Done} resolveSkillTitle={resolveSkillTitle} pick={pick}
             />
           </div>
         )}
