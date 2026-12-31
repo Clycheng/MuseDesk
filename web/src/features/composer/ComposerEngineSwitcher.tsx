@@ -1,24 +1,19 @@
 import type { RefObject } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronUp, Settings } from 'lucide-react';
+import { ChevronUp, Settings } from 'lucide-react';
 import {
   APPLE_SPRING,
-  BUILTIN_ENGINES,
   ENGINE_FULL,
-  ENGINE_HEX,
   ENGINES,
   getCustomHostEngines,
   getEngineDisplayName,
   getEngineInfo,
   getHostEngineList,
-  isApiEngine,
-  isClaudeCompatEngine,
-  isEngineReady,
-  isPluginCliEngine,
-  toUIEngineKey,
 } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import type { Agent, EngineKey, Host } from '@/types/musedesk';
+import { ComposerEngineOptionButton } from './ComposerEngineOptionButton';
+import { buildEngineMenuGroups, resolveEngineSwitcherDotColor } from './composerEngineSwitcherHelpers';
 
 export interface ComposerEngineSwitcherProps {
   activeHost: Host;
@@ -85,10 +80,8 @@ export function ComposerEngineSwitcher({
 
   const curInfo = getEngineInfo(activeHost, a.engine);
   const curLabel = getEngineDisplayName(activeHost, a.engine);
-  const dotColor = curInfo?.accentColor || ENGINE_HEX[curInfo?.provider || ''] || ENGINE_HEX[a.engine] || '#0284c7';
-  const claudeCompatList = customList.filter((ce) => isClaudeCompatEngine(ce));
-  const apiList = customList.filter((ce) => isApiEngine(ce));
-  const pluginCliList = customList.filter((ce) => isPluginCliEngine(ce));
+  const dotColor = resolveEngineSwitcherDotColor(curInfo, a.engine);
+  const menuGroups = buildEngineMenuGroups(activeHost, a.engine, customList);
 
   return (
     <div ref={menuRef} className="relative">
@@ -118,150 +111,32 @@ export function ComposerEngineSwitcher({
               {pick('切换当前助手引擎（保留全部上下文）', 'Switch assistant engine (keeps full context)')}
             </div>
             <div className="max-h-[280px] overflow-y-auto p-1.5">
-              <div className="px-2 py-1 text-[10.5px] font-semibold text-[var(--ink-3)]">{pick('本地终端', 'Local CLIs')}</div>
-              {BUILTIN_ENGINES.map((eng) => {
-                const active = a.engine === eng;
-                const ready = isEngineReady(activeHost, eng);
-                return (
-                  <button
-                    key={eng}
-                    type="button"
-                    disabled={!ready && !active}
-                    onClick={() => {
-                      onSwitchEngine(threadId, a.id, eng);
-                      onCloseMenu();
-                    }}
-                    className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
-                      active
-                        ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)] dark:text-[#60a5fa]'
-                        : ready
-                          ? 'text-[var(--ink)] hover:bg-[var(--fill)]'
-                          : 'cursor-not-allowed text-[var(--ink-3)] opacity-55'
-                    }`}
-                  >
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ready ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
-                    <span className="min-w-0 flex-1 truncate">
-                      {eng}
-                      {!ready && <span className="ml-1 text-[10.5px] font-normal">（{pick('未登录', 'Signed out')}）</span>}
-                    </span>
-                    {active && <Check size={13} strokeWidth={2.6} className="shrink-0" />}
-                  </button>
+              {menuGroups.map((group, idx) => {
+                const body = (
+                  <>
+                    <div className={`${idx > 0 ? 'mt-1.5 ' : ''}px-2 py-1 text-[10.5px] font-semibold text-[var(--ink-3)]`}>
+                      {pick(group.titleZh, group.titleEn)}
+                    </div>
+                    {group.items.map((item) => (
+                      <ComposerEngineOptionButton
+                        key={item.key}
+                        item={item}
+                        onSelect={() => {
+                          onSwitchEngine(threadId, a.id, item.uiKey);
+                          onCloseMenu();
+                        }}
+                      />
+                    ))}
+                  </>
+                );
+                return group.testId ? (
+                  <div key={group.id} data-testid={group.testId}>
+                    {body}
+                  </div>
+                ) : (
+                  <div key={group.id}>{body}</div>
                 );
               })}
-
-              {claudeCompatList.length > 0 && (
-                <div data-testid="composer-engine-claude-compat-group">
-                  <div className="mt-1.5 px-2 py-1 text-[10.5px] font-semibold text-[var(--ink-3)]">
-                    {pick('国产 Key · CC 直连', 'Direct Key · CC')}
-                  </div>
-                  {claudeCompatList.map((ce) => {
-                    const uiKey = toUIEngineKey(ce.engine);
-                    const active = a.engine === uiKey;
-                    const ready = isEngineReady(activeHost, ce.engine);
-                    return (
-                      <button
-                        key={ce.engine}
-                        type="button"
-                        disabled={!ready && !active}
-                        onClick={() => {
-                          onSwitchEngine(threadId, a.id, uiKey);
-                          onCloseMenu();
-                        }}
-                        className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
-                          active
-                            ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)] dark:text-[#60a5fa]'
-                            : ready
-                              ? 'text-[var(--ink)] hover:bg-[var(--fill)]'
-                              : 'cursor-not-allowed text-[var(--ink-3)] opacity-55'
-                        }`}
-                      >
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ready ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
-                        <span className="truncate font-medium">{ce.displayName || uiKey}</span>
-                        <span className="ml-auto shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-700 dark:text-amber-300">
-                          CC 直连
-                        </span>
-                        {active && <Check size={13} strokeWidth={2.6} className="shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {apiList.length > 0 && (
-                <>
-                  <div className="mt-1.5 px-2 py-1 text-[10.5px] font-semibold text-[var(--ink-3)]">
-                    {pick('兼容 API', 'Compatible APIs')}
-                  </div>
-                  {apiList.map((ce) => {
-                    const uiKey = toUIEngineKey(ce.engine);
-                    const active = a.engine === uiKey;
-                    const ready = isEngineReady(activeHost, ce.engine);
-                    return (
-                      <button
-                        key={ce.engine}
-                        type="button"
-                        disabled={!ready && !active}
-                        onClick={() => {
-                          onSwitchEngine(threadId, a.id, uiKey);
-                          onCloseMenu();
-                        }}
-                        className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
-                          active
-                            ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)] dark:text-[#60a5fa]'
-                            : ready
-                              ? 'text-[var(--ink)] hover:bg-[var(--fill)]'
-                              : 'cursor-not-allowed text-[var(--ink-3)] opacity-55'
-                        }`}
-                      >
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ready ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
-                        <span className="truncate font-medium">{ce.displayName || uiKey}</span>
-                        {ce.model && (
-                          <span className="ml-auto max-w-[96px] truncate font-mono text-[10px] text-[var(--ink-2)]">{ce.model}</span>
-                        )}
-                        {active && <Check size={13} strokeWidth={2.6} className="shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </>
-              )}
-
-              {pluginCliList.length > 0 && (
-                <div data-testid="composer-engine-plugin-cli-group">
-                  <div className="mt-1.5 px-2 py-1 text-[10.5px] font-semibold text-[var(--ink-3)]">
-                    {pick('本机插件 CLI', 'Plugin CLIs')}
-                  </div>
-                  {pluginCliList.map((ce) => {
-                    const uiKey = toUIEngineKey(ce.engine);
-                    const active = a.engine === uiKey;
-                    const ready = isEngineReady(activeHost, ce.engine);
-                    return (
-                      <button
-                        key={ce.engine}
-                        type="button"
-                        disabled={!ready && !active}
-                        onClick={() => {
-                          onSwitchEngine(threadId, a.id, uiKey);
-                          onCloseMenu();
-                        }}
-                        className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
-                          active
-                            ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)] dark:text-[#60a5fa]'
-                            : ready
-                              ? 'text-[var(--ink)] hover:bg-[var(--fill)]'
-                              : 'cursor-not-allowed text-[var(--ink-3)] opacity-55'
-                        }`}
-                      >
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ready ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
-                        <span className="truncate font-medium">{ce.displayName || uiKey}</span>
-                        <span className="ml-auto max-w-[96px] truncate font-mono text-[10px] text-[#0f766e] dark:text-[#5eead4]">
-                          {ce.command || 'CLI'}
-                        </span>
-                        {active && <Check size={13} strokeWidth={2.6} className="shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
             </div>
             <div className="border-t border-[var(--sep)] p-1.5">
               <button
