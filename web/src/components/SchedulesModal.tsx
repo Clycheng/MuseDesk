@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CalendarClock, CheckCircle2, Clock, Loader2, Plus, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Loader2, Plus, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { resolveEffectiveWorkspace } from '@/components/WorkspaceIsolationBar';
 import { ScheduleCard } from '@/features/schedules/ScheduleCard';
 import { ScheduleEditorForm } from '@/features/schedules/ScheduleEditorForm';
 import {
   filterSchedulesByWorkspace, filterThreadsByWorkspace, normalizeScheduleThreadId,
-  resolveScheduleThreadLabel, SCHEDULE_TEMPLATES, type ScheduleItem,
-  toLocalDatetimeValue, validateClientCronMinInterval,
+  resolveScheduleThreadLabel, type ScheduleItem,
 } from '@/features/schedules/scheduleHelpers';
+import { SchedulesEmptyState } from '@/features/schedules/SchedulesEmptyState';
+import {
+  canDispatchScheduleRunNow, createEditScheduleForm, createInitialScheduleForm,
+  reconcilePendingRunIds, type ScheduleTemplate, validateAndBuildScheduleUpsert,
+} from '@/features/schedules/schedulesModalHelpers';
 import { GENERAL_WORKSPACE_ID } from '@/features/sidebar/workspaceScope';
 import { isSharedScopeMemberHost } from '@/features/team/teamApi';
 import { APPLE_SPRING } from '@/lib/constants';
@@ -19,16 +23,9 @@ import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Agent, Thread } from '@/types/musedesk';
 
 export type { ScheduleItem };
+export { canDispatchScheduleRunNow };
 
-export function canDispatchScheduleRunNow(item: ScheduleItem, pendingRunIds: ReadonlySet<string>): boolean {
-  return item.lastStatus !== 'running' && !pendingRunIds.has(item.id);
-}
-
-export function SchedulesModal({
-  open, onClose, threads, agents,
-}: {
-  open: boolean; onClose: () => void; threads: Thread[]; agents: Agent[];
-}) {
+export function SchedulesModal({ open, onClose, threads, agents }: { open: boolean; onClose: () => void; threads: Thread[]; agents: Agent[] }) {
   const { pick } = useT();
   const pickRef = useRef(pick);
   pickRef.current = pick;
@@ -38,10 +35,7 @@ export function SchedulesModal({
   const selectedWorkspaceId = useWorkspaceStore((s) => s.selectedWorkspaceId);
   const workspaces = useWorkspaceStore((s) => s.workspaces);
   const activeThreadId = useWorkspaceStore((s) => s.activeThreadId);
-  const isMember = useMemo(
-    () => isSharedScopeMemberHost(hosts.find((h) => h.id === activeHostId)),
-    [hosts, activeHostId],
-  );
+  const isMember = useMemo(() => isSharedScopeMemberHost(hosts.find((h) => h.id === activeHostId)), [hosts, activeHostId]);
   const effectiveWorkspace = useMemo(
     () => resolveEffectiveWorkspace(threads.find((t) => t.id === activeThreadId) || null, selectedWorkspaceId, workspaces),
     [threads, activeThreadId, selectedWorkspaceId, workspaces],
@@ -58,12 +52,7 @@ export function SchedulesModal({
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [confirmDeleteItem, setConfirmDeleteItem] = useState<ScheduleItem | null>(null);
   const [pendingRunIds, setPendingRunIds] = useState<Set<string>>(() => new Set());
-  const [form, setForm] = useState(() => ({
-    editId: '', name: '', threadId: '', kind: 'cron' as 'cron' | 'once',
-    cronExpr: '0 9 * * *', runAtStr: toLocalDatetimeValue(0), prompt: '',
-    enabled: true, fallbackEngine: true, notifyChannels: true,
-  }));
-
+  const [form, setForm] = useState(() => createInitialScheduleForm());
   const runTimersRef = useRef<Map<string, number>>(new Map());
   const isMemberRef = useRef(isMember);
   isMemberRef.current = isMember;
@@ -81,13 +70,10 @@ export function SchedulesModal({
         setLoading(false);
         setPendingRunIds((prev) => {
           if (prev.size === 0) return prev;
-          const next = new Set(prev);
-          for (const it of list) {
-            if (next.has(it.id) && (it.lastStatus === 'running' || it.lastStatus === 'ok' || it.lastStatus === 'error')) {
-              next.delete(it.id);
-              const t = runTimersRef.current.get(it.id);
-              if (t) { window.clearTimeout(t); runTimersRef.current.delete(it.id); }
-            }
+          const { next, resolvedIds } = reconcilePendingRunIds(prev, list);
+          for (const id of resolvedIds) {
+            const t = runTimersRef.current.get(id);
+            if (t) { window.clearTimeout(t); runTimersRef.current.delete(id); }
           }
           return next;
         });
@@ -124,54 +110,14 @@ export function SchedulesModal({
   if (isMember) return null;
 
   const firstRawTid = scopedThreads[0] ? (scopedThreads[0].rawId || normalizeScheduleThreadId(scopedThreads[0].id)).trim() : '';
-  const startNew = (tpl?: (typeof SCHEDULE_TEMPLATES)[number]) => {
-    setForm({
-      editId: '', name: tpl ? pick(tpl.zhName, tpl.enName) : '', threadId: firstRawTid, kind: 'cron',
-      cronExpr: tpl ? tpl.cronExpr : '0 9 * * *', runAtStr: toLocalDatetimeValue(0),
-      prompt: tpl ? pick(tpl.zhPrompt, tpl.enPrompt) : '', enabled: true, fallbackEngine: true, notifyChannels: true,
-    });
-    setFeedback(null);
-    setEditing(true);
-  };
-  const startEdit = (item: ScheduleItem) => {
-    setForm({
-      editId: item.id, name: item.name, threadId: normalizeScheduleThreadId(item.threadId),
-      kind: item.kind === 'once' ? 'once' : 'cron', cronExpr: item.cronExpr || '0 9 * * *',
-      runAtStr: toLocalDatetimeValue(item.runAtMs), prompt: item.prompt,
-      enabled: item.enabled, fallbackEngine: item.fallbackEngine, notifyChannels: item.notifyChannels,
-    });
-    setFeedback(null);
-    setEditing(true);
-  };
-
+  const startNew = (tpl?: ScheduleTemplate) => { setForm(createInitialScheduleForm({ threadId: firstRawTid, tpl, pick })); setFeedback(null); setEditing(true); };
+  const startEdit = (item: ScheduleItem) => { setForm(createEditScheduleForm(item)); setFeedback(null); setEditing(true); };
   const submitForm = () => {
-    const cleanTid = normalizeScheduleThreadId(form.threadId);
-    if (!form.name.trim() || !cleanTid || !form.prompt.trim()) {
-      setFeedback({ kind: 'err', text: pick('请填写任务名称、执行对象与指令内容', 'Please fill in name, target, and prompt') });
-      return;
-    }
-    if (form.kind === 'cron' && form.enabled) {
-      const check = validateClientCronMinInterval(form.cronExpr);
-      if (!check.ok) { setFeedback({ kind: 'err', text: check.error }); return; }
-    }
-    let runAtMs = 0;
-    if (form.kind === 'once') {
-      const parsed = Date.parse(form.runAtStr);
-      if (Number.isNaN(parsed) || parsed <= Date.now()) {
-        setFeedback({ kind: 'err', text: pick('请选择一个未来的执行时间', 'Please pick a future date & time') });
-        return;
-      }
-      runAtMs = parsed;
-    }
-    setSaving(true);
-    setFeedback(null);
-    hostWS.send('schedules.upsert', '', '', {
-      id: form.editId, name: form.name.trim(), threadId: cleanTid, prompt: form.prompt.trim(), kind: form.kind,
-      cronExpr: form.kind === 'cron' ? form.cronExpr.trim() : '', runAtMs,
-      enabled: form.enabled, fallbackEngine: form.fallbackEngine, notifyChannels: form.notifyChannels,
-    });
+    const result = validateAndBuildScheduleUpsert(form, pick);
+    if (!result.ok) { setFeedback({ kind: 'err', text: result.error }); return; }
+    setSaving(true); setFeedback(null);
+    hostWS.send('schedules.upsert', '', '', result.payload);
   };
-
   const handleRunNow = (item: ScheduleItem) => {
     if (!canDispatchScheduleRunNow(item, pendingRunIds)) return;
     setPendingRunIds((prev) => new Set(prev).add(item.id));
@@ -233,22 +179,7 @@ export function SchedulesModal({
               ) : loading && scopedSchedules.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-14 text-xs text-[var(--ink-2)]"><Loader2 size={22} className="animate-spin text-[var(--accent)]" /><span>{pick('正在读取当前空间定时任务…', 'Loading workspace schedules…')}</span></div>
               ) : scopedSchedules.length === 0 ? (
-                <div className="space-y-4 py-6 text-center">
-                  <div className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-3xl bg-indigo-500/12 text-indigo-500"><Clock size={26} /></div>
-                  <div>
-                    <div className="text-sm font-bold">{pick(`「${currentWsName}」还没有定时任务`, `No scheduled tasks in ${currentWsName}`)}</div>
-                    <p className="mx-auto mt-1 max-w-[420px] text-xs leading-relaxed text-[var(--ink-2)]">{pick('让当前空间的 AI 团队按时巡检、汇总日报或自动复盘，结果可直推微信与飞书。', 'Schedule recurring checks or reports for this workspace and push results to WeChat or Feishu.')}</p>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2.5 text-left sm:grid-cols-3">
-                    {SCHEDULE_TEMPLATES.map((tpl) => (
-                      <button key={tpl.enName} type="button" disabled={scopedThreads.length === 0} onClick={() => startNew(tpl)} className="group rounded-2xl bg-[var(--fill-2)] p-3.5 ring-1 ring-black/5 transition hover:bg-[var(--fill)] hover:ring-[var(--accent)]/40 disabled:opacity-40 dark:ring-white/8">
-                        <div className="text-xs font-bold text-[var(--ink)] group-hover:text-[var(--accent)]">{pick(tpl.zhName, tpl.enName)}</div>
-                        <div className="mt-1 font-mono text-[11px] text-[var(--accent)]">{tpl.cronExpr}</div>
-                        <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--ink-2)]">{pick(tpl.zhPrompt, tpl.enPrompt)}</p>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <SchedulesEmptyState currentWsName={currentWsName} disabled={scopedThreads.length === 0} onSelectTemplate={startNew} pick={pick} />
               ) : (
                 <div className="space-y-2.5">
                   {scopedSchedules.map((item) => (
