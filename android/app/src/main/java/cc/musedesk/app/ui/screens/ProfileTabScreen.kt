@@ -70,7 +70,9 @@ fun ProfileTabScreen(
     onLogout: () -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
-    val taskActions = LocalMediaAndStepsActions.current?.tasks
+    val mediaActions = LocalMediaAndStepsActions.current
+    val taskActions = mediaActions?.tasks
+    val draftActions = mediaActions?.drafts
     var showHostSheet by remember { mutableStateOf(false) }
     var showTeamSheet by remember { mutableStateOf(false) }
     var showThemeSheet by remember { mutableStateOf(false) }
@@ -238,6 +240,7 @@ fun ProfileTabScreen(
                         onOpenSyncVault = { showSyncVaultSheet = true },
                         onOpenCustomEngines = { showCustomEnginesSheet = true },
                         onOpenTaskBoard = { taskActions?.openBoard(state.selectedWorkspaceId) },
+                        onOpenDraftPlans = { draftActions?.openCenter(state.selectedWorkspaceId) },
                         onOpenTeam = { showTeamSheet = true }
                     )
                     SettingRow("重新连接当前主机", if (state.wsState == WsConnState.CONNECTED) "在线" else "重连", onClick = onReconnect)
@@ -341,6 +344,9 @@ fun ProfileTabScreen(
     }
     if (!state.isNonOwner && state.teamCreateState.tasks.sheetOpen && taskActions != null) {
         WorkspaceTaskBoardSheet(state = state, actions = taskActions, onDismiss = { taskActions.closeBoard() })
+    }
+    if (!state.isNonOwner && state.teamCreateState.drafts.sheetOpen && draftActions != null) {
+        DraftPlanCenterSheet(state = state, actions = draftActions, onDismiss = { draftActions.closeCenter() })
     }
 }
 

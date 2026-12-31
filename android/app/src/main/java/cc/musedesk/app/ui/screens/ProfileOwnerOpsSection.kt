@@ -17,6 +17,7 @@ import cc.musedesk.app.core.formatArchiveEntryTrailing
 import cc.musedesk.app.core.formatChannelsEntryTrailing
 import cc.musedesk.app.core.formatCustomEnginesEntryTrailing
 import cc.musedesk.app.core.formatDiagnosticsEntryTrailing
+import cc.musedesk.app.core.formatDraftPlanEntryTrailing
 import cc.musedesk.app.core.formatSkillsEntryTrailing
 import cc.musedesk.app.core.formatSyncEntryTrailing
 import cc.musedesk.app.core.formatTaskBoardEntryTrailing
@@ -43,6 +44,7 @@ fun ProfileOwnerOpsSection(
     onOpenSyncVault: () -> Unit,
     onOpenCustomEngines: () -> Unit,
     onOpenTaskBoard: () -> Unit,
+    onOpenDraftPlans: () -> Unit,
     onOpenTeam: () -> Unit
 ) {
     if (state.isNonOwner) return
@@ -83,6 +85,8 @@ fun ProfileOwnerOpsSection(
     ProfileOpsRow("AI 引擎与供应商", formatCustomEnginesEntryTrailing(state.customEnginesState), colors.inkSecondary, onOpenCustomEngines)
     HairlineDivider(startIndent = 16.dp)
     ProfileOpsRow("工作区任务看板", formatTaskBoardEntryTrailing(state.teamCreateState.tasks), colors.inkSecondary, onOpenTaskBoard)
+    HairlineDivider(startIndent = 16.dp)
+    ProfileOpsRow("组织草案计划中心", formatDraftPlanEntryTrailing(state.teamCreateState.drafts), colors.inkSecondary, onOpenDraftPlans)
     HairlineDivider(startIndent = 16.dp)
     ProfileOpsRow("团队管理中心", if (state.teamMembers.isNotEmpty()) "${state.teamMembers.size} 人 ›" else "管理 ›", colors.inkSecondary, onOpenTeam)
     HairlineDivider(startIndent = 16.dp)

@@ -62,6 +62,9 @@ object SearchAndSchedulesHelper {
             AgentGenesisReducer.reduceGenesisEnvelope(state, type, body)
         "task.list.result", "task.upsert.result", "task.updated" ->
             WorkspaceTaskReducer.reduceTaskEnvelope(state, type, body)
+        "draft.list.result", "draft.create.result", "draft.approve.result", "draft.reject.result",
+        "draft.created", "draft.updated" ->
+            DraftPlanReducer.reduceDraftEnvelope(state, type, body)
         "agent.updated", "agent.deleted", "group.updated", "group.deleted" -> TeamCreateHelper.reduceTeamManageEnvelope(state, type, body)
         "memory.state", "memory.handoff.result" -> ThreadMemoryHelper.reduceMemoryEnvelope(state, type, body)
         "workspace.diff.result" -> WorkspaceDiffReducer.reduceDiffResult(state, body, envThreadId)
