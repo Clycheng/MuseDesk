@@ -35,7 +35,7 @@ vi.mock('@/lib/i18n', async (importOriginal) => {
 const INITIAL_LOCALE: Locale = useI18nStore.getState().locale;
 
 const P0_BANNED_JARGON_RE =
-  /沉淀|留存|赋能|方法论|核验|归档|入库|拉起|交棒|采纳|交付物|全链路|闭环|抓手|拆解|0600|1\.4M|Open-Source|worktree|老板派活|毒舌主编|不吹牛|割韭菜|神器|没有套路|绝不标假价|不说天书|不讲虚概念|绝不坑你|一站式|全面升级/;
+  /沉淀|留存|赋能|方法论|核验|归档|入库|拉起|交棒|采纳|交付物|全链路|闭环|抓手|拆解|0600|1\.4M|Open-Source|worktree|老板派活|毒舌主编|不吹牛|割韭菜|神器|没有套路|绝不标假价|不说天书|不讲虚概念|绝不坑你|一站式|全面升级|私活|串号/;
 
 function stripHtmlTags(html: string): string {
   return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -54,8 +54,9 @@ describe('Wave 7V-2 Stage-First Real-UI Landing G1 Alignment & Logo v4', () => {
       </MemoryRouter>,
     );
 
-    expect(html).toContain('出门发微信改代码，公司私活不串号');
-    expect(html).toContain('装在自己电脑上，Claude 撞限流随时切 Codex 接着写。');
+    expect(html).toContain('把复杂工作，交给本地 AI 团队自动跑');
+    expect(html).toContain('多模型混编不失忆，电脑自动跑流程，手机和微信随时拍板。');
+    expect(html).toContain('查看 9 大特性与使用场景');
     expect(html).toContain('不用打字，跟秘书说一声就行');
     expect(html).toContain('带一群 AI员工，像拉微信群一样顺手');
     expect(html).toContain('代码和聊天，一个字都不上云');
@@ -98,8 +99,9 @@ describe('Wave 7V-2 Stage-First Real-UI Landing G1 Alignment & Logo v4', () => {
       </MemoryRouter>,
     );
 
-    expect(html).toContain('One local workspace for Claude Code &amp; Codex.');
-    expect(html).toContain('Switch mid-task when you hit a 5-hour rate limit');
+    expect(html).toContain('Run your local AI team on autopilot.');
+    expect(html).toContain('Mix Claude Code, Codex, and API models in one local workspace, and approve key steps from your phone.');
+    expect(html).toContain('Explore all 9 capabilities &amp; workflows');
     expect(html).toContain('PolyForm NC 1.0');
     expect(html).toContain('Android APK · iPhone Safari Web/PWA · WeChat. No native iOS app yet.');
     expect(html).toContain('Just speak to your secretary');
