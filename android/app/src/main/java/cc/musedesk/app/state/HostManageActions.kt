@@ -1,9 +1,11 @@
 package cc.musedesk.app.state
 
+import cc.musedesk.app.core.AcceptInviteResult
 import cc.musedesk.app.core.HostManageHelpers
 import cc.musedesk.app.core.HostManageUiState
 import cc.musedesk.app.core.HostSummary
 import cc.musedesk.app.core.PairCodeInfo
+import cc.musedesk.app.core.TeamInvitePreview
 import cc.musedesk.app.data.ApiCallResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -32,7 +34,9 @@ class HostManageActions(
     private val onClearActiveHost: () -> Unit,
     private val onToast: (String) -> Unit,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
-    private val tickDelayMs: Long = 1_000L
+    private val tickDelayMs: Long = 1_000L,
+    private val previewInviteCall: suspend (String, String, String) -> ApiCallResult<TeamInvitePreview> = { _, _, _ -> ApiCallResult(false, 501, error = "not_implemented") },
+    private val acceptInviteCall: suspend (String, String, String) -> ApiCallResult<AcceptInviteResult> = { _, _, _ -> ApiCallResult(false, 501, error = "not_implemented") }
 ) {
 
     private val _manageState = MutableStateFlow(HostManageUiState())
@@ -153,5 +157,75 @@ class HostManageActions(
             onDone(true, "")
         }
         return true
+    }
+
+    fun previewTeamInvite(rawInput: String) {
+        val tok = HostManageHelpers.extractInviteToken(rawInput)
+        if (tok == null) {
+            _manageState.update { it.copy(invitePreviewLoading = false, invitePreview = null, inviteError = "请输入有效的团队邀请链接或邀请令牌") }
+            return
+        }
+        val s = uiState.value
+        scope.launch {
+            _manageState.update { it.copy(invitePreviewLoading = true, inviteError = "", invitePreview = null, joinedHostName = "") }
+            val res = previewInviteCall(s.serverUrl, s.authToken, tok)
+            val pv = res.data
+            if (!res.ok || pv == null) {
+                val msg = res.error.ifBlank { "无法获取邀请详情，请确认链接有效" }
+                _manageState.update { it.copy(invitePreviewLoading = false, inviteError = msg, invitePreview = null) }
+                return@launch
+            }
+            if (!pv.valid) {
+                _manageState.update { it.copy(invitePreviewLoading = false, invitePreview = pv, inviteError = HostManageHelpers.formatInviteInvalidReason(pv)) }
+            } else {
+                _manageState.update { it.copy(invitePreviewLoading = false, invitePreview = pv, inviteError = "") }
+            }
+        }
+    }
+
+    fun acceptTeamInvite(rawInput: String): Boolean {
+        val tok = HostManageHelpers.extractInviteToken(rawInput)
+        if (tok == null) {
+            _manageState.update { it.copy(inviteError = "请输入有效的团队邀请链接或邀请令牌") }
+            return false
+        }
+        val s = uiState.value
+        if (s.authToken.isBlank()) {
+            _manageState.update { it.copy(inviteError = "当前未登录，请先登录后重试") }
+            return false
+        }
+        if (_manageState.value.inviteAccepting) return false
+        val previewHostId = _manageState.value.invitePreview?.hostId.orEmpty()
+        val previewHostName = _manageState.value.invitePreview?.hostName.orEmpty()
+        scope.launch {
+            _manageState.update { it.copy(inviteAccepting = true, inviteError = "") }
+            val res = acceptInviteCall(s.serverUrl, s.authToken, tok)
+            val data = res.data
+            if (!res.ok || data == null) {
+                val msg = res.error.ifBlank { "接受邀请失败，请稍后重试" }
+                _manageState.update { it.copy(inviteAccepting = false, inviteError = msg) }
+                onToast(msg)
+                return@launch
+            }
+            val hs = listHostsCall(s.serverUrl, s.authToken)
+            val latest = hs.data
+            if (hs.ok && latest != null) {
+                saveCachedHosts(hs.rawJson)
+                uiState.update { it.copy(hosts = latest) }
+            }
+            val targetId = data.hostId.ifBlank { previewHostId }
+            val joinedName = data.hostName
+                .ifBlank { latest?.firstOrNull { it.id == targetId }?.name.orEmpty() }
+                .ifBlank { previewHostName }
+                .ifBlank { "团队主机" }
+            onToast("已加入「$joinedName」")
+            if (targetId.isNotBlank()) onSelectHost(targetId)
+            _manageState.update { it.copy(inviteAccepting = false, joinedHostName = joinedName) }
+        }
+        return true
+    }
+
+    fun clearInviteState() {
+        _manageState.update { it.copy(invitePreviewLoading = false, inviteAccepting = false, inviteError = "", invitePreview = null, joinedHostName = "") }
     }
 }

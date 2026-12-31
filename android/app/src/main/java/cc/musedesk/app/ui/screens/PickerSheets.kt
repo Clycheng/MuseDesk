@@ -157,6 +157,7 @@ fun HostPickerSheet(
     val hostManage = LocalHostManageActions.current
     val manageState = hostManage?.manageState?.collectAsState()?.value
     var showPairSheet by remember { mutableStateOf(false) }
+    var showJoinInviteSheet by remember { mutableStateOf(false) }
     var confirmUnbindHost by remember { mutableStateOf<HostSummary?>(null) }
 
     ModalBottomSheet(
@@ -171,8 +172,11 @@ fun HostPickerSheet(
             ) {
                 Text("选择主机", color = colors.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 if (hostManage != null) {
+                    TextButton(onClick = { showJoinInviteSheet = true }) {
+                        Text("加入团队", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
                     TextButton(onClick = { showPairSheet = true }) {
-                        Text("+ 配对新电脑", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("+ 配对电脑", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -182,6 +186,9 @@ fun HostPickerSheet(
                     if (hostManage != null) {
                         TextButton(onClick = { showPairSheet = true }) {
                             Text("立即生成配对码接入新电脑 ›", color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                        TextButton(onClick = { showJoinInviteSheet = true }) {
+                            Text("粘贴团队邀请链接加入他人主机 ›", color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                 }
@@ -219,6 +226,12 @@ fun HostPickerSheet(
         PairHostSheet(actions = hostManage, onDismiss = {
             showPairSheet = false
             if (hostManage.manageState.value.pairedHostName.isNotBlank()) onDismiss()
+        })
+    }
+    if (showJoinInviteSheet && hostManage != null) {
+        JoinTeamInviteSheet(actions = hostManage, onDismiss = {
+            showJoinInviteSheet = false
+            if (hostManage.manageState.value.joinedHostName.isNotBlank()) onDismiss()
         })
     }
     val target = confirmUnbindHost
