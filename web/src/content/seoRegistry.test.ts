@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { resolvePublicAlternatePath } from '@/components/PublicSiteChrome';
 import {
   buildAlternateLinks,
   buildJsonLdGraphs,
@@ -93,16 +94,47 @@ describe('seoRegistry & pure-Node SSR prerender (Wave 7V-1)', () => {
     expect(enFaq.canonical).toBe('https://musedesk.cc/faq');
     expect(enFaq.alternates.some((a) => a.hreflang === 'zh-Hans' && a.href === 'https://musedesk.cc/zh/faq')).toBe(true);
     expect(enFaq.html).toContain('MuseDesk FAQ');
+    expect(enFaq.html).toContain('data-testid="faq-accordion-section"');
+    expect(enFaq.html).toContain('data-testid="faq-group-pills"');
+    expect(enFaq.html).toContain('Switching &amp; Models');
     expect(enFaq.html).toContain('5-hour rate limit');
+    expect(enFaq.html).not.toContain('Group 1');
     expect(enFaq.html).not.toContain('GEO Writing Rule');
     expect(enFaq.html).not.toContain('中文版');
+    expect(enFaq.html).toContain('data-testid="faq-q-16"');
 
     expect(zhFaq.lang).toBe('zh-CN');
     expect(zhFaq.canonical).toBe('https://musedesk.cc/zh/faq');
     expect(zhFaq.alternates.some((a) => a.hreflang === 'en' && a.href === 'https://musedesk.cc/faq')).toBe(true);
-    expect(zhFaq.html).toContain('常见问题');
+    expect(zhFaq.html).toContain('MuseDesk 常见问题');
+    expect(zhFaq.html).toContain('换模型与兼容');
     expect(zhFaq.html).toContain('5 小时限流');
+    expect(zhFaq.html).not.toContain('一、限流换模型');
     expect(zhFaq.html).not.toContain('English Version');
+    expect(zhFaq.html).toContain('data-testid="faq-q-16"');
+
+    // Unified Header exposes FAQ + locale switcher across doc/guides/single-language pages
+    expect(enFaq.html).toContain('data-testid="public-locale-switch"');
+    expect(enFaq.html).toContain('href="/zh/faq"');
+    expect(zhFaq.html).toContain('href="/faq"');
+
+    const amuxPage = renderSeoRoute('/vs/amux');
+    expect(amuxPage.html).toContain('data-testid="public-locale-switch"');
+    expect(amuxPage.html).toContain('href="/zh/vs"');
+    expect(amuxPage.html).toContain('href="/faq"');
+
+    const ccHahaPage = renderSeoRoute('/zh/vs/cc-haha');
+    expect(ccHahaPage.html).toContain('data-testid="public-locale-switch"');
+    expect(ccHahaPage.html).toContain('href="/vs"');
+    expect(ccHahaPage.html).toContain('href="/zh/faq"');
+
+    expect(resolvePublicAlternatePath('/', 'en')).toBe('/zh');
+    expect(resolvePublicAlternatePath('/zh', 'zh-CN')).toBe('/');
+    expect(resolvePublicAlternatePath('/faq', 'en', '/zh/faq')).toBe('/zh/faq');
+    expect(resolvePublicAlternatePath('/vs/amux', 'en', null)).toBe('/zh/vs');
+    expect(resolvePublicAlternatePath('/zh/vs/cc-haha', 'zh-CN', null)).toBe('/vs');
+    expect(resolvePublicAlternatePath('/guides/custom', 'en', null)).toBe('/zh/guides');
+    expect(resolvePublicAlternatePath('/zh/guides/custom', 'zh-CN', null)).toBe('/guides');
 
     const enFaqSchema = enFaq.jsonLd.find((g) => g['@type'] === 'FAQPage') as { mainEntity: unknown[] } | undefined;
     const zhFaqSchema = zhFaq.jsonLd.find((g) => g['@type'] === 'FAQPage') as { mainEntity: unknown[] } | undefined;

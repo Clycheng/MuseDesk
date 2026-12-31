@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 const SAFE_EXTERNAL_URL_RE = /^(?:https?:\/\/|mailto:)/i;
 const INLINE_TOKEN_RE = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
 
-function renderInline(text: string, keyPrefix: string): ReactNode[] {
+export function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const parts = text.split(INLINE_TOKEN_RE);
   return parts.map((part, idx) => {
     const key = `${keyPrefix}-${idx}`;

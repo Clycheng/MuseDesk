@@ -1,5 +1,5 @@
-const CACHE_NAME = 'musedesk-shell-v2';
-const SHELL_ASSETS = ['/logo.svg', '/favicon.svg', '/manifest.webmanifest'];
+const CACHE_NAME = 'musedesk-shell-v3';
+const SHELL_ASSETS = ['/logo.svg', '/favicon.svg?v=2', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

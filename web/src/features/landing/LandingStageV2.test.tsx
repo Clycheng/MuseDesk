@@ -121,17 +121,26 @@ describe('Wave 7V-2 Stage-First Real-UI Landing G1 Alignment & Logo v4', () => {
     expect(visibleText.match(P0_BANNED_JARGON_RE)).toBeNull();
   });
 
-  it('AC-2: ships Scheme 4 dual-ribbon brand SVG logo and adaptive favicon in web/public', () => {
+  it('AC-2: ships brand-blue favicon v2, sw.js v3 cache bust, and Scheme 4 brand SVG logo in web/public', () => {
     const publicDir = path.resolve(__dirname, '../../../public');
+    const webDir = path.resolve(__dirname, '../../..');
     const logoSvg = fs.readFileSync(path.join(publicDir, 'logo.svg'), 'utf8');
     const faviconSvg = fs.readFileSync(path.join(publicDir, 'favicon.svg'), 'utf8');
+    const swJs = fs.readFileSync(path.join(publicDir, 'sw.js'), 'utf8');
+    const indexHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
 
     expect(logoSvg).toContain('viewBox="0 0 64 64"');
     expect(logoSvg).toContain('#0055E5');
     expect(logoSvg).toContain('md-v4-mask-brand');
     expect(faviconSvg).toContain('viewBox="0 0 32 32"');
+    expect(faviconSvg).toContain('#0055E5');
+    expect(faviconSvg).toContain('#2563EB');
     expect(faviconSvg).toContain('prefers-color-scheme: dark');
     expect(faviconSvg).toContain('md-v4-mask-fav');
+    expect(faviconSvg).not.toContain('#0B0D12');
+    expect(indexHtml).toContain('href="/favicon.svg?v=2"');
+    expect(swJs).toContain('musedesk-shell-v3');
+    expect(swJs).toContain('/favicon.svg?v=2');
   });
 
   it('Wave 6K P2-2: exposes ARIA tablist/tabpanel associations and supports Arrow/Home/End keyboard navigation', () => {

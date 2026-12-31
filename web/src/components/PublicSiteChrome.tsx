@@ -6,39 +6,89 @@ import { GITHUB_REPO_URL } from '@/features/landing/landingStageData';
 import { CONTACT_EMAIL, copyTextWithFallback } from '@/lib/contact';
 import { useI18nStore } from '@/lib/i18n';
 
-export type PublicRouteKey = 'home' | 'use-cases' | 'vs';
+export type PublicRouteKey = 'home' | 'use-cases' | 'vs' | 'guides' | 'faq';
 
-const ALT_ROUTE_MAP: Record<PublicRouteKey, Record<SeoLocale, string>> = {
-  home: { en: '/zh', 'zh-CN': '/' },
-  'use-cases': { en: '/zh/use-cases', 'zh-CN': '/use-cases' },
-  vs: { en: '/zh/vs', 'zh-CN': '/vs' },
+const DEFAULT_PATH_MAP: Record<PublicRouteKey, Record<SeoLocale, string>> = {
+  home: { en: '/', 'zh-CN': '/zh' },
+  'use-cases': { en: '/use-cases', 'zh-CN': '/zh/use-cases' },
+  vs: { en: '/vs', 'zh-CN': '/zh/vs' },
+  guides: { en: '/guides', 'zh-CN': '/zh/guides' },
+  faq: { en: '/faq', 'zh-CN': '/zh/faq' },
 };
+
+const EXACT_ALTERNATE_MAP: Record<string, string> = {
+  '/': '/zh',
+  '/zh': '/',
+  '/use-cases': '/zh/use-cases',
+  '/zh/use-cases': '/use-cases',
+  '/vs': '/zh/vs',
+  '/zh/vs': '/vs',
+  '/guides': '/zh/guides',
+  '/zh/guides': '/guides',
+  '/faq': '/zh/faq',
+  '/zh/faq': '/faq',
+};
+
+export function resolvePublicAlternatePath(
+  currentPath: string,
+  locale: SeoLocale,
+  explicitAlternatePath?: string | null,
+): string {
+  if (explicitAlternatePath && explicitAlternatePath.startsWith('/')) {
+    return explicitAlternatePath;
+  }
+  const clean = currentPath.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
+  if (EXACT_ALTERNATE_MAP[clean]) return EXACT_ALTERNATE_MAP[clean];
+  if (clean.startsWith('/zh/vs/')) return '/vs';
+  if (clean.startsWith('/vs/')) return '/zh/vs';
+  if (clean.startsWith('/zh/guides/')) return '/guides';
+  if (clean.startsWith('/guides/')) return '/zh/guides';
+  return locale === 'zh-CN' ? '/' : '/zh';
+}
 
 export interface PublicSiteTopbarProps {
   locale: SeoLocale;
   currentRoute: PublicRouteKey;
+  currentPath?: string;
+  alternatePath?: string | null;
 }
 
-export function PublicSiteTopbar({ locale, currentRoute }: PublicSiteTopbarProps) {
+export function PublicSiteTopbar({ locale, currentRoute, currentPath, alternatePath }: PublicSiteTopbarProps) {
   const isZh = locale === 'zh-CN';
   const nextLocale: SeoLocale = isZh ? 'en' : 'zh-CN';
-  const altPath = ALT_ROUTE_MAP[currentRoute][locale];
+  const resolvedPath = currentPath ?? DEFAULT_PATH_MAP[currentRoute][locale];
+  const altPath = resolvePublicAlternatePath(resolvedPath, locale, alternatePath);
   const p = (en: string, zh: string) => (isZh ? zh : en);
 
+  const navItems: Array<{ key: PublicRouteKey | 'demo'; to: string; label: string }> = [
+    { key: 'demo', to: '/demo', label: p('Demo', '演示') },
+    { key: 'use-cases', to: isZh ? '/zh/use-cases' : '/use-cases', label: p('Use Cases', '场景') },
+    { key: 'vs', to: isZh ? '/zh/vs' : '/vs', label: p('Compare', '对比') },
+    { key: 'guides', to: isZh ? '/zh/guides' : '/guides', label: p('Guides', '指南') },
+    { key: 'faq', to: isZh ? '/zh/faq' : '/faq', label: p('FAQ', '常见问题') },
+  ];
+
   return (
-    <header className="sticky top-0 z-50 h-14 border-b border-[var(--sep)] bg-[var(--surface)]/92 backdrop-blur-md">
-      <div className="mx-auto flex h-full max-w-[1120px] items-center justify-between gap-3 px-4 sm:px-6">
+    <header className="sticky top-0 z-50 border-b border-[var(--sep)] bg-[var(--surface)]/92 backdrop-blur-md">
+      <div className="mx-auto flex h-14 max-w-[1120px] items-center justify-between gap-3 px-4 sm:px-6">
         <Link to={isZh ? '/zh' : '/'} className="inline-flex shrink-0 items-center gap-2">
           <img src="/logo.svg" alt="" width={24} height={24} className="shrink-0" />
           <span className="text-[15.5px] font-bold tracking-[-0.025em] text-[var(--ink)]">MuseDesk</span>
         </Link>
 
-        <nav aria-label="Primary" className="hidden items-center gap-6 text-[13.5px] font-medium text-[var(--ink-2)] md:flex">
-          <Link to="/demo" className="transition hover:text-[var(--ink)]">{p('Demo', '演示')}</Link>
-          <Link to={isZh ? '/zh/use-cases' : '/use-cases'} className={`transition hover:text-[var(--ink)] ${currentRoute === 'use-cases' ? 'font-semibold text-[var(--ink)]' : ''}`}>{p('Use Cases', '场景')}</Link>
-          <Link to={isZh ? '/zh/vs' : '/vs'} className={`transition hover:text-[var(--ink)] ${currentRoute === 'vs' ? 'font-semibold text-[var(--ink)]' : ''}`}>{p('Compare', '对比')}</Link>
-          <Link to={isZh ? '/zh/guides' : '/guides'} className="transition hover:text-[var(--ink)]">{p('Guides', '指南')}</Link>
-          <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer" className="transition hover:text-[var(--ink)]">GitHub</a>
+        <nav aria-label="Primary" className="hidden items-center gap-5 whitespace-nowrap text-[13.5px] font-medium text-[var(--ink-2)] md:flex">
+          {navItems.map((item) => (
+            <Link
+              key={item.key}
+              to={item.to}
+              className={`transition hover:text-[var(--ink)] ${currentRoute === item.key ? 'font-semibold text-[var(--ink)]' : ''}`}
+            >
+              {item.label}
+            </Link>
+          ))}
+          <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer" className="transition hover:text-[var(--ink)]">
+            GitHub
+          </a>
         </nav>
 
         <div className="flex shrink-0 items-center gap-2">
@@ -60,15 +110,34 @@ export function PublicSiteTopbar({ locale, currentRoute }: PublicSiteTopbarProps
           </Link>
         </div>
       </div>
+
+      <nav
+        aria-label={p('Mobile navigation', '移动端导航')}
+        data-testid="public-mobile-subnav"
+        className="flex items-center gap-1.5 overflow-x-auto border-t border-[var(--sep)]/70 px-4 py-1.5 text-xs font-medium text-[var(--ink-2)] md:hidden"
+      >
+        {navItems.map((item) => (
+          <Link
+            key={item.key}
+            to={item.to}
+            className={`shrink-0 rounded-full px-2.5 py-1 whitespace-nowrap transition ${
+              currentRoute === item.key ? 'bg-[#0055E5]/10 font-semibold text-[#0055E5]' : 'hover:text-[var(--ink)]'
+            }`}
+          >
+            {item.label}
+          </Link>
+        ))}
+      </nav>
     </header>
   );
 }
 
-export function PublicSiteFooter({ locale, currentRoute }: PublicSiteTopbarProps) {
+export function PublicSiteFooter({ locale, currentRoute, currentPath, alternatePath }: PublicSiteTopbarProps) {
   const isZh = locale === 'zh-CN';
   const [emailCopied, setEmailCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
-  const altPath = ALT_ROUTE_MAP[currentRoute][locale];
+  const resolvedPath = currentPath ?? DEFAULT_PATH_MAP[currentRoute][locale];
+  const altPath = resolvePublicAlternatePath(resolvedPath, locale, alternatePath);
   const nextLocale: SeoLocale = isZh ? 'en' : 'zh-CN';
   const p = (en: string, zh: string) => (isZh ? zh : en);
 

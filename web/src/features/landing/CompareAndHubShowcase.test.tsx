@@ -134,6 +134,9 @@ describe('HubShowcaseSection & LandingPage header/footer navigation integration'
     expect(footerMatch?.[0]).toContain('href="/use-cases"');
     expect(headerMatch?.[0]).toContain('href="/guides"');
     expect(footerMatch?.[0]).toContain('href="/guides"');
+    expect(headerMatch?.[0]).toContain('href="/faq"');
     expect(footerMatch?.[0]).toContain('href="/faq"');
+    expect(headerMatch?.[0]).toContain('data-testid="public-locale-switch"');
+    expect(headerMatch?.[0]).toContain('data-testid="public-mobile-subnav"');
   });
 });

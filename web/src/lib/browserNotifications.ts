@@ -112,7 +112,7 @@ export function syncDocumentFavicon(mode: FaviconBadgeMode): void {
     link.type = 'image/svg+xml';
     document.head?.appendChild(link);
   }
-  link.href = mode === 'none' ? '/favicon.svg' : getBadgedFaviconUrl();
+  link.href = mode === 'none' ? '/favicon.svg?v=2' : getBadgedFaviconUrl();
   link.setAttribute('data-favicon-badge', mode);
   lastFaviconMode = mode;
 }
@@ -194,7 +194,7 @@ export function showDesktopNotification(
     const notification = new Notification(payload.title, {
       body: payload.body,
       tag: payload.tag,
-      icon: '/favicon.svg',
+      icon: '/favicon.svg?v=2',
     });
     notification.onclick = () => {
       try {

@@ -18,7 +18,7 @@ lastModified: "2026-12-30"
 
 ## English Version (`/faq`)
 
-### Group 1 · Mid-Task Handoff & Rate Limits
+### Switching & Models
 
 #### 1. How does MuseDesk switch from Claude Code to Codex when I hit a 5-hour rate limit?
 MuseDesk keeps your conversation history and workspace notes in a local SQLite FTS5 index outside any single CLI process. When Claude Code hits a 5-hour usage window, you switch the active engine to OpenAI Codex, Antigravity, or a compatible API inside the same thread. The next engine reads the relevant turns and project decisions on demand without manual terminal copy-paste. [Read the step-by-step rate-limit handoff guide](/guides/claude-code-rate-limit-switch-codex).
@@ -34,7 +34,7 @@ Markdown rule files (`CLAUDE.md`, `AGENTS.md`) store static repo instructions, b
 
 ---
 
-### Group 2 · Multi-Account Isolation & Local Privacy
+### Privacy & Isolation
 
 #### 5. Can I run work and personal Claude Code accounts on one machine without mixing memory?
 Yes. Each workspace in MuseDesk uses its own separate local SQLite database, working directory boundary, and Git identity. Work repositories, notes, and session history are never queried from a personal space—and vice versa—without logging out and back in every time you switch projects. [See how local DB isolation compares to `CLAUDE_CONFIG_DIR`](/guides/multiple-claude-code-accounts-work-personal).
@@ -50,7 +50,7 @@ Yes. Workspace-scoped invite links let collaborators join a specific project vie
 
 ---
 
-### Group 3 · Remote Approvals & Local Stability
+### Mobile & Stability
 
 #### 9. Does MuseDesk have a native iOS app?
 Not yet. Right now MuseDesk ships a native Kotlin Android APK, a mobile-friendly Web/PWA workbench (which works in iPhone Safari), and WeChat voice control. If a native iOS app is a hard requirement today, consider [amux](/vs/amux) or [Anthropic's official Remote Control](/vs/claude-code-remote-control).
@@ -66,7 +66,7 @@ Long AI coding sessions often leave orphaned child processes and multi-gigabyte 
 
 ---
 
-### Group 4 · Licensing, Pricing & Platform Boundaries
+### Pricing & Platforms
 
 #### 13. Is MuseDesk OSI open-source? What is free vs. paid?
 No—MuseDesk is **source-available** under the **PolyForm Noncommercial 1.0.0** license, not an OSI-approved license. Full source code is public on GitHub for security auditing. Personal and noncommercial use is free forever with your own AI accounts; companies and commercial teams require a commercial license (see `COMMERCIAL.md` in the repository).
@@ -84,7 +84,7 @@ Skip MuseDesk if you only use a single AI account and rarely hit rate limits, if
 
 ## 中文版（`/zh/faq`）
 
-### 一、限流换模型与多工具协作
+### 换模型与兼容
 
 #### 1. Claude Code 撞上 5 小时限流，MuseDesk 怎么帮我切到 Codex 接着写？
 MuseDesk 把对话记录、项目笔记和工具执行轨迹存在本机的独立 SQLite 索引里，不绑死在单个 CLI 进程上。Claude 额度用完时，你在同一个对话里直接切到 Codex、Antigravity 或兼容 API，新模型按需读取前面的关键轮次和决定，不用手动复制终端日志重头交代。[查看限流切换实操指南](/zh/guides/claude-code-xianliu-qiehuan-codex)。
@@ -100,7 +100,7 @@ MuseDesk 把对话记录、项目笔记和工具执行轨迹存在本机的独�
 
 ---
 
-### 二、一台电脑双号分库与数据隐私
+### 隐私与分库隔离
 
 #### 5. 一台电脑同时跑公司项目和个人副业，真的不会串记忆吗？
 不会。MuseDesk 给每个独立空间单独建本地 SQLite 数据库，分开管理工作目录、共享文档和 Git 提交身份。公司空间里的代码和聊天记录在个人空间里完全查不到，也不用每次切换都退出重登账号。[查看双号分库对比实测](/zh/guides/yiji-duozhanghao-claude-code-geli)。
@@ -116,7 +116,7 @@ MuseDesk 把对话记录、项目笔记和工具执行轨迹存在本机的独�
 
 ---
 
-### 三、微信语音指挥、手机端与防卡死
+### 手机远程与稳定
 
 #### 9. 现在有原生 iOS（iPhone）App 吗？
 目前还没有原生 iOS App。现已上线原生 Kotlin Android APK（约 1.6 MB）、手机浏览器 Web/PWA（iPhone Safari 可直接打开看改动与点确认）以及微信语音远程指挥。如果原生 iOS 客户端是你的硬性前提，目前建议先看 [amux](/vs/amux) 或官方客户端。
@@ -132,7 +132,7 @@ MuseDesk 把对话记录、项目笔记和工具执行轨迹存在本机的独�
 
 ---
 
-### 四、协议、免费边界与下载现状
+### 协议、免费与下载
 
 #### 13. MuseDesk 是完全免费的开源软件吗？商用怎么算？
 准确口径是**源码公开（Source-Available）**，采用 **PolyForm Noncommercial 1.0.0** 协议，而非 MIT/Apache 类 OSI 开源协议。全部源码在 GitHub 公开可审计；个人与非商业用途自带账号永久免费，公司或商业团队使用需获取商业授权（详见仓库 `COMMERCIAL.md`）。

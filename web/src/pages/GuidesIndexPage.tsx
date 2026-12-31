@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, Globe, Scale } from 'lucide-react';
+import { BookOpen, Scale } from 'lucide-react';
+import { PublicSiteFooter, PublicSiteTopbar } from '@/components/PublicSiteChrome';
 import { getSeoDocRoutes, type SeoLocale } from '@/content/seoRegistry';
 
 export interface GuidesIndexPageProps {
@@ -11,6 +12,7 @@ export function GuidesIndexPage({ locale }: GuidesIndexPageProps) {
   const isZh = locale === 'zh-CN';
   const homePath = isZh ? '/zh' : '/';
   const faqPath = isZh ? '/zh/faq' : '/faq';
+  const currentPath = isZh ? '/zh/guides' : '/guides';
   const altPath = isZh ? '/guides' : '/zh/guides';
   const docs = getSeoDocRoutes().filter((r) => r.locale === locale);
   const guides = docs.filter((r) => r.kind === 'guide');
@@ -18,45 +20,15 @@ export function GuidesIndexPage({ locale }: GuidesIndexPageProps) {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    document.title = isZh
-      ? 'MuseDesk 实战指南与工具对比'
-      : 'MuseDesk Guides & Comparisons';
+    document.title = isZh ? 'MuseDesk 实战指南与工具对比' : 'MuseDesk Guides & Comparisons';
     document.documentElement.lang = locale;
   }, [isZh, locale]);
 
   return (
-    <div data-testid="guides-index-page" data-seo-locale={locale} className="min-h-screen bg-[var(--bg)] text-[var(--ink)]">
-      <header className="sticky top-0 z-20 border-b border-[var(--sep)] bg-[var(--surface-solid)]/90 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-4 px-5">
-          <Link to={homePath} className="text-sm font-bold tracking-tight text-[var(--ink)]">
-            MuseDesk
-          </Link>
-          <nav className="flex items-center gap-4 text-xs font-medium text-[var(--ink-2)]">
-            <Link to={faqPath} className="hover:text-[var(--ink)]">
-              {isZh ? '常见问题' : 'FAQ'}
-            </Link>
-            <Link to={isZh ? '/zh/vs' : '/vs'} className="hover:text-[var(--ink)]">
-              {isZh ? '总览对比' : 'Compare'}
-            </Link>
-            <Link
-              to={altPath}
-              data-testid="guides-locale-switch"
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--sep)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--fill)]"
-            >
-              <Globe size={12} />
-              <span>{isZh ? 'English' : '中文'}</span>
-            </Link>
-            <Link
-              to="/app"
-              className="rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-95"
-            >
-              {isZh ? '打开工作台' : 'Open App'}
-            </Link>
-          </nav>
-        </div>
-      </header>
+    <div data-testid="guides-index-page" data-seo-locale={locale} className="min-h-screen bg-[var(--bg)] text-[var(--ink)] antialiased">
+      <PublicSiteTopbar locale={locale} currentRoute="guides" currentPath={currentPath} alternatePath={altPath} />
 
-      <main className="mx-auto max-w-4xl px-5 pt-10 pb-16">
+      <main className="mx-auto max-w-[1120px] px-5 pt-10 pb-16 sm:px-6">
         <nav aria-label="Breadcrumb" className="mb-4 flex items-center gap-2 text-xs text-[var(--ink-3)]">
           <Link to={homePath} className="hover:text-[var(--ink)]">
             {isZh ? '首页' : 'Home'}
@@ -136,13 +108,15 @@ export function GuidesIndexPage({ locale }: GuidesIndexPageProps) {
             </div>
             <Link
               to={faqPath}
-              className="inline-flex h-9 items-center rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-white hover:opacity-95"
+              className="inline-flex h-9 items-center rounded-full bg-[#0055E5] px-4 text-xs font-semibold text-white hover:brightness-110"
             >
               {isZh ? '查看全部 FAQ' : 'Read Full FAQ'}
             </Link>
           </div>
         </section>
       </main>
+
+      <PublicSiteFooter locale={locale} currentRoute="guides" currentPath={currentPath} alternatePath={altPath} />
     </div>
   );
 }
