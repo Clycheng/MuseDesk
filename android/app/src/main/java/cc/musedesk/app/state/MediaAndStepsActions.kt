@@ -27,6 +27,7 @@ class MediaAndStepsActions(
     private val uiState: MutableStateFlow<MuseDeskUiState>
 ) {
     val genesis: AgentGenesisActions = AgentGenesisActions(scope, sendWs, uiState)
+    val tasks: WorkspaceTaskActions = WorkspaceTaskActions(scope, sendWs, uiState)
     private val stepJobs = mutableMapOf<String, Job>()
     private var previewTimeoutJob: Job? = null
 
@@ -35,6 +36,7 @@ class MediaAndStepsActions(
         stepJobs.clear()
         previewTimeoutJob?.cancel(); previewTimeoutJob = null
         genesis.cancelAllJobs()
+        tasks.cancelAllJobs()
     }
 
     fun onSettled(type: String) {
@@ -45,6 +47,7 @@ class MediaAndStepsActions(
             stepJobs.keys.filter { it !in active }.forEach { k -> stepJobs.remove(k)?.cancel() }
         } else {
             genesis.onSettled(type)
+            tasks.onSettled(type)
         }
     }
 
