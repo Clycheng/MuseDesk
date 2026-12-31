@@ -252,15 +252,22 @@ func TestPlatformAdminUpdateAgents_CombinedApprovalCardAndRelayedDraftTOCTOU(t *
 	}()
 
 	reqID := waitPendingAdminPermReqID(t, orch, doneCh)
-	evMu.Lock()
 	var previewJSON string
-	for _, ev := range *events {
-		if ev.Type == "agent.event" && ev.Body["kind"] == "permission.requested" {
-			b, _ := json.Marshal(ev.Body["adminPlanPreview"])
-			previewJSON = string(b)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		evMu.Lock()
+		for _, ev := range *events {
+			if ev.Type == "agent.event" && ev.Body["kind"] == "permission.requested" && ev.Body["adminPlanPreview"] != nil {
+				b, _ := json.Marshal(ev.Body["adminPlanPreview"])
+				previewJSON = string(b)
+			}
 		}
+		evMu.Unlock()
+		if previewJSON != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	evMu.Unlock()
 	if !strings.Contains(previewJSON, `"updateAgents"`) || !strings.Contains(previewJSON, `"newName":"资深文案"`) {
 		t.Fatalf("expected updateAgents preview in approval card, got %s", previewJSON)
 	}
