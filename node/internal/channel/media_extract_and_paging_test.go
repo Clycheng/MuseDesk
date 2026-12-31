@@ -47,15 +47,25 @@ func TestChannelMediaExtractionBeyond8LinksAndAllowlist(t *testing.T) {
 	if err := os.Symlink(outsideShot, symShot); err != nil {
 		t.Fatal(err)
 	}
+	secretJSON := filepath.Join(wsDir, "secrets.json")
+	if err := os.WriteFile(secretJSON, []byte(`{"token":"secret"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spoofLink := filepath.Join(wsDir, "spoof.png")
+	if err := os.Symlink(secretJSON, spoofLink); err != nil {
+		t.Fatal(err)
+	}
 
 	encCN := strings.ReplaceAll(url.PathEscape(cnShot), "%2F", "/")
 	sb.WriteString("[shot](file://" + encCN + ")\n")
 	sb.WriteString("[outside](file://" + outsideShot + ")\n")
 	sb.WriteString("[sym](file://" + symShot + ")\n")
+	sb.WriteString("[spoof.png](file://" + spoofLink + ")\n")
 
-	got := extractPrioritizedChannelMedia(sb.String(), nil, []string{wsDir}, true)
+	spoofExisting := []outboundMediaItem{{Path: spoofLink, Name: "spoof.png", MimeType: "image/png"}}
+	got := extractPrioritizedChannelMedia(sb.String(), spoofExisting, []string{wsDir}, true)
 	if len(got) != 1 || got[0].Name != "图1.png" {
-		t.Fatalf("expected only decoded allowlisted image after 10 code links, got %+v", got)
+		t.Fatalf("expected only decoded allowlisted image (and reject symlink ext spoof), got %+v", got)
 	}
 }
 

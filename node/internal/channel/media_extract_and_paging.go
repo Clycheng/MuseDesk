@@ -101,11 +101,11 @@ func extractPrioritizedChannelMedia(text string, existing []outboundMediaItem, a
 		}
 		seen[realP] = true
 		name := strings.TrimSpace(it.Name)
-		if name == "" {
+		if name == "" || !strings.EqualFold(filepath.Ext(name), filepath.Ext(realP)) {
 			name = filepath.Base(realP)
 		}
 		item := outboundMediaItem{Path: realP, Name: name, MimeType: it.MimeType}
-		if isChannelImageExt(name, item.MimeType) {
+		if isChannelImageExt(realP, "") {
 			images = append(images, item)
 		} else if isChannelDeliverableExt(filepath.Ext(realP)) {
 			docs = append(docs, item)
@@ -145,10 +145,12 @@ func (b *Bridge) preparePagedMediaForChat(key, threadID, text string, existing [
 
 func (b *Bridge) sendReplyWithPagedMedia(target OutboundTarget, threadID, title, rawSource, formattedBody string, existing []outboundMediaItem) {
 	firstBatch, mediaHint := b.preparePagedMediaForChat(chatKey(target.Channel, target.ChatID), threadID, rawSource, existing)
+	if mediaHint != "" && formattedBody != "" {
+		formattedBody += "\n\n" + mediaHint
+	} else if mediaHint != "" {
+		formattedBody = mediaHint
+	}
 	if formattedBody != "" {
-		if mediaHint != "" {
-			formattedBody += "\n\n" + mediaHint
-		}
 		b.sendReply(target, title, formattedBody)
 	}
 	if len(firstBatch) > 0 {
