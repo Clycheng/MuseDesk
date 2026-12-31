@@ -1,37 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import { getFirstReadyEngine } from '@/lib/constants';
-import {
-  buildCuratedBasePresetInput,
-  buildCuratedEmployeeProfile,
-  getCuratedEmployeeCopy,
-  resolveUniqueEmployeeName,
-  type CuratedEmployee,
-  type CuratedEmployeeCategory,
-} from '@/lib/curatedEmployees';
-import {
-  clearGenesisDraft,
-  formatGenesisFileError,
-  loadGenesisDraft,
-  saveGenesisDraft,
-  validateGenesisFiles,
-  type GenesisPendingFile,
-} from '@/lib/genesisDraft';
+import { buildCuratedBasePresetInput, buildCuratedEmployeeProfile, getCuratedEmployeeCopy, resolveUniqueEmployeeName, type CuratedEmployee, type CuratedEmployeeCategory } from '@/lib/curatedEmployees';
+import { clearGenesisDraft, formatGenesisFileError, loadGenesisDraft, saveGenesisDraft, validateGenesisFiles, type GenesisPendingFile } from '@/lib/genesisDraft';
 import { useT } from '@/lib/i18n';
-import {
-  buildFinalGenesisConfirmPayload,
-  buildSkillNameMap,
-  filterCuratedEmployees,
-  getHiredPresetIds,
-  type QuickHireInfo,
-  type StudioView,
-  type TalentStudioProps,
-} from './talentStudioTypes';
+import { buildRetryGenesisPayload, computeGenesisElapsedSec, EMPTY_DRAFT_FORM, extractDraftFormInit, getConvergeStepSchedule, getQuickHireStepSchedule, shouldMinimizeOnModalClose, shouldMinimizeOnStageBack, type DraftFormInit, type StartGenesisPayload } from './talentStudioStateHelpers';
+import { buildFinalGenesisConfirmPayload, buildSkillNameMap, filterCuratedEmployees, getHiredPresetIds, type QuickHireInfo, type StudioView, type TalentStudioProps } from './talentStudioTypes';
+
+const prefersReducedMotion = () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
 export function useTalentStudioState(props: TalentStudioProps) {
   const {
     variant, open, onClose, host, agents, skills, wsStatus, defaultWorkspacePath,
-    genesisSession, onCreateCurated, onStartGenesis, onConfirmGenesis,
-    onCancelGenesis, onMinimizeGenesis,
+    genesisSession, onCreateCurated, onStartGenesis, onConfirmGenesis, onCancelGenesis, onMinimizeGenesis,
   } = props;
   const { locale } = useT();
   const isZh = locale === 'zh-CN';
@@ -52,37 +32,18 @@ export function useTalentStudioState(props: TalentStudioProps) {
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [convergingStep, setConvergingStep] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [dismissedInProgressGid, setDismissedInProgressGid] = useState('');
-  const [reducedMotion, setReducedMotion] = useState(() =>
-    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches),
-  );
-
+  const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
   const [draftInitId, setDraftInitId] = useState('');
-  const [finalName, setFinalName] = useState('');
-  const [finalRole, setFinalRole] = useState('');
-  const [finalGrad, setFinalGrad] = useState(0);
-  const [finalSummary, setFinalSummary] = useState('');
-  const [finalInstructions, setFinalInstructions] = useState('');
-  const [finalOfficialIds, setFinalOfficialIds] = useState<string[]>([]);
-  const [finalIncludeCustomSkill, setFinalIncludeCustomSkill] = useState(true);
+  const [draftForm, setDraftForm] = useState<DraftFormInit>(EMPTY_DRAFT_FORM);
   const [confirmSubmitted, setConfirmSubmitted] = useState(false);
 
-  const lastGenesisRequestRef = useRef<Parameters<TalentStudioProps['onStartGenesis']>[0] | null>(null);
-  const wasWatchingStageRef = useRef('');
-  const convergedIdRef = useRef('');
-  const convergingActiveGidRef = useRef('');
-  const convergeTimersRef = useRef<number[]>([]);
-  const quickHireTimersRef = useRef<number[]>([]);
+  const refs = useRef({ lastReq: null as StartGenesisPayload | null, watchingGid: '', convergedGid: '', activeGid: '', convergeTimers: [] as number[], quickHireTimers: [] as number[] });
 
-  const clearConvergeTimers = () => {
-    for (const timer of convergeTimersRef.current) window.clearTimeout(timer);
-    convergeTimersRef.current = [];
-    convergingActiveGidRef.current = '';
-  };
-
-  const clearQuickHireTimers = () => {
-    for (const timer of quickHireTimersRef.current) window.clearTimeout(timer);
-    quickHireTimersRef.current = [];
-  };
+  const setDraftField = <K extends keyof DraftFormInit>(k: K) => (v: SetStateAction<DraftFormInit[K]>) =>
+    setDraftForm((prev) => ({ ...prev, [k]: typeof v === 'function' ? (v as (cur: DraftFormInit[K]) => DraftFormInit[K])(prev[k]) : v }));
+  const clearConvergeTimers = () => { for (const t of refs.current.convergeTimers) window.clearTimeout(t); refs.current.convergeTimers = []; refs.current.activeGid = ''; };
+  const clearQuickHireTimers = () => { for (const t of refs.current.quickHireTimers) window.clearTimeout(t); refs.current.quickHireTimers = []; };
+  const resetConvergeUi = () => { clearConvergeTimers(); refs.current.watchingGid = ''; setConvergingStep(0); };
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -92,7 +53,6 @@ export function useTalentStudioState(props: TalentStudioProps) {
     mq.addEventListener?.('change', sync);
     return () => mq.removeEventListener?.('change', sync);
   }, []);
-
   useEffect(() => () => { clearConvergeTimers(); clearQuickHireTimers(); }, []);
 
   const hostOnline = Boolean(host && host.status === 'online' && wsStatus === 'connected');
@@ -107,68 +67,37 @@ export function useTalentStudioState(props: TalentStudioProps) {
   useEffect(() => {
     if (!open || !hostId) return;
     const saved = loadGenesisDraft(hostId, 'create');
-    if (saved && !prompt) {
-      setPrompt(saved);
-      setRestoredHint(true);
-      const timer = window.setTimeout(() => setRestoredHint(false), 3000);
-      return () => window.clearTimeout(timer);
-    }
+    if (!saved || prompt) return;
+    setPrompt(saved); setRestoredHint(true);
+    const timer = window.setTimeout(() => setRestoredHint(false), 3000);
+    return () => window.clearTimeout(timer);
   }, [open, hostId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (hostId) saveGenesisDraft(hostId, prompt, 'create'); }, [hostId, prompt]);
 
   useEffect(() => {
-    if (hostId) saveGenesisDraft(hostId, prompt, 'create');
-  }, [hostId, prompt]);
-
-  useEffect(() => {
-    if (!open) { clearConvergeTimers(); wasWatchingStageRef.current = ''; setConvergingStep(0); return; }
+    if (!open || genesisSession?.minimized) { resetConvergeUi(); return; }
     if (!genesisSession) {
-      clearConvergeTimers(); wasWatchingStageRef.current = ''; setConvergingStep(0);
-      if (confirmSubmitted) {
-        setConfirmSubmitted(false); setView('browse'); setDraftInitId('');
-        if (variant === 'modal') onClose();
-      } else if (view === 'genesis-stage' || view === 'genesis-review') {
-        setView('browse');
-      }
+      resetConvergeUi();
+      if (confirmSubmitted) { setConfirmSubmitted(false); setView('browse'); setDraftInitId(''); if (variant === 'modal') onClose(); }
+      else if (view === 'genesis-stage' || view === 'genesis-review') setView('browse');
       return;
     }
-    if (genesisSession.minimized) { clearConvergeTimers(); wasWatchingStageRef.current = ''; setConvergingStep(0); return; }
     if (genesisSession.status === 'ready' || genesisSession.status === 'confirming') {
       if (genesisSession.draft && draftInitId !== genesisSession.genesisId) {
-        const d = genesisSession.draft;
         setDraftInitId(genesisSession.genesisId);
-        setFinalName(d.name || ''); setFinalRole(d.role || ''); setFinalGrad(typeof d.grad === 'number' ? d.grad : 0);
-        setFinalSummary(d.summary || ''); setFinalInstructions(d.instructions || '');
-        setFinalOfficialIds(
-          d.matchedOfficialSkillIds && d.matchedOfficialSkillIds.length > 0
-            ? d.matchedOfficialSkillIds
-            : (d.skillRefs || []).filter((r) => r.source === 'official').map((r) => r.id),
-        );
-        setFinalIncludeCustomSkill(Boolean(d.customSkill));
+        setDraftForm(extractDraftFormInit(genesisSession.draft));
       }
-      if (genesisSession.status === 'ready' && wasWatchingStageRef.current === genesisSession.genesisId && convergedIdRef.current !== genesisSession.genesisId) {
-        convergedIdRef.current = genesisSession.genesisId;
-        clearConvergeTimers(); convergingActiveGidRef.current = genesisSession.genesisId; setView('genesis-stage');
-        const finish = () => { convergingActiveGidRef.current = ''; setConvergingStep(0); setView('genesis-review'); };
-        if (reducedMotion) {
-          setConvergingStep(4);
-          convergeTimersRef.current.push(window.setTimeout(finish, 150));
-        } else {
-          setConvergingStep(1);
-          convergeTimersRef.current.push(
-            window.setTimeout(() => setConvergingStep(2), 240),
-            window.setTimeout(() => setConvergingStep(3), 480),
-            window.setTimeout(() => setConvergingStep(4), 700),
-            window.setTimeout(finish, 960),
-          );
-        }
-      } else if (convergingActiveGidRef.current !== genesisSession.genesisId) {
-        setView('genesis-review');
-      }
+      if (genesisSession.status === 'ready' && refs.current.watchingGid === genesisSession.genesisId && refs.current.convergedGid !== genesisSession.genesisId) {
+        refs.current.convergedGid = genesisSession.genesisId;
+        clearConvergeTimers(); refs.current.activeGid = genesisSession.genesisId; setView('genesis-stage');
+        const schedule = getConvergeStepSchedule(reducedMotion);
+        setConvergingStep(schedule.initialStep);
+        for (const s of schedule.steps) refs.current.convergeTimers.push(window.setTimeout(() => setConvergingStep(s.step), s.delayMs));
+        refs.current.convergeTimers.push(window.setTimeout(() => { refs.current.activeGid = ''; setConvergingStep(0); setView('genesis-review'); }, schedule.finishDelayMs));
+      } else if (refs.current.activeGid !== genesisSession.genesisId) setView('genesis-review');
     } else if (genesisSession.status === 'uploading' || genesisSession.status === 'running') {
-      wasWatchingStageRef.current = genesisSession.genesisId; setView('genesis-stage');
-    } else if (genesisSession.status === 'error') {
-      clearConvergeTimers(); wasWatchingStageRef.current = ''; setConvergingStep(0); setView('genesis-stage');
-    }
+      refs.current.watchingGid = genesisSession.genesisId; setView('genesis-stage');
+    } else if (genesisSession.status === 'error') { resetConvergeUi(); setView('genesis-stage'); }
   }, [open, genesisSession, draftInitId, confirmSubmitted, variant, onClose, view, reducedMotion]);
 
   useEffect(() => {
@@ -178,20 +107,13 @@ export function useTalentStudioState(props: TalentStudioProps) {
   }, [open, view, genesisSession]);
 
   const handleModalCloseRequest = () => {
-    clearConvergeTimers(); wasWatchingStageRef.current = ''; setConvergingStep(0);
-    if (genesisSession && (genesisSession.status === 'uploading' || genesisSession.status === 'running' || genesisSession.status === 'ready')) {
-      onMinimizeGenesis(); onClose(); return;
-    }
+    resetConvergeUi();
+    if (shouldMinimizeOnModalClose(genesisSession)) { onMinimizeGenesis(); onClose(); return; }
     setView('browse'); setSelectedPreset(null); setQuickHireInfo(null); onClose();
   };
-
   useEffect(() => {
     if (variant !== 'modal' || !open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (cancelConfirmOpen) { setCancelConfirmOpen(false); return; }
-      handleModalCloseRequest();
-    };
+    const onKey = (e: KeyboardEvent) => { if (e.key !== 'Escape') return; if (cancelConfirmOpen) setCancelConfirmOpen(false); else handleModalCloseRequest(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
@@ -199,102 +121,55 @@ export function useTalentStudioState(props: TalentStudioProps) {
   const addIncomingFiles = (fileList: FileList | File[], target: 'create' | 'specialize') => {
     const incoming = Array.from(fileList).map((f) => ({ name: f.name, size: f.size, file: f }));
     if (incoming.length === 0) return;
-    if (target === 'create') {
-      const { accepted, errors } = validateGenesisFiles(files, incoming);
-      if (accepted.length > 0) setFiles((prev) => [...prev, ...accepted]);
-      setFileError(errors.length > 0 ? formatGenesisFileError(errors[0], locale) : '');
-    } else {
-      const { accepted, errors } = validateGenesisFiles(specializeFiles, incoming);
-      if (accepted.length > 0) setSpecializeFiles((prev) => [...prev, ...accepted]);
-      setSpecializeFileError(errors.length > 0 ? formatGenesisFileError(errors[0], locale) : '');
-    }
+    const isCreate = target === 'create';
+    const { accepted, errors } = validateGenesisFiles(isCreate ? files : specializeFiles, incoming);
+    if (accepted.length > 0) (isCreate ? setFiles : setSpecializeFiles)((prev) => [...prev, ...accepted]);
+    (isCreate ? setFileError : setSpecializeFileError)(errors.length > 0 ? formatGenesisFileError(errors[0], locale) : '');
   };
-
+  const launchGenesis = async (payload: StartGenesisPayload) => {
+    setDismissedInProgressGid(''); clearConvergeTimers(); setConvergingStep(0);
+    refs.current.lastReq = payload; setView('genesis-stage');
+    await onStartGenesis(payload);
+  };
   const handleStartCreateGenesis = async () => {
     if (!prereqReady || !readyEngine || (!prompt.trim() && files.length === 0)) return;
-    setFileError(''); setDismissedInProgressGid(''); clearConvergeTimers(); setConvergingStep(0);
-    const payload = { mode: 'create' as const, prompt: prompt.trim(), engine: readyEngine, locale, files };
-    lastGenesisRequestRef.current = payload; setView('genesis-stage');
-    await onStartGenesis(payload);
+    setFileError(''); await launchGenesis({ mode: 'create', prompt: prompt.trim(), engine: readyEngine, locale, files });
   };
-
   const handleStartSpecialize = async () => {
     if (!prereqReady || !readyEngine || !selectedPreset || (!specializePrompt.trim() && specializeFiles.length === 0)) return;
-    setSpecializeFileError(''); setDismissedInProgressGid(''); clearConvergeTimers(); setConvergingStep(0);
-    const payload = { mode: 'specialize' as const, prompt: specializePrompt.trim(), engine: readyEngine, locale, basePreset: buildCuratedBasePresetInput(selectedPreset, locale), files: specializeFiles };
-    lastGenesisRequestRef.current = payload; setView('genesis-stage');
-    await onStartGenesis(payload);
+    setSpecializeFileError(''); await launchGenesis({ mode: 'specialize', prompt: specializePrompt.trim(), engine: readyEngine, locale, basePreset: buildCuratedBasePresetInput(selectedPreset, locale), files: specializeFiles });
   };
-
   const handleRetryGenesis = async () => {
-    clearConvergeTimers(); setConvergingStep(0); setDismissedInProgressGid('');
-    const cached = lastGenesisRequestRef.current;
-    if (cached) { setView('genesis-stage'); await onStartGenesis({ ...cached, engine: readyEngine || cached.engine, locale }); return; }
-    const mode = genesisSession?.mode || 'create';
-    const fallbackPrompt = (mode === 'specialize' ? specializePrompt.trim() : prompt.trim()) || genesisSession?.prompt?.trim() || '';
-    const fallbackFiles = mode === 'specialize' ? specializeFiles : files;
-    if (!fallbackPrompt && fallbackFiles.length === 0) { setView('browse'); return; }
-    const payload: Parameters<TalentStudioProps['onStartGenesis']>[0] = {
-      mode, prompt: fallbackPrompt, engine: readyEngine || undefined, locale, files: fallbackFiles,
-      ...(mode === 'specialize' && selectedPreset ? { basePreset: buildCuratedBasePresetInput(selectedPreset, locale) } : {}),
-    };
-    lastGenesisRequestRef.current = payload; setView('genesis-stage');
-    await onStartGenesis(payload);
+    const payload = buildRetryGenesisPayload({ cached: refs.current.lastReq, readyEngine, locale, sessionMode: genesisSession?.mode, sessionPrompt: genesisSession?.prompt, prompt, specializePrompt, files, specializeFiles, selectedPreset });
+    if (!payload) { clearConvergeTimers(); setConvergingStep(0); setDismissedInProgressGid(''); setView('browse'); return; }
+    await launchGenesis(payload);
   };
-
   const handleHirePresetDirect = (emp: CuratedEmployee) => {
     if (!prereqReady || !readyEngine) return;
     const copy = getCuratedEmployeeCopy(emp, locale);
     const uniqueName = resolveUniqueEmployeeName(copy.name, existingNames);
-    setQuickHireInfo({ name: uniqueName, role: copy.role, grad: emp.grad, skillCount: emp.skillRefs.length, step: 1 });
-    setView('quick-onboarding');
-    if (!onCreateCurated(uniqueName, copy.role, readyEngine, defaultWorkspacePath, buildCuratedEmployeeProfile(emp, locale), copy.greeting)) {
-      setView('preset-detail'); setQuickHireInfo(null); return;
-    }
+    setQuickHireInfo({ name: uniqueName, role: copy.role, grad: emp.grad, skillCount: emp.skillRefs.length, step: 1 }); setView('quick-onboarding');
+    if (!onCreateCurated(uniqueName, copy.role, readyEngine, defaultWorkspacePath, buildCuratedEmployeeProfile(emp, locale), copy.greeting)) { setView('preset-detail'); setQuickHireInfo(null); return; }
     clearQuickHireTimers();
-    const fast = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-    quickHireTimersRef.current.push(
-      window.setTimeout(() => setQuickHireInfo((p) => (p ? { ...p, step: 2 } : null)), fast ? 120 : 320),
-      window.setTimeout(() => setQuickHireInfo((p) => (p ? { ...p, step: 3 } : null)), fast ? 240 : 680),
-      window.setTimeout(() => setQuickHireInfo((p) => (p ? { ...p, step: 4 } : null)), fast ? 360 : 1020),
-      window.setTimeout(() => { setQuickHireInfo(null); setView('browse'); setSelectedPreset(null); if (variant === 'modal') onClose(); }, fast ? 520 : 1480),
-    );
+    const schedule = getQuickHireStepSchedule(prefersReducedMotion());
+    for (const s of schedule.steps) refs.current.quickHireTimers.push(window.setTimeout(() => setQuickHireInfo((p) => (p ? { ...p, step: s.step } : null)), s.delayMs));
+    refs.current.quickHireTimers.push(window.setTimeout(() => { setQuickHireInfo(null); setView('browse'); setSelectedPreset(null); if (variant === 'modal') onClose(); }, schedule.finishDelayMs));
   };
-
   const handleConfirmFinalHire = () => {
     if (!genesisSession) return;
-    const payload = buildFinalGenesisConfirmPayload({
-      session: genesisSession, finalName, finalRole, finalGrad, finalSummary, finalInstructions,
-      finalOfficialIds, finalIncludeCustomSkill, readyEngine, defaultWorkspacePath,
-    });
-    if (payload && onConfirmGenesis(payload)) {
-      setConfirmSubmitted(true);
-      if (hostId) clearGenesisDraft(hostId, 'create');
-      setPrompt(''); setFiles([]); setSpecializePrompt(''); setSpecializeFiles([]);
-    }
+    const payload = buildFinalGenesisConfirmPayload({ session: genesisSession, finalName: draftForm.name, finalRole: draftForm.role, finalGrad: draftForm.grad, finalSummary: draftForm.summary, finalInstructions: draftForm.instructions, finalOfficialIds: draftForm.officialIds, finalIncludeCustomSkill: draftForm.includeCustomSkill, readyEngine, defaultWorkspacePath });
+    if (payload && onConfirmGenesis(payload)) { setConfirmSubmitted(true); if (hostId) clearGenesisDraft(hostId, 'create'); setPrompt(''); setFiles([]); setSpecializePrompt(''); setSpecializeFiles([]); }
   };
-
   const handleBackFromStage = () => {
-    clearConvergeTimers(); wasWatchingStageRef.current = ''; setConvergingStep(0);
-    if (genesisSession && (genesisSession.errorCode === 'genesis_in_progress' || genesisSession.status === 'running' || genesisSession.status === 'uploading' || genesisSession.status === 'ready' || genesisSession.status === 'confirming')) {
-      setDismissedInProgressGid(genesisSession.genesisId); onMinimizeGenesis(); setView('browse'); return;
-    }
+    resetConvergeUi();
+    if (shouldMinimizeOnStageBack(genesisSession)) { setDismissedInProgressGid(genesisSession!.genesisId); onMinimizeGenesis(); setView('browse'); return; }
     if (genesisSession?.status === 'error') onCancelGenesis(genesisSession.genesisId);
     setView('browse');
   };
+  const handleConfirmCancelStage = () => { setCancelConfirmOpen(false); resetConvergeUi(); onCancelGenesis(genesisSession?.genesisId); setView('browse'); };
+  const handleMinimizeStage = () => { resetConvergeUi(); onMinimizeGenesis(); if (variant === 'modal') onClose(); else setView('browse'); };
 
-  const handleConfirmCancelStage = () => {
-    setCancelConfirmOpen(false); clearConvergeTimers(); wasWatchingStageRef.current = ''; setConvergingStep(0);
-    onCancelGenesis(genesisSession?.genesisId); setView('browse');
-  };
-
-  const handleMinimizeStage = () => {
-    clearConvergeTimers(); wasWatchingStageRef.current = ''; setConvergingStep(0);
-    onMinimizeGenesis();
-    if (variant === 'modal') onClose(); else setView('browse');
-  };
-
-  const elapsedSec = genesisSession ? Math.max(1, Math.floor((Math.max(nowTick, genesisSession.startedAt) - genesisSession.startedAt) / 1000)) : 0;
+  const elapsedSec = computeGenesisElapsedSec(genesisSession, nowTick);
   const resolveSkillTitle = (id: string) => { const found = skillNameMap.get(id); return found ? (isZh ? found.zh : found.en) : id; };
 
   return {
@@ -302,8 +177,11 @@ export function useTalentStudioState(props: TalentStudioProps) {
     selectedPreset, setSelectedPreset, specializePrompt, setSpecializePrompt, specializeFiles, setSpecializeFiles,
     specializeFileError, setSpecializeFileError, quickHireInfo, cancelConfirmOpen, setCancelConfirmOpen,
     convergingStep, setConvergingStep, dismissedInProgressGid, setDismissedInProgressGid, reducedMotion,
-    finalName, setFinalName, finalRole, setFinalRole, finalGrad, setFinalGrad, finalSummary, setFinalSummary,
-    finalInstructions, setFinalInstructions, finalOfficialIds, setFinalOfficialIds, finalIncludeCustomSkill, setFinalIncludeCustomSkill,
+    finalName: draftForm.name, setFinalName: setDraftField('name'), finalRole: draftForm.role, setFinalRole: setDraftField('role'),
+    finalGrad: draftForm.grad, setFinalGrad: setDraftField('grad'), finalSummary: draftForm.summary, setFinalSummary: setDraftField('summary'),
+    finalInstructions: draftForm.instructions, setFinalInstructions: setDraftField('instructions'),
+    finalOfficialIds: draftForm.officialIds, setFinalOfficialIds: setDraftField('officialIds'),
+    finalIncludeCustomSkill: draftForm.includeCustomSkill, setFinalIncludeCustomSkill: setDraftField('includeCustomSkill'),
     hostOnline, readyEngine, prereqReady, officialSkillOptions, hiredPresetIds, visiblePresets, elapsedSec,
     resolveSkillTitle, clearConvergeTimers, handleModalCloseRequest, addIncomingFiles,
     handleStartCreateGenesis, handleStartSpecialize, handleRetryGenesis, handleHirePresetDirect,
