@@ -5,8 +5,33 @@ import org.json.JSONObject
 
 private val GENESIS_ID_RE = Regex("^[a-zA-Z0-9_-]{4,64}$")
 const val GENESIS_MAX_PROMPT_CHARS = 2000
+const val GENESIS_MAX_FILES = 5
+const val GENESIS_MAX_FILE_BYTES = 10L * 1024L * 1024L
+const val GENESIS_MAX_TOTAL_BYTES = 25L * 1024L * 1024L
+const val GENESIS_CHUNK_BYTES = 512 * 1024
+const val GENESIS_MAX_CHUNKS = 32
+val GENESIS_ALLOWED_EXTENSIONS = setOf(".md", ".txt", ".csv", ".tsv", ".json", ".docx", ".pdf")
 
 enum class AgentGenesisPhase { IDLE, RUNNING, READY, CONFIRMING, ERROR }
+
+data class GenesisUploadItem(
+    val fileId: String,
+    val fileName: String,
+    val totalSize: Long,
+    val receivedBytes: Long = 0L,
+    val done: Boolean = false,
+    val error: String = ""
+)
+
+data class GenesisUploadAckPayload(
+    val ok: Boolean,
+    val genesisId: String,
+    val fileId: String,
+    val chunkIndex: Int,
+    val receivedBytes: Long,
+    val done: Boolean,
+    val error: String
+)
 
 data class AgentGenesisDraft(
     val name: String,
@@ -39,6 +64,12 @@ data class AgentGenesisUiState(
     val editedRole: String = "",
     val editedGreeting: String = "",
     val cancelling: Boolean = false,
+    val uploadedFiles: List<GenesisUploadItem> = emptyList(),
+    val uploading: Boolean = false,
+    val uploadError: String = "",
+    val lastAckedFileId: String = "",
+    val lastAckedChunkIndex: Int = -1,
+    val lastAckOk: Boolean = true,
     val lastConfirmedThreadId: String = "",
     val lastConfirmedSeq: Long = 0L
 )

@@ -6,6 +6,7 @@ import cc.musedesk.app.core.GENESIS_MAX_PROMPT_CHARS
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.isValidGenesisId
 import cc.musedesk.app.core.parseGenesisEventPayload
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -18,18 +19,26 @@ object AgentGenesisReducer {
     fun isGenesisEnvelope(type: String): Boolean =
         type == "agent.genesis.event" ||
             type == "agent.genesis.confirmed" ||
-            type == "agent.genesis.cancelled"
+            type == "agent.genesis.cancelled" ||
+            type == "agent.genesis.uploadAck"
 
-    fun buildStartBody(genesisId: String, prompt: String, engine: String = ""): JSONObject? {
+    fun buildStartBody(genesisId: String, prompt: String, engine: String = "", fileIds: List<String> = emptyList()): JSONObject? {
         val cleanId = genesisId.trim()
         val cleanPrompt = prompt.trim().take(GENESIS_MAX_PROMPT_CHARS)
-        if (!isValidGenesisId(cleanId) || cleanPrompt.isEmpty()) return null
-        return JSONObject()
+        val cleanFiles = fileIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (!isValidGenesisId(cleanId) || (cleanPrompt.isEmpty() && cleanFiles.isEmpty())) return null
+        val obj = JSONObject()
             .put("genesisId", cleanId)
             .put("mode", "create")
             .put("prompt", cleanPrompt)
             .put("engine", engine.trim().lowercase())
             .put("locale", "zh-CN")
+        if (cleanFiles.isNotEmpty()) {
+            val arr = JSONArray()
+            cleanFiles.forEach { arr.put(it) }
+            obj.put("fileIds", arr)
+        }
+        return obj
     }
 
     fun buildConfirmBody(
@@ -65,6 +74,7 @@ object AgentGenesisReducer {
             "agent.genesis.event" -> reduceGenesisEvent(state, body)
             "agent.genesis.confirmed" -> reduceGenesisConfirmed(state, body)
             "agent.genesis.cancelled" -> reduceGenesisCancelled(state, body)
+            "agent.genesis.uploadAck" -> reduceGenesisUploadAck(state, body)
             else -> EnvelopeReduction(state)
         }
     }
@@ -187,6 +197,37 @@ object AgentGenesisReducer {
         )
     }
 
+    private fun reduceGenesisUploadAck(state: MuseDeskUiState, body: JSONObject): EnvelopeReduction {
+        val cur = state.teamCreateState.genesis
+        val ack = GenesisUploadHelper.parseUploadAck(body)
+        if (cur.genesisId.isBlank() || ack.genesisId != cur.genesisId || ack.fileId.isBlank()) {
+            return EnvelopeReduction(state)
+        }
+        val nextFiles = if (!ack.ok) {
+            cur.uploadedFiles.filterNot { it.fileId == ack.fileId && !it.done }
+        } else {
+            cur.uploadedFiles.map { item ->
+                if (item.fileId != ack.fileId) item
+                else item.copy(receivedBytes = maxOf(item.receivedBytes, ack.receivedBytes), done = item.done || ack.done, error = "")
+            }
+        }
+        val err = if (ack.ok) "" else ack.error.ifBlank { "资料分片上传失败，请重试" }
+        val next = cur.copy(
+            uploadedFiles = nextFiles,
+            uploading = if (!ack.ok || ack.done) false else cur.uploading,
+            uploadError = err,
+            lastAckedFileId = ack.fileId,
+            lastAckedChunkIndex = ack.chunkIndex,
+            lastAckOk = ack.ok
+        )
+        return EnvelopeReduction(
+            state.copy(
+                teamCreateState = state.teamCreateState.copy(genesis = next),
+                toastMessage = if (err.isNotBlank()) err else state.toastMessage
+            )
+        )
+    }
+
     fun applyTimeout(state: MuseDeskUiState, expectedGenesisId: String, expectedPhase: AgentGenesisPhase): MuseDeskUiState {
         val cur = state.teamCreateState.genesis
         if (cur.phase != expectedPhase) return state
@@ -206,10 +247,13 @@ object AgentGenesisReducer {
     }
 
     fun clearOnDisconnect(cur: AgentGenesisUiState): AgentGenesisUiState {
-        if (cur.phase == AgentGenesisPhase.IDLE && !cur.cancelling) return cur
+        if (cur.phase == AgentGenesisPhase.IDLE && !cur.cancelling && !cur.uploading) return cur
         return cur.copy(
             phase = if (cur.draft != null) AgentGenesisPhase.READY else AgentGenesisPhase.IDLE,
             cancelling = false,
+            uploading = false,
+            uploadedFiles = cur.uploadedFiles.filter { it.done },
+            uploadError = if (cur.uploading) "主机连接已断开，资料上传已中断" else cur.uploadError,
             error = if (cur.phase == AgentGenesisPhase.RUNNING || cur.phase == AgentGenesisPhase.CONFIRMING) {
                 "主机连接已断开，重连后可重新打开弹窗恢复进度"
             } else cur.error

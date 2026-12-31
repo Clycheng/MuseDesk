@@ -58,7 +58,11 @@ class WorkspaceFilesActions(
                 )
             )
         }
-        return requestList(cleanRoot, pushHistory = false)
+        val listed = requestList(cleanRoot, pushHistory = false)
+        if (uiState.value.isIsolatedTenant && uiState.value.wsState == WsConnState.CONNECTED) {
+            sendWs("fs.shortcuts", "", "", JSONObject())
+        }
+        return listed
     }
 
     fun openDir(path: String): Boolean = if (uiState.value.isSharedMember) false else requestList(path.trim(), pushHistory = true)

@@ -58,7 +58,7 @@ object SearchAndSchedulesHelper {
         "maintenance.config.result" -> HostMaintenanceHelper.reduceMaintenanceEnvelope(state, type, body)
         "node.upgrade.progress" -> NodeUpgradeHelper.reduceNodeUpgradeProgress(state, body)
         "agent.created", "group.created", "group.create.failed" -> TeamCreateHelper.reduceTeamCreateEnvelope(state, type, body)
-        "agent.genesis.event", "agent.genesis.confirmed", "agent.genesis.cancelled" ->
+        "agent.genesis.event", "agent.genesis.confirmed", "agent.genesis.cancelled", "agent.genesis.uploadAck" ->
             AgentGenesisReducer.reduceGenesisEnvelope(state, type, body)
         "task.list.result", "task.upsert.result", "task.updated" ->
             WorkspaceTaskReducer.reduceTaskEnvelope(state, type, body)
@@ -90,7 +90,7 @@ object SearchAndSchedulesHelper {
         "workspace.rules.list.result", "workspace.rules.upsert.result",
         "workspace.rules.setStatus.result", "workspace.rules.delete.result" ->
             WorkspaceRulesReducer.reduceRulesEnvelope(state, type, body)
-        "fs.list.result", "fs.readFile.result" -> WorkspaceFilesReducer.reduceFilesEnvelope(state, type, body)
+        "fs.list.result", "fs.readFile.result", "fs.shortcuts.result" -> WorkspaceFilesReducer.reduceFilesEnvelope(state, type, body)
         "fs.uploadFile.ack", "fs.uploadFile.result" -> WorkspaceUploadReducer.reduceUploadEnvelope(state, type, body)
         "fs.readImage.result" -> MediaAndStepsReducer.reduceFsReadImageResult(state, body)
         "attachment.read.result" -> MediaAndStepsReducer.reduceAttachmentReadResult(state, body)

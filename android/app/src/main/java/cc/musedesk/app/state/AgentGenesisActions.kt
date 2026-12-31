@@ -1,10 +1,14 @@
 package cc.musedesk.app.state
 
+import android.content.Context
+import android.net.Uri
 import cc.musedesk.app.core.AgentGenesisPhase
 import cc.musedesk.app.core.AgentGenesisUiState
 import cc.musedesk.app.core.GENESIS_MAX_PROMPT_CHARS
+import cc.musedesk.app.core.WorkspaceUploadSource
 import cc.musedesk.app.core.WsConnState
 import cc.musedesk.app.core.generateGenesisId
+import cc.musedesk.app.core.isValidGenesisId
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -23,13 +27,37 @@ class AgentGenesisActions(
     private val uiState: MutableStateFlow<MuseDeskUiState>
 ) {
     private var activeTimeoutJob: Job? = null
+    val uploader: GenesisUploadCoordinator = GenesisUploadCoordinator(scope, sendWs, uiState)
 
-    fun cancelAllJobs() { activeTimeoutJob?.cancel(); activeTimeoutJob = null }
+    fun cancelAllJobs() {
+        activeTimeoutJob?.cancel(); activeTimeoutJob = null
+        uploader.cancelAllJobs()
+    }
 
     fun onSettled(type: String) {
         if (!AgentGenesisReducer.isGenesisEnvelope(type)) return
+        if (type == "agent.genesis.uploadAck") {
+            uploader.onUploadAckSettled()
+            return
+        }
         val phase = uiState.value.teamCreateState.genesis.phase
-        if (phase != AgentGenesisPhase.RUNNING && phase != AgentGenesisPhase.CONFIRMING) cancelAllJobs()
+        if (phase != AgentGenesisPhase.RUNNING && phase != AgentGenesisPhase.CONFIRMING) {
+            activeTimeoutJob?.cancel(); activeTimeoutJob = null
+        }
+    }
+
+    fun uploadMaterialFromUri(context: Context, uri: Uri): Boolean = uploader.uploadFromUri(context, uri)
+
+    fun uploadMaterial(source: WorkspaceUploadSource): Boolean = uploader.uploadFile(source)
+
+    fun removeUploadedFile(fileId: String) {
+        val st = uiState.value
+        val cur = st.teamCreateState.genesis
+        if (st.isNonOwner || cur.uploading || (cur.phase != AgentGenesisPhase.IDLE && cur.phase != AgentGenesisPhase.ERROR)) return
+        uiState.update {
+            val g = it.teamCreateState.genesis
+            it.copy(teamCreateState = it.teamCreateState.copy(genesis = g.copy(uploadedFiles = g.uploadedFiles.filterNot { f -> f.fileId == fileId }, uploadError = "")))
+        }
     }
 
     fun openSheet(): Boolean {
@@ -66,18 +94,20 @@ class AgentGenesisActions(
     fun startGenesis(prompt: String, engine: String = ""): Boolean {
         val st = uiState.value
         val cur = st.teamCreateState.genesis
-        if (st.isNonOwner || cur.phase == AgentGenesisPhase.RUNNING || cur.phase == AgentGenesisPhase.CONFIRMING) return false
+        if (st.isNonOwner || cur.uploading || cur.phase == AgentGenesisPhase.RUNNING || cur.phase == AgentGenesisPhase.CONFIRMING) return false
         val cleanPrompt = prompt.trim().take(GENESIS_MAX_PROMPT_CHARS)
-        if (cleanPrompt.isEmpty()) {
-            setGenesisError("请先用一句话描述你想孵化的 AI 员工职责")
+        val readyFileIds = cur.uploadedFiles.filter { it.done }.map { it.fileId }
+        if (cleanPrompt.isEmpty() && readyFileIds.isEmpty()) {
+            setGenesisError("请先描述 AI 员工职责或上传至少一份参考资料")
             return false
         }
         if (st.wsState != WsConnState.CONNECTED) {
             setGenesisError("主机未连接，无法启动 AI 员工孵化")
             return false
         }
-        val gid = generateGenesisId(UUID.randomUUID().toString())
-        val body = AgentGenesisReducer.buildStartBody(gid, cleanPrompt, engine) ?: return false
+        val gid = cur.genesisId.takeIf { isValidGenesisId(it) && readyFileIds.isNotEmpty() }
+            ?: generateGenesisId(UUID.randomUUID().toString())
+        val body = AgentGenesisReducer.buildStartBody(gid, cleanPrompt, engine, readyFileIds) ?: return false
         cancelAllJobs()
         uiState.update {
             it.copy(
