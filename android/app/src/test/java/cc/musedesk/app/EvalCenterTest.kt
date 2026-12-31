@@ -15,10 +15,12 @@ import cc.musedesk.app.core.formatEvalStatusLabel
 import cc.musedesk.app.core.parseEvalRunItem
 import cc.musedesk.app.state.EvalCenterActions
 import cc.musedesk.app.state.EvalCenterReducer
+import cc.musedesk.app.state.MediaAndStepsActions
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.state.SearchAndSchedulesHelper
 import cc.musedesk.app.state.TeamCreateHelper
 import cc.musedesk.app.state.TeamCreateUiState
+import cc.musedesk.app.state.WorkspaceFilesReducer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -227,5 +229,31 @@ class EvalCenterTest {
         assertEquals("驳回", formatEvalStanceLabel("reject"))
         assertEquals("超时", formatEvalStanceLabel("timeout"))
         assertEquals("1 进行中 ›", formatEvalCenterEntryTrailing(EvalCenterUiState(runs = listOf(EvalRunItem("e1", "ws-alpha", topic = "T", status = "running")))))
+    }
+
+    @Test
+    fun filesEnvelopeRoutingCoversAllFiveEvalEventsAndSettlesPendingJobs() {
+        val evalTypes = listOf("eval.list.result", "eval.get.result", "eval.start.result", "eval.started", "eval.completed")
+        for (type in evalTypes) {
+            assertTrue("isEvalEnvelope missing $type", EvalCenterReducer.isEvalEnvelope(type))
+            assertTrue("WorkspaceFilesReducer.isFilesEnvelope missing $type", WorkspaceFilesReducer.isFilesEnvelope(type))
+        }
+        assertFalse(WorkspaceFilesReducer.isFilesEnvelope("eval.unknown"))
+
+        val flow = MutableStateFlow(ownerState())
+        val sent = mutableListOf<String>()
+        val mediaActions = MediaAndStepsActions(
+            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            { type, _, _, _ -> sent.add(type); true },
+            flow
+        )
+        assertTrue(mediaActions.evals.openCenter("ws-alpha"))
+        assertTrue(mediaActions.evals.loadRunDetail("eval_1"))
+        assertTrue(mediaActions.evals.startEval("定价方案", listOf("ag-1")))
+        assertEquals(listOf("eval.list", "eval.get", "eval.start"), sent)
+        mediaActions.onSettled("eval.list.result")
+        mediaActions.onSettled("eval.get.result")
+        mediaActions.onSettled("eval.started")
+        mediaActions.cancelAllJobs()
     }
 }
