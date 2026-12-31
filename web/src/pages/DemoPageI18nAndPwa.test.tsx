@@ -60,6 +60,9 @@ describe('Wave 7W: /demo EN zero-CJK, mobile viewport/IME, and iPhone Safari PWA
     expect(enHtml).toContain('h-[var(--app-vh,100dvh)]');
     expect(enHtml).toContain('text-[16px]');
     expect(enHtml).toContain('safe-pb');
+    expect(enHtml).toContain('hidden shrink-0 md:block');
+    expect(enHtml).toContain('shrink-0 border-t');
+    expect(enHtml).not.toContain('pb-36');
     expect(enHtml).toContain('Back to MuseDesk');
     expect(enHtml).not.toMatch(CJK_RE);
   });

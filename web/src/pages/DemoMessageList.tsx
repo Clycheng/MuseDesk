@@ -23,7 +23,7 @@ export function DemoMessageList({
   pick,
 }: DemoMessageListProps) {
   return (
-    <div className="flex-1 overflow-y-auto px-4 pt-6 pb-36 sm:px-6">
+    <div className="flex-1 overflow-y-auto px-4 pt-6 pb-6 sm:px-6">
       <div className="mx-auto flex max-w-[780px] flex-col gap-3.5">
         {messages.map((m, i) => {
           if (m.from === 'system') {

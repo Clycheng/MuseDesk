@@ -227,7 +227,9 @@ export function DemoPage() {
             </button>
           </div>
 
-          <DynamicIsland authenticated host={host} agents={agents} flashText={flashText} onSwapEngine={handleSwapEngine} />
+          <div className="hidden shrink-0 md:block">
+            <DynamicIsland authenticated host={host} agents={agents} flashText={flashText} onSwapEngine={handleSwapEngine} />
+          </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
             <div className="hidden shrink-0 sm:block">
@@ -290,8 +292,10 @@ export function DemoPage() {
           pick={pick}
         />
 
-        <div className={`absolute bottom-3 left-1/2 z-20 w-[min(780px,calc(100%-24px))] -translate-x-1/2 sm:bottom-4 sm:w-[min(780px,calc(100%-32px))] ${keyboardOpen ? 'pb-0' : 'safe-pb'}`}>
-          <div className="flex items-end gap-2 rounded-[26px] border border-[var(--sep)] bg-[var(--elevated)] p-2 shadow-xl backdrop-blur-2xl">
+        <div
+          className={`shrink-0 border-t border-[var(--sep)] bg-[var(--bg)]/95 px-3 pt-2 pb-3 backdrop-blur-xl sm:px-4 ${keyboardOpen ? '' : 'safe-pb'}`}
+        >
+          <div className="mx-auto flex w-full max-w-[780px] items-end gap-2 rounded-[26px] border border-[var(--sep)] bg-[var(--elevated)] p-2 shadow-xl backdrop-blur-2xl">
             <textarea
               rows={1}
               value={input}
