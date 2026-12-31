@@ -2,7 +2,7 @@ package cc.musedesk.app.state
 
 import cc.musedesk.app.BuildConfig
 import cc.musedesk.app.ServerUrlValidator
-import cc.musedesk.app.core.TeamManagementHelper
+import cc.musedesk.app.core.TEAM_ACCESS_MODE_SHARED_SCOPE
 import cc.musedesk.app.core.UserIdentity
 import cc.musedesk.app.data.AppPreferences
 import cc.musedesk.app.data.MuseDeskApiClient
@@ -23,6 +23,7 @@ class MuseDeskRestActions(
     private val onToast: (String) -> Unit,
     private val onClearActiveHost: () -> Unit = {}
 ) {
+    private val teamAccess = TeamAccessRestActions(scope, api, uiState, onToast)
 
     val hostManage = HostManageActions(
         scope, uiState, api::createPairCode, api::listHosts, api::deleteHost,
@@ -47,13 +48,7 @@ class MuseDeskRestActions(
                 prefs.setAuthToken(res.data.token)
                 res.rawJson?.optJSONObject("user")?.let { prefs.saveCachedUserJson(it) }
                 uiState.update {
-                    it.copy(
-                        serverUrl = cleanUrl,
-                        authToken = res.data.token,
-                        user = res.data.user,
-                        authLoading = false,
-                        authError = ""
-                    )
+                    it.copy(serverUrl = cleanUrl, authToken = res.data.token, user = res.data.user, authLoading = false, authError = "")
                 }
                 refreshHosts(autoConnect = true)
             } else {
@@ -76,13 +71,7 @@ class MuseDeskRestActions(
                 prefs.setAuthToken(res.data.token)
                 res.rawJson?.optJSONObject("user")?.let { prefs.saveCachedUserJson(it) }
                 uiState.update {
-                    it.copy(
-                        serverUrl = cleanUrl,
-                        authToken = res.data.token,
-                        user = res.data.user,
-                        authLoading = false,
-                        authError = ""
-                    )
+                    it.copy(serverUrl = cleanUrl, authToken = res.data.token, user = res.data.user, authLoading = false, authError = "")
                 }
                 refreshHosts(autoConnect = true)
             } else {
@@ -106,12 +95,9 @@ class MuseDeskRestActions(
                 hostsRes.rawJson?.let { prefs.saveCachedHostsJson(it) }
                 uiState.update {
                     it.copy(
-                        serverUrl = cleanUrl,
-                        authToken = accessToken.trim(),
-                        user = UserIdentity("self", "", "自托管用户"),
-                        hosts = hostsRes.data,
-                        authLoading = false,
-                        authError = ""
+                        serverUrl = cleanUrl, authToken = accessToken.trim(),
+                        user = UserIdentity("self", "", "自托管用户"), hosts = hostsRes.data,
+                        authLoading = false, authError = ""
                     )
                 }
                 val target = hostsRes.data.firstOrNull { it.isOnline } ?: hostsRes.data.firstOrNull()
@@ -143,80 +129,26 @@ class MuseDeskRestActions(
             if (res.ok && res.data != null) {
                 res.rawJson?.let { prefs.saveCachedHostsJson(it) }
                 val hosts = res.data
-                val chosenId = when {
-                    hosts.any { it.id == s.activeHostId } -> s.activeHostId
-                    else -> hosts.firstOrNull { it.isOnline }?.id ?: hosts.firstOrNull()?.id.orEmpty()
-                }
+                val chosenId = resolveChosenActiveHostId(hosts, s.activeHostId)
                 uiState.update { it.copy(hosts = hosts, activeHostId = chosenId) }
                 if (autoConnect && chosenId.isNotBlank()) onSelectHost(chosenId)
             }
         }
     }
 
-    fun loadTeamAccess() {
-        val s = uiState.value
-        if (s.activeHostId.isBlank() || s.authToken.isBlank() || s.isNonOwner) return
-        scope.launch {
-            uiState.update { it.copy(teamLoading = true) }
-            val res = api.listTeamAccess(s.serverUrl, s.authToken, s.activeHostId)
-            if (res.ok && res.data != null) {
-                val (invites, members, max) = res.data
-                uiState.update {
-                    it.copy(teamInvites = invites, teamMembers = members, teamMaxMembers = max, teamLoading = false)
-                }
-            } else {
-                uiState.update { it.copy(teamLoading = false, toastMessage = res.error) }
-            }
-        }
-    }
+    fun loadTeamAccess() = teamAccess.loadTeamAccess()
 
     fun createTeamInvite(
         scopeType: String,
         scopeId: String,
         scopeName: String,
-        accessMode: String = cc.musedesk.app.core.TEAM_ACCESS_MODE_SHARED_SCOPE
-    ) {
-        val s = uiState.value
-        if (s.activeHostId.isBlank() || s.authToken.isBlank() || s.isNonOwner) return
-        scope.launch {
-            uiState.update { it.copy(teamLoading = true, lastCreatedInviteUrl = "") }
-            val res = api.createTeamInvite(s.serverUrl, s.authToken, s.activeHostId, scopeType, scopeId, scopeName, accessMode = accessMode)
-            if (res.ok && res.data != null) {
-                uiState.update { it.copy(lastCreatedInviteUrl = res.data.inviteUrl, teamLoading = false, toastMessage = "已生成邀请链接") }
-                loadTeamAccess()
-            } else {
-                uiState.update { it.copy(teamLoading = false, toastMessage = res.error) }
-            }
-        }
-    }
+        accessMode: String = TEAM_ACCESS_MODE_SHARED_SCOPE
+    ) = teamAccess.createTeamInvite(scopeType, scopeId, scopeName, accessMode)
 
-    fun revokeTeamInvite(inviteId: String) {
-        val s = uiState.value
-        if (s.authToken.isBlank() || s.isNonOwner) return
-        scope.launch {
-            val res = api.revokeTeamInvite(s.serverUrl, s.authToken, inviteId)
-            if (res.ok) {
-                onToast("已撤销邀请链接")
-                loadTeamAccess()
-            } else {
-                onToast(res.error)
-            }
-        }
-    }
+    fun revokeTeamInvite(inviteId: String) = teamAccess.revokeTeamInvite(inviteId)
 
-    fun removeTeamMember(memberId: String, wipeTenantData: Boolean = false) {
-        val s = uiState.value
-        if (s.authToken.isBlank() || s.isNonOwner) return
-        scope.launch {
-            val res = api.removeTeamMember(s.serverUrl, s.authToken, memberId, wipeTenantData)
-            if (res.ok) {
-                onToast(if (wipeTenantData) "已移出成员并触发清空其隔离区数据" else "已移出成员并即时断开连接")
-                loadTeamAccess()
-            } else {
-                onToast(res.error)
-            }
-        }
-    }
+    fun removeTeamMember(memberId: String, wipeTenantData: Boolean = false) =
+        teamAccess.removeTeamMember(memberId, wipeTenantData)
 
     fun updateTeamMemberScope(
         memberId: String,
@@ -224,38 +156,7 @@ class MuseDeskRestActions(
         scopeId: String,
         scopeName: String,
         onResult: (ok: Boolean, error: String) -> Unit = { _, _ -> }
-    ) {
-        val s = uiState.value
-        if (s.isNonOwner) {
-            val err = "仅主机所有者可调整成员授权范围"
-            onToast(err)
-            onResult(false, err)
-            return
-        }
-        if (s.authToken.isBlank() || memberId.isBlank()) {
-            onResult(false, "当前会话无效，请重新登录后重试")
-            return
-        }
-        val validationErr = TeamManagementHelper.validateScopeTarget(scopeType, scopeId)
-        if (validationErr != null) {
-            onToast(validationErr)
-            onResult(false, validationErr)
-            return
-        }
-        scope.launch {
-            uiState.update { it.copy(teamLoading = true) }
-            val res = api.updateTeamMemberScope(s.serverUrl, s.authToken, memberId, scopeType, scopeId, scopeName)
-            if (res.ok) {
-                onToast("已更新授权范围，对方将自动重连生效")
-                onResult(true, "")
-                loadTeamAccess()
-            } else {
-                val err = res.error.ifBlank { "更新授权范围失败，请稍后重试" }
-                uiState.update { it.copy(teamLoading = false, toastMessage = err) }
-                onResult(false, err)
-            }
-        }
-    }
+    ) = teamAccess.updateTeamMemberScope(memberId, scopeType, scopeId, scopeName, onResult)
 
     fun checkVersionUpdate(silent: Boolean = false) {
         val s = uiState.value
