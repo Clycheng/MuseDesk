@@ -37,6 +37,7 @@ import cc.musedesk.app.BuildConfig
 import cc.musedesk.app.core.AccountPoolSheetActions
 import cc.musedesk.app.core.ThemeMode
 import cc.musedesk.app.core.WsConnState
+import cc.musedesk.app.state.LocalMediaAndStepsActions
 import cc.musedesk.app.state.MuseDeskUiState
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.InsetGroupedCard
@@ -69,6 +70,7 @@ fun ProfileTabScreen(
     onLogout: () -> Unit
 ) {
     val colors = LocalMuseDeskColors.current
+    val taskActions = LocalMediaAndStepsActions.current?.tasks
     var showHostSheet by remember { mutableStateOf(false) }
     var showTeamSheet by remember { mutableStateOf(false) }
     var showThemeSheet by remember { mutableStateOf(false) }
@@ -235,6 +237,7 @@ fun ProfileTabScreen(
                         onOpenDiagnostics = { showDiagnosticsSheet = true },
                         onOpenSyncVault = { showSyncVaultSheet = true },
                         onOpenCustomEngines = { showCustomEnginesSheet = true },
+                        onOpenTaskBoard = { taskActions?.openBoard(state.selectedWorkspaceId) },
                         onOpenTeam = { showTeamSheet = true }
                     )
                     SettingRow("重新连接当前主机", if (state.wsState == WsConnState.CONNECTED) "在线" else "重连", onClick = onReconnect)
@@ -335,6 +338,9 @@ fun ProfileTabScreen(
     }
     if (showCustomEnginesSheet && !state.isNonOwner) {
         CustomEnginesSheet(state = state, actions = accountPoolActions.customEnginesActions, onDismiss = { showCustomEnginesSheet = false })
+    }
+    if (!state.isNonOwner && state.teamCreateState.tasks.sheetOpen && taskActions != null) {
+        WorkspaceTaskBoardSheet(state = state, actions = taskActions, onDismiss = { taskActions.closeBoard() })
     }
 }
 
