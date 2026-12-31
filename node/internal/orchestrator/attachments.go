@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -299,38 +298,8 @@ func (o *Orchestrator) persistOutgoingImageAttachment(srcPath, name, mime, inlin
 	return meta, preview
 }
 
-var (
-	reMarkdownFileImg = regexp.MustCompile(`!?\[[^\]]*\]\((file://)?(/[^)\s]+?\.(?:png|jpe?g|webp|gif))\)`)
-	rePlainAbsImgPath = regexp.MustCompile(`(?:^|[\s` + "`" + `"'(])(/[^)\s` + "`" + `"']+\.(?:png|jpe?g|webp|gif))`)
-)
-
-func extractLocalImagePaths(text string) []string {
-	if text == "" {
-		return nil
-	}
-	seen := map[string]bool{}
-	var out []string
-	add := func(p string) {
-		p = strings.TrimSpace(p)
-		if p == "" || seen[p] {
-			return
-		}
-		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Size() > 0 && st.Size() <= maxAttachmentBytes {
-			seen[p] = true
-			out = append(out, p)
-		}
-	}
-	for _, m := range reMarkdownFileImg.FindAllStringSubmatch(text, -1) {
-		if len(m) >= 3 {
-			add(m[2])
-		}
-	}
-	for _, m := range rePlainAbsImgPath.FindAllStringSubmatch(text, -1) {
-		if len(m) >= 2 {
-			add(m[1])
-		}
-	}
-	return out
+func (o *Orchestrator) extractSafeTurnImagePaths(threadID, wsPath, text string) []string {
+	return extractSafeLocalImagePaths(text, o.allowedImageRootsForThread(threadID, wsPath), isBlockedImagePath)
 }
 
 func discoverRecentCodexImages(nativeThreadID string, since time.Time) []string {

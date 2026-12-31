@@ -209,10 +209,23 @@ func (b *Bridge) dispatchUnreadFallbackPush(threadID string, entry *unreadFallba
 		tip = fmt.Sprintf("回复 `/switch %d` 切入该会话直接处理，或前往网页端查看", threadIdx)
 	}
 	for _, tg := range targets {
+		ck := chatKey(tg.Channel, tg.ChatID)
+		var firstBatch []outboundMediaItem
+		var mediaHint string
+		if !entry.isPermission && rawBody != "" {
+			firstBatch, mediaHint = b.preparePagedMediaForChat(ck, threadID, rawBody, nil)
+		}
 		summaryBlock := ""
 		if rawBody != "" {
-			summaryBlock = "\n\n" + b.prepareOutboundTextForThread(chatKey(tg.Channel, tg.ChatID), threadID, rawBody)
+			summaryBlock = "\n\n" + b.prepareOutboundTextForThread(ck, threadID, rawBody)
 		}
-		b.sendReply(tg, title, fmt.Sprintf("%s%s\n\n%s", header, summaryBlock, tip))
+		msg := fmt.Sprintf("%s%s\n\n%s", header, summaryBlock, tip)
+		if mediaHint != "" {
+			msg += "\n\n" + mediaHint
+		}
+		b.sendReply(tg, title, msg)
+		if len(firstBatch) > 0 {
+			b.sendMediaItems(tg, firstBatch)
+		}
 	}
 }

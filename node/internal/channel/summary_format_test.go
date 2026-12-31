@@ -229,7 +229,7 @@ func TestBridgeSummaryOutboundAttachmentsAndMoreCommand(t *testing.T) {
 	if !strings.Contains(summaryMsg.text, "回复 /more 或前往 https://app.musedesk.cc") {
 		t.Fatalf("expected /more + normalized webURL footer, got %q", summaryMsg.text)
 	}
-	if mediaMsg.path != imgPath {
+	if evalChannelRealOrClean(mediaMsg.path) != evalChannelRealOrClean(imgPath) {
 		t.Fatalf("expected file:// attachment inside collapsed details to still be sent, got %+v", mediaMsg)
 	}
 

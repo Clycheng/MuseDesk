@@ -287,7 +287,11 @@ func TestRoundTripEngineWatermarkAttachmentsAndSmartSkills(t *testing.T) {
 func TestOutgoingAIImageAttachmentAndReadRPC(t *testing.T) {
 	home := t.TempDir()
 	dataDir := filepath.Join(home, ".musedesk", "data")
-	genImg := filepath.Join(home, "mockup.png")
+	genDir := filepath.Join(home, ".musedesk", "general")
+	if err := os.MkdirAll(genDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	genImg := filepath.Join(genDir, "mockup.png")
 	pngBytes := []byte("\x89PNG\r\n\x1a\nfake-generated-mockup")
 	if err := os.WriteFile(genImg, pngBytes, 0o644); err != nil {
 		t.Fatal(err)
