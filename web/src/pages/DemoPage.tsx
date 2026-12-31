@@ -1,19 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowUp, FileDiff, MoreHorizontal } from 'lucide-react';
+import type { ShowcaseTabId } from '@/components/landing/showcaseData';
 import { copyTextWithFallback } from '@/lib/contact';
+import { useT } from '@/lib/i18n';
 import { useImeGuard } from '@/lib/imeGuard';
 import { useMobileViewport } from '@/lib/useMobileViewport';
-import { AgentAvatar, GroupAvatar } from '@/components/Avatar';
-import { DynamicIsland } from '@/components/DynamicIsland';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import type { Agent, EngineKey, Host, Skill, Thread } from '@/types/musedesk';
+import { DemoComposerBar, DemoHeaderBar } from './DemoChromeParts';
 import { DemoMessageList } from './DemoMessageList';
 import { DemoOverlays } from './DemoOverlays';
 import { DemoSidebar } from './DemoSidebar';
 import { getDemoScenarioSeed } from './demoScenarioData';
-import type { ShowcaseTabId } from '@/components/landing/showcaseData';
-import { useT } from '@/lib/i18n';
-import type { Agent, EngineKey, Host, Skill, Thread } from '@/types/musedesk';
 
 export function DemoPage() {
   const { t, pick, locale } = useT();
@@ -41,9 +37,7 @@ export function DemoPage() {
   const flashTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!userPickedScenarioRef.current) {
-      setScenario(isZh ? 'business' : 'engineering');
-    }
+    if (!userPickedScenarioRef.current) setScenario(isZh ? 'business' : 'engineering');
   }, [isZh]);
 
   useEffect(() => {
@@ -126,9 +120,7 @@ export function DemoPage() {
           ? {
               ...item,
               messages: [
-                ...item.messages.map((m, i) =>
-                  i === idx && m.approval ? { ...m, approval: { ...m.approval, done: true } } : m,
-                ),
+                ...item.messages.map((m, i) => (i === idx && m.approval ? { ...m, approval: { ...m.approval, done: true } } : m)),
                 {
                   id: `ap_${Date.now()}`,
                   from: 'a2',
@@ -150,8 +142,7 @@ export function DemoPage() {
   };
 
   const handleCopyMessage = async (msgId: string, text: string) => {
-    const ok = await copyTextWithFallback(text);
-    if (!ok) return;
+    if (!(await copyTextWithFallback(text))) return;
     setCopiedMsgId(msgId);
     flash(pick('已复制定稿内容', 'Copied final deliverable'));
     window.setTimeout(() => setCopiedMsgId(null), 1800);
@@ -164,191 +155,35 @@ export function DemoPage() {
       className="relative grid h-[var(--app-vh,100dvh)] grid-cols-1 overflow-hidden bg-[var(--bg)] text-[var(--ink)] md:grid-cols-[300px_minmax(0,1fr)]"
     >
       <DemoSidebar
-        isZh={isZh}
-        host={host}
-        agents={agents}
-        threads={threads}
-        skills={skills}
-        activeId={activeId}
-        agentById={agentById}
-        onSelectThread={setActiveId}
-        onOpenAgentModal={() => setAgentModal(true)}
-        onOpenSkillsModal={() => setSkillsModal(true)}
-        t={t}
-        pick={pick}
+        isZh={isZh} host={host} agents={agents} threads={threads} skills={skills} activeId={activeId}
+        agentById={agentById} onSelectThread={setActiveId} onOpenAgentModal={() => setAgentModal(true)}
+        onOpenSkillsModal={() => setSkillsModal(true)} t={t} pick={pick}
       />
 
       <main className="relative flex min-h-0 min-w-0 flex-col">
-        <header className="relative z-30 flex h-16 shrink-0 items-center gap-2 border-b border-[var(--sep)] bg-[var(--surface)] px-3 backdrop-blur-2xl sm:gap-3 sm:px-5">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <span className="shrink-0">
-              {activeThread.type === 'group' ? (
-                <GroupAvatar threadId={activeThread.id} members={activeThread.members.map((id) => agentById(id)).filter(Boolean) as Agent[]} fallbackName={activeThread.name} size={34} />
-              ) : (
-                <AgentAvatar name={agentById(activeThread.agentId)?.name || 'A'} grad={agentById(activeThread.agentId)?.grad || 0} size={34} />
-              )}
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[15px] font-semibold">
-                {activeThread.type === 'group' ? activeThread.name : agentById(activeThread.agentId)?.name}
-              </div>
-              <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
-                {activeThread.type === 'group'
-                  ? pick(`${activeThread.members.length} 位成员 · 独立空间协作`, `${activeThread.members.length} members · isolated workspace`)
-                  : `${agentById(activeThread.agentId)?.role} · ${agentById(activeThread.agentId)?.engine}`}
-              </div>
-            </div>
-          </div>
-
-          <div role="tablist" aria-label={pick('切换体验场景', 'Switch demo scenario')} className="hidden items-center gap-1 rounded-full bg-[var(--fill-2)] p-0.5 lg:inline-flex">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={scenario === 'business'}
-              data-track="cta_showcase_tab_a"
-              onClick={() => selectScenario('business')}
-              className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-                scenario === 'business' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
-              }`}
-            >
-              {pick('商业决策与内容组', 'Business & Content')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={scenario === 'engineering'}
-              data-track="cta_showcase_tab_b"
-              onClick={() => selectScenario('engineering')}
-              className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-                scenario === 'engineering' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
-              }`}
-            >
-              {pick('研发交付示例', 'Engineering Example')}
-            </button>
-          </div>
-
-          <div className="hidden shrink-0 md:block">
-            <DynamicIsland authenticated host={host} agents={agents} flashText={flashText} onSwapEngine={handleSwapEngine} />
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <div className="hidden shrink-0 sm:block">
-              <LanguageSwitcher iconOnly />
-            </div>
-            <Link to="/app" className="inline-flex h-11 shrink-0 items-center rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold whitespace-nowrap text-white shadow-sm sm:h-8 sm:px-3">
-              {t('nav.openApp')}
-            </Link>
-            <button
-              type="button"
-              onClick={() => setDiffOpen(true)}
-              className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold whitespace-nowrap sm:h-8 sm:px-2 xl:px-2.5"
-              aria-label={pick('产出文件', 'Files')}
-            >
-              <FileDiff size={14} className="shrink-0 text-[#34c759]" />
-              <span className="hidden xl:inline">{pick('产出文件', 'Files')}</span>
-              <span className="inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10.5px] font-semibold text-white">
-                {activeThread.changes}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] whitespace-nowrap sm:h-8 sm:w-8"
-              aria-label={pick('详情', 'Details')}
-            >
-              <MoreHorizontal size={16} />
-            </button>
-          </div>
-        </header>
-
-        <div className="flex items-center justify-center gap-1.5 border-b border-[var(--sep)] bg-[var(--surface)] px-3 py-2 lg:hidden">
-          <button
-            type="button"
-            onClick={() => selectScenario('business')}
-            className={`min-h-[44px] rounded-full px-3.5 py-1.5 text-xs font-semibold sm:min-h-0 sm:py-1 ${
-              scenario === 'business' ? 'bg-[var(--accent)] text-white' : 'bg-[var(--fill-2)] text-[var(--ink-2)]'
-            }`}
-          >
-            {pick('商业决策与内容组', 'Business & Content')}
-          </button>
-          <button
-            type="button"
-            onClick={() => selectScenario('engineering')}
-            className={`min-h-[44px] rounded-full px-3.5 py-1.5 text-xs font-semibold sm:min-h-0 sm:py-1 ${
-              scenario === 'engineering' ? 'bg-[var(--accent)] text-white' : 'bg-[var(--fill-2)] text-[var(--ink-2)]'
-            }`}
-          >
-            {pick('研发交付示例', 'Engineering Example')}
-          </button>
-        </div>
-
-        <DemoMessageList
-          messages={activeThread.messages}
-          approvalMeta={seed.approvalMeta}
-          copiedMsgId={copiedMsgId}
-          agentById={agentById}
-          onCopyMessage={handleCopyMessage}
-          onApprove={handleApprove}
-          pick={pick}
+        <DemoHeaderBar
+          host={host} agents={agents} activeThread={activeThread} scenario={scenario} flashText={flashText}
+          agentById={agentById} onSelectScenario={selectScenario} onSwapEngine={handleSwapEngine}
+          onOpenDiff={() => setDiffOpen(true)} onOpenSettings={() => setSettingsOpen(true)} t={t} pick={pick}
         />
 
-        <div
-          className={`shrink-0 border-t border-[var(--sep)] bg-[var(--bg)]/95 px-3 pt-2 pb-3 backdrop-blur-xl sm:px-4 ${keyboardOpen ? '' : 'safe-pb'}`}
-        >
-          <div className="mx-auto flex w-full max-w-[780px] items-end gap-2 rounded-[26px] border border-[var(--sep)] bg-[var(--elevated)] p-2 shadow-xl backdrop-blur-2xl">
-            <textarea
-              rows={1}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onCompositionStart={ime.onCompositionStart}
-              onCompositionEnd={ime.onCompositionEnd}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  if (ime.shouldSuppressConfirmKey(e)) return;
-                  e.preventDefault();
-                  handleSend();
-                }
-              }}
-              placeholder={pick('发一条派活消息试试效果…', 'Send a demo task to try it out…')}
-              className="max-h-36 min-w-0 flex-1 resize-none bg-transparent px-3 py-2 text-[16px] outline-none sm:py-1.5 sm:text-[15px]"
-            />
-            <button
-              type="button"
-              onClick={handleSend}
-              className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full sm:h-8.5 sm:w-8.5 ${
-                input.trim() ? 'bg-[var(--accent)] text-white' : 'bg-[var(--fill)] text-[var(--ink-3)]'
-              }`}
-              aria-label={pick('发送', 'Send')}
-            >
-              <ArrowUp size={17} />
-            </button>
-          </div>
-        </div>
+        <DemoMessageList
+          messages={activeThread.messages} approvalMeta={seed.approvalMeta} copiedMsgId={copiedMsgId}
+          agentById={agentById} onCopyMessage={handleCopyMessage} onApprove={handleApprove} pick={pick}
+        />
+
+        <DemoComposerBar
+          input={input} onChangeInput={setInput} onSend={handleSend} keyboardOpen={keyboardOpen} ime={ime} pick={pick}
+        />
       </main>
 
       <DemoOverlays
-        host={host}
-        agents={agents}
-        threads={threads}
-        activeThread={activeThread}
-        skills={skills}
-        diff={seed.diff}
-        agentModal={agentModal}
-        groupModal={groupModal}
-        skillsModal={skillsModal}
-        settingsOpen={settingsOpen}
-        diffOpen={diffOpen}
-        onCloseAgentModal={() => setAgentModal(false)}
-        onCloseGroupModal={() => setGroupModal(false)}
-        onCloseSkillsModal={() => setSkillsModal(false)}
-        onCloseSettings={() => setSettingsOpen(false)}
-        onCloseDiff={() => setDiffOpen(false)}
-        setAgents={setAgents}
-        setThreads={setThreads}
-        setSkills={setSkills}
-        setActiveId={setActiveId}
-        flash={flash}
-        pick={pick}
+        host={host} agents={agents} threads={threads} activeThread={activeThread} skills={skills} diff={seed.diff}
+        agentModal={agentModal} groupModal={groupModal} skillsModal={skillsModal} settingsOpen={settingsOpen}
+        diffOpen={diffOpen} onCloseAgentModal={() => setAgentModal(false)} onCloseGroupModal={() => setGroupModal(false)}
+        onCloseSkillsModal={() => setSkillsModal(false)} onCloseSettings={() => setSettingsOpen(false)}
+        onCloseDiff={() => setDiffOpen(false)} setAgents={setAgents} setThreads={setThreads} setSkills={setSkills}
+        setActiveId={setActiveId} flash={flash} pick={pick}
       />
     </div>
   );
