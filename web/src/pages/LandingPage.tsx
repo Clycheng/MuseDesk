@@ -34,8 +34,8 @@ export function LandingPage({ locale }: LandingPageProps = {}) {
   useEffect(() => {
     if (typeof document === 'undefined') return;
     document.title = isZh
-      ? 'MuseDesk — 出门发微信改代码，公司私活不串号'
-      : 'MuseDesk — One Local Workspace for Claude Code & Codex';
+      ? 'MuseDesk — 把复杂工作，交给本地 AI 团队自动跑'
+      : 'MuseDesk — Run your local AI team on autopilot';
     document.documentElement.lang = effectiveLocale;
   }, [effectiveLocale, isZh]);
 
@@ -71,8 +71,8 @@ export function LandingPage({ locale }: LandingPageProps = {}) {
               }`}
             >
               {isZh
-                ? '出门发微信改代码，公司私活不串号'
-                : 'One local workspace for Claude Code & Codex.'}
+                ? '把复杂工作，交给本地 AI 团队自动跑'
+                : 'Run your local AI team on autopilot.'}
             </h1>
             <p
               className={`mx-auto mt-4 text-[16px] leading-relaxed text-[var(--ink-2)] sm:text-[17px] ${
@@ -80,8 +80,8 @@ export function LandingPage({ locale }: LandingPageProps = {}) {
               }`}
             >
               {isZh
-                ? '装在自己电脑上，Claude 撞限流随时切 Codex 接着写。'
-                : 'Switch mid-task when you hit a 5-hour rate limit, and keep work & personal accounts in separate local databases.'}
+                ? '多模型混编不失忆，电脑自动跑流程，手机和微信随时拍板。'
+                : 'Mix Claude Code, Codex, and API models in one local workspace, and approve key steps from your phone.'}
             </p>
 
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">

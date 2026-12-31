@@ -26,7 +26,7 @@ export function resolveNextCapabilityTab(current: CapabilityTab, key: string): C
 }
 
 export function TeamCapabilitiesStage({ initialTab = 'group' }: { initialTab?: CapabilityTab } = {}) {
-  const { pick } = useT();
+  const { pick, locale } = useT();
   const [tab, setTab] = useState<CapabilityTab>(initialTab);
   const [selectedWsIdx, setSelectedWsIdx] = useState(0);
   const [selectedEngine, setSelectedEngine] = useState<EngineKey>('Codex');
@@ -287,12 +287,21 @@ export function TeamCapabilitiesStage({ initialTab = 'group' }: { initialTab?: C
             </div>
           )}
 
-          <div className="mt-5 flex items-center justify-between border-t border-[var(--sep)] pt-3 text-xs">
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--sep)] pt-3 text-xs">
             <span className="text-[var(--ink-3)]">{pick('所有功能均在真实工作台内可用', 'All flows available in the real workbench')}</span>
-            <Link to="/demo" className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] hover:underline underline-offset-4">
-              <span>{pick('去浏览器试试', 'Try in browser')}</span>
-              <ArrowRight size={13} />
-            </Link>
+            <div className="flex flex-wrap items-center gap-4">
+              <Link
+                to={locale === 'zh-CN' ? '/zh/use-cases' : '/use-cases'}
+                data-testid="landing-use-cases-link"
+                className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] hover:underline underline-offset-4"
+              >
+                <span>{pick('查看 9 大特性与使用场景 →', 'Explore all 9 capabilities & workflows →')}</span>
+              </Link>
+              <Link to="/demo" className="inline-flex items-center gap-1 font-semibold text-[var(--ink-2)] hover:text-[var(--ink)] hover:underline underline-offset-4">
+                <span>{pick('去浏览器试试', 'Try in browser')}</span>
+                <ArrowRight size={13} />
+              </Link>
+            </div>
           </div>
         </div>
       </div>

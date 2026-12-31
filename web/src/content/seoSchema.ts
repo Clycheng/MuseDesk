@@ -6,15 +6,15 @@ export const OG_DEFAULT_IMAGE = `${SITE_ORIGIN}/og-default.png`;
 export const HOME_SEO_META: Record<'/' | '/zh', { locale: SeoLocale; title: string; description: string }> = {
   '/': {
     locale: 'en',
-    title: 'MuseDesk — One Local Workspace for Claude Code & Codex',
+    title: 'MuseDesk — Run your local AI team on autopilot',
     description:
-      'Switch mid-task when you hit a 5-hour rate limit, and keep work & personal accounts in separate local databases. Source-available (PolyForm NC 1.0), local-first.',
+      'Mix Claude Code, Codex, and API models in one local workspace, run automated workflows on your machine, and approve key steps from your phone.',
   },
   '/zh': {
     locale: 'zh-CN',
-    title: 'MuseDesk — 出门发微信改代码，公司私活不串号',
+    title: 'MuseDesk — 把复杂工作，交给本地 AI 团队自动跑',
     description:
-      '装在自己电脑上，Claude 撞限流随时切 Codex 接着写；公司与个人项目独立本地库隔离，手机与微信远程审批，代码和记录不上传。',
+      '多模型混编不失忆，电脑自动跑流程，手机和微信随时拍板。源码公开（PolyForm NC 1.0），数据与密钥始终留在本机。',
   },
 };
 
@@ -25,16 +25,16 @@ export const SHOWCASE_SEO_META: Record<
   '/use-cases': {
     locale: 'en',
     alternatePath: '/zh/use-cases',
-    title: 'MuseDesk Use Cases: Rate-Limit Handoff, Work/Personal DB Isolation & Mobile Approvals',
+    title: 'MuseDesk Use Cases: 9 Core Capabilities Mapped to Daily Work',
     description:
-      '3 daily local-first AI coding workflows shown directly: switch Claude Code to Codex mid-thread, isolate work and personal SQLite databases, and approve diffs from your phone.',
+      'Explore 9 core local-first capabilities: AI teams, automated pipelines, A2A cross-group relays, shared context, multi-engine switching, multi-device sync, isolated spaces, schedules, and auto cleanup.',
   },
   '/zh/use-cases': {
     locale: 'zh-CN',
     alternatePath: '/use-cases',
-    title: 'MuseDesk 真实使用场景：限流切 Codex、双号独立库与微信手机审批',
+    title: 'MuseDesk 9 大核心特性与日常使用场景',
     description:
-      '3 个高频实战场景直接看画面：撞 5 小时限流同对话切 Codex、公司号与私活独立分库防串号、出门发微信语音改代码并手机一键确认。',
+      '按场景看清 MuseDesk 9 大核心特性：AI 团队分工、自动化流程、A2A 跨群接力、共享上下文、多 AI 引擎混编、多端同步、多空间隔离、定时巡检与本机自动清理。',
   },
   '/vs': {
     locale: 'en',
