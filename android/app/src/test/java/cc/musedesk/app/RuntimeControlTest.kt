@@ -254,4 +254,26 @@ class RuntimeControlTest {
         assertEquals(WorkflowRelayHelper.RUN_MODE_EXECUTION, flow.value.threads.first { it.id == "g1" }.runMode)
         assertFalse(actions.switchGroupToExecutionAndContinue("g1", 1500L))
     }
+
+    @Test
+    fun shouldMountRuntimeOrRelayBannerCoversDmFreeGroupWorkflowGroupAndNonOwner() {
+        val dmStalled = ThreadSummary(id = "d1", type = "dm", name = "助手", runStatus = "stalled")
+        val freeApproval = baseGroup(id = "g1", runStatus = "awaiting_approval")
+        val wfStopped = baseGroup(id = "g2", runStatus = "user_stopped", workflow = WorkflowOverview(status = "blocked"))
+        val freeCheckpoint = baseGroup(id = "g3", runStatus = "idle", relayCheckpointPaused = true)
+        val idleDm = ThreadSummary(id = "d2", type = "dm", name = "空闲", runStatus = "idle")
+        val runningGroup = baseGroup(id = "g4", runStatus = "running")
+
+        assertTrue(WorkflowRelayHelper.shouldMountRuntimeOrRelayBanner(dmStalled, isNonOwner = false))
+        assertTrue(WorkflowRelayHelper.shouldMountRuntimeOrRelayBanner(freeApproval, isNonOwner = false))
+        assertTrue(WorkflowRelayHelper.shouldMountRuntimeOrRelayBanner(wfStopped, isNonOwner = false))
+        assertTrue(WorkflowRelayHelper.shouldMountRuntimeOrRelayBanner(freeCheckpoint, isNonOwner = false))
+
+        assertFalse(WorkflowRelayHelper.shouldMountRuntimeOrRelayBanner(idleDm, isNonOwner = false))
+        assertFalse(WorkflowRelayHelper.shouldMountRuntimeOrRelayBanner(runningGroup, isNonOwner = false))
+        assertFalse(WorkflowRelayHelper.shouldMountRuntimeOrRelayBanner(dmStalled, isNonOwner = true))
+        assertFalse(WorkflowRelayHelper.shouldMountRuntimeOrRelayBanner(freeApproval, isNonOwner = true))
+        assertFalse(WorkflowRelayHelper.shouldMountRuntimeOrRelayBanner(wfStopped, isNonOwner = true))
+        assertFalse(WorkflowRelayHelper.shouldMountRuntimeOrRelayBanner(freeCheckpoint, isNonOwner = true))
+    }
 }

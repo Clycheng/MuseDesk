@@ -83,7 +83,7 @@ fun RelayCheckpointBanner(thread: ThreadSummary, isNonOwner: Boolean, isConnecte
         HairlineDivider()
         return
     }
-    if (!thread.relayCheckpointPaused && WorkflowRelayHelper.isRecoverableRunStatus(thread.runStatus)) {
+    if (WorkflowRelayHelper.isRecoverableRunStatus(thread.runStatus)) {
         ThreadRuntimeBanner(thread = thread, isConnected = isConnected)
     }
 }

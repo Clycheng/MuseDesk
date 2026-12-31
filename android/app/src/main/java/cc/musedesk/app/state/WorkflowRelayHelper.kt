@@ -135,6 +135,11 @@ object WorkflowRelayHelper {
         if (raw.trim().equals(RUN_MODE_EXECUTION, ignoreCase = true)) RUN_MODE_EXECUTION else RUN_MODE_DISCUSSION
     fun isValidRuntimeResumeAction(action: String): Boolean = action.trim().lowercase() in VALID_RUNTIME_RESUME_ACTIONS
     fun isRecoverableRunStatus(status: String): Boolean = status.trim().lowercase() in RECOVERABLE_RUN_STATUSES
+    fun shouldMountRuntimeOrRelayBanner(thread: ThreadSummary, isNonOwner: Boolean): Boolean {
+        if (isNonOwner) return false
+        val isFreeGroupCheckpoint = thread.type == "group" && thread.workflow == null && thread.relayCheckpointPaused
+        return isFreeGroupCheckpoint || isRecoverableRunStatus(thread.runStatus)
+    }
     fun canForceStop(thread: ThreadSummary): Boolean =
         thread.runStatus.trim().lowercase() in setOf("running", "stalled", "awaiting_approval") ||
             thread.typingAgentIds.isNotEmpty() ||

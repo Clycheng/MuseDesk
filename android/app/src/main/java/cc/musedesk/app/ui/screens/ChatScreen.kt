@@ -182,7 +182,8 @@ fun ChatScreen(
             WsStatusSlimBar(state.wsState, state.wsNotice, onReconnect)
             if (thread.type == "group" && thread.workflow != null) {
                 WorkflowProgressStrip(thread.workflow, agentNames, thread.id, state.isSharedMember, state.wsState == cc.musedesk.app.core.WsConnState.CONNECTED)
-            } else if (thread.type == "group" && thread.relayCheckpointPaused && !state.isNonOwner) {
+            }
+            if (cc.musedesk.app.state.WorkflowRelayHelper.shouldMountRuntimeOrRelayBanner(thread, state.isNonOwner)) {
                 RelayCheckpointBanner(thread, state.isNonOwner, state.wsState == cc.musedesk.app.core.WsConnState.CONNECTED)
             }
 
