@@ -12,7 +12,7 @@ import {
   hasBroadcastAllInInput,
   matchesMentionAllQuery,
 } from '@/features/chat/mentionComposer';
-import { MentionMirrorTextarea } from '@/features/chat/MentionMirrorTextarea';
+import { MentionMirrorTextarea, isImeComposingKeyEvent } from '@/features/chat/MentionMirrorTextarea';
 import { ComposerAttachmentStrip } from '@/features/composer/ComposerAttachmentStrip';
 import { ComposerPopovers } from '@/features/composer/ComposerPopovers';
 import { ComposerQueueBar } from '@/features/composer/ComposerQueueBar';
@@ -334,6 +334,7 @@ export function ChatComposer({
               }
             }}
             onKeyDown={(e) => {
+              const imeComposing = isImeComposingKeyEvent(e);
               if (mentionOpen && totalMentionItems > 0) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
@@ -345,7 +346,7 @@ export function ChatComposer({
                   setMentionIndex((i) => (i - 1 + totalMentionItems) % totalMentionItems);
                   return;
                 }
-                if ((e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
+                if ((e.key === 'Enter' || e.key === 'Tab') && !imeComposing) {
                   e.preventDefault();
                   const clamped = Math.min(mentionIndex, totalMentionItems - 1);
                   if (showMentionAll && clamped === 0) {
@@ -362,7 +363,7 @@ export function ChatComposer({
                   return;
                 }
               }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !e.shiftKey && !imeComposing) {
                 e.preventDefault();
                 onSend();
               }

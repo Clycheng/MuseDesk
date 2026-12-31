@@ -20,6 +20,47 @@ const SHARED_TEXT_CLASSES =
 
 const ATOMIC_KEYS = new Set<AtomicMentionKey>(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight']);
 
+export const IME_POST_COMPOSITION_GUARD_MS = 120;
+
+export interface ImeKeyEventLike {
+  key: string;
+  keyCode?: number;
+  isComposing?: boolean;
+  nativeEvent?: {
+    keyCode?: number;
+    isComposing?: boolean;
+  };
+}
+
+export interface ImeConfirmKeyCheck {
+  key: string;
+  keyCode?: number;
+  isComposing?: boolean;
+  composingRef: boolean;
+  lastCompositionEndAt: number;
+  now: number;
+}
+
+export function isImeComposingKeyEvent(e: ImeKeyEventLike): boolean {
+  const isComposing = e.nativeEvent?.isComposing ?? e.isComposing;
+  const keyCode = e.nativeEvent?.keyCode ?? e.keyCode;
+  return isComposing === true || keyCode === 229 || e.key === 'Process';
+}
+
+export function shouldSuppressImeConfirmKey(check: ImeConfirmKeyCheck): boolean {
+  if (check.composingRef) return true;
+  if (isImeComposingKeyEvent(check)) return true;
+  if (
+    (check.key === 'Enter' || check.key === 'Tab') &&
+    check.lastCompositionEndAt > 0 &&
+    check.now - check.lastCompositionEndAt >= 0 &&
+    check.now - check.lastCompositionEndAt < IME_POST_COMPOSITION_GUARD_MS
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export interface MentionMirrorTextareaProps {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   value: string;
@@ -49,6 +90,7 @@ export function MentionMirrorTextarea({
 }: MentionMirrorTextareaProps) {
   const mirrorRef = useRef<HTMLDivElement>(null);
   const composingRef = useRef(false);
+  const lastCompositionEndAtRef = useRef(0);
   const [isComposing, setIsComposing] = useState(false);
 
   const ranges = useMemo(
@@ -124,10 +166,12 @@ export function MentionMirrorTextarea({
         onScroll={syncScroll}
         onCompositionStart={() => {
           composingRef.current = true;
+          lastCompositionEndAtRef.current = 0;
           setIsComposing(true);
         }}
         onCompositionEnd={(e) => {
           composingRef.current = false;
+          lastCompositionEndAtRef.current = Date.now();
           setIsComposing(false);
           onSelectionChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
         }}
@@ -139,15 +183,27 @@ export function MentionMirrorTextarea({
           onSelectionChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
         }}
         onKeyUp={(e) => {
-          if (composingRef.current || e.nativeEvent.isComposing) return;
+          if (composingRef.current || isImeComposingKeyEvent(e)) return;
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
             onSelectionChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
           }
         }}
         onKeyDown={(e) => {
+          if (
+            shouldSuppressImeConfirmKey({
+              key: e.key,
+              keyCode: e.nativeEvent?.keyCode,
+              isComposing: e.nativeEvent?.isComposing,
+              composingRef: composingRef.current,
+              lastCompositionEndAt: lastCompositionEndAtRef.current,
+              now: Date.now(),
+            })
+          ) {
+            return;
+          }
           onKeyDown?.(e);
           if (e.defaultPrevented) return;
-          if (!enabled || composingRef.current || e.nativeEvent.isComposing) return;
+          if (!enabled) return;
           if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
           if (!ATOMIC_KEYS.has(e.key as AtomicMentionKey)) return;
 
