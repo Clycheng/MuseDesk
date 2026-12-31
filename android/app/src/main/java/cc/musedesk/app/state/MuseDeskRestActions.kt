@@ -20,8 +20,16 @@ class MuseDeskRestActions(
     private val prefs: AppPreferences,
     private val uiState: MutableStateFlow<MuseDeskUiState>,
     private val onSelectHost: (String) -> Unit,
-    private val onToast: (String) -> Unit
+    private val onToast: (String) -> Unit,
+    private val onClearActiveHost: () -> Unit = {}
 ) {
+
+    val hostManage = HostManageActions(
+        scope, uiState, api::createPairCode, api::listHosts, api::deleteHost,
+        prefs::saveCachedHostsJson, prefs::clearHostCache, prefs::setActiveHostId,
+        onSelectHost, onClearActiveHost, onToast
+    )
+    fun cancelHostManageJobs() = hostManage.cancelPairPolling()
 
     fun loginWithEmail(serverUrl: String, email: String, password: String) {
         val cleanUrl = ServerUrlValidator.toApiBaseUrl(serverUrl)

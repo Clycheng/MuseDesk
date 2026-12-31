@@ -1,7 +1,9 @@
 package cc.musedesk.app.data
 
 import cc.musedesk.app.ServerUrlValidator
+import cc.musedesk.app.core.HostManageHelpers
 import cc.musedesk.app.core.HostSummary
+import cc.musedesk.app.core.PairCodeInfo
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.TeamInviteItem
 import cc.musedesk.app.core.TeamManagementHelper
@@ -85,6 +87,20 @@ class MuseDeskApiClient(
         val res = executeJson(serverUrl, "/api/hosts", "GET", token, null)
         if (!res.ok || res.rawJson == null) return ApiCallResult(false, res.statusCode, error = res.error)
         return ApiCallResult(true, res.statusCode, ProtocolParser.parseHostsList(res.rawJson), res.rawJson)
+    }
+
+    suspend fun createPairCode(serverUrl: String, token: String): ApiCallResult<PairCodeInfo> {
+        val res = executeJson(serverUrl, "/api/hosts/pair-code", "POST", token, JSONObject())
+        if (!res.ok || res.rawJson == null) return ApiCallResult(false, res.statusCode, error = res.error)
+        val info = HostManageHelpers.parsePairCodeResponse(res.rawJson, serverUrl)
+            ?: return ApiCallResult(false, res.statusCode, error = "服务器未返回有效配对码")
+        return ApiCallResult(true, res.statusCode, info, res.rawJson)
+    }
+
+    suspend fun deleteHost(serverUrl: String, token: String, hostId: String): ApiCallResult<Boolean> {
+        val enc = URLEncoder.encode(hostId, Charsets.UTF_8.name())
+        val res = executeJson(serverUrl, "/api/hosts/$enc", "DELETE", token, null)
+        return ApiCallResult(res.ok, res.statusCode, res.ok, res.rawJson, res.error)
     }
 
     suspend fun fetchLatestVersion(serverUrl: String): ApiCallResult<String> {

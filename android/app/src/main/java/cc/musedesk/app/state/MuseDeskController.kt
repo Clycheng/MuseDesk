@@ -59,13 +59,14 @@ class MuseDeskController(
         onStateChanged = { conn, notice -> scope.launch { handleWsState(conn, notice) } }
     )
 
-    private val rest = MuseDeskRestActions(
+    internal val rest = MuseDeskRestActions(
         scope = scope,
         api = api,
         prefs = prefs,
         uiState = _uiState,
         onSelectHost = ::selectHost,
-        onToast = ::showToast
+        onToast = ::showToast,
+        onClearActiveHost = ::clearActiveHostConnection
     )
     private val searchSchedules = SearchAndSchedulesActions(scope, wsClient::send, _uiState, ::showToast)
     private val docsActions = WorkspaceDocsActions(scope, wsClient::send, _uiState)
@@ -301,8 +302,9 @@ class MuseDeskController(
 
     private fun cancelAllActionJobs(includeNodeUpgrade: Boolean) {
         searchSchedules.cancelAllJobs(); docsActions.cancelAllJobs(); maintenanceActions.cancelJob(); teamCreateActions.cancelJob(); memoryActions.cancelJobs(); diffActions.cancelAllJobs(); accountPoolActions.cancelAllJobs(); rulesActions.cancelAllJobs(); filesActions.cancelAllJobs(); workspaceConfigActions.cancelAllJobs(); cancelWsCreateJob()
-        if (includeNodeUpgrade) nodeUpgradeActions.cancelJobs() else nodeUpgradeActions.cancelResponseTimeoutOnly()
+        if (includeNodeUpgrade) { nodeUpgradeActions.cancelJobs(); rest.cancelHostManageJobs() } else nodeUpgradeActions.cancelResponseTimeoutOnly()
     }
+    private fun clearActiveHostConnection() { cancelAllActionJobs(true); wsClient.disconnect(emitIdle = true); readSyncTracker.reset() }
     private fun requestHostSync() { wsClient.send("host.sync", "", "", JSONObject().put("capabilities", JSONArray().put("paged_history_v1"))) }
 
     private fun emitMarkReadIfOwner(threadId: String) {
