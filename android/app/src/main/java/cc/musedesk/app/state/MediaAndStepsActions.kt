@@ -29,6 +29,7 @@ class MediaAndStepsActions(
     val genesis: AgentGenesisActions = AgentGenesisActions(scope, sendWs, uiState)
     val tasks: WorkspaceTaskActions = WorkspaceTaskActions(scope, sendWs, uiState)
     val drafts: DraftPlanActions = DraftPlanActions(scope, sendWs, uiState)
+    val evals: EvalCenterActions = EvalCenterActions(scope, sendWs, uiState)
     private val stepJobs = mutableMapOf<String, Job>()
     private var previewTimeoutJob: Job? = null
 
@@ -39,6 +40,7 @@ class MediaAndStepsActions(
         genesis.cancelAllJobs()
         tasks.cancelAllJobs()
         drafts.cancelAllJobs()
+        evals.cancelAllJobs()
     }
 
     fun onSettled(type: String) {
@@ -51,6 +53,7 @@ class MediaAndStepsActions(
             genesis.onSettled(type)
             tasks.onSettled(type)
             drafts.onSettled(type)
+            evals.onSettled(type)
         }
     }
 

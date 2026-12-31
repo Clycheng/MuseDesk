@@ -71,8 +71,6 @@ fun ProfileTabScreen(
 ) {
     val colors = LocalMuseDeskColors.current
     val mediaActions = LocalMediaAndStepsActions.current
-    val taskActions = mediaActions?.tasks
-    val draftActions = mediaActions?.drafts
     var showHostSheet by remember { mutableStateOf(false) }
     var showTeamSheet by remember { mutableStateOf(false) }
     var showThemeSheet by remember { mutableStateOf(false) }
@@ -239,8 +237,9 @@ fun ProfileTabScreen(
                         onOpenDiagnostics = { showDiagnosticsSheet = true },
                         onOpenSyncVault = { showSyncVaultSheet = true },
                         onOpenCustomEngines = { showCustomEnginesSheet = true },
-                        onOpenTaskBoard = { taskActions?.openBoard(state.selectedWorkspaceId) },
-                        onOpenDraftPlans = { draftActions?.openCenter(state.selectedWorkspaceId) },
+                        onOpenTaskBoard = { mediaActions?.tasks?.openBoard(state.selectedWorkspaceId) },
+                        onOpenDraftPlans = { mediaActions?.drafts?.openCenter(state.selectedWorkspaceId) },
+                        onOpenEvalCenter = { mediaActions?.evals?.openCenter(state.selectedWorkspaceId) },
                         onOpenTeam = { showTeamSheet = true }
                     )
                     SettingRow("重新连接当前主机", if (state.wsState == WsConnState.CONNECTED) "在线" else "重连", onClick = onReconnect)
@@ -306,48 +305,20 @@ fun ProfileTabScreen(
         )
     }
 
-    if (showMaintenanceSheet && !state.isNonOwner) {
-        HostMaintenanceSheet(
-            state = state,
-            onDismiss = { showMaintenanceSheet = false },
-            onRefreshStatus = onRequestMaintenanceStatus,
-            onRunDryRun = onRunMaintenanceDryRun,
-            onRunClean = onRunMaintenanceClean,
-            onToggleAuto = onToggleMaintenanceAuto,
-            onShowToast = onShowToast
-        )
-    }
-
-    if (showNodeUpgradeSheet && !state.isNonOwner) {
-        NodeUpgradeSheet(
-            state = state,
-            onDismiss = { showNodeUpgradeSheet = false },
-            onTriggerUpgrade = onTriggerNodeUpgrade,
-            onResetUpgrade = onResetNodeUpgrade,
-            onShowToast = onShowToast
-        )
-    }
-    if (showAccountPoolSheet && !state.isNonOwner) {
-        AccountPoolSheet(state = state, actions = accountPoolActions, onShowToast = onShowToast, onDismiss = { showAccountPoolSheet = false })
-    }
-    if (showSkillsSheet && !state.isNonOwner) {
-        SkillsLibrarySheet(state = state, actions = accountPoolActions.skillsActions, onDismiss = { showSkillsSheet = false })
-    }
-    if (showDiagnosticsSheet && !state.isNonOwner) {
-        HostDiagnosticsSheet(state = state, actions = accountPoolActions.diagnosticsActions, onShowToast = onShowToast, onDismiss = { showDiagnosticsSheet = false })
-    }
-    if (showSyncVaultSheet && !state.isNonOwner) {
-        SyncVaultSheet(state = state, actions = accountPoolActions.syncVaultActions, onDismiss = { showSyncVaultSheet = false })
-    }
-    if (showCustomEnginesSheet && !state.isNonOwner) {
-        CustomEnginesSheet(state = state, actions = accountPoolActions.customEnginesActions, onDismiss = { showCustomEnginesSheet = false })
-    }
-    if (!state.isNonOwner && state.teamCreateState.tasks.sheetOpen && taskActions != null) {
-        WorkspaceTaskBoardSheet(state = state, actions = taskActions, onDismiss = { taskActions.closeBoard() })
-    }
-    if (!state.isNonOwner && state.teamCreateState.drafts.sheetOpen && draftActions != null) {
-        DraftPlanCenterSheet(state = state, actions = draftActions, onDismiss = { draftActions.closeCenter() })
-    }
+    ProfileOwnerSheets(
+        state = state, accountPoolActions = accountPoolActions, mediaActions = mediaActions,
+        showMaintenanceSheet = showMaintenanceSheet, onDismissMaintenance = { showMaintenanceSheet = false },
+        onRequestMaintenanceStatus = onRequestMaintenanceStatus, onRunMaintenanceDryRun = onRunMaintenanceDryRun,
+        onRunMaintenanceClean = onRunMaintenanceClean, onToggleMaintenanceAuto = onToggleMaintenanceAuto,
+        showNodeUpgradeSheet = showNodeUpgradeSheet, onDismissNodeUpgrade = { showNodeUpgradeSheet = false },
+        onTriggerNodeUpgrade = onTriggerNodeUpgrade, onResetNodeUpgrade = onResetNodeUpgrade,
+        showAccountPoolSheet = showAccountPoolSheet, onDismissAccountPool = { showAccountPoolSheet = false },
+        showSkillsSheet = showSkillsSheet, onDismissSkills = { showSkillsSheet = false },
+        showDiagnosticsSheet = showDiagnosticsSheet, onDismissDiagnostics = { showDiagnosticsSheet = false },
+        showSyncVaultSheet = showSyncVaultSheet, onDismissSyncVault = { showSyncVaultSheet = false },
+        showCustomEnginesSheet = showCustomEnginesSheet, onDismissCustomEngines = { showCustomEnginesSheet = false },
+        onShowToast = onShowToast
+    )
 }
 
 @Composable

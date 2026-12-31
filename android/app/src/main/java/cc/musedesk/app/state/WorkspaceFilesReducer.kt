@@ -22,7 +22,8 @@ object WorkspaceFilesReducer {
             WorkspaceUploadReducer.isUploadEnvelope(type) ||
             AgentGenesisReducer.isGenesisEnvelope(type) ||
             WorkspaceTaskReducer.isTaskEnvelope(type) ||
-            DraftPlanReducer.isDraftEnvelope(type)
+            DraftPlanReducer.isDraftEnvelope(type) ||
+            EvalCenterReducer.isEvalEnvelope(type)
 
     fun buildListBody(path: String, workspacePath: String, showHidden: Boolean): JSONObject = JSONObject()
         .put("path", path.trim())
