@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, Layers, Search, Trash2 } from 'lucide-react';
 import { useT } from '@/lib/i18n';
+import { useImeGuard } from '@/lib/imeGuard';
 import { ModalShell } from '@/components/ModalShell';
 import type { UIMode } from '@/lib/uiMode';
 import type { Skill } from '@/types/musedesk';
@@ -39,6 +40,7 @@ export function SkillsModal({
   onDelete?: (name: string) => Promise<void>;
 }) {
   const { pick, locale } = useT();
+  const ime = useImeGuard();
   const isSimple = uiMode === 'simple';
   const isEn = locale !== 'zh-CN';
   const [source, setSource] = useState('');
@@ -170,8 +172,13 @@ export function SkillsModal({
             <input
               value={source}
               onChange={(e) => setSource(e.target.value)}
+              onCompositionStart={ime.onCompositionStart}
+              onCompositionEnd={ime.onCompositionEnd}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleInstall();
+                if (e.key === 'Enter') {
+                  if (ime.shouldSuppressConfirmKey(e)) return;
+                  void handleInstall();
+                }
               }}
               placeholder={pick('GitHub 仓库，例如 obra/superpowers', 'GitHub repo, e.g. obra/superpowers')}
               className="h-11 min-w-0 flex-1 rounded-xl bg-[var(--fill-2)] px-3.5 font-mono text-[13px] outline-none focus:bg-[var(--surface-solid)] focus:ring-2 focus:ring-[var(--accent)]"

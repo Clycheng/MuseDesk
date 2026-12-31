@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FolderPlus, Loader2, Plus, X } from 'lucide-react';
 import { useT } from '@/lib/i18n';
+import { useImeGuard } from '@/lib/imeGuard';
 import type { CreateWorkspaceInput, CreateWorkspaceResult } from '@/stores/slices/types';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { WorkspaceInfo } from '@/types/musedesk';
@@ -17,6 +18,7 @@ export function InlineQuickWorkspaceCreator({
   onCreated,
 }: InlineQuickWorkspaceCreatorProps) {
   const { pick } = useT();
+  const ime = useImeGuard();
   const [expanded, setExpanded] = useState(false);
   const [name, setName] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -86,9 +88,14 @@ export function InlineQuickWorkspaceCreator({
           value={name}
           disabled={submitting}
           onChange={(e) => { setName(e.target.value); if (error) setError(null); }}
+          onCompositionStart={ime.onCompositionStart}
+          onCompositionEnd={ime.onCompositionEnd}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') { e.preventDefault(); void handleSubmit(); }
-            else if (e.key === 'Escape' && !submitting) { setExpanded(false); setError(null); }
+            if (e.key === 'Enter') {
+              if (ime.shouldSuppressConfirmKey(e)) return;
+              e.preventDefault();
+              void handleSubmit();
+            } else if (e.key === 'Escape' && !submitting) { setExpanded(false); setError(null); }
           }}
           placeholder={pick('输入专属空间名称，如：财务部 / 外部顾问', 'Workspace name, e.g. Finance / Partner')}
           className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--sep)] bg-[var(--fill-2)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
