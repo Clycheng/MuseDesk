@@ -1,10 +1,11 @@
-export type GenesisErrorCategory =
-  | 'upgrade_required'
-  | 'start_timeout'
-  | 'stalled'
-  | 'no_ready_engine'
-  | 'in_progress'
-  | 'generic';
+import { truncateGenesisChars } from './genesisStageDiagnostics';
+
+export {
+  classifyGenesisError,
+  isNodeVersionBelowMin,
+  sanitizeGenesisErrorMessage,
+  type GenesisErrorCategory,
+} from './genesisStageDiagnostics';
 
 export interface StageAuroraPalette {
   blobA: string;
@@ -28,31 +29,9 @@ const PROMPT_SPLIT_RE =
 const ASCII_WORD_RE = /^[A-Za-z0-9][A-Za-z0-9._+#\-]*$/;
 
 const EN_STOP_WORDS = new Set([
-  'the',
-  'and',
-  'for',
-  'with',
-  'that',
-  'this',
-  'from',
-  'into',
-  'your',
-  'who',
-  'can',
-  'help',
-  'our',
-  'are',
-  'you',
-  'one',
-  'role',
-  'employee',
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'your',
+  'who', 'can', 'help', 'our', 'are', 'you', 'one', 'role', 'employee',
 ]);
-
-function truncateChars(raw: string, maxChars: number): string {
-  const chars = Array.from(raw);
-  if (chars.length <= maxChars) return raw;
-  return `${chars.slice(0, Math.max(1, maxChars - 1)).join('')}…`;
-}
 
 function extractFileBasename(rawName: string): string {
   const clean = rawName.trim();
@@ -89,7 +68,7 @@ export function extractIntentKeywords(
     if (result.length >= limit) break;
     const base = extractFileBasename(rawFile);
     if (!base) continue;
-    pushUnique(truncateChars(base, 16));
+    pushUnique(truncateGenesisChars(base, 16));
   }
 
   const cleanPrompt = (prompt || '').trim();
@@ -101,8 +80,7 @@ export function extractIntentKeywords(
 
     for (const token of tokens) {
       if (result.length >= limit) break;
-      const isAscii = ASCII_WORD_RE.test(token);
-      if (isAscii) {
+      if (ASCII_WORD_RE.test(token)) {
         if (token.length < 3 || token.length > 16) continue;
         if (EN_STOP_WORDS.has(token.toLowerCase())) continue;
         pushUnique(token);
@@ -141,25 +119,16 @@ export function computeAsymptoticProgress(params: {
   let ceiling = 34;
   let minFloor = 8;
   if (mode === 'specialize') {
-    if (act === 'act4_ready') {
-      ceiling = 99;
-      minFloor = 88;
-    } else {
-      ceiling = 86;
-      minFloor = 22;
-    }
+    if (act === 'act4_ready') { ceiling = 99; minFloor = 88; }
+    else { ceiling = 86; minFloor = 22; }
   } else if (act === 'act1_identity') {
-    ceiling = 34;
-    minFloor = 8;
+    ceiling = 34; minFloor = 8;
   } else if (act === 'act2_skills') {
-    ceiling = 68;
-    minFloor = 36;
+    ceiling = 68; minFloor = 36;
   } else if (act === 'act3_rehearsal') {
-    ceiling = 92;
-    minFloor = 68;
+    ceiling = 92; minFloor = 68;
   } else {
-    ceiling = 99;
-    minFloor = 90;
+    ceiling = 99; minFloor = 90;
   }
 
   const targetCap = Math.min(96, Math.max(minFloor, ceiling - 4));
@@ -167,89 +136,6 @@ export function computeAsymptoticProgress(params: {
   const span = Math.max(0, targetCap - base);
   const eased = base + span * (1 - Math.exp(-safeElapsed / 9000));
   return Math.min(96, Math.max(0, Math.round(eased)));
-}
-
-/**
- * Returns true if the given semver string is strictly lower than minMajor.minMinor.minPatch.
- * Empty or unparseable versions return false to avoid false-blocking local dev nodes.
- */
-export function isNodeVersionBelowMin(
-  version: string | undefined,
-  minMajor = 0,
-  minMinor = 6,
-  minPatch = 0,
-): boolean {
-  const cleaned = String(version || '')
-    .trim()
-    .replace(/^[vV]+/, '')
-    .split(/[-+]/)[0];
-  if (!cleaned) return false;
-  const parts = cleaned.split('.');
-  if (parts.length === 0 || parts.length > 3) return false;
-  const nums: [number, number, number] = [0, 0, 0];
-  for (let i = 0; i < parts.length; i += 1) {
-    if (!/^\d+$/.test(parts[i])) return false;
-    nums[i] = Number.parseInt(parts[i], 10);
-  }
-  const [maj, min, pat] = nums;
-  if (maj !== minMajor) return maj < minMajor;
-  if (min !== minMinor) return min < minMinor;
-  return pat < minPatch;
-}
-
-/**
- * Maps all v0.6.2+ genesis error codes (and legacy aliases) to a deterministic diagnostic state.
- */
-export function classifyGenesisError(errorCode: string | undefined): GenesisErrorCategory {
-  switch (errorCode) {
-    case 'node_upgrade_required':
-    case 'node_version_too_old':
-      return 'upgrade_required';
-    case 'genesis_start_timeout':
-      return 'start_timeout';
-    case 'genesis_stalled':
-    case 'act1_timeout':
-    case 'timeout':
-      return 'stalled';
-    case 'no_ready_engine':
-      return 'no_ready_engine';
-    case 'genesis_in_progress':
-      return 'in_progress';
-    default:
-      return 'generic';
-  }
-}
-
-/**
- * Desensitizes raw error messages before rendering inside the theater error card:
- * strips stack frames, bearer tokens, API keys, and local absolute paths, and caps length at 160 chars.
- */
-export function sanitizeGenesisErrorMessage(
-  raw: string | undefined,
-  fallback: string,
-): string {
-  const text = String(raw || '').trim();
-  if (!text) return fallback;
-
-  const firstMeaningfulLine =
-    text
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l.length > 0 && !/^at\s+/.test(l) && !/^goroutine\s+\d+/.test(l)) || '';
-
-  if (!firstMeaningfulLine) return fallback;
-
-  const redacted = firstMeaningfulLine
-    .replace(/\bBearer\s+[A-Za-z0-9._\-+/=]{6,}/gi, 'Bearer [redacted]')
-    .replace(/\b(?:sk|rk|pk)-[A-Za-z0-9_\-]{8,}/g, '[redacted-key]')
-    .replace(/\bAIza[0-9A-Za-z_\-]{12,}/g, '[redacted-key]')
-    .replace(/(?:\/Users\/|\/home\/|\/var\/|\/tmp\/|\/etc\/)[^\s"'`)]+/g, '[local-path]')
-    .replace(/[A-Za-z]:\\[^\s"'`)]+/g, '[local-path]')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  if (!redacted) return fallback;
-  return truncateChars(redacted, 160);
 }
 
 /**
@@ -261,34 +147,14 @@ export function resolveStageAuroraPalette(
   isError: boolean,
   identityGrad?: number,
 ): StageAuroraPalette {
-  if (isError) {
-    return {
-      blobA: '#d97706',
-      blobB: '#475569',
-      ring: '#fbbf24',
-    };
-  }
-  if (
-    typeof identityGrad === 'number' &&
-    Number.isFinite(identityGrad) &&
-    identityGrad >= 0
-  ) {
+  if (isError) return { blobA: '#d97706', blobB: '#475569', ring: '#fbbf24' };
+  if (typeof identityGrad === 'number' && Number.isFinite(identityGrad) && identityGrad >= 0) {
     const pair = GENESIS_STAGE_GRADS[Math.floor(identityGrad) % GENESIS_STAGE_GRADS.length];
-    return {
-      blobA: pair[0],
-      blobB: pair[1],
-      ring: pair[0],
-    };
+    return { blobA: pair[0], blobB: pair[1], ring: pair[0] };
   }
-  if (act === 'act1_identity') {
-    return { blobA: '#2563eb', blobB: '#7c3aed', ring: '#818cf8' };
-  }
-  if (act === 'act2_skills') {
-    return { blobA: '#7c3aed', blobB: '#06b6d4', ring: '#22d3ee' };
-  }
-  if (act === 'act3_rehearsal') {
-    return { blobA: '#f59e0b', blobB: '#10b981', ring: '#34d399' };
-  }
+  if (act === 'act1_identity') return { blobA: '#2563eb', blobB: '#7c3aed', ring: '#818cf8' };
+  if (act === 'act2_skills') return { blobA: '#7c3aed', blobB: '#06b6d4', ring: '#22d3ee' };
+  if (act === 'act3_rehearsal') return { blobA: '#f59e0b', blobB: '#10b981', ring: '#34d399' };
   return { blobA: '#0a84ff', blobB: '#38bdf8', ring: '#60a5fa' };
 }
 
