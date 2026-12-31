@@ -2,6 +2,7 @@ package cc.musedesk.app.state
 
 import cc.musedesk.app.core.AgentGenesisUiState
 import cc.musedesk.app.core.DraftPlanUiState
+import cc.musedesk.app.core.EvalCenterUiState
 import cc.musedesk.app.core.ProtocolParser
 import cc.musedesk.app.core.WorkspaceSummary
 import cc.musedesk.app.core.WorkspaceTaskUiState
@@ -16,7 +17,8 @@ data class TeamCreateUiState(
     val lastCreatedSeq: Long = 0L,
     val genesis: AgentGenesisUiState = AgentGenesisUiState(),
     val tasks: WorkspaceTaskUiState = WorkspaceTaskUiState(),
-    val drafts: DraftPlanUiState = DraftPlanUiState()
+    val drafts: DraftPlanUiState = DraftPlanUiState(),
+    val evals: EvalCenterUiState = EvalCenterUiState()
 ) {
     val isBusy: Boolean get() = creatingAgent || creatingGroup
 }
@@ -214,14 +216,16 @@ object TeamCreateHelper {
         val clearedGenesis = AgentGenesisReducer.clearOnDisconnect(cur.genesis)
         val clearedTasks = WorkspaceTaskReducer.clearOnDisconnect(cur.tasks)
         val clearedDrafts = DraftPlanReducer.clearOnDisconnect(cur.drafts)
-        if (!cur.isBusy && clearedGenesis == cur.genesis && clearedTasks == cur.tasks && clearedDrafts == cur.drafts) return cur
+        val clearedEvals = EvalCenterReducer.clearOnDisconnect(cur.evals)
+        if (!cur.isBusy && clearedGenesis == cur.genesis && clearedTasks == cur.tasks && clearedDrafts == cur.drafts && clearedEvals == cur.evals) return cur
         return cur.copy(
             creatingAgent = false,
             creatingGroup = false,
             error = if (cur.isBusy) "主机连接已断开，请重连后重试" else cur.error,
             genesis = clearedGenesis,
             tasks = clearedTasks,
-            drafts = clearedDrafts
+            drafts = clearedDrafts,
+            evals = clearedEvals
         )
     }
 }
