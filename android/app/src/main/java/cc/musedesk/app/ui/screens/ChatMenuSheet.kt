@@ -45,6 +45,7 @@ fun ChatMenuSheet(
     val isConnected = state.wsState == WsConnState.CONNECTED
     var showClearConfirm by remember { mutableStateOf(false) }
     var showRelayLimitDialog by remember { mutableStateOf(false) }
+    var showForceStopConfirm by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -89,6 +90,22 @@ fun ChatMenuSheet(
                 }
                 HairlineDivider(startIndent = 20.dp)
             }
+            if (!state.isNonOwner) {
+                val isExec = WorkflowRelayHelper.normalizeRunMode(thread.runMode) == WorkflowRelayHelper.RUN_MODE_EXECUTION
+                val nextMode = if (isExec) WorkflowRelayHelper.RUN_MODE_DISCUSSION else WorkflowRelayHelper.RUN_MODE_EXECUTION
+                val label = if (isExec) "运行模式：持续执行（点此切讨论）" else "运行模式：讨论（点此切持续执行）"
+                ChatMenuActionRow(label) {
+                    relayActions?.setThreadRunMode(thread.id, nextMode)
+                    onDismiss()
+                }
+                HairlineDivider(startIndent = 20.dp)
+            }
+            if (!state.isNonOwner && WorkflowRelayHelper.canForceStop(thread)) {
+                ChatMenuActionRow("强制停机并清队列", tint = colors.danger) {
+                    showForceStopConfirm = true
+                }
+                HairlineDivider(startIndent = 20.dp)
+            }
             if (!thread.isPlatformSecretary) {
                 val pinned = state.pinnedThreadIds.contains(thread.id)
                 ChatMenuActionRow(if (pinned) "取消置顶会话" else "置顶该会话") {
@@ -121,6 +138,23 @@ fun ChatMenuSheet(
                 onDismiss()
             },
             onDismiss = { showRelayLimitDialog = false }
+        )
+    }
+
+    if (showForceStopConfirm && !state.isNonOwner && WorkflowRelayHelper.canForceStop(thread)) {
+        val (title, body) = WorkflowRelayHelper.runtimeConfirmCopy("stop")
+        AlertDialog(
+            onDismissRequest = { showForceStopConfirm = false },
+            title = { Text(title) },
+            text = { Text(body) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showForceStopConfirm = false
+                    relayActions?.sendRuntimeStop(thread.id)
+                    onDismiss()
+                }) { Text("确认停机", color = colors.danger, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = { TextButton(onClick = { showForceStopConfirm = false }) { Text("取消") } }
         )
     }
 

@@ -18,10 +18,18 @@ object WorkflowRelayHelper {
     const val RELAY_LIMIT_EXTENDED = 30
     const val RELAY_LIMIT_UNLIMITED = -1
 
+    const val RUN_MODE_DISCUSSION = "discussion"
+    const val RUN_MODE_EXECUTION = "execution"
+
     val VALID_GATE_MODES: Set<String> = setOf(GATE_MODE_CHECKPOINT, GATE_MODE_AUTO)
     val VALID_RELAY_ACTIONS: Set<String> = setOf("continue", "stop")
     val VALID_RELAY_LIMITS: Set<Int> = setOf(RELAY_LIMIT_DEFAULT, RELAY_LIMIT_EXTENDED, RELAY_LIMIT_UNLIMITED)
     val CONFIRM_REQUIRED_WORKFLOW_ACTIONS: Set<String> = setOf("cancel", "skip", "accept_blocked")
+    val VALID_RUN_MODES: Set<String> = setOf(RUN_MODE_DISCUSSION, RUN_MODE_EXECUTION)
+    val VALID_RUNTIME_RESUME_ACTIONS: Set<String> = setOf("continue", "skip", "stop")
+    val RECOVERABLE_RUN_STATUSES: Set<String> = setOf("stalled", "awaiting_approval", "user_stopped")
+    val VALID_RUN_STATUSES: Set<String> = setOf("idle", "running", "awaiting_approval", "stalled", "user_stopped", "completed")
+    val CONFIRM_REQUIRED_RUNTIME_ACTIONS: Set<String> = setOf("skip", "stop")
 
     fun normalizeRelayMaxTurns(raw: Int): Int = WorkflowParser.normalizeRelayMaxTurns(raw)
 
@@ -118,6 +126,86 @@ object WorkflowRelayHelper {
         val normalized = normalizeRelayMaxTurns(body.optInt("relayMaxTurns", RELAY_LIMIT_DEFAULT))
         val updated: List<ThreadSummary> = state.threads.map { th ->
             if (th.id == tid && th.type == "group" && th.workflow == null) th.copy(relayMaxTurns = normalized) else th
+        }
+        return EnvelopeReduction(state.copy(threads = updated))
+    }
+
+    fun isValidRunMode(mode: String): Boolean = mode.trim().lowercase() in VALID_RUN_MODES
+    fun normalizeRunMode(raw: String): String =
+        if (raw.trim().equals(RUN_MODE_EXECUTION, ignoreCase = true)) RUN_MODE_EXECUTION else RUN_MODE_DISCUSSION
+    fun isValidRuntimeResumeAction(action: String): Boolean = action.trim().lowercase() in VALID_RUNTIME_RESUME_ACTIONS
+    fun isRecoverableRunStatus(status: String): Boolean = status.trim().lowercase() in RECOVERABLE_RUN_STATUSES
+    fun canForceStop(thread: ThreadSummary): Boolean =
+        thread.runStatus.trim().lowercase() in setOf("running", "stalled", "awaiting_approval") ||
+            thread.typingAgentIds.isNotEmpty() ||
+            thread.queuedMessages.isNotEmpty()
+
+    fun buildSetRunModeBody(threadId: String, runMode: String): JSONObject =
+        JSONObject().put("threadId", threadId.trim()).put("runMode", runMode.trim().lowercase())
+    fun buildRuntimeResumeBody(threadId: String, action: String): JSONObject =
+        JSONObject().put("threadId", threadId.trim()).put("action", action.trim().lowercase())
+    fun buildRuntimeStopBody(threadId: String): JSONObject = JSONObject().put("threadId", threadId.trim())
+    fun buildClearStallBody(threadId: String): JSONObject = JSONObject().put("threadId", threadId.trim())
+
+    fun runModeToast(runMode: String): String = if (normalizeRunMode(runMode) == RUN_MODE_EXECUTION) {
+        "已切为持续执行模式（30 轮安全阀兜底）"
+    } else "已切为讨论模式（按轮次暂停确认）"
+
+    fun runtimeStatusTitle(status: String): String = when (status.trim().lowercase()) {
+        "stalled" -> "任务推进疑似卡顿"
+        "awaiting_approval" -> "推进已暂停，等待你的确认"
+        "user_stopped" -> "已手动停机"
+        else -> ""
+    }
+
+    fun runtimeConfirmCopy(action: String): Pair<String, String> = when (action.trim().lowercase()) {
+        "skip" -> "确认跳过当前停顿步骤" to "将跳过当前等待步骤继续后续推进，确定执行吗？"
+        else -> "确认强制停机并清队列" to "将中断当前运行轮次、清空待发队列并锁定停机状态，确定执行吗？"
+    }
+
+    fun applyOptimisticRunMode(state: MuseDeskUiState, threadId: String, runMode: String): MuseDeskUiState {
+        val tid = threadId.trim(); val mode = runMode.trim().lowercase()
+        if (tid.isEmpty() || !isValidRunMode(mode)) return state
+        return state.copy(threads = state.threads.map { th -> if (th.id == tid) th.copy(runMode = mode) else th })
+    }
+
+    fun applyOptimisticClearStall(state: MuseDeskUiState, threadId: String): MuseDeskUiState {
+        val tid = threadId.trim()
+        if (tid.isEmpty()) return state
+        return state.copy(threads = state.threads.map { th ->
+            if (th.id == tid) th.copy(runStatus = "idle", runPausedReason = "") else th
+        })
+    }
+
+    fun applyOptimisticRuntimeStop(state: MuseDeskUiState, threadId: String): MuseDeskUiState {
+        val tid = threadId.trim()
+        if (tid.isEmpty()) return state
+        return state.copy(threads = state.threads.map { th ->
+            if (th.id == tid) th.copy(runStatus = "user_stopped", typingAgentIds = emptyList(), queuedMessages = emptyList()) else th
+        })
+    }
+
+    fun reduceRuntimeEnvelope(state: MuseDeskUiState, type: String, body: JSONObject, envThreadId: String): EnvelopeReduction {
+        if (state.isNonOwner) return EnvelopeReduction(state)
+        if (type != "runtime.state.updated" && type != "runtime.recovery.card") return EnvelopeReduction(state)
+        val tid = body.optString("threadId", envThreadId).trim()
+        if (tid.isEmpty()) return EnvelopeReduction(state)
+        val hasMode = body.has("runMode") && body.optString("runMode", "").isNotBlank()
+        val rawStatus = body.optString("runStatus", body.optString("status", "")).trim().lowercase()
+        val hasStatus = rawStatus in VALID_RUN_STATUSES
+        val hasReason = body.has("runPausedReason") || body.has("pausedReason")
+        val rawReason = body.optString("runPausedReason", body.optString("pausedReason", "")).trim()
+        if (!hasMode && !hasStatus && !hasReason) return EnvelopeReduction(state)
+        val updated = state.threads.map { th ->
+            if (th.id != tid) th else th.copy(
+                runMode = if (hasMode) normalizeRunMode(body.optString("runMode", "")) else th.runMode,
+                runStatus = if (hasStatus) rawStatus else th.runStatus,
+                runPausedReason = when {
+                    hasReason -> rawReason
+                    hasStatus && !isRecoverableRunStatus(rawStatus) -> ""
+                    else -> th.runPausedReason
+                }
+            )
         }
         return EnvelopeReduction(state.copy(threads = updated))
     }

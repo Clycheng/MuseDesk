@@ -113,6 +113,99 @@ class WorkflowRelayActions(
         return true
     }
 
+    fun setThreadRunMode(threadId: String, runMode: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val tid = threadId.trim(); val mode = runMode.trim().lowercase()
+        val st = uiState.value
+        if (st.isNonOwner || tid.isEmpty() || !WorkflowRelayHelper.isValidRunMode(mode)) return false
+        if (st.threads.none { it.id == tid }) return false
+        val key = "runmode:$tid:$mode"
+        if (isThrottled(key, nowMs)) return false
+        if (st.wsState != WsConnState.CONNECTED) return failOffline("主机未连接，恢复在线后可切换运行模式")
+        if (!sendWs("runtime.setMode", tid, "", WorkflowRelayHelper.buildSetRunModeBody(tid, mode))) {
+            return failOffline("主机未连接，运行模式切换未发出")
+        }
+        markSent(key, nowMs)
+        uiState.update { WorkflowRelayHelper.applyOptimisticRunMode(it, tid, mode).copy(toastMessage = WorkflowRelayHelper.runModeToast(mode)) }
+        return true
+    }
+
+    fun sendRuntimeResume(threadId: String, action: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val tid = threadId.trim(); val act = action.trim().lowercase()
+        val st = uiState.value
+        if (st.isNonOwner || tid.isEmpty() || !WorkflowRelayHelper.isValidRuntimeResumeAction(act)) return false
+        val th = st.threads.firstOrNull { it.id == tid } ?: return false
+        if (!WorkflowRelayHelper.isRecoverableRunStatus(th.runStatus)) return false
+        val key = "rtresume:$tid:$act"
+        if (isThrottled(key, nowMs)) return false
+        if (st.wsState != WsConnState.CONNECTED) return failOffline("主机未连接，恢复连接后可继续或停止")
+        if (!sendWs("runtime.resume", tid, "", WorkflowRelayHelper.buildRuntimeResumeBody(tid, act))) {
+            return failOffline("主机未连接，运行恢复指令未发出")
+        }
+        markSent(key, nowMs)
+        val toast = when (act) {
+            "skip" -> "已指令跳过当前步骤"
+            "stop" -> "已指令停止任务推进"
+            else -> "已指令恢复推进"
+        }
+        uiState.update { it.copy(toastMessage = toast) }
+        return true
+    }
+
+    fun sendRuntimeStop(threadId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val tid = threadId.trim()
+        val st = uiState.value
+        if (st.isNonOwner || tid.isEmpty()) return false
+        val th = st.threads.firstOrNull { it.id == tid } ?: return false
+        if (!WorkflowRelayHelper.canForceStop(th)) return false
+        val key = "rtstop:$tid"
+        if (isThrottled(key, nowMs)) return false
+        if (st.wsState != WsConnState.CONNECTED) return failOffline("主机未连接，无法执行停机")
+        if (!sendWs("runtime.stop", tid, "", WorkflowRelayHelper.buildRuntimeStopBody(tid))) {
+            return failOffline("主机未连接，停机指令未发出")
+        }
+        markSent(key, nowMs)
+        uiState.update { WorkflowRelayHelper.applyOptimisticRuntimeStop(it, tid).copy(toastMessage = "已强制停机并清空待发队列") }
+        return true
+    }
+
+    fun clearRuntimeStall(threadId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val tid = threadId.trim()
+        val st = uiState.value
+        if (st.isNonOwner || tid.isEmpty()) return false
+        val th = st.threads.firstOrNull { it.id == tid } ?: return false
+        if (!th.runStatus.equals("stalled", ignoreCase = true)) return false
+        val key = "rtclear:$tid"
+        if (isThrottled(key, nowMs)) return false
+        if (st.wsState != WsConnState.CONNECTED) return failOffline("主机未连接，恢复连接后可解除挂起")
+        if (!sendWs("runtime.clearStall", tid, "", WorkflowRelayHelper.buildClearStallBody(tid))) {
+            return failOffline("主机未连接，解除挂起未发出")
+        }
+        markSent(key, nowMs)
+        uiState.update { WorkflowRelayHelper.applyOptimisticClearStall(it, tid).copy(toastMessage = "已解除卡顿挂起状态") }
+        return true
+    }
+
+    fun switchGroupToExecutionAndContinue(threadId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val tid = threadId.trim()
+        val st = uiState.value
+        if (st.isNonOwner || tid.isEmpty()) return false
+        val th = st.threads.firstOrNull { it.id == tid } ?: return false
+        if (th.type != "group" || th.workflow != null || !th.relayCheckpointPaused) return false
+        val key = "execcont:$tid"
+        if (isThrottled(key, nowMs)) return false
+        if (st.wsState != WsConnState.CONNECTED) return failOffline("主机未连接，恢复连接后可切换并继续")
+        if (!sendWs("runtime.setMode", tid, "", WorkflowRelayHelper.buildSetRunModeBody(tid, WorkflowRelayHelper.RUN_MODE_EXECUTION))) {
+            return failOffline("主机未连接，运行模式切换未发出")
+        }
+        uiState.update { WorkflowRelayHelper.applyOptimisticRunMode(it, tid, WorkflowRelayHelper.RUN_MODE_EXECUTION) }
+        if (!sendWs("relay.checkpoint.action", tid, "", WorkflowRelayHelper.buildRelayCheckpointActionBody(tid, "continue"))) {
+            return failOffline("已切换为持续执行模式，但继续指令发送失败，请重连后重试")
+        }
+        markSent(key, nowMs)
+        uiState.update { it.copy(toastMessage = "已切为持续执行模式并继续推进") }
+        return true
+    }
+
     companion object {
         const val THROTTLE_MS = 1500L
     }
