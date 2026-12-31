@@ -261,7 +261,9 @@ fun ChatScreen(
                             val who = agentNames[msg.from] ?: "AI 员工"
                             onSpeakMessage(spoken, "$who 语音播报中")
                         },
-                        onLongPress = { sender -> actionTarget = msg to sender }
+                        onLongPress = { sender -> actionTarget = msg to sender },
+                        threadId = thread.id,
+                        stepsState = state.filesState.messageSteps
                     )
                 }
             }

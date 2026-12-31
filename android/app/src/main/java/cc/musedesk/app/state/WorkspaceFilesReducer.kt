@@ -14,7 +14,11 @@ import org.json.JSONObject
 object WorkspaceFilesReducer {
 
     fun isFilesEnvelope(type: String): Boolean =
-        type == "fs.list.result" || type == "fs.readFile.result"
+        type == "fs.list.result" ||
+            type == "fs.readFile.result" ||
+            type == "fs.readImage.result" ||
+            type == "attachment.read.result" ||
+            type == "message.steps.result"
 
     fun buildListBody(path: String, workspacePath: String, showHidden: Boolean): JSONObject = JSONObject()
         .put("path", path.trim())
@@ -131,7 +135,10 @@ object WorkspaceFilesReducer {
 
     fun clearOnDisconnect(state: MuseDeskUiState): WorkspaceFilesState {
         val cur = state.filesState
-        if (!cur.sheetOpen && !cur.loading && !cur.reading) return cur
-        return WorkspaceFilesState()
+        val clearedSteps = MediaAndStepsReducer.clearInFlightSteps(cur.messageSteps)
+        if (!cur.sheetOpen && !cur.loading && !cur.reading && !cur.imagePreview.open && cur.imagePreview.dataUrl.isEmpty() && clearedSteps == cur.messageSteps) {
+            return cur
+        }
+        return WorkspaceFilesState(messageSteps = clearedSteps)
     }
 }

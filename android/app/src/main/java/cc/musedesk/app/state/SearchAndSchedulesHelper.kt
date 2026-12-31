@@ -78,6 +78,9 @@ object SearchAndSchedulesHelper {
         "workspace.rules.setStatus.result", "workspace.rules.delete.result" ->
             WorkspaceRulesReducer.reduceRulesEnvelope(state, type, body)
         "fs.list.result", "fs.readFile.result" -> WorkspaceFilesReducer.reduceFilesEnvelope(state, type, body)
+        "fs.readImage.result" -> MediaAndStepsReducer.reduceFsReadImageResult(state, body)
+        "attachment.read.result" -> MediaAndStepsReducer.reduceAttachmentReadResult(state, body)
+        "message.steps.result" -> MediaAndStepsReducer.reduceMessageStepsResult(state, body, envThreadId)
         "thread.queue.updated" -> AgentControlHelper.reduceThreadQueueUpdated(state, body, envThreadId)
         "thread.cleared", "host.capabilities" -> AgentControlHelper.reduceControlEnvelope(state, type, body)
         "engines.list.result" -> CustomEnginesReducer.reduceListResult(

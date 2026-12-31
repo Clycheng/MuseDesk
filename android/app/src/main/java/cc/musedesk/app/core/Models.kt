@@ -108,6 +108,9 @@ data class ChatMessageItem(
     val senderName: String = "",
     val senderRole: String = "", // "owner" | "member" | ""
     val textTruncated: Boolean = false,
+    val hasSteps: Boolean = false,
+    val stepsCount: Int = 0,
+    val stepsRaw: String = "",
     val attachments: List<MessageAttachmentItem> = emptyList()
 )
 

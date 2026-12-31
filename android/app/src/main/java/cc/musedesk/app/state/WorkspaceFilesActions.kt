@@ -24,23 +24,35 @@ class WorkspaceFilesActions(
 ) {
     private var listTimeoutJob: Job? = null
     private var readTimeoutJob: Job? = null
+    val mediaSteps: MediaAndStepsActions = MediaAndStepsActions(scope, sendWs, uiState)
 
     fun cancelAllJobs() {
         listTimeoutJob?.cancel(); listTimeoutJob = null
         readTimeoutJob?.cancel(); readTimeoutJob = null
+        mediaSteps.cancelAllJobs()
     }
 
     fun onSettled(type: String, stillLoading: Boolean, stillReading: Boolean) {
         if (type == "fs.list.result" && !stillLoading) { listTimeoutJob?.cancel(); listTimeoutJob = null }
         if (type == "fs.readFile.result" && !stillReading) { readTimeoutJob?.cancel(); readTimeoutJob = null }
+        mediaSteps.onSettled(type)
     }
 
     fun openBrowser(workspaceRootPath: String): Boolean {
         if (uiState.value.isSharedMember) return false
         val cleanRoot = workspaceRootPath.trim()
-        cancelAllJobs()
+        listTimeoutJob?.cancel(); listTimeoutJob = null
+        readTimeoutJob?.cancel(); readTimeoutJob = null
         uiState.update {
-            it.copy(filesState = WorkspaceFilesState(sheetOpen = true, currentPath = cleanRoot, workspaceRootPath = cleanRoot, showHidden = it.filesState.showHidden))
+            it.copy(
+                filesState = WorkspaceFilesState(
+                    sheetOpen = true,
+                    currentPath = cleanRoot,
+                    workspaceRootPath = cleanRoot,
+                    showHidden = it.filesState.showHidden,
+                    messageSteps = it.filesState.messageSteps
+                )
+            )
         }
         return requestList(cleanRoot, pushHistory = false)
     }
@@ -115,8 +127,10 @@ class WorkspaceFilesActions(
     }
 
     fun closeBrowser() {
-        cancelAllJobs()
-        uiState.update { it.copy(filesState = WorkspaceFilesReducer.clearAll()) }
+        listTimeoutJob?.cancel(); listTimeoutJob = null
+        readTimeoutJob?.cancel(); readTimeoutJob = null
+        mediaSteps.closeImagePreview()
+        uiState.update { it.copy(filesState = WorkspaceFilesState(messageSteps = it.filesState.messageSteps)) }
     }
 
     private fun requestList(targetPath: String, pushHistory: Boolean): Boolean {
@@ -146,6 +160,7 @@ class WorkspaceFilesActions(
     fun asSheetActions(): WorkspaceFilesSheetActions = WorkspaceFilesSheetActions(
         onOpen = { openBrowser(it) }, onOpenDir = { openDir(it) }, onNavigateUp = { navigateUp() },
         onToggleHidden = { toggleHidden() }, onRefresh = { refresh() }, onReadFile = { readFile(it) },
+        onReadImage = { mediaSteps.openWorkspaceImage(it.path, it.name) },
         onClosePreview = ::closePreview, onCloseBrowser = ::closeBrowser
     )
 }

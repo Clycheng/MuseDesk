@@ -160,6 +160,15 @@ object ProtocolParser {
                     )
                 }
             }
+            val rawSteps = when {
+                m.isNull("steps") -> ""
+                m.optJSONArray("steps") != null -> m.optJSONArray("steps")?.toString().orEmpty()
+                else -> m.optString("steps", "").trim()
+            }
+            val parsedStepsCount = m.optInt("stepsCount", 0).let { cnt ->
+                if (cnt > 0) cnt else m.optJSONArray("steps")?.length() ?: 0
+            }
+            val hasStepsFlag = m.optBoolean("hasSteps", false) || parsedStepsCount > 0 || rawSteps.isNotBlank()
             out.add(
                 ChatMessageItem(
                     id = stableId,
@@ -173,6 +182,9 @@ object ProtocolParser {
                     senderName = m.optString("senderName", "").trim(),
                     senderRole = m.optString("senderRole", "").trim(),
                     textTruncated = m.optBoolean("textTruncated", false),
+                    hasSteps = hasStepsFlag,
+                    stepsCount = parsedStepsCount,
+                    stepsRaw = rawSteps,
                     attachments = atts
                 )
             )

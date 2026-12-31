@@ -37,6 +37,9 @@ import androidx.compose.ui.unit.sp
 import cc.musedesk.app.core.ChatMessageItem
 import cc.musedesk.app.core.MessageActionHelper
 import cc.musedesk.app.core.MessageDetailsParser
+import cc.musedesk.app.core.MessageStepsState
+import cc.musedesk.app.core.messageStepsKey
+import cc.musedesk.app.state.LocalMediaAndStepsActions
 import cc.musedesk.app.ui.components.HairlineDivider
 import cc.musedesk.app.ui.components.NativeMarkdownView
 import cc.musedesk.app.ui.components.formatRelativeTime
@@ -51,10 +54,13 @@ fun MessageBubbleItem(
     onOpenDetailsSheet: (String, String) -> Unit,
     onRequestFullBody: () -> Unit,
     onSpeak: () -> Unit,
-    onLongPress: (String) -> Unit = {}
+    onLongPress: (String) -> Unit = {},
+    threadId: String = "",
+    stepsState: MessageStepsState = MessageStepsState()
 ) {
     val colors = LocalMuseDeskColors.current
     val haptic = LocalHapticFeedback.current
+    val mediaSteps = LocalMediaAndStepsActions.current
     val isUser = msg.from == "user"
     val isOtherMember = isUser && (
         (msg.senderUserId.isNotBlank() && currentUserId.isNotBlank() && msg.senderUserId != currentUserId) ||
@@ -214,6 +220,62 @@ fun MessageBubbleItem(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.clickable(onClick = onRequestFullBody)
                     )
+                }
+
+                if (msg.attachments.isNotEmpty() && threadId.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        msg.attachments.forEach { att ->
+                            val isImg = att.mimeType.startsWith("image/", ignoreCase = true)
+                            Text(
+                                text = "${if (isImg) "🖼" else "📎"} ${att.name.ifBlank { att.id }}",
+                                color = if (isOwnBubble) Color.White else colors.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isOwnBubble) Color.White.copy(alpha = 0.16f) else colors.bgSecondaryFill)
+                                    .clickable { mediaSteps?.openChatAttachment(threadId, att) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (!isUser && msg.dbId > 0L && threadId.isNotBlank() && (msg.hasSteps || msg.stepsCount > 0 || msg.stepsRaw.isNotBlank())) {
+                    val sKey = messageStepsKey(threadId, msg.dbId)
+                    val sLoading = sKey in stepsState.loadingKeys
+                    val sExpanded = sKey in stepsState.expandedKeys
+                    val sEntries = stepsState.stepsByKey[sKey].orEmpty()
+                    val sErr = stepsState.errorByKey[sKey].orEmpty()
+                    val countHint = if (msg.stepsCount > 0) " (${msg.stepsCount})" else if (sEntries.isNotEmpty()) " (${sEntries.size})" else ""
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = when {
+                            sLoading -> "正在加载执行轨迹…"
+                            sExpanded -> "收起执行轨迹$countHint"
+                            else -> "查看执行轨迹$countHint →"
+                        },
+                        color = colors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable(enabled = !sLoading) { mediaSteps?.toggleOrFetchSteps(threadId, msg) }
+                    )
+                    if (sErr.isNotBlank()) {
+                        Text(sErr, color = colors.danger, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
+                    }
+                    if (sExpanded && sEntries.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 5.dp)
+                                .clip(RoundedCornerShape(8.dp)).background(colors.bgCanvas).padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            sEntries.take(20).forEach { entry ->
+                                val line = listOfNotNull(entry.name.takeIf { it.isNotBlank() }, entry.summary.takeIf { it.isNotBlank() }).joinToString(" · ")
+                                Text(line, color = colors.inkSecondary, fontSize = 11.sp, lineHeight = 16.sp)
+                            }
+                        }
+                    }
                 }
 
                 if (!isUser && !msg.streaming && msg.text.isNotBlank()) {

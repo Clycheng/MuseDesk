@@ -28,12 +28,15 @@ data class WorkspaceFilesState(
     val entries: List<FsEntryItem> = emptyList(), val pathHistory: List<String> = emptyList(),
     val listError: String = "", val activeReadRequestId: String = "", val previewPath: String = "",
     val previewName: String = "", val previewExt: String = "", val previewSize: Long = 0L,
-    val previewContent: String = "", val reading: Boolean = false, val readError: String = ""
+    val previewContent: String = "", val reading: Boolean = false, val readError: String = "",
+    val imagePreview: ImagePreviewState = ImagePreviewState(),
+    val messageSteps: MessageStepsState = MessageStepsState()
 )
 
 data class WorkspaceFilesSheetActions(
     val onOpen: (String) -> Unit, val onOpenDir: (String) -> Unit, val onNavigateUp: () -> Unit,
     val onToggleHidden: () -> Unit, val onRefresh: () -> Unit, val onReadFile: (FsEntryItem) -> Unit,
+    val onReadImage: (FsEntryItem) -> Unit = {},
     val onClosePreview: () -> Unit, val onCloseBrowser: () -> Unit
 )
 

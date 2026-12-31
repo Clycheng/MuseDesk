@@ -180,7 +180,13 @@ fun WorkspaceFilesSheet(
                         items(fs.entries, key = { it.path }) { entry ->
                             FsEntryRow(
                                 entry = entry,
-                                onClick = { if (entry.isDir) actions.onOpenDir(entry.path) else actions.onReadFile(entry) }
+                                onClick = {
+                                    when {
+                                        entry.isDir -> actions.onOpenDir(entry.path)
+                                        entry.isImage -> actions.onReadImage(entry)
+                                        else -> actions.onReadFile(entry)
+                                    }
+                                }
                             )
                             HairlineDivider(startIndent = 34.dp)
                         }
