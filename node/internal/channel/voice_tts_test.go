@@ -521,6 +521,7 @@ func TestBridgeWeixinVoiceReplyCommandsOrderingAndDegradation(t *testing.T) {
 	// 5. Silent degradation on TTS error: primary text reply still delivered without error spam.
 	synth.mu.Lock()
 	synth.err = errors.New("ffmpeg missing")
+	callsBeforeErr := synth.calls
 	synth.mu.Unlock()
 	adp.mu.Lock()
 	textsBeforeErr := len(adp.texts)
@@ -531,10 +532,13 @@ func TestBridgeWeixinVoiceReplyCommandsOrderingAndDegradation(t *testing.T) {
 	completeTurn(bridge, "th_voice", "即使本地 TTS 失败，文字回复依然完整送达。")
 	waitForCondition(t, 2*time.Second, func() bool {
 		adp.mu.Lock()
-		defer adp.mu.Unlock()
-		return len(adp.texts) > textsBeforeErr
+		textDone := len(adp.texts) > textsBeforeErr
+		adp.mu.Unlock()
+		synth.mu.Lock()
+		ttsAttempted := synth.calls > callsBeforeErr
+		synth.mu.Unlock()
+		return textDone && ttsAttempted
 	})
-	time.Sleep(60 * time.Millisecond)
 	adp.mu.Lock()
 	if len(adp.texts) != textsBeforeErr+1 || len(adp.mediaNames) != mediaBeforeErr {
 		t.Fatalf("expected silent degradation (text only, no extra error reply): texts=%d media=%d", len(adp.texts), len(adp.mediaNames))
@@ -546,10 +550,26 @@ func TestBridgeWeixinVoiceReplyCommandsOrderingAndDegradation(t *testing.T) {
 	synth.err = nil
 	callsBeforeOff := synth.calls
 	synth.mu.Unlock()
+	adp.mu.Lock()
+	textsBeforeOff := len(adp.texts)
+	adp.mu.Unlock()
 	bridge.handleInbound(InboundMessage{Channel: KindWeixin, ChatID: "wx_1", Text: "关闭语音回复", ContextToken: "ct6"})
 	bridge.handleInbound(InboundMessage{Channel: KindWeixin, ChatID: "wx_1", Text: "发语音但已关", ContextToken: "ct6", IsVoice: true})
 	completeTurn(bridge, "th_voice", "已关闭语音回复测试。")
-	time.Sleep(80 * time.Millisecond)
+	waitForCondition(t, 2*time.Second, func() bool {
+		adp.mu.Lock()
+		defer adp.mu.Unlock()
+		if len(adp.texts) <= textsBeforeOff {
+			return false
+		}
+		for _, txt := range adp.texts[textsBeforeOff:] {
+			if strings.Contains(txt, "已关闭语音回复测试。") {
+				return true
+			}
+		}
+		return false
+	})
+	time.Sleep(40 * time.Millisecond)
 	synth.mu.Lock()
 	if synth.calls != callsBeforeOff {
 		t.Fatalf("expected off mode to skip TTS completely, before=%d after=%d", callsBeforeOff, synth.calls)
