@@ -97,6 +97,9 @@ func quotaHasBucketAtLeast(q *protocol.EngineQuota, threshold float64) bool {
 
 func (o *Orchestrator) findQuotaFallbackEngineLocked(curEng protocol.EngineID) protocol.EngineID {
 	for _, eid := range []protocol.EngineID{protocol.EngineAntigravity, protocol.EngineClaude, protocol.EngineCodex} {
+		if cooling, _, _ := o.isEngineEvolutionCoolingDown(eid); cooling {
+			continue
+		}
 		if q := o.lastQuotas[eid]; eid != curEng && q != nil && q.LoggedIn && !quotaHasBucketAtLeast(q, 95) {
 			return eid
 		}

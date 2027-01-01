@@ -77,6 +77,8 @@ func (o *Orchestrator) runAgentTurnWithProgress(ctx context.Context, threadID, a
 
 	sess, freshWithBootstrap, releaseSess, err := o.getOrOpenSession(ctx, threadID, agentID, drv, wsPath, syncKey, activeAcct, permOverride)
 	if err != nil {
+		out, code := classifyEvolutionTurnOutcome(turnStreamResult{failedTurn: true}, err.Error())
+		o.recordEvolutionTurnTelemetry(wsID, prep.engineID, out, code, 0)
 		o.handleSessionOpenFailure(threadID, agentID, prep.engineID, activeAcct.ID, err)
 		return "", false
 	}
@@ -116,6 +118,8 @@ func (o *Orchestrator) runAgentTurnWithProgress(ctx context.Context, threadID, a
 		o.evictSession(threadID, agentID)
 	}
 	o.applyTurnQuotaBreakerFallback(threadID, agentID, prep.engineID, activeAcct.ID, &res)
+	evoOut, evoCode := classifyEvolutionTurnOutcome(res, "")
+	o.recordEvolutionTurnTelemetry(wsID, prep.engineID, evoOut, evoCode, time.Since(turnStartedAt).Milliseconds())
 	madeProgress := o.finalizeTurnResult(ctx, threadID, wsPath, agentID, prep.engineID, syncKey, sess, turnState, res)
 	return res.reply, madeProgress
 }
