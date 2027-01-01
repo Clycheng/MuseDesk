@@ -307,7 +307,7 @@ CREATE INDEX IF NOT EXISTS idx_platform_admin_audit_ts ON platform_admin_audit_l
 
 	s := &Store{db: db, dbPath: dbPath}
 	s.initFTSTables()
-	for _, initFn := range []func() error{s.initExtraTables, s.initReadCursorsTable, s.initEvolutionMetricsTable, s.initEvolutionDraftsTable} {
+	for _, initFn := range []func() error{s.initExtraTables, s.initReadCursorsTable, s.initEvolutionMetricsTable, s.initEvolutionDraftsTable, s.initEvolutionPatrolTables} {
 		if err := initFn(); err != nil {
 			_ = db.Close()
 			return nil, err

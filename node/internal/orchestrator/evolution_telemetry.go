@@ -1,12 +1,14 @@
 package orchestrator
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/musedesk/musedesk/node/internal/procguard"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/storage"
 )
@@ -20,11 +22,16 @@ const (
 )
 
 type evolutionEngineHealth struct {
-	mu             sync.Mutex
-	draftMu        sync.Mutex
-	cooldownUntil  map[protocol.EngineID]time.Time
-	cooldownReason map[protocol.EngineID]string
-	nowFn          func() time.Time
+	mu               sync.Mutex
+	draftMu          sync.Mutex
+	selfHealMu       sync.Mutex
+	selfHealActive   map[string]bool
+	cooldownUntil    map[protocol.EngineID]time.Time
+	cooldownReason   map[protocol.EngineID]string
+	nowFn            func() time.Time
+	nprocFn          func() procguard.NProcSnapshot
+	maintStatusFn    func(context.Context) (protocol.MaintenanceReport, error)
+	selfHealVerifyFn func(context.Context, string, *storage.EvolutionDefectRow) (string, error)
 }
 
 func (h *evolutionEngineHealth) now() time.Time {
