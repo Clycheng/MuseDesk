@@ -146,6 +146,11 @@ func upsertEvolutionAgentsBlock(existing, draftID, block string) string {
 	return block + "\n"
 }
 
+func evolutionDraftID(wsID, fingerprint string) string {
+	sum := sha256.Sum256([]byte(wsID + "\n" + fingerprint))
+	return "ed_" + hex.EncodeToString(sum[:])[:16]
+}
+
 func (o *Orchestrator) ingestEvolutionNegativeFeedback(in evolutionFeedbackInput) (evolutionDistillResult, error) {
 	if o == nil || o.store == nil {
 		return evolutionDistillResult{}, errors.New("store unavailable")
@@ -171,7 +176,7 @@ func (o *Orchestrator) ingestEvolutionNegativeFeedback(in evolutionFeedbackInput
 		return res, nil
 	}
 	saved, _, uErr := o.store.UpsertEvolutionDraft(storage.EvolutionDraftRow{
-		ID: "ed_" + fp, WorkspaceID: wsID, Fingerprint: fp, SourceKind: src, HitCount: hits,
+		ID: evolutionDraftID(wsID, fp), WorkspaceID: wsID, Fingerprint: fp, SourceKind: src, HitCount: hits,
 		Title: title, Slug: deriveEvolutionSlug(title, fp), TargetKind: normalizeEvolutionTargetKind(in.TargetKind),
 		TargetScope: storage.EvolutionTargetScopeWorkspace, TriggerCond: trigger, RootCause: cause,
 		CorrectAction: action, VerifyCmd: verify, UpdatedAt: nowMs,
