@@ -136,5 +136,9 @@ func IsProcessAlive(pid int) bool {
 		return false
 	}
 	p, err := os.FindProcess(pid)
-	return err == nil && p != nil
+	if err != nil || p == nil {
+		return false
+	}
+	_ = p.Release()
+	return true
 }

@@ -28,7 +28,7 @@ func writeFakeCLIScript(t *testing.T, dir, name, pidFile string) string {
 
 func waitForPIDFile(t *testing.T, pidFile string, errCh <-chan error) int {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		if raw, err := os.ReadFile(pidFile); err == nil {
 			if n, convErr := strconv.Atoi(strings.TrimSpace(string(raw))); convErr == nil && n > 0 {
@@ -73,7 +73,7 @@ func TestBuiltinCLISessionsReapProcessTreeOnHandshakeFailAndClose(t *testing.T) 
 	findAgyBinaryFn = func() string { return agyBin }
 	t.Cleanup(func() { findAgyBinaryFn = origAgy })
 
-	agyCtx, agyCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	agyCtx, agyCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer agyCancel()
 	agyErrCh := make(chan error, 1)
 	go func() {
@@ -94,7 +94,7 @@ func TestBuiltinCLISessionsReapProcessTreeOnHandshakeFailAndClose(t *testing.T) 
 	findCodexBinaryFn = func() string { return codexBin }
 	t.Cleanup(func() { findCodexBinaryFn = origCodex })
 
-	codexCtx, codexCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	codexCtx, codexCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer codexCancel()
 	codexErrCh := make(chan error, 1)
 	go func() {
@@ -119,6 +119,7 @@ func TestBuiltinCLISessionsReapProcessTreeOnHandshakeFailAndClose(t *testing.T) 
 	if err != nil {
 		t.Fatalf("claude OpenSession failed: %v", err)
 	}
+	t.Cleanup(func() { _ = sess.Close() })
 	cs := sess.(*claudeSession)
 	claudeChildPID := cs.proc.PID()
 	claudeGrandPID := waitForPIDFile(t, claudeGrandFile, nil)

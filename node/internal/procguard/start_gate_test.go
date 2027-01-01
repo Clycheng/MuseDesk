@@ -13,9 +13,95 @@ import (
 
 const allowDetachedStartMarker = "procguard:allow-detached-start"
 
+type importAliases struct {
+	importsExec    bool
+	osAlias        string
+	procguardAlias string
+}
+
+func collectImportAliases(file *ast.File) importAliases {
+	var out importAliases
+	for _, imp := range file.Imports {
+		impPath := strings.Trim(imp.Path.Value, `"`)
+		switch impPath {
+		case "os/exec":
+			out.importsExec = true
+		case "os":
+			if imp.Name != nil {
+				out.osAlias = imp.Name.Name
+			} else {
+				out.osAlias = "os"
+			}
+		case "github.com/musedesk/musedesk/node/internal/procguard":
+			if imp.Name != nil {
+				out.procguardAlias = imp.Name.Name
+			} else {
+				out.procguardAlias = "procguard"
+			}
+		}
+	}
+	return out
+}
+
+func isForbiddenStartCall(sel *ast.SelectorExpr, aliases importAliases) bool {
+	if sel.Sel.Name == "Start" && aliases.importsExec {
+		if aliases.procguardAlias != "" {
+			if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == aliases.procguardAlias {
+				return false
+			}
+		}
+		return true
+	}
+	if sel.Sel.Name == "StartProcess" && aliases.osAlias != "" {
+		if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == aliases.osAlias {
+			return true
+		}
+	}
+	return false
+}
+
+func scanFileForUnmanagedStart(path, relSlash string) ([]string, error) {
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, src, parser.ParseComments)
+	if err != nil {
+		return nil, err
+	}
+	aliases := collectImportAliases(file)
+	if !aliases.importsExec && aliases.osAlias == "" {
+		return nil, nil
+	}
+	lines := strings.Split(string(src), "\n")
+	var violations []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || !isForbiddenStartCall(sel, aliases) {
+			return true
+		}
+		pos := fset.Position(call.Pos())
+		lineText := ""
+		if pos.Line >= 1 && pos.Line <= len(lines) {
+			lineText = lines[pos.Line-1]
+		}
+		if strings.Contains(lineText, allowDetachedStartMarker) {
+			return true
+		}
+		violations = append(violations, relSlash+":"+strconvItoa(pos.Line)+": "+strings.TrimSpace(lineText))
+		return true
+	})
+	return violations, nil
+}
+
 // TestNoUnmanagedExecStartInNode is a compile-time/CI AST static gate that forbids
-// direct os/exec Cmd.Start() calls anywhere in node/ outside internal/procguard/
-// (unless explicitly audited as a detached self-upgrade spawn via allowDetachedStartMarker).
+// direct os/exec Cmd.Start() and os.StartProcess() calls anywhere in node/ outside
+// internal/procguard/ (unless explicitly audited via allowDetachedStartMarker).
 func TestNoUnmanagedExecStartInNode(t *testing.T) {
 	nodeRoot := filepath.Clean(filepath.Join("..", ".."))
 	if _, err := os.Stat(filepath.Join(nodeRoot, "go.mod")); err != nil {
@@ -44,67 +130,18 @@ func TestNoUnmanagedExecStartInNode(t *testing.T) {
 		if strings.HasPrefix(relSlash, "internal/procguard/") {
 			return nil
 		}
-
-		src, err := os.ReadFile(path)
+		fileViolations, err := scanFileForUnmanagedStart(path, relSlash)
 		if err != nil {
 			return err
 		}
-		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, path, src, parser.ParseComments)
-		if err != nil {
-			return err
-		}
-		importsExec := false
-		procguardAlias := ""
-		for _, imp := range file.Imports {
-			impPath := strings.Trim(imp.Path.Value, `"`)
-			if impPath == "os/exec" {
-				importsExec = true
-			}
-			if impPath == "github.com/musedesk/musedesk/node/internal/procguard" {
-				if imp.Name != nil {
-					procguardAlias = imp.Name.Name
-				} else {
-					procguardAlias = "procguard"
-				}
-			}
-		}
-		if !importsExec {
-			return nil
-		}
-		lines := strings.Split(string(src), "\n")
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "Start" {
-				return true
-			}
-			if procguardAlias != "" {
-				if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == procguardAlias {
-					return true
-				}
-			}
-			pos := fset.Position(call.Pos())
-			lineText := ""
-			if pos.Line >= 1 && pos.Line <= len(lines) {
-				lineText = lines[pos.Line-1]
-			}
-			if strings.Contains(lineText, allowDetachedStartMarker) {
-				return true
-			}
-			violations = append(violations, relSlash+":"+strconvItoa(pos.Line)+": "+strings.TrimSpace(lineText))
-			return true
-		})
+		violations = append(violations, fileViolations...)
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("walk node root failed: %v", err)
 	}
 	if len(violations) > 0 {
-		t.Fatalf("direct .Start() bypasses procguard.Start() (must use procguard.Start or audited %s):\n%s",
+		t.Fatalf("direct .Start()/os.StartProcess() bypasses procguard.Start() (must use procguard.Start or audited %s):\n%s",
 			allowDetachedStartMarker, strings.Join(violations, "\n"))
 	}
 }
