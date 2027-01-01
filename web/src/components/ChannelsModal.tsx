@@ -1,177 +1,45 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Loader2, MessageCircle, Send, ShieldCheck, Smartphone, Sparkles, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
 import { AppleSelect } from '@/components/AppleSelect';
 import { APPLE_SPRING } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
-import { renderQrImageSrc } from '@/lib/qrCode';
-import { WeixinQrPollController } from '@/lib/weixinQrPoll';
 import { hostWS } from '@/lib/ws';
 import type { Agent, Thread } from '@/types/musedesk';
 import { ChannelsFeishuPanel } from './ChannelsFeishuPanel';
 import { ChannelsWeixinPanel } from './ChannelsWeixinPanel';
-import type { ChannelsSnapshot, ChannelStatusItem, FeishuMsg, WeixinQrData, WeixinQrState } from './channelsTypes';
+import {
+  buildDefaultThreadOptions,
+  type PickTextFn,
+  QUICK_SLASH_COMMANDS,
+  resolveChannelStatusPill,
+} from './channelsModalLogic';
+import type { ChannelStatusItem } from './channelsTypes';
+import { useChannelsModalController } from './useChannelsModalController';
 
-const QUICK_SLASH_COMMANDS = ['/agents', '/switch 1', '/use codex', '/use claude', '/use antigravity', '/quota', '/stop', '允许 / 拒绝'];
-
-function ChannelStatusPill({ st, pick }: { st?: ChannelStatusItem; pick: (zh: string, en: string) => string }) {
-  if (!st || st.state === 'disabled' || !st.configured) {
-    return <span className="rounded-full bg-[var(--fill)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-2)]">{pick('未接入', 'Not Linked')}</span>;
-  }
-  if (st.state === 'connected') {
-    return <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />{pick('已连通', 'Connected')}</span>;
-  }
-  if (st.state === 'connecting') {
-    return <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-600 dark:text-sky-400"><Loader2 size={11} className="animate-spin" />{pick('连接中', 'Connecting')}</span>;
-  }
-  return <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400">{st.state === 'error' ? pick('异常', 'Error') : pick('已暂停', 'Paused')}</span>;
+function ChannelStatusPill({ st, pick }: { st?: ChannelStatusItem; pick: PickTextFn }) {
+  const pill = resolveChannelStatusPill(st, pick);
+  return (
+    <span className={pill.className}>
+      {pill.showDot && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
+      {pill.showSpinner && <Loader2 size={11} className="animate-spin" />}
+      {pill.label}
+    </span>
+  );
 }
 
-export function ChannelsModal({ open, onClose, threads, agents }: { open: boolean; onClose: () => void; threads: Thread[]; agents: Agent[] }) {
+export function ChannelsModal({
+  open,
+  onClose,
+  threads,
+  agents,
+}: {
+  open: boolean;
+  onClose: () => void;
+  threads: Thread[];
+  agents: Agent[];
+}) {
   const { pick } = useT();
-  const pickRef = useRef(pick);
-  pickRef.current = pick;
-  const [tab, setTab] = useState<'weixin' | 'feishu'>('weixin');
-  const [snap, setSnap] = useState<ChannelsSnapshot | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  const [qrBusy, setQrBusy] = useState(false);
-  const [qrData, setQrData] = useState<WeixinQrData | null>(null);
-  const [qrRenderedSrc, setQrRenderedSrc] = useState<string | null>(null);
-  const [qrRenderError, setQrRenderError] = useState('');
-  const [qrState, setQrState] = useState<WeixinQrState>('idle');
-  const [qrMsg, setQrMsg] = useState('');
-  const pollCtrlRef = useRef<WeixinQrPollController | null>(null);
-  const qrRenderSeqRef = useRef(0);
-
-  const [fsEnabled, setFsEnabled] = useState(true);
-  const [fsAppId, setFsAppId] = useState('');
-  const [fsAppSecret, setFsAppSecret] = useState('');
-  const [fsDomain, setFsDomain] = useState<'feishu' | 'lark'>('feishu');
-  const [fsSaving, setFsSaving] = useState(false);
-  const [fsMsg, setFsMsg] = useState<FeishuMsg | null>(null);
-
-  const stopPolling = () => pollCtrlRef.current?.stop();
-
-  const requestWeixinQR = () => {
-    stopPolling();
-    setQrBusy(true);
-    setQrRenderError('');
-    setQrMsg('');
-    if (!hostWS.send('channels.weixin.qr', '', '', {})) {
-      setQrBusy(false);
-      setQrState('error');
-      setQrMsg(pick('主机当前离线，无法获取微信二维码，请检查本机连接后重试。', 'Host is offline. Check local connection and try again.'));
-    }
-  };
-
-  useEffect(() => {
-    if (!open) {
-      stopPolling();
-      qrRenderSeqRef.current += 1;
-      setQrBusy(false);
-      setQrData(null);
-      setQrRenderedSrc(null);
-      setQrRenderError('');
-      setQrState('idle');
-      setQrMsg('');
-      setFsMsg(null);
-      return;
-    }
-    setLoading(true);
-    if (!hostWS.send('channels.status', '', '', {})) setLoading(false);
-
-    const onEnv = (ev: Event) => {
-      const env = (ev as CustomEvent<{ type?: string; body?: Record<string, unknown> }>).detail;
-      if (!env?.type) return;
-      const b = env.body || {};
-      const p = pickRef.current;
-
-      if (env.type === 'channels.status.result' || env.type === 'channels.feishu.result') {
-        setLoading(false);
-        setFsSaving(false);
-        const s = b as unknown as ChannelsSnapshot;
-        setSnap(s);
-        if (s.feishu) {
-          setFsEnabled(Boolean(s.feishu.enabled || !s.feishu.appId));
-          if (s.feishu.appId) setFsAppId(s.feishu.appId);
-          setFsDomain(s.feishu.domain === 'lark' ? 'lark' : 'feishu');
-        }
-        if (env.type === 'channels.feishu.result') {
-          if (b.ok === false) setFsMsg({ kind: 'err', text: String(b.error || '保存失败') });
-          else {
-            setFsAppSecret('');
-            setFsMsg({ kind: 'ok', text: p('飞书长连接配置已保存到本机并启动连接！', 'Feishu WebSocket config saved locally and started!') });
-          }
-        }
-      } else if (env.type === 'channels.weixin.qr.result') {
-        setQrBusy(false);
-        if (!b.ok) {
-          setQrState('error');
-          setQrMsg(String(b.error || '获取微信二维码失败'));
-          return;
-        }
-        const qrcode = String(b.qrcode || '');
-        const imgUrl = String(b.qrcodeImgUrl || '');
-        const baseUrl = String(b.baseUrl || '');
-        setQrData({ qrcode, imgUrl, baseUrl });
-        setQrRenderedSrc(null);
-        setQrRenderError('');
-        setQrState('wait');
-        setQrMsg(p('请使用手机微信右上角「+ → 扫一扫」扫描下方二维码', 'Open WeChat → tap "+" → Scan to scan the QR code below'));
-        const renderSeq = ++qrRenderSeqRef.current;
-        void renderQrImageSrc(imgUrl || qrcode)
-          .then((src) => { if (qrRenderSeqRef.current === renderSeq) setQrRenderedSrc(src); })
-          .catch(() => {
-            if (qrRenderSeqRef.current === renderSeq) setQrRenderError(p('二维码绘制失败，请刷新重试或点下方链接打开。', 'Failed to render QR code. Please refresh or open link below.'));
-          });
-        pollCtrlRef.current?.stop();
-        const ctrl = new WeixinQrPollController(
-          (payload) => hostWS.send('channels.weixin.poll', '', '', { ...payload }),
-          undefined,
-          () => {
-            setQrState('error');
-            setQrMsg(pickRef.current('主机连接已断开，请恢复在线后刷新二维码重试。', 'Host disconnected. Reconnect and refresh QR.'));
-          },
-        );
-        pollCtrlRef.current = ctrl;
-        ctrl.start(baseUrl, qrcode);
-      } else if (env.type === 'channels.weixin.poll.result') {
-        const decision = pollCtrlRef.current?.handleResult(b) ?? { kind: 'ignore' as const };
-        if (decision.kind === 'ignore') return;
-        if (decision.kind === 'error') {
-          if (!decision.retrying) setQrState('error');
-          setQrMsg(decision.retrying ? p(`扫码状态检查暂遇波动（${decision.error}），正在自动重试…`, `Poll error (${decision.error}), retrying…`) : decision.error);
-        } else if (decision.kind === 'scaned') {
-          setQrState('scaned');
-          setQrMsg(p('已扫码，请在手机微信上点击「确认登录」…', 'Scanned! Please tap Confirm in WeChat…'));
-        } else if (decision.kind === 'confirmed') {
-          setQrState('confirmed');
-          setQrMsg(p('✅ 微信 ClawBot 绑定成功！现在直接在微信发消息即可指挥本机 AI。', '✅ WeChat ClawBot linked! Message your bot in WeChat anytime.'));
-          setSnap(b as unknown as ChannelsSnapshot);
-        } else if (decision.kind === 'expired') {
-          setQrState('expired');
-          setQrMsg(p('二维码已过期，请点击重新生成。', 'QR expired, click to regenerate.'));
-        }
-      }
-    };
-
-    window.addEventListener('musedesk:ws-envelope', onEnv);
-    return () => { stopPolling(); window.removeEventListener('musedesk:ws-envelope', onEnv); };
-  }, [open]);
-
-  const wxStatus = snap?.channels?.find((c) => c.kind === 'weixin');
-  const fsStatus = snap?.channels?.find((c) => c.kind === 'feishu');
-  const threadLabel = (th: Thread) => {
-    if (th.type === 'group') return `${th.name || '群聊'} (群)`;
-    const ag = agents.find((a) => a.id === th.agentId);
-    return ag ? `${ag.name} · ${ag.engine}` : th.name || th.rawId;
-  };
-  const handleSaveFeishu = () => {
-    setFsSaving(true);
-    setFsMsg(null);
-    hostWS.send('channels.feishu.save', '', '', { enabled: fsEnabled, appId: fsAppId.trim(), appSecret: fsAppSecret.trim(), domain: fsDomain });
-  };
+  const ctrl = useChannelsModalController(open, pick);
 
   return (
     <AnimatePresence>
@@ -198,13 +66,13 @@ export function ChannelsModal({ open, onClose, threads, agents }: { open: boolea
             </div>
 
             <div className="mt-5 grid grid-cols-2 gap-2 rounded-2xl bg-[var(--fill-2)] p-1.5">
-              <button type="button" onClick={() => setTab('weixin')} className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold transition ${tab === 'weixin' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'}`}>
+              <button type="button" onClick={() => ctrl.setTab('weixin')} className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold transition ${ctrl.tab === 'weixin' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'}`}>
                 <span className="inline-flex items-center gap-2"><MessageCircle size={15} className="text-emerald-500" />{pick('微信 ClawBot', 'WeChat ClawBot')}</span>
-                <ChannelStatusPill st={wxStatus} pick={pick} />
+                <ChannelStatusPill st={ctrl.wxStatus} pick={pick} />
               </button>
-              <button type="button" onClick={() => setTab('feishu')} className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold transition ${tab === 'feishu' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'}`}>
+              <button type="button" onClick={() => ctrl.setTab('feishu')} className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold transition ${ctrl.tab === 'feishu' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'}`}>
                 <span className="inline-flex items-center gap-2"><Send size={15} className="text-sky-500" />{pick('飞书长连接', 'Feishu / Lark WS')}</span>
-                <ChannelStatusPill st={fsStatus} pick={pick} />
+                <ChannelStatusPill st={ctrl.fsStatus} pick={pick} />
               </button>
             </div>
 
@@ -213,33 +81,33 @@ export function ChannelsModal({ open, onClose, threads, agents }: { open: boolea
                 <span className="font-semibold text-[var(--ink-2)]">{pick('默认接单 Agent / 群聊', 'Default Bound Thread')}</span>
                 <div className="w-56">
                   <AppleSelect
-                    value={snap?.defaultThreadId || ''}
+                    value={ctrl.snap?.defaultThreadId || ''}
                     onChange={(val) => hostWS.send('channels.setDefaultThread', '', '', { threadId: val })}
-                    options={[{ value: '', label: pick('自动选择首个对话', 'Auto (first thread)') }, ...threads.map((th) => ({ value: th.rawId, label: threadLabel(th) }))]}
+                    options={buildDefaultThreadOptions(threads, agents, pick)}
                   />
                 </div>
               </div>
             )}
 
-            {loading && !snap ? (
+            {ctrl.loading && !ctrl.snap ? (
               <div className="flex items-center justify-center py-12 text-xs text-[var(--ink-2)]">
                 <Loader2 size={18} className="mr-2 animate-spin text-[var(--accent)]" />
                 {pick('正在读取本机通道状态…', 'Loading local channel status…')}
               </div>
-            ) : tab === 'weixin' ? (
+            ) : ctrl.tab === 'weixin' ? (
               <ChannelsWeixinPanel
-                snap={snap} wxStatus={wxStatus} qrBusy={qrBusy} qrData={qrData}
-                qrRenderedSrc={qrRenderedSrc} qrRenderError={qrRenderError} qrState={qrState} qrMsg={qrMsg}
-                onRequestQR={requestWeixinQR}
+                snap={ctrl.snap} wxStatus={ctrl.wxStatus} qrBusy={ctrl.qrBusy} qrData={ctrl.qrData}
+                qrRenderedSrc={ctrl.qrRenderedSrc} qrRenderError={ctrl.qrRenderError} qrState={ctrl.qrState} qrMsg={ctrl.qrMsg}
+                onRequestQR={ctrl.requestWeixinQR}
                 onToggleWeixin={(enabled, logout) => hostWS.send('channels.weixin.toggle', '', '', { enabled, logout })}
               />
             ) : (
               <ChannelsFeishuPanel
-                snap={snap} fsStatus={fsStatus} fsEnabled={fsEnabled} fsAppId={fsAppId} fsAppSecret={fsAppSecret}
-                fsDomain={fsDomain} fsSaving={fsSaving} fsMsg={fsMsg}
-                onChangeEnabled={setFsEnabled} onChangeAppId={setFsAppId} onChangeAppSecret={setFsAppSecret} onChangeDomain={setFsDomain}
+                snap={ctrl.snap} fsStatus={ctrl.fsStatus} fsEnabled={ctrl.fsEnabled} fsAppId={ctrl.fsAppId} fsAppSecret={ctrl.fsAppSecret}
+                fsDomain={ctrl.fsDomain} fsSaving={ctrl.fsSaving} fsMsg={ctrl.fsMsg}
+                onChangeEnabled={ctrl.setFsEnabled} onChangeAppId={ctrl.setFsAppId} onChangeAppSecret={ctrl.setFsAppSecret} onChangeDomain={ctrl.setFsDomain}
                 onRefreshStatus={() => hostWS.send('channels.status', '', '', {})}
-                onSave={handleSaveFeishu}
+                onSave={ctrl.handleSaveFeishu}
               />
             )}
 
