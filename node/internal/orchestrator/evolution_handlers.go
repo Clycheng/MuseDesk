@@ -45,8 +45,8 @@ type EvolutionSkillScore struct {
 	LastUsedAt  int64  `json:"lastUsedAt"`
 }
 
-func (o *Orchestrator) handleIncomingEvolution(_ context.Context, env protocol.Envelope) bool {
-	if o.handleIncomingEvolutionDrafts(env) {
+func (o *Orchestrator) handleIncomingEvolution(ctx context.Context, env protocol.Envelope) bool {
+	if o.handleIncomingEvolutionDrafts(env) || o.handleIncomingEvolutionPatrol(ctx, env) {
 		return true
 	}
 	if env.Type != "evolution.scoreboard.get" {
