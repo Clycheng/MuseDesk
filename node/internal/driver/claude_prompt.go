@@ -116,8 +116,8 @@ func (s *claudeSession) AnswerPermission(_ context.Context, requestID string, al
 }
 
 func (s *claudeSession) Interrupt(_ context.Context) error {
-	if s.cmd != nil && s.cmd.Process != nil {
-		return s.cmd.Process.Signal(os.Interrupt)
+	if s.proc != nil && s.proc.Cmd() != nil && s.proc.Cmd().Process != nil {
+		return s.proc.Cmd().Process.Signal(os.Interrupt)
 	}
 	return nil
 }

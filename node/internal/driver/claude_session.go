@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/musedesk/musedesk/node/internal/procguard"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
 
@@ -19,7 +20,7 @@ type claudeSession struct {
 	driver                                                                                             *ClaudeDriver
 	engineID                                                                                           protocol.EngineID
 	redactSecrets                                                                                      []string
-	cmd                                                                                                *exec.Cmd
+	proc                                                                                               *procguard.ManagedProc
 	stdin                                                                                              io.WriteCloser
 	stdinMu, turnMu                                                                                    sync.Mutex
 	events                                                                                             chan protocol.AgentEvent
@@ -88,8 +89,10 @@ func buildClaudeSessionArgs(opts SessionOptions, mcpCfgPath string) []string {
 	return args
 }
 
+var findClaudeBinaryFn = findClaudeBinary
+
 func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (EngineSession, error) {
-	bin := findClaudeBinary()
+	bin := findClaudeBinaryFn()
 	if bin == "" {
 		return nil, fmt.Errorf("claude binary not found")
 	}
@@ -104,25 +107,17 @@ func (d *ClaudeDriver) OpenSession(_ context.Context, opts SessionOptions) (Engi
 	if opts.WorkspacePath != "" {
 		cmd.Dir = opts.WorkspacePath
 	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		cleanupMCP()
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		cleanupMCP()
-		return nil, err
-	}
 	stderrBuf := newBoundedTailBuffer(4096)
-	s := newClaudeSession(d, stdin, opts)
-	s.cmd, s.stderrBuf, s.mcpConfigPath = cmd, stderrBuf, mcpCfgPath
+	s := newClaudeSession(d, nil, opts)
+	s.stderrBuf, s.mcpConfigPath = stderrBuf, mcpCfgPath
 	cmd.Stderr = &heartbeatWriter{dst: stderrBuf, onBeat: s.watchdog.Beat}
-	if err := cmd.Start(); err != nil {
+	proc, pipes, err := procguard.Start(cmd, procguard.StartOptions{WithStdin: true, WithStdout: true})
+	if err != nil {
 		cleanupMCP()
 		return nil, err
 	}
-	go s.readLoop(stdout)
+	s.proc, s.stdin = proc, pipes.Stdin
+	go s.readLoop(pipes.Stdout)
 	return s, nil
 }
 
@@ -239,8 +234,8 @@ func (s *claudeSession) Close() error {
 		if s.stdin != nil {
 			_ = s.stdin.Close()
 		}
-		if s.cmd != nil && s.cmd.Process != nil {
-			_ = s.cmd.Process.Kill()
+		if s.proc != nil {
+			s.proc.Terminate()
 		}
 		if s.mcpConfigPath != "" {
 			_ = os.Remove(s.mcpConfigPath)

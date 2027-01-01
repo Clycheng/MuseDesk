@@ -35,7 +35,7 @@ func replaceBinaryOnlyWindows(exePath, tmpPath string) error {
 func defaultStartDetachedWindows(exePath string, args []string) error {
 	cmd := exec.Command(exePath, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	return cmd.Start()
+	return cmd.Start() // procguard:allow-detached-start
 }
 
 func replaceAndRestartWindows(

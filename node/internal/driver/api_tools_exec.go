@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/musedesk/musedesk/node/internal/procguard"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
 
@@ -419,23 +420,20 @@ func (s *apiSession) toolRunCommand(ctx context.Context, turnID string, args map
 	cmd.Stdout = outBuf
 	cmd.Stderr = outBuf
 
-	if err := cmd.Start(); err != nil {
+	proc, _, err := procguard.Start(cmd)
+	if err != nil {
 		return "", fmt.Errorf("failed to start command: %w", err)
 	}
-
-	doneCh := make(chan error, 1)
-	go func() {
-		doneCh <- cmd.Wait()
-	}()
 
 	var waitErr error
 	timedOut := false
 	interrupted := false
 	select {
-	case waitErr = <-doneCh:
+	case <-proc.Done():
+		waitErr = proc.Wait()
 	case <-cmdCtx.Done():
-		killToolCmdProcessGroup(cmd)
-		waitErr = <-doneCh
+		proc.KillImmediate()
+		waitErr = proc.Wait()
 		if errors.Is(cmdCtx.Err(), context.DeadlineExceeded) {
 			timedOut = true
 		} else {

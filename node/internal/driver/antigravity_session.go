@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/musedesk/musedesk/node/internal/procguard"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
 
@@ -21,7 +22,7 @@ type agyPendingPerm struct {
 
 type agySession struct {
 	driver                                              *AntigravityDriver
-	cmd                                                 *exec.Cmd
+	proc                                                *procguard.ManagedProc
 	stdin                                               io.WriteCloser
 	stdinMu                                             sync.Mutex
 	events                                              chan protocol.AgentEvent
@@ -40,8 +41,10 @@ type agySession struct {
 	closed                                              sync.Once
 }
 
+var findAgyBinaryFn = findAgyBinary
+
 func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions) (EngineSession, error) {
-	bin := findAgyBinary()
+	bin := findAgyBinaryFn()
 	if bin == "" {
 		return nil, fmt.Errorf("agy binary not found")
 	}
@@ -59,33 +62,25 @@ func (d *AntigravityDriver) OpenSession(ctx context.Context, opts SessionOptions
 	if workspaceDir != "" {
 		cmd.Dir = workspaceDir
 	}
-	stdin, err := cmd.StdinPipe()
-	if err == nil {
-		var stdout io.ReadCloser
-		if stdout, err = cmd.StdoutPipe(); err == nil {
-			stderrBuf := newBoundedTailBuffer(4096)
-			s := &agySession{
-				driver: d, cmd: cmd, stdin: stdin, events: make(chan protocol.AgentEvent, 1024),
-				isolatedTempDir: isolatedTempDir, done: make(chan struct{}), systemAppend: opts.SystemAppend,
-				bootstrap: opts.BootstrapCtx, stderrBuf: stderrBuf, watchdogCfg: resolveWatchdogConfig(opts.TurnWatchdog),
-			}
-			cmd.Stderr = &heartbeatWriter{dst: stderrBuf, onBeat: s.watchdog.Beat}
-			if err = cmd.Start(); err != nil {
-				_ = s.Close()
-				return nil, err
-			}
-			go s.readLoop(stdout)
-			if err = s.initAgyACPSession(ctx, opts, workspaceDir); err != nil {
-				_ = s.Close()
-				return nil, err
-			}
-			return s, nil
-		}
+	stderrBuf := newBoundedTailBuffer(4096)
+	s := &agySession{
+		driver: d, events: make(chan protocol.AgentEvent, 1024),
+		isolatedTempDir: isolatedTempDir, done: make(chan struct{}), systemAppend: opts.SystemAppend,
+		bootstrap: opts.BootstrapCtx, stderrBuf: stderrBuf, watchdogCfg: resolveWatchdogConfig(opts.TurnWatchdog),
 	}
-	if isolatedTempDir != "" {
-		_ = os.RemoveAll(isolatedTempDir)
+	cmd.Stderr = &heartbeatWriter{dst: stderrBuf, onBeat: s.watchdog.Beat}
+	proc, pipes, err := procguard.Start(cmd, procguard.StartOptions{WithStdin: true, WithStdout: true})
+	if err != nil {
+		_ = s.Close()
+		return nil, err
 	}
-	return nil, err
+	s.proc, s.stdin = proc, pipes.Stdin
+	go s.readLoop(pipes.Stdout)
+	if err = s.initAgyACPSession(ctx, opts, workspaceDir); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 func (s *agySession) initAgyACPSession(ctx context.Context, opts SessionOptions, workspaceDir string) error {
@@ -248,8 +243,8 @@ func (s *agySession) Close() error {
 		if s.stdin != nil {
 			_ = s.stdin.Close()
 		}
-		if s.cmd != nil && s.cmd.Process != nil {
-			_ = s.cmd.Process.Kill()
+		if s.proc != nil {
+			s.proc.Terminate()
 		}
 		if s.isolatedTempDir != "" {
 			_ = os.RemoveAll(s.isolatedTempDir)

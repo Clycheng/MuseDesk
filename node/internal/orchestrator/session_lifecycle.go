@@ -389,6 +389,12 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 	if staleSess != nil {
 		_ = staleSess.Close()
 	}
+	if err := o.checkProcessWatermarkAndReclaim(true); err != nil {
+		return nil, false, nil, err
+	}
+	if err := o.enforceActiveSessionCap(); err != nil {
+		return nil, false, nil, err
+	}
 
 	skillsDir, skillListFn, skillReadFn := o.buildSkillCallbacks(agentID)
 	envOv, isolatedSrv := envOverridesForProfile(acct)
