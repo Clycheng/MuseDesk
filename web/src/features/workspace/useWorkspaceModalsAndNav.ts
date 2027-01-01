@@ -1,37 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { resolveEffectiveWorkspace } from '@/components/WorkspaceIsolationBar';
-import { filterWorkspaceAgents, filterWorkspaceGroups } from '@/features/sidebar/workspaceScope';
+import { useEffect, useRef, useState } from 'react';
 import { useT } from '@/lib/i18n';
-import { findUpgradeTarget } from '@/lib/nodeUpgrade';
 import { loadInitialUIMode, loadStoredUIMode, resolveDefaultUIMode, saveUIMode, type UIMode } from '@/lib/uiMode';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
-import type { Agent, Thread } from '@/types/musedesk';
-import { isDmWelcomeBusy, type SidebarFilterMode } from '@musedesk/core';
+import type { Agent } from '@/types/musedesk';
+import type { SidebarFilterMode } from '@musedesk/core';
+import { useWorkspaceDerivedState } from './useWorkspaceDerivedState';
+import { buildLightboxState, type LightboxState, selectLightboxStateIndex } from './workspaceModalsNavHelpers';
 
 export function useWorkspaceModalsAndNav() {
   const { pick } = useT();
   const store = useWorkspaceStore();
-  const {
-    user, hosts, activeHostId, agents, threads, activeThreadId, skills, diff, wsStatus,
-    workspaces, selectedWorkspaceId, sharedDocs, threadMemories, handoffLoading,
-    downloadsManifest, nodeUpgrades, dismissedUpgrades, genesisByHost,
-    boot, flash, fetchThreadMemory, setGenesisMinimized,
-  } = store;
+  const { user, wsStatus, boot, flash, fetchThreadMemory, setGenesisMinimized } = store;
 
   const [search, setSearch] = useState('');
-  const [lightbox, setLightbox] = useState<{ url: string; urls: string[]; index: number } | null>(null);
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const lightboxUrl = lightbox?.url ?? null;
-  const openLightbox = (url: string, urls?: string[], activeIndex?: number) => {
-    const list = urls && urls.length > 0 ? urls : [url];
-    const idx =
-      typeof activeIndex === 'number' && activeIndex >= 0 && activeIndex < list.length
-        ? activeIndex
-        : Math.max(0, list.indexOf(url));
-    setLightbox({ url: list[idx] || url, urls: list, index: idx });
-  };
+  const openLightbox = (url: string, urls?: string[], activeIndex?: number) =>
+    setLightbox(buildLightboxState(url, urls, activeIndex));
   const setLightboxUrl = (url: string | null) => (url ? openLightbox(url) : setLightbox(null));
-  const selectLightboxIndex = (idx: number) =>
-    setLightbox((cur) => (cur && idx >= 0 && idx < cur.urls.length ? { ...cur, url: cur.urls[idx], index: idx } : cur));
+  const selectLightboxIndex = (idx: number) => setLightbox((cur) => selectLightboxStateIndex(cur, idx));
+
   const [sbOpen, setSbOpen] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
   const [hostMenuOpen, setHostMenuOpen] = useState(false);
@@ -99,35 +87,8 @@ export function useWorkspaceModalsAndNav() {
     void boot();
   }, [boot]);
 
-  const activeHost = useMemo(() => hosts.find((h) => h.id === activeHostId) ?? null, [hosts, activeHostId]);
-  const activeUpgradeTarget = useMemo(() => findUpgradeTarget(activeHost, downloadsManifest), [activeHost, downloadsManifest]);
-  const activeUpgradeState = activeHost ? nodeUpgrades[activeHost.id] : undefined;
-  const activeGenesis = activeHost ? genesisByHost[activeHost.id] : undefined;
-  const activeUpgradeDismissed = Boolean(
-    activeHost && activeUpgradeTarget && dismissedUpgrades[activeHost.id] === activeUpgradeTarget.targetVersion,
-  );
-  const activeThread = useMemo(() => threads.find((t) => t.id === activeThreadId) ?? null, [threads, activeThreadId]);
-  const isEmbeddedTalentStudio = Boolean(user && activeHost && activeHost.status === 'online' && !activeThread && isSimple);
-  const showGenesisFloatingPill = Boolean(
-    activeHost && activeGenesis && activeGenesis.minimized && !talentStudioOpen && !isEmbeddedTalentStudio,
-  );
-  const activeMemory = activeThread ? threadMemories[activeThread.id] : undefined;
-  const activeHandoffLoading = activeThread ? handoffLoading[activeThread.id] : false;
-  const activeThreadTitle = useMemo(() => {
-    if (!activeThread) return undefined;
-    if (activeThread.type === 'group') return activeThread.name;
-    const a = agents.find((x) => x.id === activeThread.agentId);
-    return a?.name || activeThread.name || 'Agent';
-  }, [activeThread, agents]);
-
-  const activeHostOnline = activeHost?.status === 'online';
-  const activeThreadIsGitRepo = useMemo(() => {
-    if (!activeThread) return false;
-    if (activeThread.isGitRepo === false) return false;
-    if (diff.threadId === activeThread.id && diff.branch === 'none') return false;
-    return true;
-  }, [activeThread, diff.threadId, diff.branch]);
-  const showGitDiffEntry = !isSimple && Boolean(activeHost) && Boolean(activeThread) && activeThreadIsGitRepo;
+  const derived = useWorkspaceDerivedState(store, { search, isSimple, talentStudioOpen });
+  const { activeHost, activeThread, activeHostOnline, showGitDiffEntry } = derived;
 
   useEffect(() => {
     if (!showGitDiffEntry && diffOpen) setDiffOpen(false);
@@ -136,58 +97,6 @@ export function useWorkspaceModalsAndNav() {
   useEffect(() => {
     if (showMemory && activeThread && wsStatus === 'connected') fetchThreadMemory(activeThread.id);
   }, [showMemory, activeThread?.id, wsStatus, activeHostOnline, fetchThreadMemory]);
-
-  const activeWorkspace = useMemo(() => workspaces.find((w) => w.id === selectedWorkspaceId) ?? null, [workspaces, selectedWorkspaceId]);
-  const topbarWorkspace = useMemo(() => resolveEffectiveWorkspace(activeThread, selectedWorkspaceId, workspaces), [activeThread, selectedWorkspaceId, workspaces]);
-  const hostAgents = useMemo(() => (activeHost ? agents.filter((a) => a.hostId === activeHost.id) : []), [agents, activeHost]);
-  const hostThreads = useMemo(() => (activeHost ? threads.filter((t) => t.hostId === activeHost.id) : []), [threads, activeHost]);
-  const hostGroups = useMemo(
-    () => filterWorkspaceGroups(threads, activeHost?.id, hostAgents, selectedWorkspaceId, workspaces, search),
-    [threads, activeHost, hostAgents, selectedWorkspaceId, workspaces, search],
-  );
-  const filteredAgents = useMemo(
-    () => filterWorkspaceAgents(hostAgents, threads, selectedWorkspaceId, workspaces, search),
-    [hostAgents, threads, selectedWorkspaceId, workspaces, search],
-  );
-  const activeDocsWorkspaceId = activeThread?.workspaceId || selectedWorkspaceId || 'all';
-  const visibleDocsCount = useMemo(() => {
-    if (!activeDocsWorkspaceId || activeDocsWorkspaceId === 'all') return sharedDocs.length;
-    return sharedDocs.filter((d) =>
-      activeDocsWorkspaceId === '__general__' || activeDocsWorkspaceId === 'ws_shared'
-        ? !d.workspaceId || d.workspaceId === '__general__' || d.workspaceId === 'ws_shared'
-        : d.workspaceId === activeDocsWorkspaceId,
-    ).length;
-  }, [sharedDocs, activeDocsWorkspaceId]);
-
-  const namedWorkspaces = useMemo(
-    () =>
-      workspaces.filter(
-        (w) =>
-          w.id !== 'ws_shared' && w.rootPath && !w.rootPath.includes('/.musedesk/general') &&
-          w.name !== 'Codex 任务区' && w.name !== 'Claude 临时工作区',
-      ),
-    [workspaces],
-  );
-
-  const agentById = (id?: string): Agent | undefined => (id ? agents.find((a) => a.id === id) : undefined);
-  const dmOf = (agentId: string): Thread | undefined => threads.find((t) => t.type === 'dm' && t.agentId === agentId);
-  const activeDmAgent = activeThread?.type === 'dm' ? agentById(activeThread.agentId) : undefined;
-  const activeDmOnline = Boolean(activeHost && activeHost.status === 'online' && wsStatus === 'connected');
-  const activeDmBusy = Boolean(activeThread && isDmWelcomeBusy(activeThread));
-  const canDirectSendExample = activeDmOnline && !activeDmBusy;
-  const exampleDisabledReason: 'offline' | 'busy' | null = !activeDmOnline ? 'offline' : activeDmBusy ? 'busy' : null;
-
-  const memPct = Math.max(0, Math.min(100, Math.round(activeMemory?.health?.usedPercent ?? 0)));
-  const memSoft = activeMemory?.health?.softThreshold && activeMemory.health.softThreshold > 0 ? Math.round(activeMemory.health.softThreshold) : 70;
-  const memHard = Math.max(activeMemory?.health?.hardThreshold && activeMemory.health.hardThreshold > 0 ? Math.round(activeMemory.health.hardThreshold) : 78, memSoft + 1);
-  const memBadgeClass =
-    memPct >= memHard
-      ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-      : memPct >= memSoft
-        ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-        : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300';
-  const enabledSkillsCount = skills.filter((s) => s.enabled).length;
-  const userInitial = (user?.displayName || user?.email || 'M').slice(0, 1).toUpperCase();
 
   const openHireFlow = () => {
     if (isSimple) {
@@ -232,12 +141,7 @@ export function useWorkspaceModalsAndNav() {
     diffOpen, setDiffOpen, copiedStart, setCopiedStart, uiMode, isSimple, simpleTab, setSimpleTab,
     sidebarFilter, setSidebarFilter, expandedApprovals, setExpandedApprovals, shareTargetAgent, setShareTargetAgent,
     highlightedStepId, setHighlightedStepId, workflowPromptMode, setWorkflowPromptMode,
-    activeHost, activeUpgradeTarget, activeUpgradeState, activeGenesis, activeUpgradeDismissed,
-    activeThread, isEmbeddedTalentStudio, showGenesisFloatingPill, activeMemory, activeHandoffLoading,
-    activeThreadTitle, activeHostOnline, showGitDiffEntry, activeWorkspace, topbarWorkspace,
-    hostAgents, hostThreads, hostGroups, filteredAgents, activeDocsWorkspaceId, visibleDocsCount,
-    namedWorkspaces, agentById, dmOf, activeDmAgent, activeDmOnline, activeDmBusy,
-    canDirectSendExample, exampleDisabledReason, memPct, memBadgeClass, enabledSkillsCount, userInitial,
+    ...derived,
     openHireFlow, openSettingsDrawer, handleChangeUIMode,
   };
 }
