@@ -11,12 +11,13 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/musedesk/musedesk/node/internal/procguard"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
 
 type codexSession struct {
 	driver                    *CodexDriver
-	cmd                       *exec.Cmd
+	proc                      *procguard.ManagedProc
 	stdin                     io.WriteCloser
 	stdinMu                   sync.Mutex
 	events                    chan protocol.AgentEvent
@@ -54,8 +55,10 @@ func buildCodexAppServerArgs(mcpServers []MCPServerConfig) []string {
 	return args
 }
 
+var findCodexBinaryFn = findCodexBinary
+
 func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, envOverrides map[string]string, mcpServers ...MCPServerConfig) (*codexSession, error) {
-	bin := findCodexBinary()
+	bin := findCodexBinaryFn()
 	if bin == "" {
 		return nil, fmt.Errorf("codex binary not found")
 	}
@@ -64,24 +67,18 @@ func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, envOverrid
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
 	stderrBuf := newBoundedTailBuffer(4096)
 	s := &codexSession{
-		driver: d, cmd: cmd, stdin: stdin, events: make(chan protocol.AgentEvent, 128),
+		driver: d, events: make(chan protocol.AgentEvent, 128),
 		done: make(chan struct{}), stderrBuf: stderrBuf, watchdogCfg: DefaultTurnWatchdogConfig(),
 	}
 	cmd.Stderr = &heartbeatWriter{dst: stderrBuf, onBeat: s.watchdog.Beat}
-	if err := cmd.Start(); err != nil {
+	proc, pipes, err := procguard.Start(cmd, procguard.StartOptions{WithStdin: true, WithStdout: true})
+	if err != nil {
 		return nil, err
 	}
-	go s.readLoop(stdout)
+	s.proc, s.stdin = proc, pipes.Stdin
+	go s.readLoop(pipes.Stdout)
 
 	if _, err := s.call(ctx, "initialize", map[string]any{
 		"clientInfo": map[string]any{"name": "musedesk-node", "version": "0.1.0"},
@@ -243,8 +240,8 @@ func (s *codexSession) Close() error {
 		if s.stdin != nil {
 			_ = s.stdin.Close()
 		}
-		if s.cmd != nil && s.cmd.Process != nil {
-			_ = s.cmd.Process.Kill()
+		if s.proc != nil {
+			s.proc.Terminate()
 		}
 	})
 	return nil

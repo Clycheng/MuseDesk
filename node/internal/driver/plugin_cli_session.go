@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/musedesk/musedesk/node/internal/config"
+	"github.com/musedesk/musedesk/node/internal/procguard"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
 
@@ -217,19 +218,12 @@ func (s *pluginCLISession) prepareTurnContext(callCtx context.Context, timeoutSe
 	}
 }
 
-func startPluginCommand(cmd *exec.Cmd) (io.ReadCloser, io.ReadCloser, error) {
-	stdoutPipe, err := cmd.StdoutPipe()
+func startPluginCommand(cmd *exec.Cmd) (*procguard.ManagedProc, io.ReadCloser, io.ReadCloser, error) {
+	proc, pipes, err := procguard.Start(cmd, procguard.StartOptions{WithStdout: true, WithStderr: true})
 	if err != nil {
-		return nil, nil, fmt.Errorf("创建 stdout 管道失败：%v", err)
+		return nil, nil, nil, fmt.Errorf("启动插件 CLI 失败：%v", err)
 	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, nil, fmt.Errorf("创建 stderr 管道失败：%v", err)
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, nil, fmt.Errorf("启动插件 CLI 失败：%v", err)
-	}
-	return stdoutPipe, stderrPipe, nil
+	return proc, pipes.Stdout, pipes.Stderr, nil
 }
 
 func (s *pluginCLISession) runTurn(callCtx context.Context, text string, attachments []PromptAttachment) {
@@ -282,7 +276,7 @@ func (s *pluginCLISession) runTurn(callCtx context.Context, text string, attachm
 		cmd.Stdin = strings.NewReader(fullPrompt)
 	}
 
-	stdoutPipe, stderrPipe, err := startPluginCommand(cmd)
+	proc, stdoutPipe, stderrPipe, err := startPluginCommand(cmd)
 	if err != nil {
 		s.emitTurnError(turnID, engineID, "plugin_cli_start", config.SanitizeSecret(err.Error(), s.secrets...))
 		return
@@ -296,6 +290,7 @@ func (s *pluginCLISession) runTurn(callCtx context.Context, text string, attachm
 	ioWG.Add(2)
 	go func() {
 		defer ioWG.Done()
+		defer func() { _ = stdoutPipe.Close() }()
 		hb := &heartbeatReader{src: stdoutPipe, onBeat: wd.Beat}
 		if s.cfg.OutputMode == config.PluginOutputModeJSONL {
 			s.streamJSONLStdout(hb, turnID, engineID, &emittedText, &jsonlErrMu, &jsonlErrMsg)
@@ -305,12 +300,17 @@ func (s *pluginCLISession) runTurn(callCtx context.Context, text string, attachm
 	}()
 	go func() {
 		defer ioWG.Done()
+		defer func() { _ = stderrPipe.Close() }()
 		_, _ = io.Copy(&heartbeatWriter{dst: stderrBuf, onBeat: wd.Beat}, stderrPipe)
 	}()
 
 	waitDone, killDone := make(chan struct{}), make(chan struct{})
 	var waitErr error
-	go func() { ioWG.Wait(); waitErr = cmd.Wait(); close(waitDone) }()
+	go func() {
+		ioWG.Wait()
+		waitErr = proc.Wait()
+		close(waitDone)
+	}()
 	go func() {
 		defer close(killDone)
 		select {
@@ -319,7 +319,7 @@ func (s *pluginCLISession) runTurn(callCtx context.Context, text string, attachm
 			select {
 			case <-waitDone:
 			default:
-				terminatePluginCmdProcessGroupFn(cmd, waitDone)
+				terminatePluginCmdProcessGroupFn(proc.Cmd(), proc.Done())
 			}
 		}
 	}()

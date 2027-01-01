@@ -50,7 +50,12 @@ type agySessionUpdateBody struct {
 }
 
 func (s *agySession) readLoop(r io.Reader) {
-	defer s.closeEvents()
+	defer func() {
+		if rc, ok := r.(io.Closer); ok {
+			_ = rc.Close()
+		}
+		s.closeEvents()
+	}()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for sc.Scan() {

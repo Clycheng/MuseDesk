@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/musedesk/musedesk/node/internal/config"
+	"github.com/musedesk/musedesk/node/internal/procguard"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 )
 
@@ -196,28 +197,24 @@ func runVersionProbe(ctx context.Context, resolvedPath string, versionArgs []str
 	cmd.Stdout = stdoutBuf
 	cmd.Stderr = stderrBuf
 
-	if err := cmd.Start(); err != nil {
+	proc, _, err := procguard.Start(cmd)
+	if err != nil {
 		return "", fmt.Errorf("无法启动命令：%s", config.SanitizeSecret(err.Error(), secrets...))
 	}
 
-	waitDone := make(chan struct{})
-	var waitErr error
-	go func() {
-		waitErr = cmd.Wait()
-		close(waitDone)
-	}()
-
+	waitDone := proc.Done()
 	select {
 	case <-waitDone:
 	case <-probeCtx.Done():
 		select {
 		case <-waitDone:
 		default:
-			terminatePluginCmdProcessGroupFn(cmd, waitDone)
+			terminatePluginCmdProcessGroupFn(proc.Cmd(), waitDone)
 			<-waitDone
 			return "", fmt.Errorf("版本探活超过 %d 秒无响应（可在高级设置调整版本探活参数）", int(timeout.Seconds()))
 		}
 	}
+	waitErr := proc.Wait()
 
 	outStr := config.SanitizeSecret(stdoutBuf.String(), secrets...)
 	errStr := config.SanitizeSecret(stderrBuf.String(), secrets...)

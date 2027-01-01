@@ -17,6 +17,7 @@ import (
 	"github.com/musedesk/musedesk/node/internal/genesis"
 	"github.com/musedesk/musedesk/node/internal/harvester"
 	"github.com/musedesk/musedesk/node/internal/maintenance"
+	"github.com/musedesk/musedesk/node/internal/procguard"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/skillhub"
 	"github.com/musedesk/musedesk/node/internal/storage"
@@ -88,6 +89,8 @@ type Orchestrator struct {
 	workflowTurnUpdates    map[string]*workflowTurnCapture
 	startedAt              time.Time
 	evictedIdleSessions    atomic.Int64
+	sampleNProc            func() procguard.NProcSnapshot
+	lastNProcAlertAt       time.Time
 	recentErrors           *diagnostics.ErrorRing
 	reaperDone             chan struct{}
 	auto                   autonomousState
@@ -222,6 +225,7 @@ func (o *Orchestrator) Close() error {
 		<-reaperDone
 	}
 	o.bgWG.Wait()
+	o.closeAllSessions()
 	o.genesisMu.Lock()
 	if o.activeGenesis != nil && o.activeGenesis.cancel != nil {
 		o.activeGenesis.cancel()

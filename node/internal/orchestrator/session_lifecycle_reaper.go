@@ -226,6 +226,7 @@ func (o *Orchestrator) runSessionIdleReaper(idleTTL, sweepInterval time.Duration
 			return
 		case <-ticker.C:
 			o.sweepIdleSessions(idleTTL)
+			_ = o.checkProcessWatermarkAndReclaim(false)
 		}
 	}
 }
