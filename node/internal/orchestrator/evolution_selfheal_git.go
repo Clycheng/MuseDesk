@@ -49,6 +49,7 @@ func runManagedGit(ctx context.Context, dir string, args ...string) (string, err
 	case waitErr = <-doneWait:
 	case <-ctx.Done():
 		mp.Terminate()
+		<-doneWait
 		waitErr = ctx.Err()
 	}
 	wg.Wait()
@@ -65,12 +66,12 @@ func ensureSelfHealGitExclude(ctx context.Context, wsRoot string) {
 	}
 	excludePath := filepath.Join(gitDir, "info", "exclude")
 	existing, _ := os.ReadFile(excludePath)
-	if strings.Contains(string(existing), ".musedesk/selfheal/") {
+	if strings.Contains(string(existing), "**/.musedesk/selfheal/") {
 		return
 	}
 	next := strings.TrimRight(string(existing), "\n")
 	if next != "" {
 		next += "\n"
 	}
-	_ = atomicWriteEvolutionFile(excludePath, []byte(next+".musedesk/selfheal/\n"))
+	_ = atomicWriteEvolutionFile(excludePath, []byte(next+"**/.musedesk/selfheal/\n"))
 }

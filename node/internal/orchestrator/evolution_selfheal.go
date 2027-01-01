@@ -87,7 +87,9 @@ func (o *Orchestrator) startControlledSelfHeal(ctx context.Context, rawWorkspace
 	runCtx, cancel := context.WithTimeout(ctx, evoSelfHealTimeout)
 	defer cancel()
 	failRun := func(redEv, greenEv, diffStat, reason string) (*storage.EvolutionSelfHealRunRow, error) {
-		_ = o.store.UpdateSelfHealRunStage(wsID, run.ID, storage.SelfHealStageFailed, redEv, greenEv, diffStat, reason, o.evoHealth.now().UnixMilli(), 0)
+		nowMs := o.evoHealth.now().UnixMilli()
+		_ = o.store.UpdateSelfHealRunStage(wsID, run.ID, storage.SelfHealStageFailed, redEv, greenEv, diffStat, reason, nowMs, 0)
+		_ = o.store.UpdateEvolutionDefectStatus(wsID, defect.ID, storage.EvolutionDefectStatusCandidate, storage.EvolutionDefectStatusOpen, nowMs)
 		updated, _ := o.store.GetSelfHealRunByID(wsID, run.ID)
 		return updated, errors.New(reason)
 	}
@@ -134,12 +136,21 @@ func (o *Orchestrator) cleanupSelfHealWorktree(ctx context.Context, rawWorkspace
 	wsID := resolveEvolutionWS(rawWorkspaceID)
 	o.evoHealth.selfHealMu.Lock()
 	defer o.evoHealth.selfHealMu.Unlock()
+	if o.evoHealth.selfHealActive[wsID] {
+		return nil, errors.New("当前空间自愈任务正在执行中，禁止并发清理")
+	}
 	run, err := o.store.GetSelfHealRunByID(wsID, strings.TrimSpace(runID))
 	if err != nil {
 		return nil, errors.New("自愈记录不存在或不属于当前空间")
 	}
-	if !evoDefectIDRe.MatchString(run.DefectID) || !strings.HasPrefix(run.BranchName, "selfheal/") {
-		return nil, errors.New("分支命名不符合 selfheal/ 隔离前缀，拒绝清理")
+	if run.Stage == storage.SelfHealStageCleanedUp {
+		return run, nil
+	}
+	if run.Stage != storage.SelfHealStageAwaitingOwnerMerge && run.Stage != storage.SelfHealStageFailed {
+		return nil, errors.New("自愈任务尚未进入终态，拒绝提前清理")
+	}
+	if !evoDefectIDRe.MatchString(run.DefectID) || run.BranchName != "selfheal/"+run.DefectID {
+		return nil, errors.New("分支命名不符合 selfheal/<defectId> 精确围栏，拒绝清理")
 	}
 	wsRoot, _, err := o.resolveEvolutionWorkspaceDir(wsID)
 	if err != nil {
@@ -156,7 +167,9 @@ func (o *Orchestrator) cleanupSelfHealWorktree(ctx context.Context, rawWorkspace
 		_, _ = runManagedGit(cleanCtx, wsRoot, "worktree", "prune")
 	}
 	_, _ = runManagedGit(cleanCtx, wsRoot, "branch", "-D", run.BranchName)
-	_ = o.store.UpdateSelfHealRunStage(wsID, run.ID, storage.SelfHealStageCleanedUp, run.RedEvidence, run.GreenEvidence, run.DiffStat, run.ErrorMsg, run.FinishedAt, o.evoHealth.now().UnixMilli())
+	nowMs := o.evoHealth.now().UnixMilli()
+	_ = o.store.UpdateSelfHealRunStage(wsID, run.ID, storage.SelfHealStageCleanedUp, run.RedEvidence, run.GreenEvidence, run.DiffStat, run.ErrorMsg, run.FinishedAt, nowMs)
+	_ = o.store.UpdateEvolutionDefectStatus(wsID, run.DefectID, storage.EvolutionDefectStatusCandidate, storage.EvolutionDefectStatusOpen, nowMs)
 	updated, _ := o.store.GetSelfHealRunByID(wsID, run.ID)
 	return updated, nil
 }
