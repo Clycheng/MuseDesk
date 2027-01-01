@@ -49,8 +49,11 @@ func runManagedGit(ctx context.Context, dir string, args ...string) (string, err
 	case waitErr = <-doneWait:
 	case <-ctx.Done():
 		mp.Terminate()
-		<-doneWait
-		waitErr = ctx.Err()
+		if reapErr := <-doneWait; reapErr != nil && ctx.Err() == nil {
+			waitErr = reapErr
+		} else {
+			waitErr = ctx.Err()
+		}
 	}
 	wg.Wait()
 	return strings.TrimSpace(buf.String()), waitErr
