@@ -138,6 +138,7 @@ func (o *Orchestrator) handleEvolutionScoreboardGet(targetClientID, rawWorkspace
 	sinceMs := nowMs - int64(windowDays)*24*3600*1000
 	engAgg, agAgg, skills := map[string]storage.EvolutionAggregateRow{}, map[string]storage.EvolutionAggregateRow{}, make([]EvolutionSkillScore, 0)
 	if o.store != nil {
+		_, _ = o.store.PruneOldEvolutionTelemetry(nowMs - 90*24*3600*1000)
 		if rows, err := o.store.QueryEvolutionAggregates(wsID, sinceMs); err == nil {
 			for _, r := range rows {
 				switch r.Kind {

@@ -19,12 +19,11 @@ func TestEvolutionSlidingWindowCooldownRecoveryAndRecommendations(t *testing.T) 
 
 	var clockMu sync.Mutex
 	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
-	orch.evoHealth.nowFn = func() time.Time {
-		clockMu.Lock()
-		defer clockMu.Unlock()
-		return now
+	orch.evoHealth.nowFn = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }
+	// 0. Empty-error failedTurn must classify as "error" (never "ok" to avoid clearing cooldown)
+	if out, code := classifyEvolutionTurnOutcome(turnStreamResult{failedTurn: true}, ""); out != "error" || code != "turn_error" {
+		t.Fatalf("expected failedTurn with empty error to classify as error/turn_error, got %q/%q", out, code)
 	}
-
 	// 1. 3 turns in 15m with 2 rate_limit failures (66.7% > 40%) trips 10m cooldown
 	orch.recordEvolutionTurnTelemetry("ws_a", protocol.EngineClaude, "ok", "", 500)
 	orch.recordEvolutionTurnTelemetry("ws_a", protocol.EngineClaude, "rate_limit", "rate_limit_429", 200)
@@ -70,14 +69,8 @@ func TestEvolutionSlidingWindowCooldownRecoveryAndRecommendations(t *testing.T) 
 
 	// 5. Recommendations: high rework + idle prune are read-only suggestions
 	recs := buildEvolutionRecommendations(
-		[]EvolutionEngineScore{
-			{Engine: "claude", DisplayName: "Claude Code", Status: "cooling_down", RecentErrorRate: 0.67},
-			{Engine: "codex", DisplayName: "Codex", Status: "healthy"},
-		},
-		[]EvolutionAgentScore{
-			{AgentID: "ag_rw", Name: "研发A", TotalSteps: 4, FirstPassSteps: 1, FirstPassRate: 0.25, ReworkCount: 3},
-			{AgentID: "ag_idle", Name: "闲置B", IdleDays: 20},
-		},
+		[]EvolutionEngineScore{{Engine: "claude", DisplayName: "Claude Code", Status: "cooling_down", RecentErrorRate: 0.67}, {Engine: "codex", DisplayName: "Codex", Status: "healthy"}},
+		[]EvolutionAgentScore{{AgentID: "ag_rw", Name: "研发A", TotalSteps: 4, FirstPassSteps: 1, FirstPassRate: 0.25, ReworkCount: 3}, {AgentID: "ag_idle", Name: "闲置B", IdleDays: 20}},
 	)
 	if len(recs) != 3 || recs[0].SuggestedAlternative != "codex" || recs[1].Category != "agent_prompt_tune" || recs[2].Category != "agent_idle_prune" {
 		t.Fatalf("unexpected recommendations: %+v", recs)
@@ -112,10 +105,7 @@ func TestEvolutionScoreboardHandlerIsolationAuthAndRace(t *testing.T) {
 	_ = orch.store.RecordEvolutionTelemetry(storage.EvolutionTelemetryEvent{WorkspaceID: "ws_a", Kind: storage.EvolutionKindSkillRead, SubjectID: "oil-tone", Outcome: "read"})
 
 	// 1. Member origin is rejected (emits nothing)
-	memberRaw, _ := json.Marshal(protocol.Envelope{
-		Type: "evolution.scoreboard.get",
-		Body: map[string]any{"workspaceId": "ws_a", "memberOrigin": true},
-	})
+	memberRaw, _ := json.Marshal(protocol.Envelope{Type: "evolution.scoreboard.get", Body: map[string]any{"workspaceId": "ws_a", "memberOrigin": true}})
 	orch.HandleIncoming(context.Background(), memberRaw)
 	mu.Lock()
 	if len(emitted) != 0 {
@@ -123,12 +113,8 @@ func TestEvolutionScoreboardHandlerIsolationAuthAndRace(t *testing.T) {
 		t.Fatalf("expected memberOrigin request rejected, got %d emissions", len(emitted))
 	}
 	mu.Unlock()
-
 	// 2. Owner request receives targeted response strictly isolated to ws_a (never includes ag_b, never deletes ag_a)
-	ownerRaw, _ := json.Marshal(protocol.Envelope{
-		Type: "evolution.scoreboard.get",
-		Body: map[string]any{"workspaceId": "ws_a", "windowDays": float64(7), "_actor": map[string]any{"clientId": "cli_owner_1"}},
-	})
+	ownerRaw, _ := json.Marshal(protocol.Envelope{Type: "evolution.scoreboard.get", Body: map[string]any{"workspaceId": "ws_a", "windowDays": float64(7), "_actor": map[string]any{"clientId": "cli_owner_1"}}})
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { defer wg.Done(); orch.HandleIncoming(context.Background(), ownerRaw) }()
@@ -151,9 +137,18 @@ func TestEvolutionScoreboardHandlerIsolationAuthAndRace(t *testing.T) {
 		t.Fatalf("expected strict ws_a scoreboard isolation, got agents=%+v skills=%+v", agents, skills)
 	}
 	orch.mu.Lock()
-	if orch.agents["ag_a"] == nil || orch.agents["ag_b"] == nil {
-		orch.mu.Unlock()
+	bothAlive := orch.agents["ag_a"] != nil && orch.agents["ag_b"] != nil
+	orch.mu.Unlock()
+	if !bothAlive {
 		t.Fatalf("scoreboard query must never delete agents")
 	}
-	orch.mu.Unlock()
+	// 3. Empty wsID + real workspacePath resolves to path-scoped runScope (never leaks into ws_general)
+	runScope := orch.resolveEffectiveScope("", filepath.Join(tmp, "proj_alpha"))
+	orch.recordEvolutionTurnTelemetry(runScope, protocol.EngineClaude, "ok", "", 180)
+	if genRows, _ := orch.store.QueryEvolutionAggregates(storage.GeneralWorkspaceID, time.Now().Add(-time.Hour).UnixMilli()); len(genRows) != 0 {
+		t.Fatalf("path-scoped turn telemetry leaked into ws_general: %+v", genRows)
+	}
+	if alphaRows, _ := orch.store.QueryEvolutionAggregates(runScope, time.Now().Add(-time.Hour).UnixMilli()); len(alphaRows) != 1 {
+		t.Fatalf("expected path-scoped turn telemetry in %s, got %+v", runScope, alphaRows)
+	}
 }

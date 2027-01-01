@@ -81,7 +81,7 @@ func classifyEvolutionTurnOutcome(res turnStreamResult, errText string) (outcome
 	if res.canceledByCtx || strings.Contains(low, "timeout") || strings.Contains(low, "deadline exceeded") {
 		return "timeout", "turn_timeout"
 	}
-	if sample != "" {
+	if res.failedTurn || sample != "" {
 		return "error", "turn_error"
 	}
 	return "ok", ""
