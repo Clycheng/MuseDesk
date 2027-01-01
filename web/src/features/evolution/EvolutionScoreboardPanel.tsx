@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, AlertTriangle, CheckCircle2, Info, RefreshCw, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Activity, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { hostWS } from '@/lib/ws';
 import type { WsEnvelope } from '@/types/musedesk';
 import { EvolutionDraftsSection } from './EvolutionDraftsSection';
@@ -8,11 +8,15 @@ import {
   type EvolutionDraftsState, isDraftsStateForWorkspace,
   parseEvolutionDraftActionResult, parseEvolutionDraftsPayload,
 } from './evolutionDraftsLogic';
+import { EvolutionPatrolSection } from './EvolutionPatrolSection';
 import {
-  type EvolutionScoreboardState, formatCooldownRemaining, formatDurationSec, formatPercent,
-  isScoreboardForWorkspace, parseEvolutionScoreboardPayload, resolveEngineHealthBadge,
-  sortAgentsForScoreboard, sortEnginesForScoreboard, summarizeScoreboardOverview,
+  type EvolutionPatrolState, isPatrolStateForWorkspace,
+  parseEvolutionPatrolActionResult, parseEvolutionPatrolState,
+} from './evolutionPatrolLogic';
+import {
+  type EvolutionScoreboardState, isScoreboardForWorkspace, parseEvolutionScoreboardPayload,
 } from './evolutionScoreboardLogic';
+import { EvolutionScoreboardTab } from './EvolutionScoreboardTab';
 
 export interface EvolutionScoreboardPanelProps {
   open: boolean; onClose: () => void; hostOnline: boolean;
@@ -22,30 +26,38 @@ export interface EvolutionScoreboardPanelProps {
 export function EvolutionScoreboardPanel({
   open, onClose, hostOnline, workspaceId, workspaceName, workspaceColor = '#0071e3',
 }: EvolutionScoreboardPanelProps) {
-  const [activeTab, setActiveTab] = useState<'scoreboard' | 'drafts'>('scoreboard');
+  const [activeTab, setActiveTab] = useState<'scoreboard' | 'drafts' | 'patrol'>('scoreboard');
   const [windowDays, setWindowDays] = useState<7 | 30>(7);
   const [loading, setLoading] = useState(false);
   const [scoreboard, setScoreboard] = useState<EvolutionScoreboardState | null>(null);
   const [draftsState, setDraftsState] = useState<EvolutionDraftsState | null>(null);
+  const [patrolState, setPatrolState] = useState<EvolutionPatrolState | null>(null);
   const [draftFeedback, setDraftFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [patrolFeedback, setPatrolFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [busyDraftId, setBusyDraftId] = useState<string | null>(null);
+  const [busyPatrolAction, setBusyPatrolAction] = useState<string | null>(null);
 
   const requestAll = (days: 7 | 30) => {
     if (!hostOnline || !workspaceId) return;
     setLoading(true);
     const sOk = hostWS.send('evolution.scoreboard.get', '', '', { workspaceId, windowDays: days });
     const dOk = hostWS.send('evolution.drafts.list', '', '', { workspaceId });
-    if (!sOk && !dOk) setLoading(false);
+    const pOk = hostWS.send('evolution.patrol.get', '', '', { workspaceId });
+    if (!sOk && !dOk && !pOk) setLoading(false);
   };
 
-  useEffect(() => { setScoreboard(null); setDraftsState(null); setDraftFeedback(null); setBusyDraftId(null); }, [workspaceId]);
+  useEffect(() => {
+    setScoreboard(null); setDraftsState(null); setPatrolState(null);
+    setDraftFeedback(null); setPatrolFeedback(null); setBusyDraftId(null); setBusyPatrolAction(null);
+  }, [workspaceId]);
 
   useEffect(() => {
     if (!open || !hostOnline || !workspaceId) return;
     setLoading(true);
     const sOk = hostWS.send('evolution.scoreboard.get', '', '', { workspaceId, windowDays });
     const dOk = hostWS.send('evolution.drafts.list', '', '', { workspaceId });
-    if (!sOk && !dOk) setLoading(false);
+    const pOk = hostWS.send('evolution.patrol.get', '', '', { workspaceId });
+    if (!sOk && !dOk && !pOk) setLoading(false);
   }, [open, hostOnline, workspaceId, windowDays]);
 
   useEffect(() => {
@@ -70,6 +82,20 @@ export function EvolutionScoreboardPanel({
           : res.action === 'approve' ? `已转正写入 ${res.draft?.appliedPath || '目标文件'}，支持随时一键回滚`
           : res.action === 'rollback' ? '已原子回滚到转正前状态' : '已忽略该候选草案';
         setDraftFeedback({ kind: 'ok', text: okText });
+      } else if (env?.type === 'evolution.patrol.state') {
+        const parsed = parseEvolutionPatrolState(env.body);
+        if (!parsed || !isPatrolStateForWorkspace(parsed, workspaceId)) return;
+        setPatrolState(parsed); setLoading(false);
+      } else if (env?.type === 'evolution.patrol.action.result') {
+        const res = parseEvolutionPatrolActionResult(env.body);
+        if (!res || !isPatrolStateForWorkspace(res, workspaceId)) return;
+        setBusyPatrolAction(null);
+        if (!res.ok) { setPatrolFeedback({ kind: 'err', text: res.error || '操作失败' }); return; }
+        const okText = res.action === 'patrol' ? `0-Token 巡检完成：新增 ${res.newCount ?? 0} 条，刷新 ${res.updatedCount ?? 0} 条`
+          : res.action === 'setEnabled' ? (res.selfHealEnabled ? '已开启本空间 Stage 3B 受控隔离自愈（<=1 次/天）' : '已关闭本空间受控自愈开关')
+          : res.action === 'start' ? `隔离工作树自愈候选已完成：分支 ${res.run?.branchName || ''} 待 Owner 手动审查合并`
+          : res.action === 'cleanup' ? '已安全清理隔离工作树与临时自愈分支' : '已忽略该巡检缺陷';
+        setPatrolFeedback({ kind: 'ok', text: okText });
       }
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -78,12 +104,8 @@ export function EvolutionScoreboardPanel({
     return () => { window.removeEventListener('musedesk:ws-envelope', onEnv); document.removeEventListener('keydown', onKey); };
   }, [open, workspaceId, windowDays, onClose]);
 
-  const overview = useMemo(() => summarizeScoreboardOverview(scoreboard), [scoreboard]);
-  const engines = useMemo(() => sortEnginesForScoreboard(scoreboard?.engines ?? []), [scoreboard]);
-  const agents = useMemo(() => sortAgentsForScoreboard(scoreboard?.agents ?? []), [scoreboard]);
-  const skills = useMemo(() => [...(scoreboard?.skills ?? [])].sort((a, b) => b.readCount - a.readCount), [scoreboard]);
-  const recs = scoreboard?.recommendations ?? [];
   const pendingCount = draftsState?.pendingCount ?? 0;
+  const openDefectCount = (patrolState?.defects ?? []).filter((d) => d.status === 'open').length;
 
   if (!open) return null;
 
@@ -95,12 +117,12 @@ export function EvolutionScoreboardPanel({
             <span className="inline-flex h-9 w-9 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]"><Activity size={17} /></span>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-[15px] font-bold text-[var(--ink)]">进化战绩与优化建议</h2>
+                <h2 className="text-[15px] font-bold text-[var(--ink)]">自主进化中心</h2>
                 <span className="inline-flex items-center gap-1 rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-2)]">
                   <span className="h-2 w-2 rounded-full" style={{ backgroundColor: workspaceColor }} />{workspaceName}
                 </span>
               </div>
-              <p className="text-[11px] text-[var(--ink-2)]">空间硬隔离统计真实运行战绩；经验补丁须 Owner 确认后落盘并支持回滚</p>
+              <p className="text-[11px] text-[var(--ink-2)]">空间硬隔离运行战绩、经验补丁蒸馏与 0-Token 巡检受控自愈</p>
             </div>
           </div>
           <div className="flex items-center gap-1.5">
@@ -117,15 +139,17 @@ export function EvolutionScoreboardPanel({
         <div className="flex items-center gap-1.5 border-b border-[var(--sep)] bg-[var(--fill-2)]/40 px-5 py-2">
           <button type="button" data-testid="evolution-tab-scoreboard" onClick={() => setActiveTab('scoreboard')} className={`h-7 rounded-full px-3 text-xs font-semibold transition ${activeTab === 'scoreboard' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'}`}>战绩总览</button>
           <button type="button" data-testid="evolution-tab-drafts" onClick={() => setActiveTab('drafts')} className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition ${activeTab === 'drafts' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'}`}>
-            <span>经验蒸馏</span>
-            {pendingCount > 0 && <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-bold text-white">{pendingCount}</span>}
+            <span>经验蒸馏</span>{pendingCount > 0 && <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-bold text-white">{pendingCount}</span>}
+          </button>
+          <button type="button" data-testid="evolution-tab-patrol" onClick={() => setActiveTab('patrol')} className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition ${activeTab === 'patrol' ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'}`}>
+            <span>巡检自愈</span>{openDefectCount > 0 && <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white">{openDefectCount}</span>}
           </button>
         </div>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
           {!hostOnline && <div className="rounded-xl bg-amber-500/12 px-3 py-2 font-medium text-amber-700 dark:text-amber-300">主机离线，恢复连接后自动拉取最新数据。</div>}
-
-          {activeTab === 'drafts' ? (
+          {activeTab === 'scoreboard' && <EvolutionScoreboardTab scoreboard={scoreboard} windowDays={windowDays} />}
+          {activeTab === 'drafts' && (
             <EvolutionDraftsSection
               hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName}
               draftsState={draftsState} feedback={draftFeedback} busyDraftId={busyDraftId}
@@ -134,79 +158,21 @@ export function EvolutionScoreboardPanel({
               onDismissDraft={(id) => { setDraftFeedback(null); setBusyDraftId(id); if (!hostWS.send('evolution.drafts.dismiss', '', '', { workspaceId, draftId: id })) setBusyDraftId(null); }}
               onRollbackDraft={(id) => { setDraftFeedback(null); setBusyDraftId(id); if (!hostWS.send('evolution.drafts.rollback', '', '', { workspaceId, draftId: id })) setBusyDraftId(null); }}
             />
-          ) : (
-            <>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                {([['总回合', overview.totalTurns], ['冷却引擎', overview.coolingEngineCount], ['空间员工', overview.agentCount], ['优化建议', overview.recommendationCount], ['Skill 命中', overview.totalSkillReads]] as const).map(([label, val]) => (
-                  <div key={label} className="rounded-2xl border border-[var(--sep)] bg-[var(--fill)]/45 px-3 py-2">
-                    <div className="text-[10.5px] text-[var(--ink-3)]">{label}</div>
-                    <div className="mt-0.5 text-base font-bold tabular-nums text-[var(--ink)]">{val}</div>
-                  </div>
-                ))}
-              </div>
-              <section className="space-y-2">
-                <h3 className="flex items-center gap-1.5 text-xs font-bold text-[var(--ink)]"><Sparkles size={13} className="text-[var(--accent)]" />只读优化建议</h3>
-                {recs.length === 0 ? (
-                  <div className="flex items-center gap-2 rounded-2xl border border-[var(--sep)] bg-[var(--fill)]/35 px-3 py-2.5 text-[var(--ink-2)]"><CheckCircle2 size={14} className="text-emerald-500" />当前空间运行平稳，暂无优化建议。</div>
-                ) : (
-                  <div className="space-y-1.5">
-                    {recs.map((rec) => (
-                      <div key={rec.id} className="rounded-2xl border border-[var(--sep)] bg-[var(--fill)]/35 px-3.5 py-2.5">
-                        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[var(--ink)]">
-                          {rec.severity === 'warn' ? <AlertTriangle size={13} className="text-amber-500" /> : <Info size={13} className="text-[var(--accent)]" />}
-                          <span>{rec.title}</span>
-                          {rec.suggestedAlternative && <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] text-[var(--accent)]">建议备选：{rec.suggestedAlternative}</span>}
-                        </div>
-                        <p className="mt-1 text-[11px] text-[var(--ink-2)]">{rec.detail}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-              <section className="space-y-2">
-                <h3 className="text-xs font-bold text-[var(--ink)]">引擎健康与冷却态</h3>
-                <div className="grid gap-2 sm:grid-cols-3">
-                  {engines.map((eng) => {
-                    const badge = resolveEngineHealthBadge(eng.status);
-                    return (
-                      <div key={eng.engine} className="rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)] p-3">
-                        <div className="flex items-center justify-between gap-2"><span className="font-bold text-[var(--ink)]">{eng.displayName}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.toneClass}`}>{badge.label}</span></div>
-                        <div className="mt-2 space-y-1 text-[11px] text-[var(--ink-2)]">
-                          <div>回合 {eng.totalTurns}（成功 {eng.okTurns} · 429 {eng.rateLimitTurns} · 超时 {eng.timeoutTurns}）</div>
-                          <div>均耗时 {formatDurationSec(eng.avgDurationMs)} · 近 15m 异常 {formatPercent(eng.recentErrorRate)}</div>
-                          {eng.coolingDown && <div className="font-semibold text-red-600 dark:text-red-300">{formatCooldownRemaining(eng.cooldownUntil)}</div>}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-              <section className="space-y-2">
-                <h3 className="text-xs font-bold text-[var(--ink)]">AI 员工战绩（本空间）</h3>
-                {agents.length === 0 ? <div className="text-[11px] text-[var(--ink-3)]">本空间暂无 AI 员工战绩记录。</div> : (
-                  <div className="space-y-1.5">
-                    {agents.map((ag) => (
-                      <div key={ag.agentId} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--sep)] px-3 py-2">
-                        <div><span className="font-semibold text-[var(--ink)]">{ag.name}</span> <span className="text-[11px] text-[var(--ink-3)]">{ag.role} · {ag.engine}</span></div>
-                        <div className="flex items-center gap-3 text-[11px] tabular-nums text-[var(--ink-2)]"><span>步数 {ag.totalSteps}</span><span>首过 {formatPercent(ag.firstPassRate)}</span><span>返工 {ag.reworkCount}</span><span>闲置 {ag.idleDays} 天</span></div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-              <section className="space-y-2">
-                <h3 className="text-xs font-bold text-[var(--ink)]">Skill 命中统计</h3>
-                {skills.length === 0 ? <div className="text-[11px] text-[var(--ink-3)]">近 {windowDays} 天暂无 Skill 调用记录。</div> : (
-                  <div className="flex flex-wrap gap-1.5">{skills.map((s) => (<span key={s.skillId} className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill)] px-2.5 py-1 text-[11px] text-[var(--ink)]"><span>{s.displayName}</span><strong className="tabular-nums text-[var(--accent)]">{s.readCount}</strong></span>))}</div>
-                )}
-              </section>
-            </>
+          )}
+          {activeTab === 'patrol' && (
+            <EvolutionPatrolSection
+              hostOnline={hostOnline} patrolState={patrolState} feedback={patrolFeedback} busyAction={busyPatrolAction}
+              onRunPatrol={() => { setPatrolFeedback(null); setBusyPatrolAction('patrol'); if (!hostWS.send('evolution.patrol.run', '', '', { workspaceId })) setBusyPatrolAction(null); }}
+              onDismissDefect={(id) => { setPatrolFeedback(null); setBusyPatrolAction(`dismiss:${id}`); if (!hostWS.send('evolution.defect.dismiss', '', '', { workspaceId, defectId: id })) setBusyPatrolAction(null); }}
+              onToggleSelfHeal={(enabled) => { setPatrolFeedback(null); setBusyPatrolAction('toggle'); if (!hostWS.send('evolution.selfheal.setEnabled', '', '', { workspaceId, enabled })) setBusyPatrolAction(null); }}
+              onStartSelfHeal={(id) => { setPatrolFeedback(null); setBusyPatrolAction(`start:${id}`); if (!hostWS.send('evolution.selfheal.start', '', '', { workspaceId, defectId: id })) setBusyPatrolAction(null); }}
+              onCleanupSelfHeal={(runId) => { setPatrolFeedback(null); setBusyPatrolAction('cleanup'); if (!hostWS.send('evolution.selfheal.cleanup', '', '', { workspaceId, runId })) setBusyPatrolAction(null); }}
+            />
           )}
         </div>
 
         <div className="flex items-center justify-center gap-1.5 border-t border-[var(--sep)] bg-[var(--fill-2)]/40 px-4 py-2 text-[11px] text-[var(--ink-3)]">
-          <ShieldCheck size={12} className="text-emerald-500" />
-          进化自由 · 上线锁门 · 默认仅落当前工作区且支持随时原子回滚
+          <ShieldCheck size={12} className="text-emerald-500" />进化自由 · 上线锁门 · 绝不自动合并推送或重启节点
         </div>
       </div>
     </div>
