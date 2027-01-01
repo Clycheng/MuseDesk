@@ -46,6 +46,9 @@ type EvolutionSkillScore struct {
 }
 
 func (o *Orchestrator) handleIncomingEvolution(_ context.Context, env protocol.Envelope) bool {
+	if o.handleIncomingEvolutionDrafts(env) {
+		return true
+	}
 	if env.Type != "evolution.scoreboard.get" {
 		return false
 	}

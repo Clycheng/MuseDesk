@@ -293,7 +293,7 @@ func (o *Orchestrator) applyWorkflowStepReject(threadID string, runGen uint64, s
 	}
 
 	now := time.Now().UnixMilli()
-	wsScope, targetAgentID := o.resolveThreadWorkspaceScopeLocked(th), targetStep.AgentID
+	wsScope, targetAgentID, reviewStepTitle := o.resolveThreadWorkspaceScopeLocked(th), targetStep.AgentID, reviewStep.Title
 	reviewStep.LastRejectReason = reason
 
 	// Circuit-breaker: if bounceCount has reached maxBounces, pause into blocked for boss 3-way decision.
@@ -312,6 +312,7 @@ func (o *Orchestrator) applyWorkflowStepReject(threadID string, runGen uint64, s
 		o.mu.Unlock()
 
 		o.recordEvolutionWorkflowTelemetry(wsScope, targetAgentID, "rejected")
+		o.recordEvolutionWorkflowRejectFeedback(wsScope, reviewStepTitle, reason)
 		o.MarkSyncDirty()
 		o.broadcastWorkflowUpdated(threadID, snap, metaUpdates)
 		return "", false
@@ -329,6 +330,7 @@ func (o *Orchestrator) applyWorkflowStepReject(threadID string, runGen uint64, s
 	o.mu.Unlock()
 
 	o.recordEvolutionWorkflowTelemetry(wsScope, targetAgentID, "rejected")
+	o.recordEvolutionWorkflowRejectFeedback(wsScope, reviewStepTitle, reason)
 	o.MarkSyncDirty()
 	o.broadcastWorkflowUpdated(threadID, snap, metaUpdates)
 	note := fmt.Sprintf("【质检打回返工（第 %d/%d 次）· 来自 %s（%s）】：\n%s\n请逐条落实以上修改意见，输出改进后的完整新版本。",
