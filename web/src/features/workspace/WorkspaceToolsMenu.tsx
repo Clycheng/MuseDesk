@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookMarked, ChevronDown, Share2, Sparkles, UserPlus } from 'lucide-react';
+import { Activity, BookMarked, ChevronDown, Share2, Sparkles, UserPlus } from 'lucide-react';
+import { EvolutionScoreboardPanel } from '@/features/evolution/EvolutionScoreboardPanel';
 import { HubModal } from '@/features/hub/HubModal';
 import { GENERAL_WORKSPACE_ID, matchesSelectedWorkspace } from '@/features/sidebar/workspaceScope';
 import { TeamInviteModal } from '@/features/team/TeamInviteModal';
@@ -27,6 +28,7 @@ export function WorkspaceToolsMenu({ host, activeThread, wsStatus = 'connected',
   const [rulesOpen, setRulesOpen] = useState(false);
   const [bundleOpen, setBundleOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [evolutionOpen, setEvolutionOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const isSharedMember = isSharedScopeMemberHost(host);
   const isNonOwner = isNonOwnerHost(host);
@@ -96,10 +98,16 @@ export function WorkspaceToolsMenu({ host, activeThread, wsStatus = 'connected',
               <span>{pick('分享 / 导入 AI 班底', 'Share / Import Team')}</span>
             </button>
             {!isNonOwner && (
-              <button type="button" data-testid="menu-open-team-invite" onClick={() => { setMenuOpen(false); setInviteOpen(true); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill)]">
-                <UserPlus size={14} className="text-emerald-500" />
-                <span>{pick('邀请团队协作', 'Invite Collaborators')}</span>
-              </button>
+              <>
+                <button type="button" data-testid="menu-open-evolution-scoreboard" onClick={() => { setMenuOpen(false); setEvolutionOpen(true); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill)]">
+                  <Activity size={14} className="text-[var(--accent)]" />
+                  <span>{pick('进化战绩与优化建议', 'Evolution Scoreboard')}</span>
+                </button>
+                <button type="button" data-testid="menu-open-team-invite" onClick={() => { setMenuOpen(false); setInviteOpen(true); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill)]">
+                  <UserPlus size={14} className="text-emerald-500" />
+                  <span>{pick('邀请团队协作', 'Invite Collaborators')}</span>
+                </button>
+              </>
             )}
           </div>
         )}
@@ -108,6 +116,7 @@ export function WorkspaceToolsMenu({ host, activeThread, wsStatus = 'connected',
       {!isSharedMember && <HubModal open={hubOpen} onClose={() => setHubOpen(false)} host={host} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} agents={scopedAgents} groups={scopedGroups} />}
       <WorkspaceRulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} />
       <TeamBundleModal open={bundleOpen} onClose={() => setBundleOpen(false)} host={host} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} agents={scopedAgents} groups={scopedGroups} />
+      {!isNonOwner && <EvolutionScoreboardPanel open={evolutionOpen} onClose={() => setEvolutionOpen(false)} hostOnline={hostOnline} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} />}
       {!isNonOwner && <TeamInviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} host={host} workspaceId={workspaceId} workspaceName={workspaceName} workspaceColor={workspaceColor} activeGroup={activeThread?.type === 'group' ? activeThread : null} scopedGroups={scopedGroups} workspaces={workspaces} agents={agents} threads={threads} onOpenHub={() => { setInviteOpen(false); setHubOpen(true); }} />}
     </>
   );
