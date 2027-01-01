@@ -1,30 +1,30 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import type { AttentionKind, HostAttentionSummary, ThreadAttentionInfo } from '@musedesk/core';
 import type { Thread, WorkspaceInfo } from '@/types/musedesk';
-import { resolveThreadWorkspaceId, type AttentionKind, type HostAttentionSummary, type ThreadAttentionInfo } from '@musedesk/core';
+import {
+  ATTENTION_ANCHOR_SELECTORS, ATTENTION_HIGHLIGHT_CLASSES, ATTENTION_HIGHLIGHT_MS,
+  buildWorkflowStepSelector, isAnchorNearBottom, isNearBottom, JUMP_BOTTOM_SYNC_DELAY_MS,
+  resolveSessionDividerAnchor, resolveTargetWorkspaceSwitch, type SessionDividerAnchor,
+  shouldShowScrollBottomButton, shouldSuppressSmoothScrollEvent, SMOOTH_SCROLL_SUPPRESS_MS,
+} from './chatFeedScrollHelpers';
 
-export interface SessionDividerAnchor { threadId: string; firstUnreadIndex: number; firstUnreadMsgId: string; }
+export type { SessionDividerAnchor } from './chatFeedScrollHelpers';
 
 export interface ChatFeedScrollAndJumpInput {
-  activeThread: Thread | null;
-  activeThreadId: string | null;
+  activeThread: Thread | null; activeThreadId: string | null;
   activeThreadAttention: ThreadAttentionInfo | undefined;
   attentionSummaryRef: MutableRefObject<HostAttentionSummary>;
-  threads: Thread[];
-  workspaces: WorkspaceInfo[];
-  selectedWorkspaceId: string;
-  isSimple: boolean;
-  simpleTab: 'chats' | 'team';
+  threads: Thread[]; workspaces: WorkspaceInfo[]; selectedWorkspaceId: string;
+  isSimple: boolean; simpleTab: 'chats' | 'team';
   pendingJump: { threadId: string; kind?: AttentionKind; nonce: number } | null;
-  selectWorkspace: (wsId: string) => void;
-  selectThread: (threadId: string | null) => void;
-  markThreadRead: (threadId: string) => void;
-  setViewerReadingState: (visible: boolean, atBottom: boolean) => void;
-  clearPendingJump: () => void;
-  setSimpleTab: (tab: 'chats' | 'team') => void;
-  setTalentStudioOpen: (open: boolean) => void;
-  setSbOpen: (open: boolean) => void;
+  selectWorkspace: (wsId: string) => void; selectThread: (threadId: string | null) => void;
+  markThreadRead: (threadId: string) => void; setViewerReadingState: (visible: boolean, atBottom: boolean) => void;
+  clearPendingJump: () => void; setSimpleTab: (tab: 'chats' | 'team') => void;
+  setTalentStudioOpen: (open: boolean) => void; setSbOpen: (open: boolean) => void;
   setHighlightedStepId: React.Dispatch<React.SetStateAction<string | null>>;
 }
+
+const isDocVisible = () => (typeof document === 'undefined' ? true : !document.hidden);
 
 export function useChatFeedScrollAndJump({
   activeThread, activeThreadId, activeThreadAttention, attentionSummaryRef,
@@ -32,32 +32,22 @@ export function useChatFeedScrollAndJump({
   selectWorkspace, selectThread, markThreadRead, setViewerReadingState, clearPendingJump,
   setSimpleTab, setTalentStudioOpen, setSbOpen, setHighlightedStepId,
 }: ChatFeedScrollAndJumpInput) {
-  const feedRef = useRef<HTMLDivElement>(null);
-  const feedInnerRef = useRef<HTMLDivElement>(null);
-  const autoFollowRef = useRef(true);
-  const pendingScrollRef = useRef(false);
+  const feedRef = useRef<HTMLDivElement>(null), feedInnerRef = useRef<HTMLDivElement>(null);
+  const autoFollowRef = useRef(true), pendingScrollRef = useRef(false);
   const highlightCleanupRef = useRef<(() => void) | null>(null);
-  const jumpBottomSyncTimerRef = useRef<number | null>(null);
-  const smoothScrollSuppressUntilRef = useRef<number>(0);
-
+  const jumpBottomSyncTimerRef = useRef<number | null>(null), smoothScrollSuppressUntilRef = useRef<number>(0);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [sessionDividerAnchor, setSessionDividerAnchor] = useState<SessionDividerAnchor | null>(null);
   const [pendingScrollTarget, setPendingScrollTarget] = useState<{ threadId: string; nonce: number } | null>(null);
 
-  useEffect(() => {
-    return () => {
-      highlightCleanupRef.current?.();
-      highlightCleanupRef.current = null;
-      if (jumpBottomSyncTimerRef.current !== null) {
-        window.clearTimeout(jumpBottomSyncTimerRef.current);
-        jumpBottomSyncTimerRef.current = null;
-      }
-    };
+  useEffect(() => () => {
+    highlightCleanupRef.current?.(); highlightCleanupRef.current = null;
+    if (jumpBottomSyncTimerRef.current !== null) { window.clearTimeout(jumpBottomSyncTimerRef.current); jumpBottomSyncTimerRef.current = null; }
   }, []);
 
   useEffect(() => {
     const syncVisibility = () => {
-      const visible = typeof document === 'undefined' ? true : !document.hidden;
+      const visible = isDocVisible();
       setViewerReadingState(visible, autoFollowRef.current);
       if (visible && autoFollowRef.current && activeThreadId) markThreadRead(activeThreadId);
     };
@@ -67,112 +57,76 @@ export function useChatFeedScrollAndJump({
     return () => { document.removeEventListener('visibilitychange', syncVisibility); window.removeEventListener('focus', syncVisibility); };
   }, [activeThreadId, markThreadRead, setViewerReadingState]);
 
-  // Lock the "New messages" divider only when user scrolled up or tab is hidden and a new unread message arrives
   useEffect(() => {
     if (!activeThread || !activeThreadAttention?.firstUnreadMessageId) return;
-    const isHidden = typeof document !== 'undefined' && document.hidden;
-    if (autoFollowRef.current && !isHidden) return;
-    setSessionDividerAnchor((prev) =>
-      prev && prev.threadId === activeThread.id
-        ? prev
-        : { threadId: activeThread.id, firstUnreadIndex: activeThreadAttention.firstUnreadMessageIndex, firstUnreadMsgId: activeThreadAttention.firstUnreadMessageId! },
-    );
+    setSessionDividerAnchor((prev) => resolveSessionDividerAnchor(prev, activeThread.id, activeThreadAttention, autoFollowRef.current, !isDocVisible()));
   }, [activeThread?.id, activeThreadAttention?.firstUnreadMessageId, activeThreadAttention?.firstUnreadMessageIndex]);
 
   const scrollToBottom = (smooth = false) => {
     const el = feedRef.current;
     if (!el) return;
     autoFollowRef.current = true;
-    setViewerReadingState(typeof document === 'undefined' ? true : !document.hidden, true);
-    setShowScrollBottom(false);
-    smoothScrollSuppressUntilRef.current = smooth ? Date.now() + 500 : 0;
+    setViewerReadingState(isDocVisible(), true); setShowScrollBottom(false);
+    smoothScrollSuppressUntilRef.current = smooth ? Date.now() + SMOOTH_SCROLL_SUPPRESS_MS : 0;
     if (activeThreadId) markThreadRead(activeThreadId);
-    if (smooth) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    else el.scrollTop = el.scrollHeight;
+    if (smooth) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); else el.scrollTop = el.scrollHeight;
   };
 
   const handleFeedScroll = () => {
     const el = feedRef.current;
     if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const nearBottom = distanceFromBottom < 84;
-    const visible = typeof document === 'undefined' ? true : !document.hidden;
-    if (nearBottom) {
-      smoothScrollSuppressUntilRef.current = 0;
-    } else if (Date.now() < smoothScrollSuppressUntilRef.current) {
-      return;
-    }
+    const nearBottom = isNearBottom(el.scrollHeight, el.scrollTop, el.clientHeight);
+    const visible = isDocVisible();
+    if (nearBottom) smoothScrollSuppressUntilRef.current = 0;
+    else if (shouldSuppressSmoothScrollEvent(nearBottom, Date.now(), smoothScrollSuppressUntilRef.current)) return;
     autoFollowRef.current = nearBottom;
     setViewerReadingState(visible, nearBottom);
-    setShowScrollBottom(!nearBottom && el.scrollHeight > el.clientHeight + 120);
+    setShowScrollBottom(shouldShowScrollBottomButton(el.scrollHeight, el.scrollTop, el.clientHeight));
     if (nearBottom && visible && activeThreadId) markThreadRead(activeThreadId);
   };
 
-  // Switch thread -> capture unread divider anchor, mark read if visible, and snap to bottom unless a targeted jump is pending
   useEffect(() => {
     const hasThread = Boolean(activeThread);
     const info = activeThreadId ? attentionSummaryRef.current.byThreadId[activeThreadId] : undefined;
-    setSessionDividerAnchor(
-      activeThreadId && info?.firstUnreadMessageId
-        ? { threadId: activeThreadId, firstUnreadIndex: info.firstUnreadMessageIndex, firstUnreadMsgId: info.firstUnreadMessageId }
-        : null,
-    );
-
+    setSessionDividerAnchor(activeThreadId && info?.firstUnreadMessageId ? { threadId: activeThreadId, firstUnreadIndex: info.firstUnreadMessageIndex, firstUnreadMsgId: info.firstUnreadMessageId } : null);
     const isTargetedJump = pendingScrollRef.current;
     autoFollowRef.current = hasThread && !isTargetedJump;
-    setViewerReadingState(typeof document === 'undefined' ? true : !document.hidden, hasThread && !isTargetedJump);
-    setShowScrollBottom(false);
+    setViewerReadingState(isDocVisible(), hasThread && !isTargetedJump); setShowScrollBottom(false);
     if (activeThreadId && !isTargetedJump && typeof document !== 'undefined' && !document.hidden) markThreadRead(activeThreadId);
-    if (!isTargetedJump) {
-      requestAnimationFrame(() => { if (feedRef.current) feedRef.current.scrollTop = hasThread ? feedRef.current.scrollHeight : 0; });
-    }
+    if (!isTargetedJump) requestAnimationFrame(() => { if (feedRef.current) feedRef.current.scrollTop = hasThread ? feedRef.current.scrollHeight : 0; });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeThreadId, Boolean(activeThread)]);
 
-  // ChatGPT-style ResizeObserver: continuously follow streaming tokens, work logs, thoughts & loaded images
   useEffect(() => {
-    if (!activeThread) return;
-    const inner = feedInnerRef.current;
+    if (!activeThread || !feedInnerRef.current || !feedRef.current) return;
     const feed = feedRef.current;
-    if (!inner || !feed) return;
     const ro = new ResizeObserver(() => {
       if (autoFollowRef.current) { feed.scrollTop = feed.scrollHeight; return; }
-      const dist = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
-      setShowScrollBottom(dist >= 84 && feed.scrollHeight > feed.clientHeight + 120);
+      setShowScrollBottom(shouldShowScrollBottomButton(feed.scrollHeight, feed.scrollTop, feed.clientHeight));
     });
-    ro.observe(inner);
+    ro.observe(feedInnerRef.current);
     return () => ro.disconnect();
   }, [activeThreadId, Boolean(activeThread)]);
 
   const jumpToAttentionTarget = (target: { threadId: string; kind?: AttentionKind }) => {
-    const targetThread = threads.find((th) => th.id === target.threadId);
-    if (targetThread) {
-      const targetWsId = resolveThreadWorkspaceId(targetThread, workspaces);
-      if (selectedWorkspaceId !== 'all' && selectedWorkspaceId !== targetWsId) {
-        selectWorkspace(targetWsId || 'all');
-      }
-    }
+    const nextWs = resolveTargetWorkspaceSwitch(threads.find((th) => th.id === target.threadId), workspaces, selectedWorkspaceId);
+    if (nextWs) selectWorkspace(nextWs);
     if (isSimple && simpleTab !== 'chats') setSimpleTab('chats');
-    setTalentStudioOpen(false);
-    setSbOpen(false);
-    pendingScrollRef.current = true;
+    setTalentStudioOpen(false); setSbOpen(false); pendingScrollRef.current = true;
     selectThread(target.threadId);
     setPendingScrollTarget({ threadId: target.threadId, nonce: Date.now() + Math.random() });
   };
 
   useEffect(() => {
     if (!pendingJump) return;
-    jumpToAttentionTarget(pendingJump);
-    clearPendingJump();
+    jumpToAttentionTarget(pendingJump); clearPendingJump();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingJump?.nonce]);
 
   useEffect(() => {
     if (!pendingScrollTarget || activeThreadId !== pendingScrollTarget.threadId) return;
-    let cancelled = false;
-    let raf2: number | null = null;
+    let cancelled = false, raf2: number | null = null;
     const targetTid = pendingScrollTarget.threadId;
-
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
         if (cancelled) return;
@@ -180,87 +134,40 @@ export function useChatFeedScrollAndJump({
         pendingScrollRef.current = false;
         setPendingScrollTarget((cur) => (cur?.nonce === pendingScrollTarget.nonce ? null : cur));
         if (!container) return;
-
-        const selectors = [
-          '[data-pending-approval-card="true"]', '[data-testid="workflow-approval-card"]',
-          '[data-testid="workflow-blocked-card"]', '[data-relay-paused-card="true"]', '[data-testid="new-messages-divider"]',
-        ];
         let anchorEl: HTMLElement | null = null;
-        for (const sel of selectors) {
-          const matches = container.querySelectorAll<HTMLElement>(sel);
-          if (matches.length > 0) { anchorEl = matches[matches.length - 1]; break; }
-        }
-        if (anchorEl) {
-          const containerRect = container.getBoundingClientRect();
-          const anchorRect = anchorEl.getBoundingClientRect();
-          const contentBelowAnchor = container.scrollHeight - (container.scrollTop + (anchorRect.bottom - containerRect.top));
-          const anchorNearBottom = container.scrollHeight <= container.clientHeight + 84 || contentBelowAnchor <= 120;
-          const visible = typeof document === 'undefined' ? true : !document.hidden;
-          autoFollowRef.current = anchorNearBottom;
-          setViewerReadingState(visible, anchorNearBottom);
-          if (anchorNearBottom) setShowScrollBottom(false);
-          anchorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          if (jumpBottomSyncTimerRef.current !== null) window.clearTimeout(jumpBottomSyncTimerRef.current);
-          jumpBottomSyncTimerRef.current = window.setTimeout(() => {
-            jumpBottomSyncTimerRef.current = null;
-            const live = feedRef.current;
-            if (!live) return;
-            if (live.scrollHeight - live.scrollTop - live.clientHeight < 84) {
-              autoFollowRef.current = true;
-              setViewerReadingState(typeof document === 'undefined' ? true : !document.hidden, true);
-              setShowScrollBottom(false);
-            }
-          }, 280);
-          highlightCleanupRef.current?.();
-          highlightCleanupRef.current = null;
-          const highlightClasses = ['ring-2', 'ring-[var(--accent)]/70', 'ring-offset-2', 'ring-offset-[var(--bg)]', 'rounded-2xl', 'transition-shadow'];
-          const targetEl = anchorEl;
-          targetEl.classList.add(...highlightClasses);
-          targetEl.setAttribute('data-attention-highlighted', 'true');
-          const cleanup = () => {
-            window.clearTimeout(timer);
-            targetEl.classList.remove(...highlightClasses);
-            targetEl.removeAttribute('data-attention-highlighted');
-            if (highlightCleanupRef.current === cleanup) highlightCleanupRef.current = null;
-          };
-          const timer = window.setTimeout(cleanup, 1600);
-          highlightCleanupRef.current = cleanup;
-          if (typeof document !== 'undefined' && !document.hidden) markThreadRead(targetTid);
-        } else {
-          scrollToBottom(true);
-        }
+        for (const sel of ATTENTION_ANCHOR_SELECTORS) { const m = container.querySelectorAll<HTMLElement>(sel); if (m.length > 0) { anchorEl = m[m.length - 1]; break; } }
+        if (!anchorEl) { scrollToBottom(true); return; }
+        const anchorNearBottom = isAnchorNearBottom(container.scrollHeight, container.scrollTop, container.clientHeight, anchorEl.getBoundingClientRect().bottom - container.getBoundingClientRect().top);
+        autoFollowRef.current = anchorNearBottom; setViewerReadingState(isDocVisible(), anchorNearBottom);
+        if (anchorNearBottom) setShowScrollBottom(false);
+        anchorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (jumpBottomSyncTimerRef.current !== null) window.clearTimeout(jumpBottomSyncTimerRef.current);
+        jumpBottomSyncTimerRef.current = window.setTimeout(() => {
+          jumpBottomSyncTimerRef.current = null;
+          const live = feedRef.current;
+          if (live && isNearBottom(live.scrollHeight, live.scrollTop, live.clientHeight)) { autoFollowRef.current = true; setViewerReadingState(isDocVisible(), true); setShowScrollBottom(false); }
+        }, JUMP_BOTTOM_SYNC_DELAY_MS);
+        highlightCleanupRef.current?.(); highlightCleanupRef.current = null;
+        const targetEl = anchorEl;
+        targetEl.classList.add(...ATTENTION_HIGHLIGHT_CLASSES); targetEl.setAttribute('data-attention-highlighted', 'true');
+        const cleanup = () => { window.clearTimeout(timer); targetEl.classList.remove(...ATTENTION_HIGHLIGHT_CLASSES); targetEl.removeAttribute('data-attention-highlighted'); if (highlightCleanupRef.current === cleanup) highlightCleanupRef.current = null; };
+        const timer = window.setTimeout(cleanup, ATTENTION_HIGHLIGHT_MS);
+        highlightCleanupRef.current = cleanup;
+        if (typeof document !== 'undefined' && !document.hidden) markThreadRead(targetTid);
       });
     });
-
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(raf1);
-      if (raf2 !== null) cancelAnimationFrame(raf2);
-    };
+    return () => { cancelled = true; cancelAnimationFrame(raf1); if (raf2 !== null) cancelAnimationFrame(raf2); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeThreadId, pendingScrollTarget?.nonce]);
 
   const handleJumpToWorkflowStep = (stepId: string, status: string) => {
-    const container = feedRef.current;
-    if (!container) return;
-    if (status === 'blocked') {
-      const el = container.querySelector('[data-testid="workflow-blocked-card"]');
-      if (el instanceof HTMLElement) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
-    const target = container.querySelector(`[data-workflow-deliverable-step="${CSS.escape(stepId)}"]`);
-    if (target instanceof HTMLElement) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      setHighlightedStepId(stepId);
-      window.setTimeout(() => setHighlightedStepId((cur) => (cur === stepId ? null : cur)), 1600);
-    }
+    const target = feedRef.current?.querySelector(buildWorkflowStepSelector(stepId, status));
+    if (!(target instanceof HTMLElement)) return;
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (status !== 'blocked') { setHighlightedStepId(stepId); window.setTimeout(() => setHighlightedStepId((cur) => (cur === stepId ? null : cur)), ATTENTION_HIGHLIGHT_MS); }
   };
 
-  return {
-    feedRef, feedInnerRef, autoFollowRef, smoothScrollSuppressUntilRef,
-    showScrollBottom, setShowScrollBottom, sessionDividerAnchor, setSessionDividerAnchor,
-    scrollToBottom, handleFeedScroll, jumpToAttentionTarget, handleJumpToWorkflowStep,
-  };
+  return { feedRef, feedInnerRef, autoFollowRef, smoothScrollSuppressUntilRef, showScrollBottom, setShowScrollBottom, sessionDividerAnchor, setSessionDividerAnchor, scrollToBottom, handleFeedScroll, jumpToAttentionTarget, handleJumpToWorkflowStep };
 }
 
 export type ChatFeedScrollAndJumpState = ReturnType<typeof useChatFeedScrollAndJump>;
