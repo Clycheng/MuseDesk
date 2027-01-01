@@ -95,6 +95,7 @@ type Orchestrator struct {
 	reaperDone             chan struct{}
 	auto                   autonomousState
 	hostSync               hostSyncState
+	evoHealth              evolutionEngineHealth
 	threadWSKeys           sync.Map
 	tenantMgr              *TenantManager
 	tenantID               string

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/musedesk/musedesk/node/internal/storage"
 )
 
 type sessionTurn struct {
@@ -296,6 +298,12 @@ func (s *Server) toolReadSkill(args map[string]any) (string, bool) {
 	content, mdPath, extras, err := s.skills.ReadSkillContentForAgent(s.a2aCfg.CallerAgentID, name)
 	if err != nil {
 		return fmt.Sprintf("Failed to read skill %q: %v", name, err), true
+	}
+	if s.store != nil {
+		callerWS, _, _ := s.resolveCallerWorkspaceScope()
+		_ = s.store.RecordEvolutionTelemetry(storage.EvolutionTelemetryEvent{
+			WorkspaceID: callerWS, Kind: storage.EvolutionKindSkillRead, SubjectID: name, Outcome: "read",
+		})
 	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# Global Skill: %s\nPath: `%s`\n", name, mdPath)

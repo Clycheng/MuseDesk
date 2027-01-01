@@ -57,6 +57,7 @@ func (o *Orchestrator) dispatchOwnerEnvelope(ctx context.Context, env protocol.E
 		func() bool { return o.handleIncomingAccountsAndEngines(ctx, env) },
 		func() bool { return o.handleIncomingSyncAndMemory(ctx, env) },
 		func() bool { return o.handleIncomingMaintenance(ctx, env) },
+		func() bool { return o.handleIncomingEvolution(ctx, env) },
 	}
 	for _, fn := range handlers {
 		if fn() {
