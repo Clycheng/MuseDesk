@@ -21,6 +21,7 @@ const (
 
 type evolutionEngineHealth struct {
 	mu             sync.Mutex
+	draftMu        sync.Mutex
 	cooldownUntil  map[protocol.EngineID]time.Time
 	cooldownReason map[protocol.EngineID]string
 	nowFn          func() time.Time
