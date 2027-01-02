@@ -1,0 +1,160 @@
+package orchestrator
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/musedesk/musedesk/node/internal/protocol"
+	"github.com/musedesk/musedesk/node/internal/storage"
+)
+
+func (o *Orchestrator) autopilotNow() time.Time {
+	if o != nil && o.auto.autopilotNowFn != nil {
+		return o.auto.autopilotNowFn()
+	}
+	return time.Now()
+}
+
+func (o *Orchestrator) syncThreadAutopilotToMemoryLocked(threadID string, ap *protocol.ThreadAutopilotState) {
+	if th, ok := o.threads[threadID]; ok && th != nil {
+		th.Autopilot = ap.Clone()
+	}
+}
+
+func (o *Orchestrator) loadThreadAutopilot(threadID string) (storage.ThreadRunAutopilotRow, bool) {
+	o.mu.Lock()
+	th, ok := o.threads[threadID]
+	if !ok || th == nil || th.Type != "group" || th.Workflow != nil {
+		o.mu.Unlock()
+		return storage.ThreadRunAutopilotRow{}, false
+	}
+	wsID := o.resolveThreadWorkspaceIDLocked(th)
+	o.mu.Unlock()
+
+	if o.store != nil {
+		if row, err := o.store.GetThreadRunAutopilot(threadID, wsID, o.autopilotNow()); err == nil && row != nil {
+			return *row, true
+		}
+	}
+	return storage.ThreadRunAutopilotRow{ThreadID: threadID, WorkspaceID: wsID, Config: protocol.DefaultAutopilotConfig()}, true
+}
+
+func parseAutopilotConfigBody(body map[string]any) *protocol.ThreadAutopilotConfig {
+	raw, ok := body["config"].(map[string]any)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	intField := func(k string) int {
+		switch v := raw[k].(type) {
+		case float64:
+			return int(v)
+		case int:
+			return v
+		}
+		return 0
+	}
+	cfg := protocol.NormalizeAutopilotConfig(protocol.ThreadAutopilotConfig{
+		MaxWavesPerDay:         intField("maxWavesPerDay"),
+		MaxTurnsPerWave:        intField("maxTurnsPerWave"),
+		MaxConsecutiveFailures: intField("maxConsecutiveFailures"),
+		CooldownSec:            intField("cooldownSec"),
+	})
+	return &cfg
+}
+
+// SetThreadAutopilot toggles Wave Autopilot for a free group with workspace-scoped persistence.
+func (o *Orchestrator) SetThreadAutopilot(threadID string, enabled bool, cfg *protocol.ThreadAutopilotConfig) error {
+	tid := strings.TrimSpace(threadID)
+	if tid == "" {
+		return fmt.Errorf("threadId required")
+	}
+	o.mu.Lock()
+	th := o.threads[tid]
+	if th == nil || th.Type != "group" || th.Workflow != nil {
+		o.mu.Unlock()
+		return fmt.Errorf("free group %s not found", tid)
+	}
+	wsID := o.resolveThreadWorkspaceIDLocked(th)
+	o.mu.Unlock()
+
+	if enabled {
+		o.clearUserStoppedLatch(tid)
+	} else {
+		o.cancelBrokenChainTimer(tid)
+	}
+
+	o.auto.runtimeMu.Lock()
+	var saved storage.ThreadRunAutopilotRow
+	var err error
+	if o.store != nil {
+		saved, err = o.store.SetThreadRunAutopilotEnabled(tid, wsID, enabled, cfg, o.autopilotNow())
+	} else {
+		saved = storage.ThreadRunAutopilotRow{ThreadID: tid, WorkspaceID: wsID, Enabled: enabled, Config: protocol.DefaultAutopilotConfig()}
+		if cfg != nil {
+			saved.Config = protocol.NormalizeAutopilotConfig(*cfg)
+		}
+	}
+	if err != nil {
+		o.auto.runtimeMu.Unlock()
+		return err
+	}
+	runRow, _ := o.getOrInitThreadRunRow(tid)
+	if enabled {
+		runRow.RunMode = storage.RunModeExecution
+		runRow.NoProgressTurns = 0
+		runRow.PausedReason = ""
+		if runRow.Status == storage.RunStatusStalled || runRow.Status == storage.RunStatusUserStopped {
+			runRow.Status = storage.RunStatusIdle
+		}
+		runRow = o.persistThreadRunRow(runRow)
+	}
+	o.mu.Lock()
+	o.syncThreadAutopilotToMemoryLocked(tid, saved.ToProtocol())
+	o.mu.Unlock()
+	o.auto.runtimeMu.Unlock()
+
+	o.broadcastRuntimeState(runRow)
+	o.MarkSyncDirty()
+	return nil
+}
+
+func (o *Orchestrator) disableAutopilotOnStop(threadID, reason string) {
+	tid := strings.TrimSpace(threadID)
+	if tid == "" {
+		return
+	}
+	ap, ok := o.loadThreadAutopilot(tid)
+	if !ok || !ap.Enabled {
+		return
+	}
+	ap.Enabled = false
+	ap.LastStopReason = strings.TrimSpace(reason)
+	o.persistAndSyncAutopilot(tid, ap)
+}
+
+func (o *Orchestrator) resetAutopilotBreakersOnClear(threadID string) {
+	ap, ok := o.loadThreadAutopilot(threadID)
+	if !ok || !ap.Enabled {
+		return
+	}
+	ap.ConsecutiveFailures, ap.HandoffStreak, ap.LastStopReason = 0, 0, ""
+	if ap.WaveTurns >= ap.Config.MaxTurnsPerWave {
+		ap.WaveTurns = 0
+	}
+	o.persistAndSyncAutopilot(threadID, ap)
+}
+
+func (o *Orchestrator) persistAndSyncAutopilot(threadID string, ap storage.ThreadRunAutopilotRow) storage.ThreadRunAutopilotRow {
+	o.auto.runtimeMu.Lock()
+	if o.store != nil {
+		if saved, err := o.store.SaveThreadRunAutopilot(ap, o.autopilotNow()); err == nil {
+			ap = saved
+		}
+	}
+	o.mu.Lock()
+	o.syncThreadAutopilotToMemoryLocked(threadID, ap.ToProtocol())
+	o.mu.Unlock()
+	o.auto.runtimeMu.Unlock()
+	return ap
+}

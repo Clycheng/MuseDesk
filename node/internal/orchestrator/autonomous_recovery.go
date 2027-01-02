@@ -138,6 +138,9 @@ func (o *Orchestrator) hydrateThreadRunsAndQueuesLocked() {
 		row, err := o.store.GetThreadRun(tid, wsID)
 		if err == nil && row != nil {
 			o.syncThreadRunToMemoryLocked(tid, *row)
+			if ap, aerr := o.store.GetThreadRunAutopilot(tid, wsID, o.autopilotNow()); aerr == nil && ap != nil {
+				o.syncThreadAutopilotToMemoryLocked(tid, ap.ToProtocol())
+			}
 			if row.Status == storage.RunStatusUserStopped {
 				o.auto.userStoppedLatch[tid] = true
 			}

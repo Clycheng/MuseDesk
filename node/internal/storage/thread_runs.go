@@ -76,19 +76,15 @@ func NormalizeRunStatus(raw string) string {
 }
 
 func (s *Store) initExtraTables() error {
-	if err := s.initMemoryTables(); err != nil {
-		return err
+	for _, fn := range []func() error{
+		s.initMemoryTables, s.initAutonomousTables, s.initThreadRunsAutopilotColumns,
+		s.initEvalAndDraftTables, s.initTaskRunsAndOrgPolicyTables, s.initScheduleProbeColumns,
+	} {
+		if err := fn(); err != nil {
+			return err
+		}
 	}
-	if err := s.initAutonomousTables(); err != nil {
-		return err
-	}
-	if err := s.initEvalAndDraftTables(); err != nil {
-		return err
-	}
-	if err := s.initTaskRunsAndOrgPolicyTables(); err != nil {
-		return err
-	}
-	return s.initScheduleProbeColumns()
+	return nil
 }
 
 func (s *Store) initAutonomousTables() error {

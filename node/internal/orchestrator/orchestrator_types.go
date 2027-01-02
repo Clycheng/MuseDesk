@@ -79,34 +79,35 @@ type MessageRecord struct {
 }
 
 type ThreadRecord struct {
-	ID                 string                    `json:"id"`
-	Type               string                    `json:"type"` // "dm" | "group"
-	Name               string                    `json:"name,omitempty"`
-	AgentID            string                    `json:"agentId,omitempty"`
-	Members            []string                  `json:"members,omitempty"`
-	LeadAgentID        string                    `json:"leadAgentId,omitempty"`
-	WorkspaceID        string                    `json:"workspaceId,omitempty"`
-	WorkspacePath      string                    `json:"workspacePath"`
-	IsGitRepo          *bool                     `json:"isGitRepo,omitempty"`
-	NativeRefs         map[string]string         `json:"nativeRefs,omitempty"`
-	SyncedCounts       map[string]int            `json:"syncedCounts,omitempty"`
-	SourceSessionID    string                    `json:"sourceSessionId,omitempty"`
-	Workflow           *protocol.WorkflowState   `json:"workflow,omitempty"`
-	RelayMaxTurns      int                       `json:"relayMaxTurns,omitempty"`
-	RelayCheckpoint    *protocol.RelayCheckpoint `json:"relayCheckpoint"`
-	RunMode            string                    `json:"runMode,omitempty"`
-	RunStatus          string                    `json:"runStatus,omitempty"`
-	RunPausedReason    string                    `json:"runPausedReason,omitempty"`
-	RunHasSideEffect   bool                      `json:"runHasSideEffect,omitempty"`
-	HistoryTruncated   bool                      `json:"historyTruncated,omitempty"`
-	HistoryPaged       bool                      `json:"historyPaged,omitempty"`
-	TotalMessages      int                       `json:"totalMessages,omitempty"`
-	LastMessageID      int64                     `json:"lastMessageId,omitempty"`
-	LastMessageFrom    string                    `json:"lastMessageFrom,omitempty"`
-	LastMessagePreview string                    `json:"lastMessagePreview,omitempty"`
-	LastMessageAt      int64                     `json:"lastMessageAt,omitempty"`
-	HasMoreBefore      bool                      `json:"hasMoreBefore,omitempty"`
-	Messages           []MessageRecord           `json:"messages"`
+	ID                 string                         `json:"id"`
+	Type               string                         `json:"type"` // "dm" | "group"
+	Name               string                         `json:"name,omitempty"`
+	AgentID            string                         `json:"agentId,omitempty"`
+	Members            []string                       `json:"members,omitempty"`
+	LeadAgentID        string                         `json:"leadAgentId,omitempty"`
+	WorkspaceID        string                         `json:"workspaceId,omitempty"`
+	WorkspacePath      string                         `json:"workspacePath"`
+	IsGitRepo          *bool                          `json:"isGitRepo,omitempty"`
+	NativeRefs         map[string]string              `json:"nativeRefs,omitempty"`
+	SyncedCounts       map[string]int                 `json:"syncedCounts,omitempty"`
+	SourceSessionID    string                         `json:"sourceSessionId,omitempty"`
+	Workflow           *protocol.WorkflowState        `json:"workflow,omitempty"`
+	RelayMaxTurns      int                            `json:"relayMaxTurns,omitempty"`
+	RelayCheckpoint    *protocol.RelayCheckpoint      `json:"relayCheckpoint"`
+	RunMode            string                         `json:"runMode,omitempty"`
+	RunStatus          string                         `json:"runStatus,omitempty"`
+	RunPausedReason    string                         `json:"runPausedReason,omitempty"`
+	RunHasSideEffect   bool                           `json:"runHasSideEffect,omitempty"`
+	Autopilot          *protocol.ThreadAutopilotState `json:"autopilot,omitempty"`
+	HistoryTruncated   bool                           `json:"historyTruncated,omitempty"`
+	HistoryPaged       bool                           `json:"historyPaged,omitempty"`
+	TotalMessages      int                            `json:"totalMessages,omitempty"`
+	LastMessageID      int64                          `json:"lastMessageId,omitempty"`
+	LastMessageFrom    string                         `json:"lastMessageFrom,omitempty"`
+	LastMessagePreview string                         `json:"lastMessagePreview,omitempty"`
+	LastMessageAt      int64                          `json:"lastMessageAt,omitempty"`
+	HasMoreBefore      bool                           `json:"hasMoreBefore,omitempty"`
+	Messages           []MessageRecord                `json:"messages"`
 }
 
 type IncomingAttachment struct {

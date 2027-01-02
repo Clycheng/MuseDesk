@@ -46,6 +46,7 @@ func (o *Orchestrator) HandleRuntimeStop(ctx context.Context, threadID string) {
 	o.clearWorkflowRecoverySystem(threadID)
 	o.ClearThreadQueue(threadID)
 	o.InterruptThread(ctx, threadID)
+	o.disableAutopilotOnStop(threadID, "用户已手动停止")
 	o.persistUserStopped(threadID, "用户已手动停止")
 }
 
@@ -128,6 +129,7 @@ func (o *Orchestrator) HandleRuntimeClearStall(ctx context.Context, threadID str
 	}
 	saved := o.persistThreadRunRow(row)
 	o.auto.runtimeMu.Unlock()
+	o.resetAutopilotBreakersOnClear(threadID)
 
 	o.broadcastRuntimeState(saved)
 	o.drainRecoveredPendingQueue(ctx, threadID, saved.WorkspaceID)

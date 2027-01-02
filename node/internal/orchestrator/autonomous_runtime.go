@@ -32,6 +32,7 @@ type autonomousState struct {
 	evalHardTimeout        time.Duration
 	evalDailyLimit         int
 	evalLaneInvoker        EvalLaneInvoker
+	autopilotNowFn         func() time.Time
 }
 
 func newAutonomousState() autonomousState {
@@ -130,7 +131,13 @@ func (o *Orchestrator) persistThreadRunRow(row storage.ThreadRunRow) storage.Thr
 }
 
 func (o *Orchestrator) broadcastRuntimeState(row storage.ThreadRunRow) {
-	o.sendEnv(protocol.EnvelopeTypeRuntimeStateUpdated, row.ThreadID, row.ActiveAgentID, map[string]any{
+	var ap *protocol.ThreadAutopilotState
+	o.mu.Lock()
+	if th, ok := o.threads[row.ThreadID]; ok && th != nil && th.Autopilot != nil {
+		ap = th.Autopilot.Clone()
+	}
+	o.mu.Unlock()
+	payload := map[string]any{
 		"threadId":        row.ThreadID,
 		"workspaceId":     row.WorkspaceID,
 		"runMode":         row.RunMode,
@@ -145,7 +152,11 @@ func (o *Orchestrator) broadcastRuntimeState(row storage.ThreadRunRow) {
 		"lastNudgeAt":     row.LastNudgeAt,
 		"pausedReason":    row.PausedReason,
 		"updatedAt":       row.UpdatedAt,
-	})
+	}
+	if ap != nil {
+		payload["autopilot"] = ap
+	}
+	o.sendEnv(protocol.EnvelopeTypeRuntimeStateUpdated, row.ThreadID, row.ActiveAgentID, payload)
 }
 
 func (o *Orchestrator) broadcastRecoveryCard(row storage.ThreadRunRow, leadName, reason string) {
