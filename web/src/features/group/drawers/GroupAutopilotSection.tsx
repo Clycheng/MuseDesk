@@ -1,14 +1,11 @@
 import { AlertTriangle, ChevronDown, ChevronRight, OctagonX, Sparkles } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { GroupAutopilotConstitutionModal } from '@/features/group/drawers/GroupAutopilotConstitutionModal';
 import { GroupAutopilotConstitutionPanel } from '@/features/group/drawers/GroupAutopilotConstitutionPanel';
 import { GroupAutopilotHistoryPanel } from '@/features/group/drawers/GroupAutopilotHistoryPanel';
 import {
-  AUTOPILOT_MAX_TURNS_OPTIONS,
-  AUTOPILOT_MAX_WAVES_OPTIONS,
-  formatAutopilotHeaderBadge,
-  formatAutopilotMetrics,
-  formatAutopilotNotice,
-  resolveThreadAutopilot,
+  AUTOPILOT_MAX_TURNS_OPTIONS, AUTOPILOT_MAX_WAVES_OPTIONS, DEFAULT_AUTOPILOT_CONSTITUTION_PATH,
+  formatAutopilotHeaderBadge, formatAutopilotMetrics, formatAutopilotNotice, resolveThreadAutopilot,
 } from '@/features/group/drawers/groupAutopilotHelpers';
 import { useT } from '@/lib/i18n';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
@@ -19,8 +16,13 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
   const isZh = locale === 'zh-CN';
   const setThreadAutopilot = useWorkspaceStore((s) => s.setThreadAutopilot);
   const initAutopilotConstitution = useWorkspaceStore((s) => s.initAutopilotConstitution);
+  const readAutopilotConstitution = useWorkspaceStore((s) => s.readAutopilotConstitution);
+  const saveAutopilotConstitution = useWorkspaceStore((s) => s.saveAutopilotConstitution);
+  const constitutionDoc = useWorkspaceStore((s) => s.autopilotConstitutionByThread[thread.id]);
+  const flash = useWorkspaceStore((s) => s.flash);
   const interruptThread = useWorkspaceStore((s) => s.interruptThread);
   const [budgetOpen, setBudgetOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const autopilot = resolveThreadAutopilot(thread.autopilot);
@@ -37,7 +39,14 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
     return () => window.clearInterval(id);
   }, [cooldownUntilMs]);
 
+  useEffect(() => { setEditorOpen(false); }, [thread.id]);
+  const handleReadConstitution = useCallback((p: string) => readAutopilotConstitution(thread.id, p), [readAutopilotConstitution, thread.id]);
+  const handleSaveConstitution = useCallback((p: string, c: string, sha: string) => saveAutopilotConstitution(thread.id, p, c, sha), [saveAutopilotConstitution, thread.id]);
+  const handleCloseEditor = useCallback(() => setEditorOpen(false), []);
+
   if (thread.type !== 'group' || thread.workflow) return null;
+
+  const constitutionPath = autopilot.config.constitutionPath || DEFAULT_AUTOPILOT_CONSTITUTION_PATH;
 
   const hostOffline = host.status !== 'online';
   const isRunning = thread.typing.length > 0 || thread.runStatus === 'running';
@@ -47,20 +56,14 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
   const isCooling = headerBadge?.kind === 'cooldown';
   const budgetRows = [
     {
-      key: 'waves' as const,
-      label: pick('每日最大波次', 'Max Waves / Day'),
-      gridCls: 'grid-cols-4',
-      options: AUTOPILOT_MAX_WAVES_OPTIONS,
-      current: autopilot.config.maxWavesPerDay,
+      key: 'waves' as const, label: pick('每日最大波次', 'Max Waves / Day'), gridCls: 'grid-cols-4',
+      options: AUTOPILOT_MAX_WAVES_OPTIONS, current: autopilot.config.maxWavesPerDay,
       format: (n: number) => (isZh ? `${n} 波` : `${n}`),
       onSelect: (n: number) => setThreadAutopilot(thread.id, autopilot.enabled, { maxWavesPerDay: n }),
     },
     {
-      key: 'turns' as const,
-      label: pick('单波轮次上限', 'Max Turns / Wave'),
-      gridCls: 'grid-cols-3',
-      options: AUTOPILOT_MAX_TURNS_OPTIONS,
-      current: autopilot.config.maxTurnsPerWave,
+      key: 'turns' as const, label: pick('单波轮次上限', 'Max Turns / Wave'), gridCls: 'grid-cols-3',
+      options: AUTOPILOT_MAX_TURNS_OPTIONS, current: autopilot.config.maxTurnsPerWave,
       format: (n: number) => (isZh ? `${n} 轮` : `${n} turns`),
       onSelect: (n: number) => setThreadAutopilot(thread.id, autopilot.enabled, { maxTurnsPerWave: n }),
     },
@@ -174,12 +177,22 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
                 hostOffline={hostOffline}
                 onSaveConstitutionPath={(constitutionPath) => setThreadAutopilot(thread.id, autopilot.enabled, { constitutionPath })}
                 onInitConstitution={(constitutionPath) => initAutopilotConstitution(thread.id, constitutionPath)}
+                onOpenConstitutionEditor={() => setEditorOpen(true)}
               />
               <GroupAutopilotHistoryPanel recentWaves={autopilot.recentWaves} />
             </div>
           )}
         </div>
       </div>
+      {editorOpen && (
+        <GroupAutopilotConstitutionModal
+          key={`${thread.id}:${constitutionPath}`}
+          constitutionPath={constitutionPath}
+          hostOffline={hostOffline} doc={constitutionDoc}
+          onRead={handleReadConstitution} onSave={handleSaveConstitution}
+          onFlash={flash} onClose={handleCloseEditor}
+        />
+      )}
     </div>
   );
 }

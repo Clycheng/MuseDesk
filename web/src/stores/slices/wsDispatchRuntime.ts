@@ -1,3 +1,4 @@
+import { parseAutopilotConstitutionDoc } from '@/features/group/drawers/autopilotConstitutionHelpers';
 import { normalizeAutopilotConfig } from '@/features/group/drawers/groupAutopilotHelpers';
 import { parseAutopilotRecentWaves } from '@/features/group/drawers/groupAutopilotHistoryHelpers';
 import { scopedThreadKey } from '@/stores/slices/storeHelpers';
@@ -155,6 +156,24 @@ export function handleRuntimeEnvelope(
           [fullTid]: card,
         },
       });
+    }
+    return true;
+  }
+
+  if (env.type === 'runtime.autopilotConstitution') {
+    const rawTid = String(b.threadId || env.threadId || '');
+    const fullTid = rawTid ? scopedThreadKey(hostId, rawTid) : '';
+    if (fullTid) {
+      const prevTs = get().autopilotConstitutionByThread?.[fullTid]?.updatedAtMs ?? 0;
+      const doc = parseAutopilotConstitutionDoc(b, fullTid, Math.max(Date.now(), prevTs + 1));
+      if (doc) {
+        set({
+          autopilotConstitutionByThread: {
+            ...(get().autopilotConstitutionByThread ?? {}),
+            [fullTid]: doc,
+          },
+        });
+      }
     }
     return true;
   }

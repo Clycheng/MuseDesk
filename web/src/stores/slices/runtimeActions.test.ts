@@ -597,4 +597,117 @@ describe('US-03N1 runtime mode & recovery UI actions', () => {
     expect(slice.initAutopilotConstitution('h1:g_1', 'EVOLUTION.md')).toBe(false);
     expect(flashMock).toHaveBeenCalled();
   });
+
+  it('Wave 15A: read/saveAutopilotConstitution guards free group/path/32KiB/offline and dispatches runtime.autopilotConstitution', () => {
+    const { get, set, slice, flashMock } = makeHarness({
+      threads: [
+        {
+          id: 'h1:g_1',
+          rawId: 'g_1',
+          hostId: 'h1',
+          type: 'group',
+          name: '研发群',
+          agentId: '',
+          members: [],
+          lead: '',
+          workspace: '/repo',
+          changes: 0,
+          writer: null,
+          typing: [],
+          messages: [],
+        },
+        {
+          id: 'h1:dm_1',
+          rawId: 'dm_1',
+          hostId: 'h1',
+          type: 'dm',
+          name: '单聊',
+          agentId: 'h1:a1',
+          members: [],
+          lead: '',
+          workspace: '/repo',
+          changes: 0,
+          writer: null,
+          typing: [],
+          messages: [],
+        },
+      ],
+    });
+
+    // Rejects DM, traversal, sensitive paths, and >32 KiB UTF-8 content without sending WS
+    expect(slice.readAutopilotConstitution('h1:dm_1', 'EVOLUTION.md')).toBe(false);
+    expect(slice.readAutopilotConstitution('h1:g_1', '../secret.md')).toBe(false);
+    expect(slice.readAutopilotConstitution('h1:g_1', '.env')).toBe(false);
+    expect(slice.saveAutopilotConstitution('h1:dm_1', 'EVOLUTION.md', '# hi', 'sha')).toBe(false);
+    expect(slice.saveAutopilotConstitution('h1:g_1', '.git/config', '# hi', 'sha')).toBe(false);
+    expect(slice.saveAutopilotConstitution('h1:g_1', 'EVOLUTION.md', '中'.repeat(10923), 'sha')).toBe(false);
+    expect(wsSendMock).not.toHaveBeenCalled();
+
+    // Valid read & save dispatch normalized wire envelopes
+    expect(slice.readAutopilotConstitution('h1:g_1', '  ./docs/EVOLUTION.md  ')).toBe(true);
+    expect(wsSendMock).toHaveBeenLastCalledWith('runtime.readAutopilotConstitution', 'g_1', '', {
+      threadId: 'g_1',
+      constitutionPath: 'docs/EVOLUTION.md',
+    });
+
+    expect(slice.saveAutopilotConstitution('h1:g_1', 'docs/EVOLUTION.md', '# Updated\n', '  abc123  ')).toBe(true);
+    expect(wsSendMock).toHaveBeenLastCalledWith('runtime.saveAutopilotConstitution', 'g_1', '', {
+      threadId: 'g_1',
+      constitutionPath: 'docs/EVOLUTION.md',
+      content: '# Updated\n',
+      expectedSha256: 'abc123',
+    });
+
+    // Offline guard returns false and flashes
+    wsSendMock.mockReturnValue(false);
+    expect(slice.readAutopilotConstitution('h1:g_1', 'EVOLUTION.md')).toBe(false);
+    expect(slice.saveAutopilotConstitution('h1:g_1', 'EVOLUTION.md', '# ok', 'abc123')).toBe(false);
+    expect(flashMock).toHaveBeenCalled();
+
+    // WS dispatch populates autopilotConstitutionByThread with monotonic updatedAtMs
+    const handled1 = handleEntityAndWorkspaceEnvelope(
+      { v: 1, type: 'runtime.autopilotConstitution', threadId: 'g_1', agentId: '', body: {} },
+      'h1',
+      {
+        threadId: 'g_1',
+        constitutionPath: 'docs/EVOLUTION.md',
+        found: true,
+        content: '# v1\n',
+        sha256: 'sha1',
+        sizeBytes: 5,
+        truncated: false,
+        action: 'read',
+        saved: false,
+      },
+      set,
+      get,
+    );
+    expect(handled1).toBe(true);
+    const firstDoc = get().autopilotConstitutionByThread['h1:g_1'];
+    expect(firstDoc?.content).toBe('# v1\n');
+    expect(firstDoc?.sha256).toBe('sha1');
+
+    const handled2 = handleEntityAndWorkspaceEnvelope(
+      { v: 1, type: 'runtime.autopilotConstitution', threadId: 'g_1', agentId: '', body: {} },
+      'h1',
+      {
+        threadId: 'g_1',
+        constitutionPath: 'docs/EVOLUTION.md',
+        found: true,
+        content: '# v2\n',
+        sha256: 'sha2',
+        sizeBytes: 5,
+        truncated: false,
+        action: 'save',
+        saved: true,
+      },
+      set,
+      get,
+    );
+    expect(handled2).toBe(true);
+    const secondDoc = get().autopilotConstitutionByThread['h1:g_1'];
+    expect(secondDoc?.saved).toBe(true);
+    expect(secondDoc?.sha256).toBe('sha2');
+    expect(secondDoc!.updatedAtMs).toBeGreaterThan(firstDoc!.updatedAtMs);
+  });
 });

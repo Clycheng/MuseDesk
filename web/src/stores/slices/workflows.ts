@@ -7,6 +7,7 @@ import {
   setCreateGroupTimer,
 } from '@/stores/slices/storeHelpers';
 import type { StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
+import { createAutopilotConstitutionActions } from '@/stores/slices/autopilotConstitutionActions';
 import { createWorkflowRuntimeActions } from '@/stores/slices/workflowRuntimeActions';
 
 export type WorkflowsSlice = Pick<
@@ -18,9 +19,12 @@ export type WorkflowsSlice = Pick<
   | 'sendRelayCheckpointAction'
   | 'setGroupRelayLimit'
   | 'runtimeRecoveryByThread'
+  | 'autopilotConstitutionByThread'
   | 'setThreadRunMode'
   | 'setThreadAutopilot'
   | 'initAutopilotConstitution'
+  | 'readAutopilotConstitution'
+  | 'saveAutopilotConstitution'
   | 'sendRuntimeResume'
   | 'clearRuntimeStall'
   | 'switchGroupToExecutionAndContinue'
@@ -31,6 +35,7 @@ export type WorkflowsSlice = Pick<
 export function createWorkflowsSlice(set: StoreSet, get: StoreGet): WorkflowsSlice {
   return {
     ...createWorkflowRuntimeActions(set, get),
+    ...createAutopilotConstitutionActions(set, get),
 
     clearCreateGroupError: () => set({ createGroupError: null }),
 

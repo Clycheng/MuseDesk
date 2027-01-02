@@ -1,4 +1,4 @@
-import { Activity, FileCheck2, FilePlus2, FileQuestion, Loader2 } from 'lucide-react';
+import { Activity, FileCheck2, FilePenLine, FilePlus2, FileQuestion, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   type ConstitutionPathErrorReason,
@@ -14,6 +14,7 @@ export interface GroupAutopilotConstitutionPanelProps {
   hostOffline: boolean;
   onSaveConstitutionPath: (constitutionPath: string) => void;
   onInitConstitution?: (constitutionPath: string) => boolean | void;
+  onOpenConstitutionEditor?: () => void;
 }
 
 function formatPathError(reason: ConstitutionPathErrorReason, pick: (zh: string, en: string) => string): string {
@@ -39,6 +40,7 @@ export function GroupAutopilotConstitutionPanel({
   hostOffline,
   onSaveConstitutionPath,
   onInitConstitution,
+  onOpenConstitutionEditor,
 }: GroupAutopilotConstitutionPanelProps) {
   const { pick } = useT();
   const savedPath = autopilot.config.constitutionPath || DEFAULT_AUTOPILOT_CONSTITUTION_PATH;
@@ -67,6 +69,7 @@ export function GroupAutopilotConstitutionPanel({
   const found = autopilot.constitutionFound;
   const signalCount = autopilot.lastSignalCount;
   const showInitBtn = found === false && check.ok && Boolean(onInitConstitution);
+  const showEditBtn = found === true && Boolean(onOpenConstitutionEditor);
 
   const handleInit = () => {
     if (!onInitConstitution || !check.ok || hostOffline || creating) return;
@@ -128,6 +131,19 @@ export function GroupAutopilotConstitutionPanel({
           {pick('保存', 'Save')}
         </button>
       </div>
+
+      {showEditBtn && (
+        <button
+          type="button"
+          data-testid="group-autopilot-constitution-edit"
+          disabled={hostOffline}
+          onClick={() => !hostOffline && onOpenConstitutionEditor?.()}
+          className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--surface-solid)] px-2.5 text-[11px] font-semibold text-[var(--ink)] ring-1 ring-black/8 transition hover:bg-[var(--fill)] disabled:cursor-not-allowed disabled:opacity-45 dark:ring-white/12"
+        >
+          <FilePenLine size={11} className="text-[var(--accent)]" />
+          <span>{pick('查看 / 编辑', 'View / Edit')}</span>
+        </button>
+      )}
 
       {showInitBtn && (
         <button
