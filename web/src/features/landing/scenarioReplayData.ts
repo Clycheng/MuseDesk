@@ -322,9 +322,9 @@ export const REPLAY_SCENARIOS: readonly ReplayScenario[] = [
         id: 'mobile-5',
         actor: 'result',
         actorName: { zh: '微信 + 工作台双端同步', en: 'WeChat + Workbench Sync' },
-        badge: { zh: '随时续接', en: 'Seamless Resume' },
+        badge: { zh: '随时续接', en: 'Instant Resume' },
         title: {
-          zh: '3 行客户进度同步到微信，回到电脑无缝接着做',
+          zh: '3 行客户进度同步到微信，回到电脑直接接着做',
           en: 'Client brief syncs to WeChat; resume cleanly on desktop later',
         },
         content: {

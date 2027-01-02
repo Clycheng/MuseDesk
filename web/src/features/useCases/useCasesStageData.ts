@@ -122,13 +122,13 @@ export const USE_CASE_VISUAL_STAGES: VisualStageSpec[] = [
     category: 'context',
     indexLabel: '05',
     capability: { zh: '多 AI 引擎支持', en: 'Multi-Engine Mix' },
-    title: { zh: '按活混编模型，额度用完无缝切换', en: 'Mix models by task and switch instantly on limits.' },
+    title: { zh: '按活混编模型，额度用完直接切', en: 'Mix models by task and switch instantly on limits.' },
     summary: {
       zh: '写长文用 Claude、改代码用 Codex、日常问答用 DeepSeek 或 Kimi，一个限流秒切另一个接着干。',
       en: 'Use Claude for writing, Codex for code, and DeepSeek or Kimi for drafts—swap mid-thread on limits.',
     },
     guideLink: { zh: '/zh/guides/claude-code-xianliu-qiehuan-codex', en: '/guides/claude-code-rate-limit-switch-codex' },
-    guideLabel: { zh: '看限流无缝切模型实战指南 →', en: 'Read the rate-limit handoff guide →' },
+    guideLabel: { zh: '看限流直切模型实战指南 →', en: 'Read the rate-limit handoff guide →' },
     steps: [
       { id: 'multi-engine-1', stepLabel: '01', caption: { zh: '按任务长处给不同角色配不同模型', en: 'Match each role to the best-fit AI engine' } },
       { id: 'multi-engine-2', stepLabel: '02', caption: { zh: '主账号撞上限流，同对话一键切备用', en: 'Primary hits limit—switch engines in-thread' } },

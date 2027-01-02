@@ -122,7 +122,7 @@ export function getDemoScenarioSeed(scenario: ShowcaseTabId, isZh: boolean): Dem
         branch: '增长与内容项目（独立空间）',
         changedFiles: ['定价调研对比表.md', '朋友圈推广终稿.md', '主页短文案.md'],
         diffText:
-          '@@ 朋友圈推广终稿.md\n- 一站式赋能你的增长飞轮，名额有限欲购从速！\n+ 【定稿】¥199 业务增长诊断：不讲虚概念，90 分钟直接拆你当前业务里最卡转化的一环，当场带走 1 份诊断表 + 3 条下周就能落地的改法。每周仅接 5 位，排满顺延。',
+          '@@ 朋友圈推广终稿.md\n- 一站式赋能你的增长飞轮，名额有限欲购从速！\n+ 【定稿】¥199 业务增长诊断：不讲虚概念，90 分钟直接拆你当前业务里最卡转化的一环，当场带走 1 份诊断表 + 3 条下周就能落地的改法。每周仅接 5 位，排满顺延。', // copy-lint-allow: anti-slop demo before/after example
       },
       approvalMeta: {
         title: biz.approval.title,

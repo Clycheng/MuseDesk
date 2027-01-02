@@ -105,7 +105,7 @@ export function buildZhOpsScenarios(): Record<'night_ops' | 'research_desk' | 's
             { id: 'r2', from: 'a1', steps: '已核对 4 家官网定价与本地化能力', text: '实测对比完成：3 家云端工具强绑月费（$20-$60/月）且代码须上传云端；本机直连方案在隐私与自带国产 Key / Ollama 成本上优势最直观。' },
             {
               id: 'r3', from: 'a2', steps: '已删掉 6 句 AI 腔套话 · 压成可直接发布的实话版',
-              text: '【审稿改稿】把初稿里“赋能全链路降本增效”全删了，只留用户一眼能验证的事实对比（点击右上「产出文件」看完整 Markdown 对比表）。确认即可出可直接复制定稿：',
+              text: '【审稿改稿】把初稿里“赋能全链路降本增效”全删了，只留用户一眼能验证的事实对比（点击右上「产出文件」看完整 Markdown 对比表）。确认即可出可直接复制定稿：', // copy-lint-allow: anti-slop demo before/after example
               approval: { reqId: 'demo-res-1', cmd: '确认删除空话并生成可直接复制的最终稿', done: false },
             },
           ],

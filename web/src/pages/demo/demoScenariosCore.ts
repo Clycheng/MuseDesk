@@ -116,7 +116,7 @@ export function buildZhCoreScenarios(): Record<'fullstack' | 'prototype' | 'mode
           messages: [
             { id: 'p1', from: 'user', text: '给我做一个极简的产品首屏交互原型，不要官话和 3x2 卡片墙，我要能直接点开试点。' },
             { id: 'p2', from: 'a1', steps: '已生成可交互原型 · 支持亮/暗切换与标签点选', text: '初版交互原型已就绪，点击上方「打开交互原型」可直接体验按钮切换与布局，请 @毒舌评审 · 顾言 挑刺。' },
-            { id: 'p3', from: 'a2', steps: '已按活人话与转化门禁逐条挑刺', text: '【挑刺 2 处】① 原先副标题塞了“全链路赋能闭环”这种黑话，已砍成 1 句人话；② 把 3 个次要入口收成 1 个主 CTA，转化路径立减一半。' },
+            { id: 'p3', from: 'a2', steps: '已按活人话与转化门禁逐条挑刺', text: '【挑刺 2 处】① 原先副标题塞了“全链路赋能闭环”这种黑话，已砍成 1 句人话；② 把 3 个次要入口收成 1 个主 CTA，转化路径立减一半。' }, // copy-lint-allow: anti-slop demo before/after example
             {
               id: 'p4', from: 'a1', steps: '已完成原型改稿并同步安全预览面板',
               text: '已按毒舌评审意见重写首屏文案与主按钮层级。你可以立刻点「打开交互原型」实点切换，满意就直接拍板：',

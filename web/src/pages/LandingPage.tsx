@@ -74,7 +74,7 @@ export function LandingPage({ locale }: LandingPageProps = {}) {
                 data-track="cta_hero_app"
                 className="inline-flex h-11 items-center rounded-full bg-[#0055E5] px-5 text-sm font-semibold text-white shadow-sm transition hover:brightness-110"
               >
-                {isZh ? '立即安装' : 'Get Started'}
+                {isZh ? '立即安装' : 'Install Locally'}
               </a>
               {isZh ? (
                 <a
