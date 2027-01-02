@@ -42,6 +42,7 @@ export const KEYBOARD_SHORTCUT_ITEMS: readonly ShortcutItem[] = [
   { id: 'search-step', group: 'chat', chords: [['Enter'], ['Shift', 'Enter']], sep: '/', zh: '跳到下一条或上一条搜索结果', en: 'Next / previous search match' },
   { id: 'send-message', group: 'composer', chords: [['Enter']], zh: '发送当前消息', en: 'Send message' },
   { id: 'insert-newline', group: 'composer', chords: [['Shift', 'Enter']], zh: '在输入框内换行', en: 'Insert a new line' },
+  { id: 'prompt-history', group: 'composer', chords: [['↑'], ['↓']], sep: '/', zh: '空输入框回溯已发送的历史指令', en: 'Browse sent prompt history' },
   { id: 'group-mention', group: 'composer', chords: [['@'], ['↑'], ['↓'], ['Enter'], ['Tab']], sep: '·', zh: '在群聊中提及成员或全体成员', en: 'Mention a member or all' },
   { id: 'lightbox-nav', group: 'composer', chords: [['←'], ['→']], sep: '/', zh: '在图片预览中切换上一张或下一张', en: 'Previous / next image' },
   { id: 'lightbox-zoom', group: 'composer', chords: [['+'], ['-'], ['0']], sep: '/', zh: '在原图或 Mermaid 放大视图中缩放与重置', en: 'Zoom in, out, or reset view' },

@@ -38,7 +38,12 @@ export function computeComposerMentionState(params: {
 }
 
 export type ComposerKeyEvent = Pick<KeyboardEvent<HTMLTextAreaElement>, 'key' | 'shiftKey' | 'preventDefault'> &
-  ImeKeyEventLike;
+  ImeKeyEventLike & {
+    metaKey?: boolean;
+    ctrlKey?: boolean;
+    altKey?: boolean;
+    currentTarget?: { selectionStart?: number | null; selectionEnd?: number | null } | null;
+  };
 
 export interface ComposerKeyDownHandlerParams {
   mentionOpen: boolean;
@@ -49,6 +54,7 @@ export interface ComposerKeyDownHandlerParams {
   setMentionIndex: Dispatch<SetStateAction<number>>;
   setMentionOpen: Dispatch<SetStateAction<boolean>>;
   insertMention: (name: string) => void;
+  onHistoryKeyDown?: (e: ComposerKeyEvent) => boolean;
   onSend: () => void;
 }
 
@@ -62,6 +68,7 @@ export function createComposerKeyDownHandler(params: ComposerKeyDownHandlerParam
     setMentionIndex,
     setMentionOpen,
     insertMention,
+    onHistoryKeyDown,
     onSend,
   } = params;
 
@@ -95,6 +102,7 @@ export function createComposerKeyDownHandler(params: ComposerKeyDownHandlerParam
         return;
       }
     }
+    if (!imeComposing && onHistoryKeyDown?.(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !imeComposing) {
       e.preventDefault();
       onSend();

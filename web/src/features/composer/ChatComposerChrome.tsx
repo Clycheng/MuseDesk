@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowDown } from 'lucide-react';
+import { ArrowDown, History } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
 import type { ComposerPickFn } from '@/features/composer/chatComposerHelpers';
 
@@ -86,6 +86,30 @@ export function renderDraftStatusBar({ hasDraft, onClearDraft, pick }: DraftStat
         className="rounded-md px-1.5 py-0.5 font-medium text-[var(--ink-2)] transition hover:bg-[var(--fill)] hover:text-[var(--ink)]"
       >
         {pick('清空草稿', 'Clear draft')}
+      </button>
+    </div>
+  );
+}
+
+export interface HistoryStatusBarParams { index: number; total: number; onRestore: () => void; pick: ComposerPickFn; }
+
+export function renderHistoryStatusBar({ index, total, onRestore, pick }: HistoryStatusBarParams) {
+  const cur = index + 1;
+  return (
+    <div data-testid="composer-history-bar" className="mb-1 flex flex-wrap items-center justify-between gap-2 px-1.5 text-[11px] text-[var(--ink-2)]">
+      <div className="flex items-center gap-2">
+        <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
+          <History size={12} aria-hidden="true" />
+          <span>{pick(`历史指令 ${cur}/${total}`, `History ${cur}/${total}`)}</span>
+        </span>
+        <span className="text-[var(--ink-3)]">{pick('↑↓ 切换 · Esc 还原', '↑↓ Browse · Esc Restore')}</span>
+      </div>
+      <button
+        type="button" data-testid="composer-restore-history-btn" onClick={onRestore}
+        aria-label={pick('退出历史并还原输入', 'Exit history and restore input')}
+        className="rounded-md px-1.5 py-0.5 font-medium text-[var(--ink-2)] transition hover:bg-[var(--fill)] hover:text-[var(--ink)]"
+      >
+        {pick('还原输入', 'Restore input')}
       </button>
     </div>
   );
