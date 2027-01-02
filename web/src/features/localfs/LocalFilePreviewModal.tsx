@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ShieldCheck } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
+import { copyTextWithFallback } from '@/lib/contact';
 import { useT } from '@/lib/i18n';
+import { isImeComposingKeyEvent } from '@/lib/imeGuard';
 import type { UIMode } from '@/lib/uiMode';
 import {
   CSV_PREVIEW_MAX_ROWS,
@@ -45,12 +47,20 @@ export function LocalFilePreviewModal({
 }: LocalFilePreviewModalProps) {
   const { pick } = useT();
   const isSimple = uiMode === 'simple';
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview');
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [expanded, setExpanded] = useState(false);
   const [tableQuery, setTableQuery] = useState('');
   const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  const clearCopyTimer = () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  };
 
   const { extLower, isPDF, isVideo, isAudio, isHTML, isMarkdown, delimitedKind, officeInfo, canRender } =
     classifyPreviewFile(viewer);
@@ -67,6 +77,8 @@ export function LocalFilePreviewModal({
   }, [parsedTable, tableQuery]);
 
   useEffect(() => {
+    clearCopyTimer();
+    setCopyStatus('idle');
     if (!viewer.open) return;
     const init = derivePreviewInitialState({ isHTML, isMarkdown, delimitedKind });
     setViewMode(init.viewMode);
@@ -77,12 +89,22 @@ export function LocalFilePreviewModal({
 
   useEffect(() => {
     if (!viewer.open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || isImeComposingKeyEvent(e)) return;
+      if (e.target instanceof HTMLElement && e.target.dataset.sourceSearchHasQuery === 'true') return;
+      onClose();
+    };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [viewer.open, onClose]);
 
-  useEffect(() => () => { if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current); }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearCopyTimer();
+    };
+  }, []);
 
   const showRendered = canRender && viewMode === 'preview';
   const showSandbox = shouldShowSandboxNotice(showRendered, isHTML);
@@ -90,11 +112,16 @@ export function LocalFilePreviewModal({
   const { boxClass: headerBoxClass, Icon: HeaderIcon } = getFileVisualStyle(visualKind);
   const isRealLocalPath = isRealLocalFilePath(viewer.path);
 
-  const handleCopyText = () => {
-    navigator.clipboard?.writeText(viewer.textContent).catch(() => {});
-    setCopied(true);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => { setCopied(false); copyTimerRef.current = null; }, 1500);
+  const handleCopyText = async () => {
+    let ok = false;
+    try { ok = await copyTextWithFallback(viewer.textContent); } catch { ok = false; }
+    if (!mountedRef.current) return;
+    clearCopyTimer();
+    setCopyStatus(ok ? 'copied' : 'failed');
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      if (mountedRef.current) setCopyStatus('idle');
+    }, ok ? 1500 : 3000);
   };
 
   const handleCiteCurrent = () => {
@@ -125,11 +152,18 @@ export function LocalFilePreviewModal({
               viewer={viewer} isSimple={isSimple} headerBoxClass={headerBoxClass} HeaderIcon={HeaderIcon}
               canRender={canRender} showRendered={showRendered} isHTML={isHTML} delimitedKind={delimitedKind}
               canExpand={canExpandPreviewModal({ isHTML, isPDF, isText: viewer.isText })}
-              viewMode={viewMode} viewport={viewport} expanded={expanded} copied={copied} canCite={canCite}
+              viewMode={viewMode} viewport={viewport} expanded={expanded}
+              copied={copyStatus === 'copied'} copyStatus={copyStatus} canCite={canCite}
               showCiteButton={Boolean(onCiteFile && isRealLocalPath)}
               onChangeViewMode={setViewMode} onChangeViewport={setViewport} onToggleExpanded={() => setExpanded((v) => !v)}
-              onCopyText={handleCopyText} onCiteCurrent={handleCiteCurrent} onClose={onClose}
+              onCopyText={() => void handleCopyText()} onCiteCurrent={handleCiteCurrent} onClose={onClose}
             />
+
+            {copyStatus === 'failed' && (
+              <div role="status" data-testid="preview-modal-copy-failed" className="border-b border-amber-500/20 bg-amber-500/10 px-4 py-1.5 text-center text-[11.5px] font-medium text-amber-700 dark:text-amber-300">
+                {pick('剪贴板不可用，请手动选中文件内容复制', 'Clipboard unavailable — select file content to copy manually')}
+              </div>
+            )}
 
             <div className={`min-h-0 flex-1 overflow-auto ${showSandbox ? 'flex justify-center bg-[var(--fill-2)]/70 p-2.5 sm:p-4' : 'p-4 sm:p-5'}`}>
               <LocalFilePreviewBody

@@ -1,5 +1,5 @@
 import {
-  Check, Code2, Copy, Download, Eye, FileText, Maximize2, MessageSquarePlus,
+  AlertCircle, Check, Code2, Copy, Download, Eye, FileText, Maximize2, MessageSquarePlus,
   Minimize2, Monitor, Smartphone, Table2, X,
 } from 'lucide-react';
 import { useT } from '@/lib/i18n';
@@ -10,17 +10,18 @@ export interface LocalFilePreviewHeaderProps {
   viewer: LocalFileViewerState; isSimple: boolean; headerBoxClass: string; HeaderIcon: typeof FileText;
   canRender: boolean; showRendered: boolean; isHTML: boolean; delimitedKind: 'csv' | 'tsv' | null;
   canExpand: boolean; viewMode: 'preview' | 'source'; viewport: 'desktop' | 'mobile'; expanded: boolean;
-  copied: boolean; canCite: boolean; showCiteButton: boolean;
+  copied?: boolean; copyStatus?: 'idle' | 'copied' | 'failed'; canCite: boolean; showCiteButton: boolean;
   onChangeViewMode: (mode: 'preview' | 'source') => void; onChangeViewport: (vp: 'desktop' | 'mobile') => void;
   onToggleExpanded: () => void; onCopyText: () => void; onCiteCurrent: () => void; onClose: () => void;
 }
 
 export function LocalFilePreviewHeader({
   viewer, isSimple, headerBoxClass, HeaderIcon, canRender, showRendered, isHTML, delimitedKind,
-  canExpand, viewMode, viewport, expanded, copied, canCite, showCiteButton,
+  canExpand, viewMode, viewport, expanded, copied = false, copyStatus, canCite, showCiteButton,
   onChangeViewMode, onChangeViewport, onToggleExpanded, onCopyText, onCiteCurrent, onClose,
 }: LocalFilePreviewHeaderProps) {
   const { pick } = useT();
+  const resolvedCopyStatus = copyStatus ?? (copied ? 'copied' : 'idle');
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--sep)] px-3.5 py-3 sm:px-5">
@@ -88,11 +89,21 @@ export function LocalFilePreviewHeader({
 
         {viewer.isText && viewer.textContent && (
           <button
-            type="button" onClick={onCopyText}
-            className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold hover:bg-[var(--fill-strong)]"
+            type="button" data-testid="preview-modal-copy-btn" onClick={onCopyText}
+            className={`inline-flex h-8 items-center gap-1 rounded-full px-3 text-xs font-semibold transition ${
+              resolvedCopyStatus === 'failed'
+                ? 'bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300'
+                : 'bg-[var(--fill)] hover:bg-[var(--fill-strong)]'
+            }`}
           >
-            {copied ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
-            <span className="hidden sm:inline">{copied ? pick('已复制', 'Copied') : pick('复制', 'Copy')}</span>
+            {resolvedCopyStatus === 'copied' ? <Check size={12} className="text-emerald-500" />
+              : resolvedCopyStatus === 'failed' ? <AlertCircle size={12} className="text-amber-600 dark:text-amber-300" />
+              : <Copy size={12} />}
+            <span className={resolvedCopyStatus === 'idle' ? 'hidden sm:inline' : ''}>
+              {resolvedCopyStatus === 'copied' ? pick('已复制', 'Copied')
+                : resolvedCopyStatus === 'failed' ? pick('复制失败', 'Copy failed')
+                : pick('复制', 'Copy')}
+            </span>
           </button>
         )}
 
