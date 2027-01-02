@@ -1,6 +1,6 @@
 import { parseAutopilotConstitutionDoc } from '@/features/group/drawers/autopilotConstitutionHelpers';
 import { normalizeAutopilotConfig } from '@/features/group/drawers/groupAutopilotHelpers';
-import { parseAutopilotRecentWaves } from '@/features/group/drawers/groupAutopilotHistoryHelpers';
+import { parseAutopilotLastSignals, parseAutopilotRecentWaves } from '@/features/group/drawers/groupAutopilotHistoryHelpers';
 import { scopedThreadKey } from '@/stores/slices/storeHelpers';
 import type { StoreGet, StoreSet } from '@/stores/slices/types';
 import type {
@@ -50,6 +50,7 @@ export function parseThreadAutopilot(raw: unknown): ThreadAutopilotState | undef
     typeof obj.lastSignalCount === 'number' && Number.isFinite(obj.lastSignalCount) && obj.lastSignalCount >= 0
       ? Math.floor(obj.lastSignalCount)
       : undefined;
+  const lastSignals = parseAutopilotLastSignals(obj.lastSignals);
   const recentWaves = parseAutopilotRecentWaves(obj.recentWaves);
   return {
     enabled: Boolean(obj.enabled),
@@ -64,6 +65,7 @@ export function parseThreadAutopilot(raw: unknown): ThreadAutopilotState | undef
     ...(lastStopReason ? { lastStopReason } : {}),
     ...(constitutionFound !== undefined ? { constitutionFound } : {}),
     ...(lastSignalCount !== undefined ? { lastSignalCount } : {}),
+    ...(lastSignals ? { lastSignals } : {}),
     ...(recentWaves ? { recentWaves } : {}),
   };
 }

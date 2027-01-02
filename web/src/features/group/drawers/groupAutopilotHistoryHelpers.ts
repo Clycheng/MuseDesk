@@ -1,6 +1,8 @@
 import type { ThreadAutopilotWaveOutcome, ThreadAutopilotWaveRecord } from '@/types/musedesk';
 
 export const MAX_AUTOPILOT_RECENT_WAVES = 10;
+export const MAX_AUTOPILOT_PRE_WAVE_SIGNALS = 5;
+export const MAX_AUTOPILOT_SIGNAL_RUNES = 160;
 
 const VALID_WAVE_OUTCOMES = new Set<ThreadAutopilotWaveOutcome>([
   'completed',
@@ -39,6 +41,24 @@ export function parseAutopilotRecentWaves(raw: unknown): ThreadAutopilotWaveReco
       ...(reason ? { reason } : {}),
     });
     if (out.length >= MAX_AUTOPILOT_RECENT_WAVES) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function parseAutopilotLastSignals(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const chars = Array.from(trimmed);
+    const clipped = chars.length > MAX_AUTOPILOT_SIGNAL_RUNES ? chars.slice(0, MAX_AUTOPILOT_SIGNAL_RUNES).join('') : trimmed;
+    if (seen.has(clipped)) continue;
+    seen.add(clipped);
+    out.push(clipped);
+    if (out.length >= MAX_AUTOPILOT_PRE_WAVE_SIGNALS) break;
   }
   return out.length > 0 ? out : undefined;
 }

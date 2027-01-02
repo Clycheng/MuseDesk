@@ -634,6 +634,7 @@ export interface ThreadAutopilotState {
   lastStopReason?: string;
   constitutionFound?: boolean;
   lastSignalCount?: number;
+  lastSignals?: string[];
   recentWaves?: ThreadAutopilotWaveRecord[];
 }
 

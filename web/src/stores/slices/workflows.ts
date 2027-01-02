@@ -26,6 +26,7 @@ export type WorkflowsSlice = Pick<
   | 'readAutopilotConstitution'
   | 'saveAutopilotConstitution'
   | 'triggerAutopilotWave'
+  | 'previewAutopilotSignals'
   | 'sendRuntimeResume'
   | 'clearRuntimeStall'
   | 'switchGroupToExecutionAndContinue'

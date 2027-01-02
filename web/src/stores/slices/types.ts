@@ -257,6 +257,7 @@ export interface WorkspaceStore {
     threadId: string,
     options?: { resetBreakers?: boolean; resetOnly?: boolean },
   ) => boolean;
+  previewAutopilotSignals: (threadId: string) => boolean;
   sendRuntimeResume: (threadId: string, action: 'continue' | 'skip' | 'stop') => boolean;
   clearRuntimeStall: (threadId: string) => boolean;
   switchGroupToExecutionAndContinue: (threadId: string) => boolean;

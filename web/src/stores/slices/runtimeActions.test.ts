@@ -760,4 +760,48 @@ describe('US-03N1 runtime mode & recovery UI actions', () => {
     expect(slice.triggerAutopilotWave('h1:g_1', { resetBreakers: true, resetOnly: true })).toBe(false);
     expect(flashMock).toHaveBeenCalledTimes(2);
   });
+
+  it('Wave 15D: parseThreadAutopilot forwards lastSignals and previewAutopilotSignals guards free group/offline', () => {
+    const parsed = parseThreadAutopilot({
+      enabled: false,
+      config: { maxWavesPerDay: 6, maxTurnsPerWave: 30, maxConsecutiveFailures: 2, cooldownSec: 60 },
+      waveIndex: 1,
+      wavesToday: 0,
+      waveTurns: 0,
+      lastSignalCount: 2,
+      lastSignals: ['[critical] Broken test', '  Pending review  '],
+    });
+    expect(parsed?.lastSignalCount).toBe(2);
+    expect(parsed?.lastSignals).toEqual(['[critical] Broken test', 'Pending review']);
+
+    const { get, slice, flashMock } = makeHarness({
+      threads: [
+        {
+          id: 'h1:g_1', rawId: 'g_1', hostId: 'h1', type: 'group', name: '研发群',
+          agentId: '', members: [], lead: '', workspace: '/repo', changes: 0, writer: null, typing: [], messages: [],
+        },
+        {
+          id: 'h1:dm_1', rawId: 'dm_1', hostId: 'h1', type: 'dm', name: '单聊',
+          agentId: 'h1:a1', members: [], lead: '', workspace: '/repo', changes: 0, writer: null, typing: [], messages: [],
+        },
+      ],
+    });
+
+    // Rejects DM without sending WS
+    expect(slice.previewAutopilotSignals('h1:dm_1')).toBe(false);
+    expect(wsSendMock).not.toHaveBeenCalled();
+
+    // Dispatches runtime.previewAutopilotSignals for free group without optimistic wave state mutation
+    expect(slice.previewAutopilotSignals('h1:g_1')).toBe(true);
+    expect(wsSendMock).toHaveBeenLastCalledWith('runtime.previewAutopilotSignals', 'g_1', '', {
+      threadId: 'g_1',
+    });
+    expect(get().threads[0].autopilot).toBeUndefined();
+
+    // Offline guard returns false and flashes actionable recovery message
+    wsSendMock.mockReturnValue(false);
+    flashMock.mockReset();
+    expect(slice.previewAutopilotSignals('h1:g_1')).toBe(false);
+    expect(flashMock).toHaveBeenCalledTimes(1);
+  });
 });

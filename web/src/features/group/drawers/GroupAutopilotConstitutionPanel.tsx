@@ -1,5 +1,6 @@
-import { Activity, FileCheck2, FilePenLine, FilePlus2, FileQuestion, Loader2 } from 'lucide-react';
+import { FileCheck2, FilePenLine, FilePlus2, FileQuestion, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { GroupAutopilotSignalsPanel } from '@/features/group/drawers/GroupAutopilotSignalsPanel';
 import {
   type ConstitutionPathErrorReason,
   DEFAULT_AUTOPILOT_CONSTITUTION_PATH,
@@ -15,6 +16,7 @@ export interface GroupAutopilotConstitutionPanelProps {
   onSaveConstitutionPath: (constitutionPath: string) => void;
   onInitConstitution?: (constitutionPath: string) => boolean | void;
   onOpenConstitutionEditor?: () => void;
+  onPreviewSignals?: () => boolean | void;
 }
 
 function formatPathError(reason: ConstitutionPathErrorReason, pick: (zh: string, en: string) => string): string {
@@ -41,6 +43,7 @@ export function GroupAutopilotConstitutionPanel({
   onSaveConstitutionPath,
   onInitConstitution,
   onOpenConstitutionEditor,
+  onPreviewSignals,
 }: GroupAutopilotConstitutionPanelProps) {
   const { pick } = useT();
   const savedPath = autopilot.config.constitutionPath || DEFAULT_AUTOPILOT_CONSTITUTION_PATH;
@@ -67,7 +70,6 @@ export function GroupAutopilotConstitutionPanel({
   const check = validateAutopilotConstitutionPath(draftPath);
   const canSave = !hostOffline && check.ok && check.value !== savedPath;
   const found = autopilot.constitutionFound;
-  const signalCount = autopilot.lastSignalCount;
   const showInitBtn = found === false && check.ok && Boolean(onInitConstitution);
   const showEditBtn = found === true && Boolean(onOpenConstitutionEditor);
 
@@ -164,14 +166,7 @@ export function GroupAutopilotConstitutionPanel({
         </div>
       )}
 
-      <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
-        <Activity size={12} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-        <span data-testid="group-autopilot-signal-count">
-          {typeof signalCount === 'number'
-            ? pick(`启动前巡检信号：${signalCount} 条`, `Pre-wave patrol signals: ${signalCount}`)
-            : pick('启动前巡检信号：未运行', 'Pre-wave patrol signals: idle')}
-        </span>
-      </div>
+      <GroupAutopilotSignalsPanel autopilot={autopilot} hostOffline={hostOffline} onPreviewSignals={onPreviewSignals} />
     </div>
   );
 }
