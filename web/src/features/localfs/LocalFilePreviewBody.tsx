@@ -5,6 +5,7 @@ import type { FilteredDelimitedRows, OfficeDocInfo, ParsedDelimitedTable } from 
 import type { LocalFileViewerState } from '@/stores/useWorkspaceStore';
 import { HTML_PREVIEW_SANDBOX } from './localFsHelpers';
 import { LocalDelimitedTablePreview, LocalOfficePreviewCard } from './LocalOfficeAndTablePreview';
+import { LocalTextSourceViewer } from './LocalTextSourceViewer';
 
 export interface LocalFilePreviewBodyProps {
   viewer: LocalFileViewerState;
@@ -129,11 +130,7 @@ export function LocalFilePreviewBody({
   }
 
   if (viewer.isText) {
-    return (
-      <pre data-testid="file-source-pre" className="overflow-x-auto rounded-2xl bg-[#12141c] p-4 font-mono text-[12.5px] leading-relaxed text-zinc-100">
-        <code>{viewer.textContent}</code>
-      </pre>
-    );
+    return <LocalTextSourceViewer text={viewer.textContent} fileKey={viewer.path || viewer.name} />;
   }
 
   if (isPDF && viewer.dataUrl) {
