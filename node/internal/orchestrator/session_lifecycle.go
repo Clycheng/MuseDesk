@@ -322,14 +322,17 @@ func (o *Orchestrator) lookupOrPrepareSession(
 	drvID protocol.EngineID,
 	acct AccountProfile,
 	overridePerm protocol.PermissionMode,
-) (reused *activeSession, stale driver.EngineSession, resumeID string, permMode protocol.PermissionMode) {
+) (reused *activeSession, stale driver.EngineSession, resumeID string, permMode protocol.PermissionMode, agentModel string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if a, ok := o.agents[agentID]; ok {
+		agentModel = a.Model
+	}
 	if overridePerm == "" {
-		if cur, ok := o.sessions[key]; ok && cur != nil && cur.engine == drvID && cur.accountID == acct.ID && cur.sess != nil && cur.sess.Alive() {
+		if cur, ok := o.sessions[key]; ok && cur != nil && cur.engine == drvID && cur.model == agentModel && cur.accountID == acct.ID && cur.sess != nil && cur.sess.Alive() {
 			cur.inFlight++
 			cur.lastUsedAt = time.Now()
-			return cur, nil, "", ""
+			return cur, nil, "", "", agentModel
 		}
 	}
 	if cur, ok := o.sessions[key]; ok {
@@ -351,7 +354,7 @@ func (o *Orchestrator) lookupOrPrepareSession(
 	if overridePerm != "" {
 		permMode = overridePerm
 	}
-	return nil, stale, resumeID, permMode
+	return nil, stale, resumeID, permMode, agentModel
 }
 
 func (o *Orchestrator) cacheOpenedSession(key, threadID, syncKey string, entry *activeSession) {
@@ -382,7 +385,7 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 		overridePerm = permOverride[0]
 	}
 	key := threadID + ":" + agentID
-	reused, staleSess, resumeID, permMode := o.lookupOrPrepareSession(key, threadID, agentID, syncKey, drv.ID(), acct, overridePerm)
+	reused, staleSess, resumeID, permMode, agentModel := o.lookupOrPrepareSession(key, threadID, agentID, syncKey, drv.ID(), acct, overridePerm)
 	if reused != nil {
 		return reused.sess, false, o.makeSessionReleaseFn(reused), nil
 	}
@@ -419,6 +422,7 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 		MCPServers:         o.buildMCPServers(threadID, agentID),
 		Permission:         permMode,
 		EnvOverrides:       envOv,
+		Model:              agentModel,
 		IsolatedServer:     isolatedSrv,
 		MemorySearch:       o.apiMemorySearchForThread(threadID),
 		RelayListTargets:   o.apiRelayListTargets(threadID, agentID),
@@ -435,7 +439,7 @@ func (o *Orchestrator) getOrOpenSession(ctx context.Context, threadID, agentID s
 		return sess, resumeID == "", func() { _ = sess.Close() }, nil
 	}
 	entry := &activeSession{
-		threadID: threadID, agentID: agentID, engine: drv.ID(),
+		threadID: threadID, agentID: agentID, engine: drv.ID(), model: agentModel,
 		accountID: acct.ID, sess: sess, inFlight: 1, lastUsedAt: time.Now(),
 	}
 	o.cacheOpenedSession(key, threadID, syncKey, entry)

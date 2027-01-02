@@ -258,22 +258,23 @@ type EngineCapabilities struct {
 }
 
 type EngineStatus struct {
-	Engine        EngineID            `json:"engine"`
-	Installed     bool                `json:"installed"`
-	Version       *string             `json:"version,omitempty"`
-	BinPath       *string             `json:"binPath,omitempty"`
-	LoggedIn      bool                `json:"loggedIn"`
-	AccountLabel  *string             `json:"accountLabel,omitempty"`
-	DisplayName   string              `json:"displayName,omitempty"`
-	Kind          EngineKind          `json:"kind,omitempty"`
-	Provider      string              `json:"provider,omitempty"`
-	Model         string              `json:"model,omitempty"`
-	Command       string              `json:"command,omitempty"`
-	AccentColor   string              `json:"accentColor,omitempty"`
-	ContextWindow int                 `json:"contextWindow,omitempty"`
-	Enabled       *bool               `json:"enabled,omitempty"`
-	Capabilities  *EngineCapabilities `json:"capabilities,omitempty"`
-	Source        string              `json:"source,omitempty"`
+	Engine          EngineID            `json:"engine"`
+	Installed       bool                `json:"installed"`
+	Version         *string             `json:"version,omitempty"`
+	BinPath         *string             `json:"binPath,omitempty"`
+	LoggedIn        bool                `json:"loggedIn"`
+	AccountLabel    *string             `json:"accountLabel,omitempty"`
+	DisplayName     string              `json:"displayName,omitempty"`
+	Kind            EngineKind          `json:"kind,omitempty"`
+	Provider        string              `json:"provider,omitempty"`
+	Model           string              `json:"model,omitempty"`
+	AvailableModels []string            `json:"availableModels,omitempty"`
+	Command         string              `json:"command,omitempty"`
+	AccentColor     string              `json:"accentColor,omitempty"`
+	ContextWindow   int                 `json:"contextWindow,omitempty"`
+	Enabled         *bool               `json:"enabled,omitempty"`
+	Capabilities    *EngineCapabilities `json:"capabilities,omitempty"`
+	Source          string              `json:"source,omitempty"`
 }
 
 // Attachment describes a file or image attached to a chat message.
@@ -297,37 +298,37 @@ type MemoryCitation struct {
 
 // AgentEvent is the normalized structured stream emitted by every EngineDriver.
 type AgentEvent struct {
-	Kind         string           `json:"kind"`
-	TurnID       string           `json:"turnId,omitempty"`
-	Engine       EngineID         `json:"engine,omitempty"`
-	Status       string           `json:"status,omitempty"`
-	Delta        string           `json:"delta,omitempty"`
-	CallID       string           `json:"callId,omitempty"`
-	Name         string           `json:"name,omitempty"`
-	Summary      string           `json:"summary,omitempty"`
-	OK           *bool            `json:"ok,omitempty"`
-	RequestID      string                `json:"requestId,omitempty"`
-	Action         string                `json:"action,omitempty"`
-	PermissionKind string                `json:"permissionKind,omitempty"`
-	Command        *string               `json:"command,omitempty"`
-	RiskLevel      string                `json:"riskLevel,omitempty"`
+	Kind             string                `json:"kind"`
+	TurnID           string                `json:"turnId,omitempty"`
+	Engine           EngineID              `json:"engine,omitempty"`
+	Status           string                `json:"status,omitempty"`
+	Delta            string                `json:"delta,omitempty"`
+	CallID           string                `json:"callId,omitempty"`
+	Name             string                `json:"name,omitempty"`
+	Summary          string                `json:"summary,omitempty"`
+	OK               *bool                 `json:"ok,omitempty"`
+	RequestID        string                `json:"requestId,omitempty"`
+	Action           string                `json:"action,omitempty"`
+	PermissionKind   string                `json:"permissionKind,omitempty"`
+	Command          *string               `json:"command,omitempty"`
+	RiskLevel        string                `json:"riskLevel,omitempty"`
 	RelayPreview     *RelayApprovalPreview `json:"relayPreview,omitempty"`
 	RelayReceipt     *RelayReceipt         `json:"relayReceipt,omitempty"`
 	RelayMeta        *RelayMeta            `json:"relayMeta,omitempty"`
 	AdminPlanPreview *AdminPlanPreview     `json:"adminPlanPreview,omitempty"`
 	AdminReceipt     *AdminReceipt         `json:"adminReceipt,omitempty"`
 	Decision         string                `json:"decision,omitempty"`
-	ChangedFiles *int             `json:"changedFiles,omitempty"`
-	Quota        *EngineQuota     `json:"quota,omitempty"`
-	Attachments  []Attachment     `json:"attachments,omitempty"`
-	Citations    []MemoryCitation `json:"citations,omitempty"`
-	InputTokens   int              `json:"inputTokens,omitempty"`
-	OutputTokens  int              `json:"outputTokens,omitempty"`
-	ContextTokens int              `json:"contextTokens,omitempty"`
-	ContextWindow int              `json:"contextWindow,omitempty"`
-	Compacted     bool             `json:"compacted,omitempty"`
-	Code          string           `json:"code,omitempty"`
-	Message       string           `json:"message,omitempty"`
+	ChangedFiles     *int                  `json:"changedFiles,omitempty"`
+	Quota            *EngineQuota          `json:"quota,omitempty"`
+	Attachments      []Attachment          `json:"attachments,omitempty"`
+	Citations        []MemoryCitation      `json:"citations,omitempty"`
+	InputTokens      int                   `json:"inputTokens,omitempty"`
+	OutputTokens     int                   `json:"outputTokens,omitempty"`
+	ContextTokens    int                   `json:"contextTokens,omitempty"`
+	ContextWindow    int                   `json:"contextWindow,omitempty"`
+	Compacted        bool                  `json:"compacted,omitempty"`
+	Code             string                `json:"code,omitempty"`
+	Message          string                `json:"message,omitempty"`
 }
 
 // ContextHealth reports real-time working-memory context window occupancy and handoff state.

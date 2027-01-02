@@ -9,10 +9,13 @@ import (
 
 func (o *Orchestrator) handleIncomingAgent(ctx context.Context, env protocol.Envelope) bool {
 	switch env.Type {
-	case "agent.switchEngine":
+	case "agent.switchEngine", "agent.switch_engine":
 		aid, _ := env.Body["agentId"].(string)
 		eng, _ := env.Body["engine"].(string)
-		_ = o.SwitchAgentEngine(aid, protocol.EngineID(eng))
+		modelVal, hasModel := env.Body["model"].(string)
+		if err := o.SwitchAgentEngineWithModel(aid, protocol.EngineID(eng), modelVal, hasModel); err != nil {
+			o.sendEnv("error", "dm-"+aid, aid, map[string]any{"code": "invalid_model", "message": err.Error()})
+		}
 	case "agent.setPermission":
 		aid, _ := env.Body["agentId"].(string)
 		mode, _ := env.Body["permissionMode"].(string)
@@ -79,6 +82,12 @@ func (o *Orchestrator) handleIncomingAgentUpdate(body map[string]any) {
 		}
 	}
 	_ = o.UpdateAgentProfileWithOptions(aid, name, role, parsedProfile, profilePresent, parsedTrusted, trustedPresent)
+	if rawModel, hasModel := body["model"]; hasModel {
+		modelStr, _ := rawModel.(string)
+		if err := o.SetAgentModel(aid, modelStr); err != nil {
+			o.sendEnv("error", "dm-"+aid, aid, map[string]any{"code": "invalid_model", "message": err.Error()})
+		}
+	}
 }
 
 func (o *Orchestrator) validateSandboxWorkspacePath(wsPath string) (string, bool) {
@@ -97,6 +106,7 @@ func (o *Orchestrator) handleIncomingAgentCreate(body map[string]any) {
 	name, _ := body["name"].(string)
 	role, _ := body["role"].(string)
 	eng, _ := body["engine"].(string)
+	modelStr, _ := body["model"].(string)
 	wsPath, _ := body["workspacePath"].(string)
 	greeting, _ := body["greeting"].(string)
 	var parsedProfile *protocol.AgentProfile
@@ -113,6 +123,7 @@ func (o *Orchestrator) handleIncomingAgentCreate(body map[string]any) {
 		Name:          name,
 		Role:          role,
 		Engine:        protocol.EngineID(eng),
+		Model:         modelStr,
 		WorkspacePath: safeWS,
 		Profile:       parsedProfile,
 		Greeting:      greeting,

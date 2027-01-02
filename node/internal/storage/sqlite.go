@@ -14,6 +14,7 @@ type AgentRow struct {
 	Name                    string
 	Role                    string
 	Engine                  string
+	Model                   string
 	WorkspacePath           string
 	PermissionMode          string
 	Status                  string
@@ -280,6 +281,7 @@ CREATE INDEX IF NOT EXISTS idx_platform_admin_audit_ts ON platform_admin_audit_l
 		`ALTER TABLE agents ADD COLUMN profile_json TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE agents ADD COLUMN trusted_relay_targets_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE agents ADD COLUMN is_platform_admin INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE agents ADD COLUMN model TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE threads ADD COLUMN workspace_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE threads ADD COLUMN native_refs_json TEXT NOT NULL DEFAULT '{}'`,
 		`ALTER TABLE threads ADD COLUMN synced_counts_json TEXT NOT NULL DEFAULT '{}'`,

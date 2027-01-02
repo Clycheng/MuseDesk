@@ -38,7 +38,14 @@ type codexSession struct {
 }
 
 func buildCodexAppServerArgs(mcpServers []MCPServerConfig) []string {
+	return buildCodexAppServerArgsWithModel(mcpServers, "")
+}
+
+func buildCodexAppServerArgsWithModel(mcpServers []MCPServerConfig, model string) []string {
 	args := []string{"app-server"}
+	if m, err := ValidateModelName(model); err == nil && m != "" {
+		args = append(args, "-c", fmt.Sprintf("model=%q", m))
+	}
 	for _, m := range mcpServers {
 		if m.Name == "" || m.Command == "" {
 			continue
@@ -58,11 +65,15 @@ func buildCodexAppServerArgs(mcpServers []MCPServerConfig) []string {
 var findCodexBinaryFn = findCodexBinary
 
 func (d *CodexDriver) spawnAppServer(ctx context.Context, cwd string, envOverrides map[string]string, mcpServers ...MCPServerConfig) (*codexSession, error) {
+	return d.spawnAppServerWithModel(ctx, cwd, envOverrides, "", mcpServers...)
+}
+
+func (d *CodexDriver) spawnAppServerWithModel(ctx context.Context, cwd string, envOverrides map[string]string, model string, mcpServers ...MCPServerConfig) (*codexSession, error) {
 	bin := findCodexBinaryFn()
 	if bin == "" {
 		return nil, fmt.Errorf("codex binary not found")
 	}
-	cmd := exec.Command(bin, buildCodexAppServerArgs(mcpServers)...)
+	cmd := exec.Command(bin, buildCodexAppServerArgsWithModel(mcpServers, model)...)
 	cmd.Env = BuildEngineEnvWithOverrides(envOverrides)
 	if cwd != "" {
 		cmd.Dir = cwd
@@ -95,9 +106,9 @@ func (d *CodexDriver) OpenSession(ctx context.Context, opts SessionOptions) (Eng
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	s, err := d.spawnAppServer(ctx, cwd, opts.EnvOverrides, opts.MCPServers...)
+	s, err := d.spawnAppServerWithModel(ctx, cwd, opts.EnvOverrides, opts.Model, opts.MCPServers...)
 	if err != nil && len(opts.MCPServers) > 0 {
-		s, err = d.spawnAppServer(ctx, cwd, opts.EnvOverrides)
+		s, err = d.spawnAppServerWithModel(ctx, cwd, opts.EnvOverrides, opts.Model)
 	}
 	if err != nil {
 		return nil, err
@@ -121,6 +132,9 @@ func (d *CodexDriver) OpenSession(ctx context.Context, opts SessionOptions) (Eng
 	params := map[string]any{"cwd": cwd, "approvalPolicy": approval}
 	if opts.Permission == protocol.PermissionReadOnly {
 		params["sandbox"] = "read-only"
+	}
+	if m, err := ValidateModelName(opts.Model); err == nil && m != "" {
+		params["model"] = m
 	}
 	raw, err := s.call(ctx, "thread/start", params)
 	if err != nil {

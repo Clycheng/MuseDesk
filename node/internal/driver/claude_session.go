@@ -86,6 +86,9 @@ func buildClaudeSessionArgs(opts SessionOptions, mcpCfgPath string) []string {
 	if mcpCfgPath != "" {
 		args = append(args, "--mcp-config", mcpCfgPath)
 	}
+	if model, err := ValidateModelName(opts.Model); err == nil && model != "" {
+		args = append(args, "--model", model)
+	}
 	return args
 }
 

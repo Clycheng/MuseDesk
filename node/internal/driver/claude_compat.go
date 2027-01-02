@@ -106,10 +106,12 @@ func (d *ClaudeCompatDriver) Detect(ctx context.Context) (protocol.EngineStatus,
 	hasKeyOrLocal := secret != "" || config.IsLocalhostURL(d.cfg.BaseURL)
 	st := protocol.EngineStatus{
 		Engine: protocol.EngineID(d.cfg.ID), Installed: bin != "",
-		LoggedIn: enabled && bin != "" && hasKeyOrLocal && !envMissing,
+		LoggedIn:    enabled && bin != "" && hasKeyOrLocal && !envMissing,
 		DisplayName: d.cfg.DisplayName, Kind: protocol.EngineKindClaudeCompat,
-		Provider: d.cfg.Provider, Model: d.cfg.Model, AccentColor: d.cfg.AccentColor,
-		ContextWindow: d.cfg.ContextWindow, Enabled: &enabled, Capabilities: &caps, Source: "local",
+		Provider: d.cfg.Provider, Model: d.cfg.Model,
+		AvailableModels: RecommendedModelsForProvider(d.cfg.Provider, protocol.EngineKindClaudeCompat, d.cfg.Model),
+		AccentColor:     d.cfg.AccentColor,
+		ContextWindow:   d.cfg.ContextWindow, Enabled: &enabled, Capabilities: &caps, Source: "local",
 	}
 	if bin != "" {
 		st.BinPath = &bin
@@ -137,7 +139,11 @@ func (d *ClaudeCompatDriver) OpenSession(ctx context.Context, opts SessionOption
 	if !d.cfg.Enabled {
 		return nil, fmt.Errorf("引擎 %q 已停用", d.cfg.DisplayName)
 	}
-	envOverrides, secrets, missingVar := buildClaudeCompatEnv(d.cfg, opts.EnvOverrides)
+	cfg := d.cfg
+	if m, err := ValidateModelName(opts.Model); err == nil && m != "" {
+		cfg.Model = m
+	}
+	envOverrides, secrets, missingVar := buildClaudeCompatEnv(cfg, opts.EnvOverrides)
 	if missingVar != "" {
 		return nil, fmt.Errorf("缺少本机环境变量 $%s", missingVar)
 	}

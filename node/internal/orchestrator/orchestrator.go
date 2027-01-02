@@ -263,7 +263,7 @@ func (o *Orchestrator) restoreFromDB() {
 		}
 		trusted = normalizeTrustedRelayTargets(a.ID, trusted)
 		o.agents[a.ID] = &AgentRecord{
-			ID: a.ID, Name: a.Name, Role: a.Role, Engine: protocol.EngineID(a.Engine),
+			ID: a.ID, Name: a.Name, Role: a.Role, Engine: protocol.EngineID(a.Engine), Model: a.Model,
 			WorkspacePath: a.WorkspacePath, PermissionMode: pm, Status: "idle",
 			Profile:             protocol.UnmarshalAgentProfile(a.ProfileJSON),
 			TrustedRelayTargets: trusted,

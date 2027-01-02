@@ -46,11 +46,12 @@ func (d *AntigravityDriver) Detect(ctx context.Context) (protocol.EngineStatus, 
 	if bin == "" {
 		return st, nil
 	}
-	st.Installed, st.BinPath = true, &bin
-	if out, err := exec.CommandContext(ctx, bin, "--version").CombinedOutput(); err == nil {
-		v := strings.TrimSpace(string(out))
-		st.Version = &v
+	ver, ok := probeCLIVersion(ctx, bin)
+	if !ok {
+		return st, nil
 	}
+	st.Installed, st.BinPath, st.Version = true, &bin, &ver
+	st.AvailableModels = BuiltinEngineModels(protocol.EngineAntigravity)
 	if q, err := d.Quota(ctx); err == nil && q != nil && q.LoggedIn {
 		st.LoggedIn, st.AccountLabel = true, q.AccountLabel
 	}
