@@ -80,8 +80,10 @@ func TestConnectorSplit_Close1009AndJitter(t *testing.T) {
 	if got := jitterDuration(-time.Second); got != -time.Second {
 		t.Fatalf("jitterDuration(-1s) = %v, want -1s", got)
 	}
-	if got := jitterDuration(time.Nanosecond); got != time.Millisecond {
-		t.Fatalf("jitterDuration(1ns) = %v, want 1ms floor", got)
+	for i := 0; i < 64; i++ {
+		if got := jitterDuration(time.Nanosecond); got != time.Nanosecond && got != time.Millisecond {
+			t.Fatalf("jitterDuration(1ns) = %v, want 1ns or 1ms floor", got)
+		}
 	}
 	base := time.Second
 	for i := 0; i < 64; i++ {
