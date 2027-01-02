@@ -13,7 +13,7 @@ vi.mock('@/lib/i18n', () => ({
   }),
 }));
 
-import { ChatStarredBar } from '@/features/chat/ChatStarredBar';
+import { ChatStarredBar, findLoadedStarredMessage } from '@/features/chat/ChatStarredBar';
 import {
   buildStarredDigestMarkdown,
   buildStarredExcerpt,
@@ -200,5 +200,15 @@ describe('Wave 17D: starredMessages pure local store & ChatStarredBar SSR (pure 
     expect(enList).toContain('Copy digest');
     expect(enList).toContain('Confirmed local storage with [REDACTED]');
     expect(enList).not.toMatch(/[\u4e00-\u9fff]/);
+  });
+
+  it('matches loaded starred messages by dbId fallback when client messageId differs (Wave 18B P3 closure)', () => {
+    const messages = [
+      { id: 'server-msg-42', dbId: 42 },
+      { id: 'server-msg-99', dbId: 99 },
+    ];
+    expect(findLoadedStarredMessage(messages, { messageId: 'local-temp-id', dbId: 42 })).toEqual({ id: 'server-msg-42', dbId: 42 });
+    expect(findLoadedStarredMessage(messages, { messageId: 'server-msg-99' })).toEqual({ id: 'server-msg-99', dbId: 99 });
+    expect(findLoadedStarredMessage(messages, { messageId: 'missing-id', dbId: 777 })).toBeUndefined();
   });
 });

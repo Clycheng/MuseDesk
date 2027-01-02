@@ -1,16 +1,19 @@
-import { Download, Maximize2, Minimize2, RotateCcw, Workflow, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AlertCircle, Check, Download, ImageDown, Loader2, Maximize2, Minimize2, RotateCcw, Workflow, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useT } from '@/lib/i18n';
+import type { MermaidPngStatus } from './mermaidExport';
 
 export interface MermaidLightboxProps {
   svg: string;
   width: number;
   onClose: () => void;
   onDownload: () => void;
+  onDownloadPng?: () => void;
+  pngStatus?: MermaidPngStatus;
 }
 
-export function MermaidLightbox({ svg, width, onClose, onDownload }: MermaidLightboxProps) {
+export function MermaidLightbox({ svg, width, onClose, onDownload, onDownloadPng, pngStatus = 'idle' }: MermaidLightboxProps) {
   const { pick } = useT();
   const [scale, setScale] = useState(1);
   const [fitMode, setFitMode] = useState(true);
@@ -131,13 +134,25 @@ export function MermaidLightbox({ svg, width, onClose, onDownload }: MermaidLigh
             </button>
 
             <button
-              type="button"
-              onClick={onDownload}
+              type="button" data-mermaid-action="lightbox-download-svg" onClick={onDownload} title={pick('下载 SVG', 'Download SVG')}
               className="inline-flex h-7.5 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 text-[11.5px] font-medium text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
             >
-              <Download size={12} />
+              <Download size={12} aria-hidden="true" />
               SVG
             </button>
+            {onDownloadPng && (
+              <button
+                type="button" data-mermaid-action="lightbox-download-png" disabled={pngStatus === 'exporting'} onClick={onDownloadPng}
+                title={pick('下载 2x 高清 PNG', 'Download 2x PNG')} aria-label={pick('下载 2x 高清 PNG', 'Download 2x PNG')}
+                className="inline-flex h-7.5 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 text-[11.5px] font-medium text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)] disabled:cursor-wait disabled:opacity-60"
+              >
+                {pngStatus === 'exporting' ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                  : pngStatus === 'done' ? <Check size={12} className="text-emerald-500" aria-hidden="true" />
+                  : pngStatus === 'failed' ? <AlertCircle size={12} className="text-amber-600 dark:text-amber-300" aria-hidden="true" />
+                  : <ImageDown size={12} aria-hidden="true" />}
+                <span>{pngStatus === 'exporting' ? pick('导出中…', 'Exporting…') : pngStatus === 'done' ? pick('已导出', 'Exported') : pngStatus === 'failed' ? pick('导出失败', 'Export failed') : 'PNG'}</span>
+              </button>
+            )}
 
             <button
               type="button"
