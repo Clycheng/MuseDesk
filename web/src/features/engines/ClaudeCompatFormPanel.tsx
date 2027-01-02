@@ -1,5 +1,8 @@
 import { Eye, EyeOff, Loader2, Plug, ShieldCheck } from 'lucide-react';
+import { mergeAvailableModels } from '@/features/engines/engineModelHelpers';
+import { EngineModelPicker } from '@/features/engines/EngineModelPicker';
 import { useT } from '@/lib/i18n';
+import { fetchEngineModelsAction } from '@/stores/slices/engineModelsAction';
 import type { ClaudeCompatPreset } from '@/types/musedesk';
 import type { ClaudeCompatFormState, CompatTestState } from './claudeCompatHelpers';
 
@@ -25,6 +28,7 @@ export function ClaudeCompatFormPanel({
   onPatchForm, onToggleShowKey, onToggleAdvanced, onCancel, onTest, onSave,
 }: ClaudeCompatFormPanelProps) {
   const { pick } = useT();
+  const modelOptions = mergeAvailableModels(testState.models, activePreset?.suggestedModels, form.model);
 
   return (
     <div data-testid="claude-compat-form" className="space-y-2.5 rounded-xl bg-[var(--surface-solid)] p-3.5 ring-1 ring-amber-500/35">
@@ -32,17 +36,26 @@ export function ClaudeCompatFormPanel({
         <ShieldCheck size={13} className="shrink-0" />
         <span>{pick('复用原生 Claude Code 全能力，隔离运行不污染本机 Claude 登录态与 ~/.claude', 'Runs native Claude Code in isolated env without touching ~/.claude or your native login.')}</span>
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <input value={form.displayName} onChange={(e) => onPatchForm({ displayName: e.target.value })} placeholder={pick('名称（如 DeepSeek CC）', 'Display name')} className="h-9 rounded-xl bg-[var(--fill-2)] px-3 text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]" />
-        <input value={form.model} onChange={(e) => onPatchForm({ model: e.target.value })} placeholder={pick('模型名（如 deepseek-chat）', 'Model name')} className="h-9 rounded-xl bg-[var(--fill-2)] px-3 font-mono text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]" />
-      </div>
-      {activePreset && activePreset.suggestedModels.length > 1 && (
-        <div className="flex flex-wrap gap-1">
-          {activePreset.suggestedModels.map((m) => (
-            <button key={m} type="button" onClick={() => onPatchForm({ model: m })} className="rounded-full bg-[var(--fill)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ink-2)] hover:text-[var(--ink)]">{m}</button>
-          ))}
-        </div>
-      )}
+      <input value={form.displayName} onChange={(e) => onPatchForm({ displayName: e.target.value })} placeholder={pick('名称（如 DeepSeek CC）', 'Display name')} className="h-9 w-full rounded-xl bg-[var(--fill-2)] px-3 text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]" />
+      <EngineModelPicker
+        value={form.model}
+        onChange={(model) => onPatchForm({ model })}
+        options={modelOptions}
+        hostOnline={hostOnline}
+        compact
+        testIdPrefix="cc-engine-model"
+        placeholder={pick('模型名（如 deepseek-chat）', 'Model name')}
+        onFetchModels={() =>
+          fetchEngineModelsAction({
+            id: form.editing?.id,
+            kind: 'claude_compat',
+            provider: form.provider,
+            baseUrl: form.baseUrl,
+            apiKey: form.apiKey,
+            model: form.model,
+          })
+        }
+      />
       <input value={form.baseUrl} onChange={(e) => onPatchForm({ baseUrl: e.target.value })} placeholder="https://api.deepseek.com/anthropic" className="h-9 w-full rounded-xl bg-[var(--fill-2)] px-3 font-mono text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]" />
       <div className="relative">
         <input

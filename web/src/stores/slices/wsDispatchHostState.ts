@@ -26,6 +26,7 @@ function mapHostStateAgents(hostId: string, b: Record<string, unknown>, wsDefaul
       name: String(a.name || 'Agent'),
       role: String(a.role || '开发助手'),
       engine: a.engine ? toUIEngineKey(String(a.engine)) : 'Antigravity',
+      ...(typeof a.model === 'string' && a.model.trim() ? { model: a.model.trim() } : {}),
       grad: resolveAvatarGradIndex(String(a.id || ''), parsedProfile?.grad),
       workspace: String(a.workspacePath || wsDefault),
       permissionMode:

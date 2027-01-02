@@ -104,6 +104,7 @@ export function EnginesModal({ open, onClose, host, agents, wsStatus = 'connecte
                       <ApiEngineFormSection
                         draft={ctrl.draft} editingEngine={ctrl.editingEngine} slugTrimmed={ctrl.slugTrimmed} slugValid={ctrl.slugValid}
                         slugConflict={ctrl.slugConflict} advancedOpen={ctrl.advancedOpen} advancedSectionRef={ctrl.advancedSectionRef}
+                        hostOnline={ctrl.hostOnline} testedModels={ctrl.formTestState.models}
                         onUpdateDraft={ctrl.updateDraft} onApplyPreset={ctrl.applyApiPreset} onToggleAdvanced={() => ctrl.setAdvancedOpen((v) => !v)}
                       />
                     ) : (

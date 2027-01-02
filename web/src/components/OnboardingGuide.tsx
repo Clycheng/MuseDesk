@@ -8,6 +8,7 @@ import { useT } from '@/lib/i18n';
 import { detectDefaultInstallPlatform, resolveInstallCommand, type InstallPlatform } from '@/lib/installPlatform';
 import type { UIMode } from '@/lib/uiMode';
 import { InstallPlatformTabs } from '@/components/InstallPlatformTabs';
+import { OnboardingDesktopInstallerCard } from '@/components/OnboardingDesktopInstallerCard';
 import type { PairCodeResponse, User } from '@/types/musedesk';
 import { OnboardingFollowupSteps, OnboardingGuideHeader, OnboardingPairFooter, OnboardingStepOneHeader, OnboardingUpgradeNotice } from './OnboardingGuideSteps';
 
@@ -117,11 +118,18 @@ export function OnboardingGuide({ user, uiMode = 'geek', onHostDetected }: Onboa
     >
       <OnboardingGuideHeader displayName={user.displayName || user.email} pick={pick} />
 
-      <div
+      <OnboardingDesktopInstallerCard origin={origin} pairCode={pair?.code} pick={pick} />
+
+      <details
         data-testid="onboarding-pair-card"
-        className="rounded-[26px] border border-[var(--accent)]/35 bg-[var(--surface-solid)] p-6 shadow-[0_24px_54px_-22px_rgba(0,0,0,0.18)]"
+        className="group rounded-[26px] border border-[var(--sep)] bg-[var(--surface-solid)] p-5 shadow-[0_14px_34px_-22px_rgba(0,0,0,0.16)]"
       >
-        <OnboardingStepOneHeader pick={pick} />
+        <summary className="cursor-pointer list-none select-none">
+          <OnboardingStepOneHeader pick={pick} />
+          <p className="mt-1 text-xs font-semibold text-[var(--accent)] sm:pl-11">
+            {pick('展开开发者命令行安装（macOS / Linux / Windows PowerShell）▾', 'Expand Developer CLI Install (macOS / Linux / Windows PowerShell) ▾')}
+          </p>
+        </summary>
 
         <div className="mt-4 space-y-3 sm:pl-11">
           {loading ? (
@@ -184,7 +192,7 @@ export function OnboardingGuide({ user, uiMode = 'geek', onHostDetected }: Onboa
           )}
           <OnboardingUpgradeNotice isSimple={isSimple} pick={pick} />
         </div>
-      </div>
+      </details>
 
       <OnboardingFollowupSteps pick={pick} />
     </motion.div>

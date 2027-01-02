@@ -67,7 +67,7 @@ export function WorkspaceModalsHost({ nav, attention, chat, onChangeUIMode }: Wo
         }}
         onOpenEngines={isNonOwner ? undefined : () => nav.setEnginesModal(true)}
         onRefreshEngines={isNonOwner ? undefined : s.refreshQuotas}
-        onCreate={(n, r, e, wsPath, profile) => s.createAgent(n, r, e, wsPath, profile)}
+        onCreate={(n, r, e, wsPath, profile, model) => s.createAgent(n, r, e, wsPath, profile, undefined, model)}
       />
 
       <TalentStudio

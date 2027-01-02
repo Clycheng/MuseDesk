@@ -112,8 +112,11 @@ export function CreateAgentModal(props: CreateAgentModalProps) {
           hostOnline={f.hostOnline}
           probingEngines={probingEngines}
           wsStatus={wsStatus}
+          model={f.model}
+          onChangeModel={f.setModel}
           onSelectEngine={(next) => {
             f.setEngine(next);
+            f.setModel('');
             f.setEngineTouched(true);
           }}
           onSwitchToGeek={onSwitchToGeek}

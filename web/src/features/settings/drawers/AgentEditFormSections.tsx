@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import { Lock, Shield, Zap } from 'lucide-react';
+import { resolveEngineModelOptions } from '@/features/engines/engineModelHelpers';
+import { EngineModelPicker } from '@/features/engines/EngineModelPicker';
 import { isGeneralWorkspacePath } from '@/features/settings/drawers/settingsDrawerHelpers';
 import { isIsolatedTenantHost } from '@/features/team/teamApi';
 import {
@@ -10,8 +12,10 @@ import {
   isClaudeCompatEngine,
   isEngineReady,
   isPluginCliEngine,
+  toBackendEngineId,
   toUIEngineKey,
 } from '@/lib/constants';
+import { fetchEngineModelsAction } from '@/stores/slices/engineModelsAction';
 import type { EngineKey, Host, WorkspaceInfo } from '@/types/musedesk';
 
 type PickFn = (zh: string, en: string) => string;
@@ -20,6 +24,8 @@ export interface AgentEditEngineSectionArgs {
   host: Host;
   engineInput: EngineKey;
   setEngineInput: (v: EngineKey) => void;
+  modelInput?: string;
+  setModelInput?: (v: string) => void;
   pick: PickFn;
 }
 
@@ -27,11 +33,14 @@ export function renderAgentEditEngineSection({
   host,
   engineInput,
   setEngineInput,
+  modelInput = '',
+  setModelInput,
   pick,
 }: AgentEditEngineSectionArgs): ReactNode {
   const isIsolatedTenant = isIsolatedTenantHost(host);
   const allEngines = isIsolatedTenant ? getCustomApiEngines(host) : getHostEngineList(host);
   const useTwoCol = allEngines.length >= 4;
+  const selectedInfo = getEngineInfo(host, engineInput);
 
   return (
     <div>
@@ -78,8 +87,26 @@ export function renderAgentEditEngineSection({
           })}
         </div>
       )}
+      {setModelInput && !isPluginCliEngine(selectedInfo) && (
+        <div className="mt-2">
+          <EngineModelPicker
+            value={modelInput}
+            onChange={setModelInput}
+            options={resolveEngineModelOptions(host, engineInput, undefined, modelInput)}
+            defaultModelHint={selectedInfo?.model}
+            allowEmptyDefault
+            hostOnline={host.status === 'online'}
+            compact
+            testIdPrefix="agent-edit-model"
+            onFetchModels={() => {
+              const bid = toBackendEngineId(engineInput);
+              return fetchEngineModelsAction({ id: bid, engine: bid });
+            }}
+          />
+        </div>
+      )}
       <p className="mt-1 text-[11px] text-[var(--ink-3)]">
-        {pick('切换引擎后，之前的上下文和当前代码目录都会完整保留。', 'Switching engines preserves all conversation context and workspace.')}
+        {pick('切换引擎或模型后，之前的上下文和当前代码目录都会完整保留。', 'Switching engines or models preserves all conversation context and workspace.')}
       </p>
     </div>
   );

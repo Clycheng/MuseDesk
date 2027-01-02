@@ -1,6 +1,7 @@
 import { getEngineDisplayName, normalizeAgentProfile, toBackendEngineId } from '@/lib/constants';
 import { useI18nStore } from '@/lib/i18n';
 import { hostWS } from '@/lib/ws';
+import { fetchEngineModelsAction } from '@/stores/slices/engineModelsAction';
 import { scopedThreadKey, stripHostScope } from '@/stores/slices/storeHelpers';
 import type { StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
 
@@ -8,6 +9,7 @@ export type AgentsSlice = Pick<
   WorkspaceStore,
   | 'createAgent'
   | 'switchAgentEngine'
+  | 'fetchEngineModels'
   | 'setAgentPermission'
   | 'setAgentWorkspace'
   | 'setAgentPlatformAdmin'
@@ -17,13 +19,15 @@ export type AgentsSlice = Pick<
 
 export function createAgentsSlice(set: StoreSet, get: StoreGet): AgentsSlice {
   return {
-    createAgent: (name, role, engine, workspacePath, profile, greeting) => {
+    createAgent: (name, role, engine, workspacePath, profile, greeting, model) => {
       const normalizedProfile = normalizeAgentProfile(profile);
       const cleanGreeting = typeof greeting === 'string' ? greeting.trim() : '';
+      const cleanModel = typeof model === 'string' ? model.trim() : '';
       const ok = hostWS.send('agent.create', '', '', {
         name,
         role,
         engine: toBackendEngineId(engine) || 'antigravity',
+        ...(cleanModel ? { model: cleanModel } : {}),
         ...(workspacePath ? { workspacePath } : {}),
         ...(normalizedProfile ? { profile: normalizedProfile } : {}),
         ...(cleanGreeting ? { greeting: cleanGreeting } : {}),
@@ -40,32 +44,50 @@ export function createAgentsSlice(set: StoreSet, get: StoreGet): AgentsSlice {
       return true;
     },
 
-    switchAgentEngine: (threadId, agentId, engine) => {
+    switchAgentEngine: (threadId, agentId, engine, model) => {
       const a = get().agents.find((x) => x.id === agentId);
       const t = get().threads.find((x) => x.id === threadId);
-      if (!a || !t || a.engine === engine) return;
+      const cleanModel = model !== undefined ? model.trim() : undefined;
+      const modelChanged = cleanModel !== undefined && cleanModel !== (a?.model || '');
+      if (!a || !t || (a.engine === engine && !modelChanged)) return;
       const host = get().hosts.find((h) => h.id === a.hostId) ?? null;
       const displayName = getEngineDisplayName(host, engine);
+      const label = cleanModel ? `${displayName} (${cleanModel})` : displayName;
       hostWS.send('agent.switchEngine', t.rawId || t.id, a.rawId, {
         agentId: a.rawId,
         engine: toBackendEngineId(engine) || 'antigravity',
+        ...(cleanModel !== undefined ? { model: cleanModel } : {}),
       });
       set({
-        agents: get().agents.map((x) => (x.id === agentId ? { ...x, engine } : x)),
+        agents: get().agents.map((x) =>
+          x.id === agentId
+            ? {
+                ...x,
+                engine,
+                ...(cleanModel !== undefined
+                  ? { model: cleanModel || undefined }
+                  : x.engine !== engine
+                    ? { model: undefined }
+                    : {}),
+              }
+            : x,
+        ),
         threads: get().threads.map((x) =>
           x.id === threadId
             ? {
                 ...x,
                 messages: [
                   ...x.messages,
-                  { id: `sys_${Date.now()}`, from: 'system', text: `${a.name} 换成了 ${displayName}，历史上下文与共享文档已保留` },
+                  { id: `sys_${Date.now()}`, from: 'system', text: `${a.name} 换成了 ${label}，历史上下文与共享文档已保留` },
                 ],
               }
             : x,
         ),
       });
-      get().flash(`${a.name} 换成了 ${displayName}`);
+      get().flash(`${a.name} 换成了 ${label}`);
     },
+
+    fetchEngineModels: (req) => fetchEngineModelsAction(req),
 
     setAgentPermission: (agentId, mode) => {
       const a = get().agents.find((x) => x.id === agentId);
@@ -130,11 +152,14 @@ export function createAgentsSlice(set: StoreSet, get: StoreGet): AgentsSlice {
       includeProfile = false,
       trustedRelayTargets,
       includeTrustedRelayTargets = false,
+      model,
+      includeModel = false,
     ) => {
       const a = get().agents.find((x) => x.id === agentId);
       const cleanName = name.trim();
       const cleanRole = role.trim();
-      if (!a || (!cleanName && !cleanRole && !includeProfile && !includeTrustedRelayTargets)) return;
+      const cleanModel = typeof model === 'string' ? model.trim() : '';
+      if (!a || (!cleanName && !cleanRole && !includeProfile && !includeTrustedRelayTargets && !includeModel)) return;
       const normalizedProfile = includeProfile ? normalizeAgentProfile(profile) : undefined;
       const selfRawDM = `dm-${a.rawId}`;
       const nextRawTrusted = includeTrustedRelayTargets
@@ -154,12 +179,9 @@ export function createAgentsSlice(set: StoreSet, get: StoreGet): AgentsSlice {
         name: cleanName || a.name,
         role: cleanRole || a.role,
       };
-      if (includeProfile) {
-        payload.profile = normalizedProfile ?? null;
-      }
-      if (includeTrustedRelayTargets && nextRawTrusted) {
-        payload.trustedRelayTargets = nextRawTrusted;
-      }
+      if (includeProfile) payload.profile = normalizedProfile ?? null;
+      if (includeTrustedRelayTargets && nextRawTrusted) payload.trustedRelayTargets = nextRawTrusted;
+      if (includeModel) payload.model = cleanModel;
       hostWS.send('agent.update', '', a.rawId, payload);
       set({
         agents: get().agents.map((x) =>
@@ -170,6 +192,7 @@ export function createAgentsSlice(set: StoreSet, get: StoreGet): AgentsSlice {
                 role: cleanRole || x.role,
                 ...(includeProfile ? { profile: normalizedProfile } : {}),
                 ...(includeTrustedRelayTargets ? { trustedRelayTargets: nextScopedTrusted } : {}),
+                ...(includeModel ? { model: cleanModel || undefined } : {}),
               }
             : x,
         ),

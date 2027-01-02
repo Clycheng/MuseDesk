@@ -51,6 +51,14 @@ export function AgentDrawerReadHeader({
               <span className="max-w-[140px] truncate font-mono text-[11px] text-[var(--ink-2)]">{dmEngInfo.command}</span>
             )}
             <EnginePill engine={dmAgent.engine} info={dmEngInfo} />
+            {(dmAgent.model || dmEngInfo?.model) && (
+              <span
+                data-testid="drawer-agent-model-badge"
+                className="max-w-[160px] truncate rounded-full bg-[var(--fill)] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[var(--ink-2)]"
+              >
+                {dmAgent.model || dmEngInfo?.model}
+              </span>
+            )}
           </>
         )}
       </div>

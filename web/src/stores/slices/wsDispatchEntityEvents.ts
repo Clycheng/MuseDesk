@@ -86,6 +86,9 @@ export function handleEntityLifecycleEnvelope(
                 ...(nextName ? { name: nextName } : {}),
                 ...(a.role ? { role: String(a.role) } : {}),
                 ...(nextEngine ? { engine: nextEngine } : {}),
+                ...(a.model !== undefined
+                  ? { model: typeof a.model === 'string' && a.model.trim() ? a.model.trim() : undefined }
+                  : {}),
                 ...(nextWorkspace ? { workspace: nextWorkspace } : {}),
                 ...(a.permissionMode === 'ask' || a.permissionMode === 'readonly' || a.permissionMode === 'auto'
                   ? { permissionMode: a.permissionMode }

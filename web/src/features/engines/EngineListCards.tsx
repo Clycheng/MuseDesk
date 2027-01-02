@@ -112,7 +112,10 @@ export function ApiEngineCard({ eng, boundCount, hostOnline, togglingId, testSt,
       {testSt?.status === 'ok' && (
         <div role="status" aria-live="polite" data-testid={`engine-item-test-result-${eng.id}`} className="flex items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-[#065f46] dark:bg-emerald-500/16 dark:text-[#6ee7b7]">
           <Check size={13} strokeWidth={2.8} className="shrink-0" />
-          <span>{pick(`连接成功 · 响应耗时 ${testSt.latencyMs ?? 0} ms`, `Connected · ${testSt.latencyMs ?? 0} ms`)}</span>
+          <span>
+            {pick(`连接成功 · 响应耗时 ${testSt.latencyMs ?? 0} ms`, `Connected · ${testSt.latencyMs ?? 0} ms`)}
+            {testSt.models && testSt.models.length > 0 ? pick(` · 发现 ${testSt.models.length} 个模型`, ` · ${testSt.models.length} models`) : ''}
+          </span>
         </div>
       )}
       {testSt?.status === 'error' && (

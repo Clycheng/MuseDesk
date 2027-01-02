@@ -3,8 +3,11 @@ import { Eye, EyeOff } from 'lucide-react';
 import { ApiEngineAdvancedFields } from '@/features/engines/ApiEngineAdvancedFields';
 import { allowsEmptyApiKey, resolveApiKeyPlaceholder } from '@/features/engines/apiEngineFormLogic';
 import type { EngineFormDraft } from '@/features/engines/engineFormHelpers';
+import { mergeAvailableModels } from '@/features/engines/engineModelHelpers';
+import { EngineModelPicker } from '@/features/engines/EngineModelPicker';
 import { API_ENGINE_PRESETS, getApiEnginePreset } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
+import { fetchEngineModelsAction } from '@/stores/slices/engineModelsAction';
 import type { ApiEnginePreset, PublicCustomEngineConfig } from '@/types/musedesk';
 
 export interface ApiEngineFormSectionProps {
@@ -15,6 +18,8 @@ export interface ApiEngineFormSectionProps {
   slugConflict: boolean;
   advancedOpen: boolean;
   advancedSectionRef: RefObject<HTMLDivElement | null>;
+  hostOnline?: boolean;
+  testedModels?: readonly string[];
   onUpdateDraft: (patch: Partial<EngineFormDraft>) => void;
   onApplyPreset: (preset: ApiEnginePreset) => void;
   onToggleAdvanced: () => void;
@@ -24,13 +29,15 @@ const INPUT_CLASS = 'h-10 w-full rounded-xl bg-[var(--fill-2)] px-3.5 font-mono 
 
 export function ApiEngineFormSection({
   draft, editingEngine, slugTrimmed, slugValid, slugConflict,
-  advancedOpen, advancedSectionRef, onUpdateDraft, onApplyPreset, onToggleAdvanced,
+  advancedOpen, advancedSectionRef, hostOnline = true, testedModels,
+  onUpdateDraft, onApplyPreset, onToggleAdvanced,
 }: ApiEngineFormSectionProps) {
   const { pick, locale } = useT();
   const isEn = locale !== 'zh-CN';
   const activeApiPreset = getApiEnginePreset(draft.provider);
   const allowsEmptyKey = allowsEmptyApiKey(draft.provider, draft.baseUrl);
   const apiKeyPlaceholder = resolveApiKeyPlaceholder(editingEngine, draft.clearApiKey, allowsEmptyKey, pick);
+  const modelOptions = mergeAvailableModels(testedModels, activeApiPreset?.suggestedModels, draft.model);
 
   return (
     <>
@@ -89,29 +96,23 @@ export function ApiEngineFormSection({
         />
       </div>
 
-      <div>
-        <label className="mb-1 block text-xs font-semibold text-[var(--ink-2)]">{pick('模型名称', 'Model')} *</label>
-        <input
-          value={draft.model} onChange={(e) => onUpdateDraft({ model: e.target.value })}
-          placeholder={pick('输入服务商提供的模型名称', 'Enter the model ID from your provider')}
-          className={INPUT_CLASS}
-        />
-        {activeApiPreset && activeApiPreset.suggestedModels.length > 0 && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-[var(--ink-2)]">{pick('常用模型：', 'Suggested:')}</span>
-            {activeApiPreset.suggestedModels.map((m) => (
-              <button
-                key={m} type="button" onClick={() => onUpdateDraft({ model: m })}
-                className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium transition ${
-                  draft.model === m ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)] dark:text-[#60a5fa]' : 'bg-[var(--fill-2)] text-[var(--ink-2)] hover:bg-[var(--fill)]'
-                }`}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      <EngineModelPicker
+        value={draft.model}
+        onChange={(model) => onUpdateDraft({ model })}
+        options={modelOptions}
+        hostOnline={hostOnline}
+        testIdPrefix="api-engine-model"
+        onFetchModels={() =>
+          fetchEngineModelsAction({
+            id: editingEngine?.id,
+            kind: draft.apiKind,
+            provider: draft.provider,
+            baseUrl: draft.baseUrl,
+            apiKey: draft.apiKey,
+            model: draft.model,
+          })
+        }
+      />
 
       <div>
         <div className="mb-1 flex items-center justify-between gap-2">

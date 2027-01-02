@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { validateClientModelName } from '@/features/engines/engineModelHelpers';
 import { normalizeAgentProfile } from '@/lib/constants';
 import type { UIMode } from '@/lib/uiMode';
 import {
@@ -24,7 +25,7 @@ export interface SettingsDrawerProps {
   canDirectSendExample?: boolean;
   exampleDisabledReason?: 'offline' | 'busy' | null;
   onRunExamplePrompt?: (prompt: string, mode: 'send' | 'fill') => void;
-  onSwitchEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
+  onSwitchEngine: (threadId: string, agentId: string, engine: EngineKey, model?: string) => void;
   onSetPermission?: (agentId: string, mode: 'auto' | 'ask' | 'readonly') => void;
   onSetWorkspace?: (agentId: string, workspacePath: string) => void;
   onUpdateProfile?: (
@@ -59,6 +60,7 @@ export function useSettingsDrawerDraft(props: SettingsDrawerProps) {
   const [nameInput, setNameInput] = useState(dmAgent?.name || '');
   const [roleInput, setRoleInput] = useState(dmAgent?.role || '');
   const [engineInput, setEngineInput] = useState<EngineKey>(dmAgent?.engine || 'Antigravity');
+  const [modelInput, setModelInput] = useState(dmAgent?.model || '');
   const [permInput, setPermInput] = useState<'auto' | 'ask' | 'readonly'>(dmAgent?.permissionMode ?? 'auto');
   const [profileDraft, setProfileDraft] = useState<AgentProfile>(() => cloneDraftProfile(dmAgent?.profile));
   const [trustedDraft, setTrustedDraft] = useState<string[]>(() => [...(dmAgent?.trustedRelayTargets ?? [])]);
@@ -78,6 +80,7 @@ export function useSettingsDrawerDraft(props: SettingsDrawerProps) {
     setNameInput(agent.name);
     setRoleInput(agent.role);
     setEngineInput(agent.engine);
+    setModelInput(agent.model || '');
     setPermInput(agent.permissionMode ?? 'auto');
     setProfileDraft(cloneDraftProfile(agent.profile));
     setTrustedDraft([...(agent.trustedRelayTargets ?? [])]);
@@ -130,8 +133,9 @@ export function useSettingsDrawerDraft(props: SettingsDrawerProps) {
   const realWorkspaces = filterRealWorkspaces(workspaces);
   const currentPerm = dmAgent?.permissionMode ?? 'auto';
   const { profileChanged, hasProfileChanges } = computeHasProfileChanges({
-    dmAgent, isSimple, nameInput, roleInput, engineInput, permInput, wsInput, profileDraft, trustedChanged,
+    dmAgent, isSimple, nameInput, roleInput, engineInput, modelInput, permInput, wsInput, profileDraft, trustedChanged,
   });
+  const modelValid = validateClientModelName(modelInput).ok;
 
   const resetProfileDraft = () => {
     if (!dmAgent) return;
@@ -150,7 +154,7 @@ export function useSettingsDrawerDraft(props: SettingsDrawerProps) {
   };
 
   const handleSaveProfile = () => {
-    if (!thread || !dmAgent || !nameInput.trim() || !hasProfileChanges) return;
+    if (!thread || !dmAgent || !nameInput.trim() || !hasProfileChanges || !modelValid) return;
     const shouldPersistTrusted = trustedChanged || hasStaleSavedTrusted;
     if (nameInput.trim() !== dmAgent.name || roleInput.trim() !== dmAgent.role || profileChanged || trustedChanged) {
       onUpdateProfile?.(
@@ -160,7 +164,10 @@ export function useSettingsDrawerDraft(props: SettingsDrawerProps) {
       );
     }
     if (!isSimple) {
-      if (engineInput !== dmAgent.engine) onSwitchEngine(thread.id, dmAgent.id, engineInput);
+      const nextModel = modelInput.trim();
+      if (engineInput !== dmAgent.engine || nextModel !== (dmAgent.model || '')) {
+        onSwitchEngine(thread.id, dmAgent.id, engineInput, nextModel);
+      }
       if (onSetPermission && permInput !== currentPerm) onSetPermission(dmAgent.id, permInput);
       const nextWs = wsInput.trim() || '__general__';
       if (onSetWorkspace && nextWs !== dmAgent.workspace && !(nextWs === '__general__' && isGeneralWorkspacePath(dmAgent.workspace))) {
@@ -172,9 +179,10 @@ export function useSettingsDrawerDraft(props: SettingsDrawerProps) {
 
   return {
     isDm, isSimple, dmAgent, hostAgents, hostPartnerCandidates,
-    normalizedDraftTrusted, activeTrustedThreads, realWorkspaces, currentPerm, hasProfileChanges,
+    normalizedDraftTrusted, activeTrustedThreads, realWorkspaces, currentPerm, hasProfileChanges, modelValid,
     wsInput, setWsInput, nameInput, setNameInput, roleInput, setRoleInput,
-    engineInput, setEngineInput, permInput, setPermInput, profileDraft, setProfileDraft,
+    engineInput, setEngineInput: (next: EngineKey) => { setEngineInput(next); setModelInput(next === dmAgent?.engine ? dmAgent?.model || '' : ''); },
+    modelInput, setModelInput, permInput, setPermInput, profileDraft, setProfileDraft,
     trustedDraft, setTrustedDraft, partnerSearch, setPartnerSearch,
     editingProfile, groupNameInput, setGroupNameInput, editingGroupName, setEditingGroupName,
     confirmClear, setConfirmClear, confirmDelete, setConfirmDelete, confirmPlatformAdmin, setConfirmPlatformAdmin,

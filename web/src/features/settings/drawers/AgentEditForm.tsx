@@ -24,6 +24,8 @@ export interface AgentEditFormProps {
   setRoleInput: (v: string) => void;
   engineInput: EngineKey;
   setEngineInput: (v: EngineKey) => void;
+  modelInput?: string;
+  setModelInput?: (v: string) => void;
   permInput: 'auto' | 'ask' | 'readonly';
   setPermInput: (v: 'auto' | 'ask' | 'readonly') => void;
   wsInput: string;
@@ -47,7 +49,7 @@ export interface AgentEditFormProps {
 export function AgentEditForm(props: AgentEditFormProps) {
   const {
     host, agents, skills, uiMode, isSimple, nameInput, setNameInput, roleInput, setRoleInput,
-    engineInput, setEngineInput, permInput, setPermInput, wsInput, setWsInput, profileDraft,
+    engineInput, setEngineInput, modelInput, setModelInput, permInput, setPermInput, wsInput, setWsInput, profileDraft,
     setProfileDraft, trustedDraft, setTrustedDraft, partnerSearch, setPartnerSearch,
     normalizedDraftTrusted, hostPartnerCandidates, realWorkspaces, currentPerm, canSetPermission,
     canSetWorkspace, profileEditorAnchorRef, trustedPartnersAnchorRef,
@@ -97,7 +99,7 @@ export function AgentEditForm(props: AgentEditFormProps) {
         </div>
       </div>
 
-      {!isSimple && renderAgentEditEngineSection({ host, engineInput, setEngineInput, pick })}
+      {!isSimple && renderAgentEditEngineSection({ host, engineInput, setEngineInput, modelInput, setModelInput, pick })}
       {!isSimple && canSetPermission && renderAgentEditPermissionSection({ host, engineInput, permInput, setPermInput, pick })}
       {!isSimple && canSetWorkspace && renderAgentEditWorkspaceSection({ host, wsInput, setWsInput, realWorkspaces, pick })}
 

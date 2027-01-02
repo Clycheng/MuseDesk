@@ -5,7 +5,7 @@ export type PickTextFn = (zh: string, en: string) => string;
 
 export interface CompatTestState {
   status: 'idle' | 'testing' | 'ok' | 'error';
-  latencyMs?: number; version?: string; resolvedPath?: string; error?: string;
+  latencyMs?: number; version?: string; resolvedPath?: string; models?: string[]; error?: string;
 }
 
 export interface ClaudeCompatFormState {
@@ -79,10 +79,14 @@ export function buildClaudeCompatUpsertPayload(form: ClaudeCompatFormState) {
 
 export function parseClaudeCompatTestResult(body: Record<string, unknown>, pick: PickTextFn): CompatTestState {
   if (body.ok) {
+    const models = Array.isArray(body.models)
+      ? (body.models as unknown[]).map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean)
+      : undefined;
     return {
       status: 'ok', latencyMs: Number(body.latencyMs ?? 0),
       version: typeof body.version === 'string' ? body.version : undefined,
       resolvedPath: typeof body.resolvedPath === 'string' ? body.resolvedPath : undefined,
+      ...(models && models.length > 0 ? { models } : {}),
     };
   }
   return { status: 'error', error: String(body.error || pick('连通性探测失败', 'Connection failed')) };
