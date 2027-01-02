@@ -251,4 +251,82 @@ func TestAutopilot_WireSetAutopilotAndHostStateHydration(t *testing.T) {
 	if !foundBroadcast {
 		t.Fatalf("expected runtime.state.updated broadcast with autopilot state")
 	}
+
+	// Partial config update must preserve previously saved maxTurnsPerWave (45).
+	_ = o.handleIncomingRuntime(context.Background(), protocol.Envelope{
+		Type:     protocol.EnvelopeTypeRuntimeSetAutopilot,
+		ThreadID: grp.ID,
+		Body:     map[string]any{"threadId": grp.ID, "enabled": true, "config": map[string]any{"maxWavesPerDay": float64(12)}},
+	})
+	apMerged, _ := o.Store().GetThreadRunAutopilot(grp.ID, testThreadScope(o, grp.ID), time.Now())
+	if apMerged == nil || apMerged.Config.MaxWavesPerDay != 12 || apMerged.Config.MaxTurnsPerWave != 45 {
+		t.Fatalf("expected partial config merge to preserve maxTurnsPerWave=45, got %+v", apMerged)
+	}
+
+	// P1-2: switching runMode back to discussion must disable autopilot and broadcast enabled=false.
+	if err := o.SetThreadRunMode(grp.ID, storage.RunModeDiscussion); err != nil {
+		t.Fatalf("SetThreadRunMode(discussion): %v", err)
+	}
+	apOff, _ := o.Store().GetThreadRunAutopilot(grp.ID, testThreadScope(o, grp.ID), time.Now())
+	if apOff == nil || apOff.Enabled {
+		t.Fatalf("expected discussion mode to disable autopilot, got %+v", apOff)
+	}
+}
+
+func TestAutopilot_ConsecutiveEmptyFailuresTripAndSubstantiveResets(t *testing.T) {
+	dataDir := t.TempDir()
+	wsDir := t.TempDir()
+	var mu sync.Mutex
+	calls := 0
+
+	// Fail -> Substantive -> Fail -> Fail: non-consecutive first failure resets on turn 2; turns 3+4 trip breaker (cap=2).
+	drv := &autoMockDriver{
+		id: protocol.EngineClaude,
+		onPrompt: func(_ context.Context, _ string, _ driver.SessionOptions, evCh chan protocol.AgentEvent) {
+			mu.Lock()
+			calls++
+			n := calls
+			mu.Unlock()
+			if n == 2 {
+				evCh <- protocol.AgentEvent{Kind: "message.delta", Delta: "[DEV_IN_PROGRESS] 修复完成，交棒 @成员B"}
+			}
+			evCh <- protocol.AgentEvent{Kind: "turn.completed", Status: "completed"}
+		},
+	}
+
+	o := New("h_ap_fail", dataDir, wsDir, map[protocol.EngineID]driver.EngineDriver{protocol.EngineClaude: drv}, nil, nil)
+	defer func() { _ = o.Close() }()
+
+	a1 := o.CreateAgent("成员A", "负责人", protocol.EngineClaude, wsDir)
+	a2 := o.CreateAgent("成员B", "研发", protocol.EngineClaude, wsDir)
+	grp := o.CreateGroup("失败熔断群", []string{a1.ID, a2.ID}, a1.ID, wsDir)
+	cfg := protocol.ThreadAutopilotConfig{MaxWavesPerDay: 6, MaxTurnsPerWave: 30, MaxConsecutiveFailures: 2, CooldownSec: 60}
+	if err := o.SetThreadAutopilot(grp.ID, true, &cfg); err != nil {
+		t.Fatalf("SetThreadAutopilot: %v", err)
+	}
+
+	// Turn 1: empty failure -> ConsecutiveFailures=1 (not tripped).
+	o.HandleUserMessage(context.Background(), grp.ID, "@成员A 第一轮异常")
+	ap1, _ := o.Store().GetThreadRunAutopilot(grp.ID, testThreadScope(o, grp.ID), time.Now())
+	if ap1 == nil || ap1.ConsecutiveFailures != 1 {
+		t.Fatalf("expected ConsecutiveFailures=1 after first empty turn, got %+v", ap1)
+	}
+
+	// Turn 2: substantive progress resets ConsecutiveFailures=0, then hands off to @成员B (Turn 3 empty -> 1).
+	o.HandleUserMessage(context.Background(), grp.ID, "@成员A 第二轮推进")
+	ap2, _ := o.Store().GetThreadRunAutopilot(grp.ID, testThreadScope(o, grp.ID), time.Now())
+	if ap2 == nil || ap2.ConsecutiveFailures != 1 {
+		t.Fatalf("expected reset on turn 2 then ConsecutiveFailures=1 on turn 3, got %+v", ap2)
+	}
+
+	// Turn 4: second consecutive empty failure trips breaker -> stalled.
+	o.HandleUserMessage(context.Background(), grp.ID, "@成员A 第四轮再次失败")
+	ap3, _ := o.Store().GetThreadRunAutopilot(grp.ID, testThreadScope(o, grp.ID), time.Now())
+	if ap3 == nil || ap3.ConsecutiveFailures != 2 {
+		t.Fatalf("expected ConsecutiveFailures=2 after consecutive failure trip, got %+v", ap3)
+	}
+	row, _ := o.Store().GetThreadRun(grp.ID, testThreadScope(o, grp.ID))
+	if row == nil || row.Status != storage.RunStatusStalled {
+		t.Fatalf("expected stalled after tripping MaxConsecutiveFailures, got %+v", row)
+	}
 }

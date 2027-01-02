@@ -54,13 +54,33 @@ func parseAutopilotConfigBody(body map[string]any) *protocol.ThreadAutopilotConf
 		}
 		return 0
 	}
-	cfg := protocol.NormalizeAutopilotConfig(protocol.ThreadAutopilotConfig{
+	cfg := protocol.ThreadAutopilotConfig{
 		MaxWavesPerDay:         intField("maxWavesPerDay"),
 		MaxTurnsPerWave:        intField("maxTurnsPerWave"),
 		MaxConsecutiveFailures: intField("maxConsecutiveFailures"),
 		CooldownSec:            intField("cooldownSec"),
-	})
+	}
 	return &cfg
+}
+
+func mergeAutopilotConfig(base protocol.ThreadAutopilotConfig, patch *protocol.ThreadAutopilotConfig) protocol.ThreadAutopilotConfig {
+	merged := protocol.NormalizeAutopilotConfig(base)
+	if patch == nil {
+		return merged
+	}
+	if patch.MaxWavesPerDay > 0 {
+		merged.MaxWavesPerDay = patch.MaxWavesPerDay
+	}
+	if patch.MaxTurnsPerWave > 0 {
+		merged.MaxTurnsPerWave = patch.MaxTurnsPerWave
+	}
+	if patch.MaxConsecutiveFailures > 0 {
+		merged.MaxConsecutiveFailures = patch.MaxConsecutiveFailures
+	}
+	if patch.CooldownSec > 0 {
+		merged.CooldownSec = patch.CooldownSec
+	}
+	return protocol.NormalizeAutopilotConfig(merged)
 }
 
 // SetThreadAutopilot toggles Wave Autopilot for a free group with workspace-scoped persistence.
@@ -88,12 +108,18 @@ func (o *Orchestrator) SetThreadAutopilot(threadID string, enabled bool, cfg *pr
 	var saved storage.ThreadRunAutopilotRow
 	var err error
 	if o.store != nil {
-		saved, err = o.store.SetThreadRunAutopilotEnabled(tid, wsID, enabled, cfg, o.autopilotNow())
-	} else {
-		saved = storage.ThreadRunAutopilotRow{ThreadID: tid, WorkspaceID: wsID, Enabled: enabled, Config: protocol.DefaultAutopilotConfig()}
+		var effectiveCfg *protocol.ThreadAutopilotConfig
 		if cfg != nil {
-			saved.Config = protocol.NormalizeAutopilotConfig(*cfg)
+			baseCfg := protocol.DefaultAutopilotConfig()
+			if existing, gerr := o.store.GetThreadRunAutopilot(tid, wsID, o.autopilotNow()); gerr == nil && existing != nil {
+				baseCfg = existing.Config
+			}
+			m := mergeAutopilotConfig(baseCfg, cfg)
+			effectiveCfg = &m
 		}
+		saved, err = o.store.SetThreadRunAutopilotEnabled(tid, wsID, enabled, effectiveCfg, o.autopilotNow())
+	} else {
+		saved = storage.ThreadRunAutopilotRow{ThreadID: tid, WorkspaceID: wsID, Enabled: enabled, Config: mergeAutopilotConfig(protocol.DefaultAutopilotConfig(), cfg)}
 	}
 	if err != nil {
 		o.auto.runtimeMu.Unlock()

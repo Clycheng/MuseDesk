@@ -175,6 +175,11 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(ctx context.Context, threadID
 			return
 		}
 		if replyText == "" {
+			if ctx.Err() == nil && isFreeGroup && !o.isTargetThreadUserStopped(threadID) {
+				if _, tripped := o.RecordAutopilotFailure(ctx, threadID, "模型本轮未返回有效输出"); tripped {
+					return
+				}
+			}
 			continue
 		}
 		executedTurns++

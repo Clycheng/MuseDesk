@@ -28,6 +28,9 @@ func (o *Orchestrator) SetThreadRunMode(threadID, mode string) error {
 	row.RunMode = norm
 	saved := o.persistThreadRunRow(row)
 	o.auto.runtimeMu.Unlock()
+	if norm == storage.RunModeDiscussion {
+		o.disableAutopilotOnStop(threadID, "已切回讨论模式，全自动进化已关闭")
+	}
 
 	o.broadcastRuntimeState(saved)
 	o.MarkSyncDirty()

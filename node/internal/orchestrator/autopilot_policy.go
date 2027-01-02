@@ -50,11 +50,29 @@ func (o *Orchestrator) CheckAutopilotPreStep(ctx context.Context, threadID, next
 	}
 	if nextAgentID != "" {
 		if st, cooling := o.checkAgentQuotaCooldown(nextAgentID); cooling {
+			ap.CooldownUntilMs = st.Until.UnixMilli()
 			reason := formatQuotaCooldownNotice(st, o.getQuotaBreaker().now())
 			o.haltAutopilotRun(ctx, threadID, storage.RunStatusStalled, protocol.CodeAutopilotResourceGuard, reason, ap)
 			return true, true
 		}
 	}
+	return true, false
+}
+
+// RecordAutopilotFailure increments consecutive_failures on engine/turn failures and trips the breaker at threshold.
+func (o *Orchestrator) RecordAutopilotFailure(ctx context.Context, threadID, detail string) (handled bool, tripped bool) {
+	ap, ok := o.loadThreadAutopilot(threadID)
+	if !ok || !ap.Enabled {
+		return false, false
+	}
+	ap.ConsecutiveFailures++
+	if ap.ConsecutiveFailures >= ap.Config.MaxConsecutiveFailures {
+		reason := fmt.Sprintf("全自动进化连续失败已达熔断上限（%d/%d 次：%s），已自动暂停等待人工介入。",
+			ap.ConsecutiveFailures, ap.Config.MaxConsecutiveFailures, detail)
+		o.haltAutopilotRun(ctx, threadID, storage.RunStatusStalled, protocol.CodeRuntimeStalled, reason, ap)
+		return true, true
+	}
+	o.saveAndBroadcastAutopilot(threadID, ap, false)
 	return true, false
 }
 
@@ -83,6 +101,7 @@ func (o *Orchestrator) RecordAutopilotTurnOutcome(
 	switch kind {
 	case ProgressSubstantive:
 		ap.HandoffStreak = 0
+		ap.ConsecutiveFailures = 0
 		o.saveAndBroadcastAutopilot(threadID, ap, true)
 		return true, false, false
 	case ProgressValidHandoff:
