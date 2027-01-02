@@ -90,6 +90,7 @@ func (o *Orchestrator) handleAutopilotWaveDoneIdle(ctx context.Context, threadID
 }
 
 func (o *Orchestrator) resumeRecoveredAutopilotCooldowns() {
+	o.refreshAllAutopilotConstitutionStatus()
 	o.auto.runtimeMu.Lock()
 	pending := o.auto.autopilotRecoveredCooldowns
 	o.auto.autopilotRecoveredCooldowns = map[string]int64{}
@@ -171,9 +172,16 @@ func (o *Orchestrator) runAutopilotCooldownWakeup(ctx context.Context, threadID 
 	if _, blocked := o.CheckAutopilotPreStep(ctx, threadID, leadID); blocked {
 		return
 	}
+	wctx := o.buildAutopilotWaveContext(ctx, threadID, ap.Config)
+	sigCount := wctx.SignalCount
+	o.applyAutopilotContextMeta(threadID, wctx.ConstitutionFound, &sigCount)
+	if row, okRow := o.getOrInitThreadRunRow(threadID); okRow {
+		o.broadcastRuntimeState(row)
+	}
+	o.MarkSyncDirty()
 	turnCtx, cancelTurn := context.WithCancel(ctx)
 	turnGen := o.setTurnCancel(threadID, cancelTurn)
 	defer func() { cancelTurn(); o.clearTurnCancelIfMatch(threadID, turnGen) }()
-	prompt := fmt.Sprintf("【自动冷却续波】第 %d 波已冷却就绪（今日已完成 %d/%d 波），请带头人按看板队列启动下一波交付；完成后单独一行输出 `WAVE_DONE`。", max(1, ap.WaveIndex), ap.WavesToday, ap.Config.MaxWavesPerDay)
+	prompt := formatAutopilotWakeupPrompt(max(1, ap.WaveIndex), ap.WavesToday, ap.Config.MaxWavesPerDay, wctx)
 	o.dispatchChainWithCheckpoint(turnCtx, threadID, []relayStep{{agentID: leadID, prompt: prompt, hop: 1}}, 0, -1, nil, a2aTurnMeta{TriggerMode: TriggerModeSystem, HopCount: 1})
 }
