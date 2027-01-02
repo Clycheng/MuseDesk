@@ -105,6 +105,8 @@ jobs:
       - name: Web typecheck, Vitest & production build
         working-directory: web
         run: npm run typecheck && npm run test && npm run build
+      - name: Copy governance lint
+        run: node scripts/copy-lint.mjs web/src README.md README.zh-CN.md && node --test scripts/copy-lint.test.mjs
       - name: File-size ratchet check
         env:
           EVENT_NAME: ${{ github.event_name }}
