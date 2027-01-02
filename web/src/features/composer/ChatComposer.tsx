@@ -1,78 +1,18 @@
-import { type Dispatch, type RefObject, type SetStateAction, useMemo } from 'react';
-import { useT } from '@/lib/i18n';
+import { useMemo } from 'react';
 import { shouldShowComposerStop } from '@musedesk/core';
-import type { QueuedMessageItem } from '@/stores/useWorkspaceStore';
 import { renderRefFileIcon } from '@/features/chat/chatHelpers';
-import { findActiveMentionQuery } from '@/features/chat/mentionComposer';
-import { MentionMirrorTextarea } from '@/features/chat/MentionMirrorTextarea';
-import {
-  computeComposerMentionState,
-  createComposerKeyDownHandler,
-  extractPastedFiles,
-  resolveComposerPlaceholder,
-} from '@/features/composer/chatComposerHelpers';
 import { renderBroadcastAllHint, renderJumpToBottomButton } from '@/features/composer/ChatComposerChrome';
+import { computeComposerMentionState, createComposerKeyDownHandler, resolveComposerPlaceholder } from '@/features/composer/chatComposerHelpers';
+import { type ChatComposerProps, hasComposerPayload, resolveGroupMemberNames } from '@/features/composer/chatComposerInputLogic';
 import { ComposerAttachmentStrip } from '@/features/composer/ComposerAttachmentStrip';
+import { ComposerEditorBody } from '@/features/composer/ComposerEditorBody';
 import { ComposerPopovers } from '@/features/composer/ComposerPopovers';
 import { ComposerQueueBar } from '@/features/composer/ComposerQueueBar';
 import { ComposerToolbar } from '@/features/composer/ComposerToolbar';
 import { WalkieTalkieButton, useComposerWalkieTalkie } from '@/features/voice/WalkieTalkieButton';
-import type {
-  Agent, ArchivedSession, EngineKey, Host, PendingAttachment, ReferencedLocalFile, Thread,
-} from '@/types/musedesk';
+import { useT } from '@/lib/i18n';
 
-export interface ChatComposerProps {
-  activeHost: Host;
-  activeThread: Thread;
-  isSimple: boolean;
-  keyboardOpen?: boolean;
-  input: string;
-  setInput: (v: string) => void;
-  dragActive: boolean;
-  setDragActive: (v: boolean) => void;
-  showScrollBottom: boolean;
-  activeThreadUnreadCount: number;
-  scrollToBottom: (smooth?: boolean) => void;
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
-  fileInputRef: RefObject<HTMLInputElement | null>;
-  composerEngineMenuRef: RefObject<HTMLDivElement | null>;
-  composerEngineMenuOpen: boolean;
-  setComposerEngineMenuOpen: (v: boolean | ((prev: boolean) => boolean)) => void;
-  mentionOpen: boolean;
-  setMentionOpen: Dispatch<SetStateAction<boolean>>;
-  mentionQuery: string;
-  setMentionQuery: (v: string) => void;
-  mentionIndex: number;
-  setMentionIndex: Dispatch<SetStateAction<number>>;
-  mentionCandidates: Agent[];
-  insertMention: (name: string) => void;
-  citeOpen: boolean;
-  setCiteOpen: Dispatch<SetStateAction<boolean>>;
-  citeQuery: string;
-  setCiteQuery: (v: string) => void;
-  archiveSessions: ArchivedSession[];
-  citedSessions: ArchivedSession[];
-  setCitedSessions: Dispatch<SetStateAction<ArchivedSession[]>>;
-  pendingAttachments: PendingAttachment[];
-  setPendingAttachments: Dispatch<SetStateAction<PendingAttachment[]>>;
-  referencedFiles: ReferencedLocalFile[];
-  setReferencedFiles: Dispatch<SetStateAction<ReferencedLocalFile[]>>;
-  queuedItems: QueuedMessageItem[];
-  workflowPromptMode: 'revise' | 'supplement' | undefined;
-  agentById: (id?: string) => Agent | undefined;
-  onAddFiles: (files: FileList | File[]) => void;
-  onSend: () => void;
-  onInterrupt: () => void;
-  onSteerNow: () => void;
-  onClearQueue: () => void;
-  onRemoveQueued: (msgId: string) => void;
-  onClearWorkflowPromptMode: () => void;
-  onSetAgentPermission: (agentId: string, mode: 'auto' | 'ask' | 'readonly') => void;
-  onSwitchAgentEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
-  onOpenEnginesModal: () => void;
-  onOpenLightbox: (url: string) => void;
-  onSendVoice?: (text: string) => void;
-}
+export type { ChatComposerProps } from '@/features/composer/chatComposerInputLogic';
 
 export function ChatComposer(props: ChatComposerProps) {
   const {
@@ -92,9 +32,9 @@ export function ChatComposer(props: ChatComposerProps) {
   const isBusy = shouldShowComposerStop(activeThread);
   const isGroup = activeThread.type === 'group';
   const dmAgent = activeThread.type === 'dm' && activeThread.agentId ? agentById(activeThread.agentId) : undefined;
-  const hasPayload = Boolean(input.trim() || pendingAttachments.length > 0 || referencedFiles.length > 0);
+  const hasPayload = hasComposerPayload(input, pendingAttachments.length, referencedFiles.length);
   const groupMemberNames = useMemo(
-    () => (isGroup ? activeThread.members.map((id) => agentById(id)?.name).filter((n): n is string => Boolean(n)) : []),
+    () => resolveGroupMemberNames(isGroup, activeThread.members, agentById),
     [isGroup, activeThread.members, agentById],
   );
   const { groupMemberCount, showMentionAll, totalMentionItems, showBroadcastAllHint } = computeComposerMentionState({
@@ -172,47 +112,11 @@ export function ChatComposer(props: ChatComposerProps) {
             onOpenLightbox={onOpenLightbox}
           />
 
-          <input
-            ref={fileInputRef} type="file" multiple className="hidden"
-            accept="image/*,.txt,.md,.json,.csv,.log,.ts,.tsx,.js,.py,.go,.sql,.yaml,.yml,.pdf"
-            onChange={(e) => { if (e.target.files?.length) void onAddFiles(e.target.files); e.target.value = ''; }}
-          />
-
-          <MentionMirrorTextarea
-            textareaRef={textareaRef} rows={1} value={input} enabled={isGroup} memberNames={groupMemberNames}
-            onFocus={() => {
-              if (typeof window !== 'undefined' && window.innerWidth < 768 && typeof requestAnimationFrame !== 'undefined') {
-                requestAnimationFrame(() => scrollToBottom(true));
-              }
-            }}
-            onValueChange={(v, cursorPos) => {
-              setInput(v);
-              if (!isGroup) return;
-              const active = findActiveMentionQuery(v, cursorPos);
-              if (active) {
-                setMentionOpen(true);
-                setMentionQuery(active.query);
-                setMentionIndex(0);
-              } else {
-                setMentionOpen(false);
-              }
-            }}
-            onSelectionChange={(cursorPos) => {
-              if (!isGroup || !mentionOpen) return;
-              const active = findActiveMentionQuery(input, cursorPos);
-              if (active) setMentionQuery(active.query);
-              else setMentionOpen(false);
-            }}
-            onPaste={(e) => {
-              const files = extractPastedFiles(e.clipboardData);
-              if (files.length > 0) {
-                e.preventDefault();
-                void onAddFiles(files);
-              }
-            }}
-            onKeyDown={handleKeyDown}
-            placeholder={placeholder}
-          />
+          {ComposerEditorBody({
+            fileInputRef, textareaRef, input, isGroup, groupMemberNames, mentionOpen, placeholder,
+            setInput, setMentionOpen, setMentionQuery, setMentionIndex, scrollToBottom, onAddFiles,
+            onKeyDown: handleKeyDown,
+          })}
 
           {renderBroadcastAllHint({ showBroadcastAllHint, groupMemberCount, pick })}
 
