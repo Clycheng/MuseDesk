@@ -126,7 +126,7 @@ export function ChatUserMessageRow({
             </div>
           )}
           {displayBody && (
-            <div className={`text-[15px] leading-relaxed whitespace-pre-wrap ${hasAtts ? 'px-1.5 pt-0.5 pb-1' : ''}`}>
+            <div data-chat-msg-text="" className={`text-[15px] leading-relaxed whitespace-pre-wrap ${hasAtts ? 'px-1.5 pt-0.5 pb-1' : ''}`}>
               {renderHighlightedMentions(displayBody, hostAgentNames)}
             </div>
           )}

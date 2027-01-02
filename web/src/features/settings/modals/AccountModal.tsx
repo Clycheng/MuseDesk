@@ -4,6 +4,7 @@ import { getMuseDeskPlugins } from '@musedesk/core';
 import { useT } from '@/lib/i18n';
 import { ModalShell } from '@/components/ModalShell';
 import { UIModeSwitcher } from '@/components/UIModeSwitcher';
+import { ReadingPrefsSection } from './ReadingPrefsSection';
 import type { UIMode } from '@/lib/uiMode';
 import type { Host, User } from '@/types/musedesk';
 
@@ -86,6 +87,8 @@ export function AccountModal({
             <UIModeSwitcher size="sm" compactLabels value={uiMode} onChange={onChangeUIMode} className="shrink-0" />
           </div>
         )}
+
+        <ReadingPrefsSection />
 
         <button
           type="button"

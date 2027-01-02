@@ -352,4 +352,39 @@ describe('MermaidBlock & MermaidLightbox modular split regression', () => {
     await Promise.resolve();
     expect(setSpy).not.toHaveBeenCalled();
   });
+
+  it('clears prior pngTimerRef before re-entering exporting within the 1500ms reset window', async () => {
+    renderMock.mockResolvedValue({ svg: '<svg viewBox="0 0 320 180"><g/></svg>', width: 320, height: 180 });
+    let tree = renderHooked(() => MermaidBlock({ code: 'graph TD; P-->Q;' }));
+    vi.advanceTimersByTime(60);
+    await Promise.resolve();
+    await Promise.resolve();
+    tree = renderHooked(() => MermaidBlock({ code: 'graph TD; P-->Q;' }));
+
+    // First export resolves -> enters done and schedules 1500ms reset timer
+    exportPngMock.mockResolvedValueOnce(true);
+    (findAllByType(tree, 'button').find((b) => b.props['data-mermaid-action'] === 'download-png')!.props.onClick as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
+    tree = renderHooked(() => MermaidBlock({ code: 'graph TD; P-->Q;' }));
+    expect(collectText(tree)).toContain('已导出');
+
+    // Second export starts inside the 1500ms window and stays pending while 1500ms elapses
+    let resolveSecond!: (ok: boolean) => void;
+    exportPngMock.mockImplementationOnce(() => new Promise<boolean>((r) => { resolveSecond = r; }));
+    const clearSpy = vi.spyOn(window, 'clearTimeout');
+    (findAllByType(tree, 'button').find((b) => b.props['data-mermaid-action'] === 'download-png')!.props.onClick as () => void)();
+    expect(clearSpy).toHaveBeenCalled();
+
+    // Old 1500ms timer was cleared so status stays 'exporting' instead of prematurely flipping to 'idle'
+    vi.advanceTimersByTime(1500);
+    tree = renderHooked(() => MermaidBlock({ code: 'graph TD; P-->Q;' }));
+    expect(collectText(tree)).toContain('导出中…');
+
+    resolveSecond(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    tree = renderHooked(() => MermaidBlock({ code: 'graph TD; P-->Q;' }));
+    expect(collectText(tree)).toContain('已导出');
+  });
 });
