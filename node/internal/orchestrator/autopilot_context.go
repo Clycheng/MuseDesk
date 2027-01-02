@@ -169,6 +169,10 @@ func formatAutopilotWakeupPrompt(waveNo, wavesToday, maxWaves int, wctx autopilo
 }
 
 func (o *Orchestrator) applyAutopilotContextMeta(threadID, expectedPath string, constitutionFound bool, signalCount *int) {
+	o.applyAutopilotContextSignals(threadID, expectedPath, constitutionFound, signalCount, nil)
+}
+
+func (o *Orchestrator) applyAutopilotContextSignals(threadID, expectedPath string, constitutionFound bool, signalCount *int, signals []string) {
 	o.mu.Lock()
 	if th := o.threads[threadID]; th != nil && th.Autopilot != nil {
 		if expectedPath == "" || th.Autopilot.Config.ConstitutionPath == expectedPath {
@@ -176,9 +180,47 @@ func (o *Orchestrator) applyAutopilotContextMeta(threadID, expectedPath string, 
 		}
 		if signalCount != nil {
 			th.Autopilot.LastSignalCount = *signalCount
+			th.Autopilot.LastSignals = protocol.NormalizeAutopilotSignals(signals)
 		}
 	}
 	o.mu.Unlock()
+}
+
+// PreviewAutopilotSignals performs a read-only, 0-token, workspace-isolated patrol scan outside locks
+// and broadcasts updated constitution/signal preview metadata without mutating wave state or DB rows.
+func (o *Orchestrator) PreviewAutopilotSignals(ctx context.Context, threadID string) {
+	tid := strings.TrimSpace(threadID)
+	if tid == "" || ctx.Err() != nil {
+		return
+	}
+	ap, ok := o.loadThreadAutopilot(tid)
+	if !ok {
+		return
+	}
+	wctx := o.buildAutopilotWaveContext(ctx, tid, ap.Config)
+	if ctx.Err() != nil {
+		return
+	}
+	normSignals := protocol.NormalizeAutopilotSignals(wctx.Signals)
+	o.mu.Lock()
+	th := o.threads[tid]
+	if th == nil || th.Type != "group" || th.Workflow != nil {
+		o.mu.Unlock()
+		return
+	}
+	if th.Autopilot == nil {
+		th.Autopilot = ap.ToProtocol()
+	}
+	if wctx.ConstitutionPath == "" || th.Autopilot.Config.ConstitutionPath == wctx.ConstitutionPath {
+		th.Autopilot.ConstitutionFound = wctx.ConstitutionFound
+	}
+	th.Autopilot.LastSignalCount = len(normSignals)
+	th.Autopilot.LastSignals = normSignals
+	o.mu.Unlock()
+	if row, okRow := o.getOrInitThreadRunRow(tid); okRow {
+		o.broadcastRuntimeState(row)
+	}
+	o.MarkSyncDirty()
 }
 
 func (o *Orchestrator) refreshAllAutopilotConstitutionStatus() {

@@ -75,6 +75,12 @@ func (o *Orchestrator) handleIncomingRuntime(ctx context.Context, env protocol.E
 			defer cancel()
 			o.TriggerAutopilotWave(runCtx, tid, resetBreakers, resetOnly)
 		})
+	case protocol.EnvelopeTypeRuntimePreviewAutopilotSignals:
+		o.spawnBG(func() {
+			runCtx, cancel := o.withBaseContext(ctx)
+			defer cancel()
+			o.PreviewAutopilotSignals(runCtx, tid)
+		})
 	case "runtime.resume":
 		action, _ := env.Body["action"].(string)
 		if action == "" {
