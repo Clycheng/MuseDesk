@@ -20,6 +20,7 @@ export type WorkflowsSlice = Pick<
   | 'runtimeRecoveryByThread'
   | 'setThreadRunMode'
   | 'setThreadAutopilot'
+  | 'initAutopilotConstitution'
   | 'sendRuntimeResume'
   | 'clearRuntimeStall'
   | 'switchGroupToExecutionAndContinue'

@@ -1,5 +1,5 @@
-import { Activity, FileCheck2, FileQuestion } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Activity, FileCheck2, FilePlus2, FileQuestion, Loader2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import {
   type ConstitutionPathErrorReason,
   DEFAULT_AUTOPILOT_CONSTITUTION_PATH,
@@ -13,6 +13,7 @@ export interface GroupAutopilotConstitutionPanelProps {
   initialized?: boolean;
   hostOffline: boolean;
   onSaveConstitutionPath: (constitutionPath: string) => void;
+  onInitConstitution?: (constitutionPath: string) => boolean | void;
 }
 
 function formatPathError(reason: ConstitutionPathErrorReason, pick: (zh: string, en: string) => string): string {
@@ -37,19 +38,47 @@ export function GroupAutopilotConstitutionPanel({
   initialized = true,
   hostOffline,
   onSaveConstitutionPath,
+  onInitConstitution,
 }: GroupAutopilotConstitutionPanelProps) {
   const { pick } = useT();
   const savedPath = autopilot.config.constitutionPath || DEFAULT_AUTOPILOT_CONSTITUTION_PATH;
   const [draftPath, setDraftPath] = useState(savedPath);
+  const [creating, setCreating] = useState(false);
+  const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setDraftPath(savedPath);
   }, [savedPath]);
 
+  useEffect(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setCreating(false);
+  }, [autopilot]);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
   const check = validateAutopilotConstitutionPath(draftPath);
   const canSave = !hostOffline && check.ok && check.value !== savedPath;
   const found = autopilot.constitutionFound;
   const signalCount = autopilot.lastSignalCount;
+  const showInitBtn = found === false && check.ok && Boolean(onInitConstitution);
+
+  const handleInit = () => {
+    if (!onInitConstitution || !check.ok || hostOffline || creating) return;
+    const sent = onInitConstitution(check.value);
+    if (sent === false) return;
+    setCreating(true);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setCreating(false);
+    }, 4000);
+  };
 
   return (
     <div data-testid="group-autopilot-constitution-panel" className="space-y-2 border-t border-[var(--border)] pt-2.5">
@@ -99,6 +128,19 @@ export function GroupAutopilotConstitutionPanel({
           {pick('保存', 'Save')}
         </button>
       </div>
+
+      {showInitBtn && (
+        <button
+          type="button"
+          data-testid="group-autopilot-constitution-init"
+          disabled={hostOffline || !check.ok || creating}
+          onClick={handleInit}
+          className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--surface-solid)] px-2.5 text-[11px] font-semibold text-[var(--ink)] ring-1 ring-black/8 transition hover:bg-[var(--fill)] disabled:cursor-not-allowed disabled:opacity-45 dark:ring-white/12"
+        >
+          {creating ? <Loader2 size={11} className="animate-spin" /> : <FilePlus2 size={11} className="text-[var(--accent)]" />}
+          <span>{creating ? pick('正在创建模板…', 'Creating template…') : pick('一键创建默认模板', 'Create Default Template')}</span>
+        </button>
+      )}
 
       {!check.ok && (
         <div data-testid="group-autopilot-constitution-error" role="alert" className="text-[11px] font-medium text-red-600 dark:text-red-400">

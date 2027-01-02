@@ -1,6 +1,7 @@
 import { AlertTriangle, ChevronDown, ChevronRight, OctagonX, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { GroupAutopilotConstitutionPanel } from '@/features/group/drawers/GroupAutopilotConstitutionPanel';
+import { GroupAutopilotHistoryPanel } from '@/features/group/drawers/GroupAutopilotHistoryPanel';
 import {
   AUTOPILOT_MAX_TURNS_OPTIONS,
   AUTOPILOT_MAX_WAVES_OPTIONS,
@@ -17,6 +18,7 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
   const { pick, locale } = useT();
   const isZh = locale === 'zh-CN';
   const setThreadAutopilot = useWorkspaceStore((s) => s.setThreadAutopilot);
+  const initAutopilotConstitution = useWorkspaceStore((s) => s.initAutopilotConstitution);
   const interruptThread = useWorkspaceStore((s) => s.interruptThread);
   const [budgetOpen, setBudgetOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -171,7 +173,9 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
                 initialized={Boolean(thread.autopilot)}
                 hostOffline={hostOffline}
                 onSaveConstitutionPath={(constitutionPath) => setThreadAutopilot(thread.id, autopilot.enabled, { constitutionPath })}
+                onInitConstitution={(constitutionPath) => initAutopilotConstitution(thread.id, constitutionPath)}
               />
+              <GroupAutopilotHistoryPanel recentWaves={autopilot.recentWaves} />
             </div>
           )}
         </div>
