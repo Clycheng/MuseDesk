@@ -1,5 +1,6 @@
 import { AlertTriangle, ChevronDown, ChevronRight, OctagonX, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { GroupAutopilotConstitutionPanel } from '@/features/group/drawers/GroupAutopilotConstitutionPanel';
 import {
   AUTOPILOT_MAX_TURNS_OPTIONS,
   AUTOPILOT_MAX_WAVES_OPTIONS,
@@ -164,6 +165,13 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
                   `Trips after ${autopilot.config.maxConsecutiveFailures} consecutive failures · ${autopilot.config.cooldownSec}s cooldown`,
                 )}
               </div>
+              <GroupAutopilotConstitutionPanel
+                key={thread.id}
+                autopilot={autopilot}
+                initialized={Boolean(thread.autopilot)}
+                hostOffline={hostOffline}
+                onSaveConstitutionPath={(constitutionPath) => setThreadAutopilot(thread.id, autopilot.enabled, { constitutionPath })}
+              />
             </div>
           )}
         </div>
