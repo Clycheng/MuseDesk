@@ -1,16 +1,11 @@
 import { AlertTriangle, ChevronDown, ChevronRight, OctagonX, Sparkles } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { GroupAutopilotConstitutionModal } from '@/features/group/drawers/GroupAutopilotConstitutionModal';
 import { GroupAutopilotConstitutionPanel } from '@/features/group/drawers/GroupAutopilotConstitutionPanel';
 import { GroupAutopilotHistoryPanel } from '@/features/group/drawers/GroupAutopilotHistoryPanel';
 import {
-  AUTOPILOT_MAX_TURNS_OPTIONS,
-  AUTOPILOT_MAX_WAVES_OPTIONS,
-  DEFAULT_AUTOPILOT_CONSTITUTION_PATH,
-  formatAutopilotHeaderBadge,
-  formatAutopilotMetrics,
-  formatAutopilotNotice,
-  resolveThreadAutopilot,
+  AUTOPILOT_MAX_TURNS_OPTIONS, AUTOPILOT_MAX_WAVES_OPTIONS, DEFAULT_AUTOPILOT_CONSTITUTION_PATH,
+  formatAutopilotHeaderBadge, formatAutopilotMetrics, formatAutopilotNotice, resolveThreadAutopilot,
 } from '@/features/group/drawers/groupAutopilotHelpers';
 import { useT } from '@/lib/i18n';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
@@ -44,11 +39,14 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
     return () => window.clearInterval(id);
   }, [cooldownUntilMs]);
 
-  useEffect(() => {
-    setEditorOpen(false);
-  }, [thread.id]);
+  useEffect(() => { setEditorOpen(false); }, [thread.id]);
+  const handleReadConstitution = useCallback((p: string) => readAutopilotConstitution(thread.id, p), [readAutopilotConstitution, thread.id]);
+  const handleSaveConstitution = useCallback((p: string, c: string, sha: string) => saveAutopilotConstitution(thread.id, p, c, sha), [saveAutopilotConstitution, thread.id]);
+  const handleCloseEditor = useCallback(() => setEditorOpen(false), []);
 
   if (thread.type !== 'group' || thread.workflow) return null;
+
+  const constitutionPath = autopilot.config.constitutionPath || DEFAULT_AUTOPILOT_CONSTITUTION_PATH;
 
   const hostOffline = host.status !== 'online';
   const isRunning = thread.typing.length > 0 || thread.runStatus === 'running';
@@ -188,11 +186,11 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
       </div>
       {editorOpen && (
         <GroupAutopilotConstitutionModal
-          constitutionPath={autopilot.config.constitutionPath || DEFAULT_AUTOPILOT_CONSTITUTION_PATH}
+          key={`${thread.id}:${constitutionPath}`}
+          constitutionPath={constitutionPath}
           hostOffline={hostOffline} doc={constitutionDoc}
-          onRead={(p) => readAutopilotConstitution(thread.id, p)}
-          onSave={(p, content, sha) => saveAutopilotConstitution(thread.id, p, content, sha)}
-          onFlash={flash} onClose={() => setEditorOpen(false)}
+          onRead={handleReadConstitution} onSave={handleSaveConstitution}
+          onFlash={flash} onClose={handleCloseEditor}
         />
       )}
     </div>

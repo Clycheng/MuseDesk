@@ -74,6 +74,13 @@ export function parseAutopilotConstitutionDoc(
   };
 }
 
+export function matchesConstitutionDocPath(
+  doc: AutopilotConstitutionDoc | null | undefined,
+  targetPath: string,
+): doc is AutopilotConstitutionDoc {
+  return Boolean(doc && (!doc.constitutionPath || doc.constitutionPath === targetPath));
+}
+
 export function formatAutopilotConstitutionError(
   errorCode: AutopilotConstitutionErrorCode | undefined,
   fallbackError: string | undefined,

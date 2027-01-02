@@ -6,6 +6,7 @@ import type { AutopilotConstitutionDoc } from '@/types/musedesk';
 import {
   formatAutopilotConstitutionBytes,
   formatAutopilotConstitutionError,
+  matchesConstitutionDocPath,
   MAX_AUTOPILOT_CONSTITUTION_BYTES,
   measureUtf8Bytes,
   parseAutopilotConstitutionDoc,
@@ -203,5 +204,42 @@ describe('Wave 15A: autopilotConstitutionHelpers & modal/panel SSR (pure Node)',
     );
     expect(loadingZh).toContain('data-testid="group-autopilot-constitution-loading"');
     expect(loadingZh).toContain('正在读取宪法文件');
+
+    // P2-1: read error forces readOnly textarea and disabled Save button (EN 0 CJK)
+    useI18nStore.setState({ locale: 'en' });
+    const readErrEn = renderToStaticMarkup(
+      createElement(GroupAutopilotConstitutionModal, {
+        constitutionPath: 'EVOLUTION.md',
+        hostOffline: false,
+        doc: { ...baseDoc, action: 'read', errorCode: 'invalid_utf8', content: '', sha256: '' },
+        onRead: () => true,
+        onSave: () => true,
+        onClose: () => {},
+      }),
+    );
+    expect(readErrEn).toContain('data-testid="group-autopilot-constitution-modal-error"');
+    expect(readErrEn).toContain('readOnly=""');
+    expect(readErrEn).toContain('data-testid="group-autopilot-constitution-modal-save" disabled=""');
+    expect(readErrEn).not.toMatch(/[\u4e00-\u9fff]/);
+
+    // P2-2: stale cached doc from another constitutionPath must not leak into editor
+    expect(matchesConstitutionDocPath(baseDoc, 'EVOLUTION.md')).toBe(true);
+    expect(matchesConstitutionDocPath({ ...baseDoc, constitutionPath: '' }, 'docs/NEW.md')).toBe(true);
+    expect(matchesConstitutionDocPath(baseDoc, 'docs/NEW.md')).toBe(false);
+    expect(matchesConstitutionDocPath(null, 'EVOLUTION.md')).toBe(false);
+
+    const stalePathEn = renderToStaticMarkup(
+      createElement(GroupAutopilotConstitutionModal, {
+        constitutionPath: 'docs/NEW.md',
+        hostOffline: false,
+        doc: { ...baseDoc, constitutionPath: 'OLD.md', content: '# Old Stale Content' },
+        onRead: () => true,
+        onSave: () => true,
+        onClose: () => {},
+      }),
+    );
+    expect(stalePathEn).toContain('data-testid="group-autopilot-constitution-loading"');
+    expect(stalePathEn).not.toContain('# Old Stale Content');
+    expect(stalePathEn).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });
