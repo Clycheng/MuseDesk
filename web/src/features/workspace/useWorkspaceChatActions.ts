@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { readFileAsPendingAttachment } from '@/features/chat/chatHelpers';
 import { applyMentionInsertion } from '@/features/chat/mentionComposer';
+import { mergeQuoteIntoDraft } from '@/features/chat/messageQuickActions';
 import { buildThreadDraftKey, clearThreadDraft, flushThreadDraftByKey, getThreadDraft } from '@/lib/threadDrafts';
 import { MAX_REFERENCED_FILES } from '@/lib/workspaceFiles';
 import { hostWS } from '@/lib/ws';
@@ -145,6 +146,11 @@ export function useWorkspaceChatActions({
     flash(pick('已清空当前会话草稿', 'Cleared current chat draft'));
   };
 
+  const handleQuoteReply = (quoteBlock: string) => {
+    const merged = mergeQuoteIntoDraft(inputRef.current, quoteBlock);
+    if (merged) focusInputEnd(merged);
+  };
+
   const handleCiteFile = (incoming: ReferencedLocalFile | ReferencedLocalFile[]) => {
     if (!activeThread) { flash(pick('请先选择一个对话', 'Select a conversation first')); return; }
     const plan = planCitedLocalFilesUpdate(referencedFiles, incoming, MAX_REFERENCED_FILES, pick);
@@ -186,7 +192,7 @@ export function useWorkspaceChatActions({
     citedSessions, setCitedSessions, referencedFiles, setReferencedFiles, citeOpen, setCiteOpen,
     citeQuery, setCiteQuery, dragActive, setDragActive, mentionOpen, setMentionOpen,
     mentionQuery, setMentionQuery, mentionIndex, setMentionIndex, mentionCandidates, insertMention,
-    addFiles, handleExamplePrompt, handleSend, clearCurrentDraft, handleCiteFile, handlePinConstraint,
+    addFiles, handleExamplePrompt, handleSend, clearCurrentDraft, handleQuoteReply, handleCiteFile, handlePinConstraint,
     handleAnswerPermission, handleWorkflowAction,
   };
 }

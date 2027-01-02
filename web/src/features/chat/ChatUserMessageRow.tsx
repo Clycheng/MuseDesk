@@ -1,9 +1,10 @@
 import { motion } from 'framer-motion';
-import { Pin } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import { extractUserMessageFileRefs, isLocalImageExt } from '@/lib/workspaceFiles';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { renderHighlightedMentions, renderRefFileIcon } from '@/features/chat/chatHelpers';
+import { MessageBubbleActionsBar } from '@/features/chat/MessageBubbleActionsBar';
+import { buildQuotedReplyText } from '@/features/chat/messageQuickActions';
 import { formatSenderIdentityBadge, isSharedMemberHost } from '@/features/team/teamApi';
 import type { ChatMessage, Host } from '@/types/musedesk';
 
@@ -21,6 +22,8 @@ export interface ChatUserMessageRowProps {
   onOpenLocalImage: (path: string) => void;
   onOpenLocalFile: (path: string) => void;
   onPinConstraint: (text: string) => void;
+  onQuoteReply?: (quoteBlock: string) => void;
+  onFlash?: (msg: string) => void;
 }
 
 export function ChatUserMessageRow({
@@ -37,6 +40,8 @@ export function ChatUserMessageRow({
   onOpenLocalImage,
   onOpenLocalFile,
   onPinConstraint,
+  onQuoteReply,
+  onFlash,
 }: ChatUserMessageRowProps) {
   const { locale } = useT();
   const hasAtts = Boolean(message.attachments && message.attachments.length > 0);
@@ -115,18 +120,15 @@ export function ChatUserMessageRow({
             </div>
           )}
         </div>
-        {!isSimple && !isSharedView && (displayBody || message.text)?.trim() && (
-          <div className="absolute right-2 -bottom-3 z-10 opacity-75 transition-opacity duration-150 md:pointer-events-none md:opacity-0 md:group-hover/bubble:pointer-events-auto md:group-hover/bubble:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
-            <button
-              type="button"
-              onClick={() => onPinConstraint(displayBody || message.text)}
-              title="固定为「必须遵守」记忆（新开一轮时永久保留）"
-              className="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-2 text-[11px] font-medium text-[var(--ink-2)] shadow-xs backdrop-blur-md transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
-            >
-              <Pin size={10.5} />
-              <span>固定记忆</span>
-            </button>
-          </div>
+        {!message.streaming && displayBody?.trim() && (
+          <MessageBubbleActionsBar
+            align="right" copyText={displayBody} onFlash={onFlash}
+            onQuoteReply={!isSharedView && onQuoteReply ? () => {
+              const q = buildQuotedReplyText({ rawText: displayBody, senderLabel: senderBadge?.label || (locale !== 'en' ? '我' : 'User'), isZh: locale !== 'en' });
+              if (q) onQuoteReply(q);
+            } : undefined}
+            pinButton={!isSimple && !isSharedView ? { label: '固定记忆', title: '固定为「必须遵守」记忆（新开一轮时永久保留）', onClick: () => onPinConstraint(displayBody) } : undefined}
+          />
         )}
       </div>
     </motion.div>

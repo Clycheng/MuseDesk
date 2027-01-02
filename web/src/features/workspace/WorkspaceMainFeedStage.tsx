@@ -152,6 +152,7 @@ export function WorkspaceMainFeedStage({ nav, scroll, chat, onChangeUIMode, onCo
       onDownloadLocalFile={(p, name) => downloadLocalFile(p, name)}
       onOpenMemory={() => { fetchThreadMemory(activeThread.id); nav.setShowMemory(true); }}
       onPinConstraint={chat.handlePinConstraint}
+      onQuoteReply={chat.handleQuoteReply} onFlash={flash}
       onJumpThread={(tid) => { nav.setTalentStudioOpen(false); selectThread(tid); }}
       onJumpToAttentionThread={(tid) => scroll.jumpToAttentionTarget({ threadId: tid })}
       onSwitchToGeek={() => onChangeUIMode('geek')}

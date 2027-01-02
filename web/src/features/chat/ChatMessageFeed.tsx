@@ -41,6 +41,8 @@ export interface ChatMessageFeedProps {
   onWorkflowAction: (threadId: string, action: 'approve' | 'accept_blocked' | 'retry' | 'cancel') => void;
   onSetWorkflowPromptMode: (mode: 'revise' | 'supplement' | null) => void;
   onRelayCheckpointAction: (action: 'continue' | 'stop') => void;
+  onQuoteReply?: (quoteBlock: string) => void;
+  onFlash?: (msg: string) => void;
 }
 
 export function ChatMessageFeed(props: ChatMessageFeedProps) {
@@ -51,7 +53,7 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
     onRequestAttachmentPreview, onOpenLightbox, onOpenInlineFilePreview, onOpenLocalImage,
     onOpenLocalFile, onDownloadLocalFile, onOpenMemory, onPinConstraint, onJumpThread,
     onJumpToAttentionThread, onSwitchToGeek, onAnswerPermission, onWorkflowAction,
-    onSetWorkflowPromptMode, onRelayCheckpointAction,
+    onSetWorkflowPromptMode, onRelayCheckpointAction, onQuoteReply, onFlash,
   } = props;
   const { pick } = useT();
   const loadingOlder = useWorkspaceStore((s) => Boolean(s.loadingOlderByThread[activeThread.id]));
@@ -146,7 +148,7 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
           return wrapHighlighted(item.message.id, item.key, <RelayIncomingMessageCard key={item.key} message={item.message} threads={threads} hostAgents={hostAgents} isSimple={isSimple} renderRefFileIcon={renderRefFileIcon} onJumpThread={onJumpThread} onOpenLocalImage={onOpenLocalImage} onOpenLocalFile={onOpenLocalFile} />);
         }
         if (item.kind === 'user') {
-          return wrapHighlighted(item.message.id, item.key, <ChatUserMessageRow key={item.key} message={item.message} activeHost={activeHost} hostAgentNames={hostAgentNames} isSimple={isSimple} attachmentCache={attachmentCache} attachmentTextCache={attachmentTextCache} attachmentLoading={attachmentLoading} onRequestAttachmentPreview={onRequestAttachmentPreview} onOpenLightbox={onOpenLightbox} onOpenInlineFilePreview={onOpenInlineFilePreview} onOpenLocalImage={onOpenLocalImage} onOpenLocalFile={onOpenLocalFile} onPinConstraint={onPinConstraint} />);
+          return wrapHighlighted(item.message.id, item.key, <ChatUserMessageRow key={item.key} message={item.message} activeHost={activeHost} hostAgentNames={hostAgentNames} isSimple={isSimple} attachmentCache={attachmentCache} attachmentTextCache={attachmentTextCache} attachmentLoading={attachmentLoading} onRequestAttachmentPreview={onRequestAttachmentPreview} onOpenLightbox={onOpenLightbox} onOpenInlineFilePreview={onOpenInlineFilePreview} onOpenLocalImage={onOpenLocalImage} onOpenLocalFile={onOpenLocalFile} onPinConstraint={onPinConstraint} onQuoteReply={onQuoteReply} onFlash={onFlash} />);
         }
         if (item.kind !== 'agent') return null;
         return wrapHighlighted(
@@ -163,6 +165,7 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
             onOpenInlineFilePreview={onOpenInlineFilePreview} onOpenLocalImage={onOpenLocalImage}
             onOpenLocalFile={onOpenLocalFile} onPinConstraint={onPinConstraint} onJumpThread={onJumpThread}
             onJumpToAttentionThread={onJumpToAttentionThread} onSwitchToGeek={onSwitchToGeek} onAnswerPermission={onAnswerPermission}
+            onQuoteReply={onQuoteReply} onFlash={onFlash}
           />,
         );
       })}
