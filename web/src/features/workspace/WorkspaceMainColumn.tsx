@@ -1,7 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { GenesisFloatingPill } from '@/components/GenesisFloatingPill';
 import { WorkflowPipelineBar } from '@/components/WorkflowPipelineBar';
 import { ChatHeaderBar } from '@/features/chat/ChatHeaderBar';
+import { ChatSearchBar } from '@/features/chat/ChatSearchBar';
+import { dispatchFeedRevealMessage } from '@/features/chat/chatFeedWindowLogic';
+import type { ChatSearchMatch } from '@/features/chat/chatSearchHelpers';
 import { ChatComposer } from '@/features/composer/ChatComposer';
 import { isNonOwnerHost } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
@@ -51,6 +54,32 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
 
   const { activeHost, activeThread } = nav;
   const isNonOwner = isNonOwnerHost(activeHost);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFocusNonce, setSearchFocusNonce] = useState(0);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const hasModal = Boolean(nav.agentModal || nav.groupModal || nav.archiveModal || nav.docsOpen || nav.showMemory || nav.mediaOpen || nav.channelsOpen || nav.schedulesOpen || nav.memorySyncOpen || nav.cmdPaletteOpen || nav.skillsModal || nav.wizardModal || nav.hostModal || nav.accountModal || nav.enginesModal || nav.settingsOpen || nav.diffOpen || nav.lightboxUrl || nav.shareTargetAgent);
+
+  useEffect(() => { setSearchOpen(false); setHighlightedMessageId(null); }, [activeThread?.id]);
+  useEffect(() => {
+    if (!activeThread || hasModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault(); setSearchOpen(true); setSearchFocusNonce((n) => n + 1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeThread?.id, hasModal]);
+
+  const handleHighlightSearchMatch = useCallback((match: ChatSearchMatch | null) => {
+    setHighlightedMessageId(match?.messageId ?? null);
+    if (!match || !activeThread) return;
+    scroll.autoFollowRef.current = false;
+    dispatchFeedRevealMessage({ threadId: activeThread.id, messageId: match.messageId, dbId: match.dbId });
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      scroll.feedRef.current?.querySelector<HTMLElement>('[data-search-highlighted="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }));
+  }, [activeThread?.id, scroll.autoFollowRef, scroll.feedRef]);
 
   return (
     <main className="relative z-10 flex min-h-0 min-w-0 flex-col">
@@ -80,40 +109,37 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
         onFlashOfflineSimple={() =>
           flash(pick('当前电脑离线，请检查电脑上的 MuseDesk 连接状态。', 'Computer is offline. Check the MuseDesk connection on your computer.'))
         }
-        onChangeUIMode={onChangeUIMode}
-        onChangeNotifyLevel={setNotifyLevel}
-        onMarkAllRead={markAllThreadsRead}
-        onOpenGenesis={() => {
-          if (activeHost) setGenesisMinimized(activeHost.id, false);
-          nav.setTalentStudioOpen(true);
-        }}
-        onUpdateWorkspace={updateWorkspaceConfig}
-        onCreateWorkspace={createWorkspace}
-        onCopyWorkspaceStyle={copyWorkspaceStyle}
+        onChangeUIMode={onChangeUIMode} onChangeNotifyLevel={setNotifyLevel} onMarkAllRead={markAllThreadsRead}
+        onOpenGenesis={() => { if (activeHost) setGenesisMinimized(activeHost.id, false); nav.setTalentStudioOpen(true); }}
+        onUpdateWorkspace={updateWorkspaceConfig} onCreateWorkspace={createWorkspace} onCopyWorkspaceStyle={copyWorkspaceStyle}
         onOpenMemory={() => { if (activeThread) fetchThreadMemory(activeThread.id); nav.setShowMemory(true); }}
         onQuickHandoff={() => { if (activeThread) triggerContextHandoff(activeThread.id); }}
         onOpenFiles={() => { nav.setMediaOpen(true); listLocalDir('', activeThread?.workspace || ''); }}
         onOpenDocs={() => nav.setDocsOpen(true)}
         onOpenDiff={() => { if (activeThread) { requestDiff(activeThread.id); nav.setDiffOpen(true); } }}
+        searchOpen={searchOpen}
+        onToggleSearch={() => setSearchOpen((prev) => { if (prev) setHighlightedMessageId(null); else setSearchFocusNonce((n) => n + 1); return !prev; })}
       />
 
       {nav.showGenesisFloatingPill && nav.activeGenesis && activeHost && (
         <GenesisFloatingPill
-          session={nav.activeGenesis}
-          placement="mobile-bar"
-          onOpen={() => {
-            setGenesisMinimized(activeHost.id, false);
-            nav.setTalentStudioOpen(true);
-          }}
+          session={nav.activeGenesis} placement="mobile-bar"
+          onOpen={() => { setGenesisMinimized(activeHost.id, false); nav.setTalentStudioOpen(true); }}
         />
       )}
 
       {activeThread?.type === 'group' && activeThread.workflow && (
         <WorkflowPipelineBar
-          workflow={activeThread.workflow}
-          agents={agents}
-          onJumpToStep={scroll.handleJumpToWorkflowStep}
+          workflow={activeThread.workflow} agents={agents} onJumpToStep={scroll.handleJumpToWorkflowStep}
           onToggleGateMode={(nextMode) => setWorkflowGateMode(activeThread.id, nextMode)}
+        />
+      )}
+
+      {searchOpen && activeThread && (
+        <ChatSearchBar
+          thread={activeThread} agents={agents} hasMoreBefore={Boolean(activeThread.hasMoreBefore)}
+          focusNonce={searchFocusNonce} onHighlightMatch={handleHighlightSearchMatch}
+          onClose={() => { setSearchOpen(false); setHighlightedMessageId(null); }}
         />
       )}
 
@@ -129,7 +155,7 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
           className={`mx-auto flex w-full flex-col gap-3.5 ${nav.isEmbeddedTalentStudio ? 'max-w-[840px]' : 'max-w-[780px]'}`}
         >
           <WorkspaceMainFeedStage
-            nav={nav} scroll={scroll} chat={chat} onChangeUIMode={onChangeUIMode}
+            nav={nav} scroll={scroll} chat={chat} onChangeUIMode={onChangeUIMode} highlightedMessageId={highlightedMessageId}
             onCopyStart={() => {
               navigator.clipboard?.writeText(START_CMD).catch(() => {});
               scheduleCopiedStartReset(copiedStartTimerRef, nav.setCopiedStart);
