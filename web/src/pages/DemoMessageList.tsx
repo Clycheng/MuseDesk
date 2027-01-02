@@ -1,15 +1,20 @@
-import { Check, Copy } from 'lucide-react';
+import { ArrowRight, Check, Copy, ShieldCheck, Sparkles } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { AgentAvatar, EnginePill } from '@/components/Avatar';
 import type { Agent, Thread } from '@/types/musedesk';
+import type { DemoQuickBranch, DemoSpaceProfile } from './demo/demoTypes';
 import type { DemoScenarioSeed } from './demoScenarioData';
 
 export interface DemoMessageListProps {
   messages: Thread['messages'];
   approvalMeta: DemoScenarioSeed['approvalMeta'];
   copiedMsgId: string | null;
+  quickBranches?: DemoQuickBranch[];
+  activeSpace?: DemoSpaceProfile;
   agentById: (id: string) => Agent | undefined;
   onCopyMessage: (msgId: string, text: string) => void;
   onApprove: (idx: number, allow: boolean) => void;
+  onRunBranch?: (branch: DemoQuickBranch) => void;
   pick: (zh: string, en: string) => string;
 }
 
@@ -17,14 +22,37 @@ export function DemoMessageList({
   messages,
   approvalMeta,
   copiedMsgId,
+  quickBranches = [],
+  activeSpace,
   agentById,
   onCopyMessage,
   onApprove,
+  onRunBranch,
   pick,
 }: DemoMessageListProps) {
   return (
-    <div className="flex-1 overflow-y-auto px-4 pt-6 pb-6 sm:px-6">
+    <div className="flex-1 overflow-y-auto px-4 pt-5 pb-6 sm:px-6">
       <div className="mx-auto flex max-w-[780px] flex-col gap-3.5">
+        {activeSpace && (
+          <div
+            data-testid="demo-space-isolation-banner"
+            className="rounded-2xl border border-emerald-500/30 bg-emerald-500/8 px-4 py-3 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-300">
+                <ShieldCheck size={14} />
+                {activeSpace.name}
+              </span>
+              <span className="font-mono text-[11px] text-[var(--ink-2)]">{activeSpace.gitAuthor}</span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-[var(--ink-2)]">
+              <span>{pick('目录：', 'Root: ')}{activeSpace.workspacePath}</span>
+              <span>{pick('记忆库：', 'DB: ')}{activeSpace.sqliteDb}</span>
+            </div>
+            <p className="mt-1 text-[11.5px] text-[var(--ink-2)]">{activeSpace.memoryTag} · {activeSpace.sampleNote}</p>
+          </div>
+        )}
+
         {messages.map((m, i) => {
           if (m.from === 'system') {
             return (
@@ -103,6 +131,42 @@ export function DemoMessageList({
             </div>
           );
         })}
+
+        {quickBranches.length > 0 && onRunBranch && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 pt-2">
+            <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[var(--ink-2)]">
+              <Sparkles size={12} className="text-[var(--accent)]" />
+              {pick('试试场景追问分支：', 'Try a scenario follow-up:')}
+            </span>
+            {quickBranches.map((branch) => (
+              <button
+                key={branch.id}
+                type="button"
+                data-testid={`demo-branch-${branch.id}`}
+                onClick={() => onRunBranch(branch)}
+                className="rounded-full border border-[var(--accent)]/35 bg-[var(--accent-soft)]/60 px-3 py-1.5 text-xs font-semibold text-[var(--accent)] transition hover:bg-[var(--accent)] hover:text-white"
+              >
+                {branch.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div
+          data-testid="demo-free-local-cta"
+          className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)] px-4 py-3 text-xs"
+        >
+          <span className="text-[var(--ink-2)]">
+            {pick('纯免费 · 接入我的电脑（支持本机 CLI / Ollama / 国产 Key，数据 100% 留在本机）', '100% Free · Connect your computer (local CLIs / Ollama / API keys, zero cloud lock-in)')}
+          </span>
+          <Link
+            to="/app"
+            className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] px-3.5 py-1.5 font-semibold text-white hover:brightness-110"
+          >
+            <span>{pick('免费进入工作台', 'Open Free Workbench')}</span>
+            <ArrowRight size={12} />
+          </Link>
+        </div>
       </div>
     </div>
   );

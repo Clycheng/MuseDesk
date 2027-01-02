@@ -58,8 +58,11 @@ export function applyTurnCompletedToThread(
           ? {
               streaming: false,
               ts: m.ts || now,
+              ...(isInterrupted ? { interrupted: true } : {}),
               ...(typeof needsUserAction === 'boolean' ? { needsUserAction } : {}),
-              workLog: m.workLog?.map((e) => (e.status === 'running' ? { ...e, status: 'done' as const } : e)),
+              workLog: m.workLog?.map((e) =>
+                e.status === 'running' ? { ...e, status: (isInterrupted ? 'failed' : 'done') as 'failed' | 'done' } : e,
+              ),
             }
           : {}),
         ...(shouldCloseApproval && m.approval

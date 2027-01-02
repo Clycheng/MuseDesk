@@ -466,6 +466,7 @@ export interface ChatMessage {
   workLog?: WorkLogEntry[];
   thought?: string;
   streaming?: boolean;
+  interrupted?: boolean;
   attachments?: MessageAttachment[];
   citations?: MemoryCitation[];
   approval?: ApprovalRequest;

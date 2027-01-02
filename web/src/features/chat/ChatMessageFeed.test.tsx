@@ -209,9 +209,11 @@ describe('ChatMessageFeed (pure Node Vitest)', () => {
       },
     ];
 
+    const autoFollowRef = { current: true };
     const props = makeBaseProps({
       activeThread: makeThread(messages, { hasMoreBefore: true }),
       sessionDividerAnchor: { threadId: 'h1:g1', firstUnreadMsgId: 'u_msg_1' },
+      autoFollowRef,
       onOpenLocalImage,
       onOpenLocalFile,
       onPinConstraint,
@@ -245,7 +247,20 @@ describe('ChatMessageFeed (pure Node Vitest)', () => {
     expect(onPinConstraint).toHaveBeenCalledWith('请 @前端工程师 核对');
 
     (byTestId('load-older-messages-btn')[0].props.onClick as () => void)();
-    expect(fetchSpy).toHaveBeenCalledWith('h1:g1', { beforeId: 101, limit: 30 });
+    expect(autoFollowRef.current).toBe(false);
+    expect(fetchSpy).toHaveBeenCalledWith('h1:g1', { beforeId: 101, limit: 10 });
+
+    // Without dbId (oldestDbId === 0), clicking load-older twice must NOT lock inFlightServerRef for 8s (P1-2)
+    const noDbTree = renderFeed(
+      makeBaseProps({
+        activeThread: makeThread([{ id: 'local_1', from: 'user', text: 'hi', ts: 1 }], { hasMoreBefore: true }),
+        autoFollowRef: { current: true },
+      }),
+    );
+    const noDbBtn = findAll(noDbTree, (el) => el.props['data-testid'] === 'load-older-messages-btn')[0];
+    (noDbBtn.props.onClick as () => void)();
+    (noDbBtn.props.onClick as () => void)();
+    expect(fetchSpy).toHaveBeenCalledWith('h1:g1', { limit: 10 });
 
     const simpleTree = renderFeed({ ...props, isSimple: true, uiMode: 'simple' });
     expect(findAll(simpleTree, (el) => el.type === 'button' && textOf(el).includes('固定记忆'))).toHaveLength(0);

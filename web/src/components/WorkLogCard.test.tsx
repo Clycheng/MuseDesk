@@ -260,4 +260,50 @@ describe('WorkLogCard', () => {
     (switchBtn?.props.onClick as () => void)();
     expect(onSwitchToGeek).toHaveBeenCalledTimes(1);
   });
+
+  it('auto-collapses interrupted no-text turns, shows Chinese interrupted header, and switches Live Thinking to Thought on finish', () => {
+    // Initially streaming with no final text -> expanded and shows 实时思考
+    const liveTree = renderOnce({
+      entries: [{ id: 's1', name: 'read_file', summary: '读取文件', status: 'running' }],
+      thought: '检查配置中',
+      streaming: true,
+      hasFinalText: false,
+      uiMode: 'geek',
+    });
+    const liveList = findByType<GeekWorkLogStepsListProps>(liveTree, GeekWorkLogStepsList);
+    expect(liveList).not.toBeNull();
+    expect(collectText(GeekWorkLogStepsList(liveList!.props))).toContain('实时思考');
+
+    // Interrupted with no final text -> auto-collapses, shows 已中断 · 已执行 1 步
+    renderOnce({
+      entries: [{ id: 's1', name: 'read_file', summary: '读取文件', status: 'failed' }],
+      thought: '检查配置中',
+      streaming: false,
+      interrupted: true,
+      hasFinalText: false,
+      uiMode: 'geek',
+    });
+    const collapsed = renderOnce({
+      entries: [{ id: 's1', name: 'read_file', summary: '读取文件', status: 'failed' }],
+      thought: '检查配置中',
+      streaming: false,
+      interrupted: true,
+      hasFinalText: false,
+      uiMode: 'geek',
+    });
+    expect(findByType<GeekWorkLogStepsListProps>(collapsed, GeekWorkLogStepsList)).toBeNull();
+    expect(collectText(collapsed)).toContain('已中断 · 已执行 1 步');
+
+    // Finished GeekWorkLogStepsList shows 思考过程 instead of 实时思考
+    const finishedSteps = GeekWorkLogStepsList({
+      entries: SAMPLE_ENTRIES,
+      cleanThought: '历史思路',
+      hasRunning: false,
+      expandedStepIds: {},
+      pick: (zh) => zh,
+      onToggleStep: () => {},
+    });
+    expect(collectText(finishedSteps)).toContain('思考过程');
+    expect(collectText(finishedSteps)).not.toContain('实时思考');
+  });
 });

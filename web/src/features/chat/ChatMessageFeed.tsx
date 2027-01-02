@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from 'react';
+import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from 'react';
 import { WorkflowApprovalCard, WorkflowDeliverableCard, WorkflowProcessFold } from '@/components/WorkflowCards';
 import { AgentMessageRow } from '@/features/chat/AgentMessageRow';
 import { ChatFeedTrailingCards } from '@/features/chat/ChatFeedTrailingCards';
@@ -8,6 +8,7 @@ import { renderRefFileIcon } from '@/features/chat/chatHelpers';
 import { buildChatFeedPlan, type SessionDividerAnchor } from '@/features/chat/chatMessageFeedLogic';
 import type { InlineLocalImageItem } from '@/features/chat/InlineLocalImageStrip';
 import { RelayIncomingMessageCard } from '@/features/chat/RelayMessageCard';
+import { useChatFeedTopLoader } from '@/features/chat/useChatFeedTopLoader';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
 import type { LocalImageCacheItem } from '@/stores/slices/types';
@@ -18,6 +19,7 @@ import type { Agent, ChatMessage, Host, Thread } from '@/types/musedesk';
 export interface ChatMessageFeedProps {
   activeHost: Host; activeThread: Thread; agents: Agent[]; hostAgents: Agent[]; threads: Thread[];
   uiMode: UIMode; isSimple: boolean; sessionDividerAnchor: SessionDividerAnchor; highlightedStepId: string | null;
+  feedRef?: RefObject<HTMLDivElement | null>; autoFollowRef?: MutableRefObject<boolean>;
   expandedApprovals: Record<string, boolean>; setExpandedApprovals: Dispatch<SetStateAction<Record<string, boolean>>>;
   attachmentCache: Record<string, string>; attachmentTextCache: Record<string, string>; attachmentLoading: Record<string, boolean>;
   localImageCache?: Record<string, LocalImageCacheItem>;
@@ -43,7 +45,7 @@ export interface ChatMessageFeedProps {
 export function ChatMessageFeed(props: ChatMessageFeedProps) {
   const {
     activeHost, activeThread, agents, hostAgents, threads, uiMode, isSimple,
-    sessionDividerAnchor, highlightedStepId, expandedApprovals, setExpandedApprovals,
+    sessionDividerAnchor, highlightedStepId, feedRef, autoFollowRef, expandedApprovals, setExpandedApprovals,
     attachmentCache, attachmentTextCache, attachmentLoading, localImageCache, agentById, isHiddenCompletedApproval,
     onRequestAttachmentPreview, onOpenLightbox, onOpenInlineFilePreview, onOpenLocalImage,
     onOpenLocalFile, onDownloadLocalFile, onOpenMemory, onPinConstraint, onJumpThread,
@@ -56,20 +58,44 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
   const oldestDbId = getMinDbId(activeThread.messages);
   const activeWf = activeThread.type === 'group' ? activeThread.workflow : undefined;
   const hostAgentNames = hostAgents.map((a) => a.name).filter(Boolean);
-  const plan = buildChatFeedPlan(activeThread.messages, {
-    threadId: activeThread.id, workflow: activeWf, isSimple, sessionDividerAnchor, isHiddenCompletedApproval,
+  const topLoader = useChatFeedTopLoader({
+    threadId: activeThread.id,
+    messageCount: activeThread.messages.length,
+    oldestDbId,
+    hasMoreBefore: Boolean(activeThread.hasMoreBefore),
+    loadingOlder,
+    feedRef,
+    autoFollowRef,
+    fetchThreadMessages,
   });
+  const plan = buildChatFeedPlan(activeThread.messages, {
+    threadId: activeThread.id,
+    workflow: activeWf,
+    isSimple,
+    sessionDividerAnchor,
+    isHiddenCompletedApproval,
+    windowSize: topLoader.visibleLimit,
+    highlightedStepId,
+    forceIncludeMessageId: topLoader.revealMessageId,
+    forceIncludeDbId: topLoader.revealDbId,
+  });
+  topLoader.syncHiddenMemoryCount(plan.hiddenMemoryCount);
+  const canLoadOlder = (plan.hiddenMemoryCount > 0 || Boolean(activeThread.hasMoreBefore)) && plan.visibleCount > 0;
 
   return (
     <>
-      {activeThread.hasMoreBefore && plan.visibleCount > 0 && (
+      {canLoadOlder && (
         <div className="mb-2 flex justify-center">
           <button
             type="button" data-testid="load-older-messages-btn" disabled={loadingOlder}
-            onClick={() => fetchThreadMessages(activeThread.id, oldestDbId > 0 ? { beforeId: oldestDbId, limit: 30 } : { limit: 30 })}
+            onClick={topLoader.handleManualLoadOlder}
             className="inline-flex items-center gap-1.5 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)]/85 px-3.5 py-1.5 text-xs font-medium text-[var(--ink-2)] shadow-2xs backdrop-blur-md transition hover:border-[var(--accent)]/40 hover:text-[var(--ink)] disabled:cursor-wait disabled:opacity-60"
           >
-            {loadingOlder ? pick('加载中…', 'Loading…') : pick('加载更早消息', 'Load older messages')}
+            {loadingOlder
+              ? pick('加载中…', 'Loading…')
+              : plan.hiddenMemoryCount > 0
+                ? pick(`上滑或点击查看更早消息（还有 ${plan.hiddenMemoryCount} 条）`, `Load older messages (${plan.hiddenMemoryCount} cached)`)
+                : pick('加载更早消息', 'Load older messages')}
           </button>
         </div>
       )}
