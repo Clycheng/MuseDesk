@@ -424,6 +424,17 @@ describe('US-03N1 runtime mode & recovery UI actions', () => {
     expect(slice.setThreadAutopilot('h1:g_1', false)).toBe(false);
     expect(get().threads[0].autopilot?.enabled).toBe(true);
     expect(flashMock).toHaveBeenCalled();
+
+    // Switching back to discussion mode optimistically disables active autopilot (P1-2)
+    wsSendMock.mockReturnValue(true);
+    expect(slice.setThreadRunMode('h1:g_1', 'discussion')).toBe(true);
+    expect(wsSendMock).toHaveBeenLastCalledWith('runtime.setMode', 'g_1', '', {
+      threadId: 'g_1',
+      runMode: 'discussion',
+    });
+    expect(get().threads[0].runMode).toBe('discussion');
+    expect(get().threads[0].autopilot?.enabled).toBe(false);
+    expect(get().threads[0].autopilot?.lastStopReason).toBe('已切回讨论模式，全自动进化已关闭');
   });
 
   it('syncs thread.autopilot via runtime.state.updated, host.state, and interruptThread while staying legacy-safe', () => {

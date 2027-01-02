@@ -57,14 +57,31 @@ export function createWorkflowRuntimeActions(set: StoreSet, get: StoreGet): Work
         flashLoc('主机当前离线，恢复在线后可切换协作运行模式。', 'Host is offline. Reconnect to switch group run mode.');
         return false;
       }
-      set({ threads: get().threads.map((x) => (x.id === threadId ? { ...x, runMode } : x)) });
+      const disableAutopilot = runMode === 'discussion' && Boolean(t.autopilot?.enabled);
+      set({
+        threads: get().threads.map((x) =>
+          x.id === threadId
+            ? {
+                ...x,
+                runMode,
+                ...(runMode === 'discussion' && x.autopilot?.enabled
+                  ? { autopilot: { ...x.autopilot, enabled: false, lastStopReason: '已切回讨论模式，全自动进化已关闭' } }
+                  : {}),
+              }
+            : x,
+        ),
+      });
       flashLoc(
         runMode === 'execution'
           ? '已切为持续执行模式（取消 8/10/15 轮中途暂停，30 轮安全阀兜底）'
-          : '已切为讨论模式（按协作轮次阶段暂停确认）',
+          : disableAutopilot
+            ? '已切回讨论模式，全自动进化已关闭'
+            : '已切为讨论模式（按协作轮次阶段暂停确认）',
         runMode === 'execution'
           ? 'Switched to Continuous Execution mode (no 8/10/15-turn pauses; 30-turn safety valve active)'
-          : 'Switched to Discussion mode (checkpoint pauses enabled)',
+          : disableAutopilot
+            ? 'Switched to Discussion mode (Wave Autopilot disabled)'
+            : 'Switched to Discussion mode (checkpoint pauses enabled)',
       );
       return true;
     },
