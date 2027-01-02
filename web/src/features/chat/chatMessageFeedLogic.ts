@@ -24,6 +24,7 @@ export interface ChatFeedPlanOptions {
   threadId: string; workflow?: WorkflowState; isSimple: boolean;
   sessionDividerAnchor: SessionDividerAnchor; isHiddenCompletedApproval: (m: ChatMessage) => boolean;
   windowSize?: number; highlightedStepId?: string | null;
+  forceIncludeMessageId?: string | null; forceIncludeDbId?: number | null;
 }
 
 export function buildDeliverableIndex(workflow?: WorkflowState): Map<string, DeliverableEntry> {
@@ -51,13 +52,18 @@ export function isDeliverableAwaitingApproval(workflow: WorkflowState | undefine
 }
 
 export function buildChatFeedPlan(messages: ChatMessage[], options: ChatFeedPlanOptions): ChatFeedPlan {
-  const { threadId, workflow, isSimple, sessionDividerAnchor, isHiddenCompletedApproval, windowSize, highlightedStepId } = options;
+  const {
+    threadId, workflow, isSimple, sessionDividerAnchor, isHiddenCompletedApproval,
+    windowSize, highlightedStepId, forceIncludeMessageId, forceIncludeDbId,
+  } = options;
   const sliced =
     typeof windowSize === 'number'
       ? sliceVisibleMessagesWindow(messages, windowSize, {
           threadId,
           sessionDividerAnchor,
           highlightedStepId,
+          forceIncludeMessageId,
+          forceIncludeDbId,
           isHiddenCompletedApproval,
         })
       : {

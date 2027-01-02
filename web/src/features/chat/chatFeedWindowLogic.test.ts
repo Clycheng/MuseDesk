@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
+  clearPendingFeedReveal,
+  dispatchFeedRevealMessage,
+  getPendingFeedRevealForThread,
   INITIAL_VISIBLE_MESSAGES,
   LOAD_MORE_STEP,
   resolveTopLoadAction,
@@ -20,6 +23,9 @@ function makeMessages(count: number): ChatMessage[] {
 }
 
 describe('chatFeedWindowLogic (pure Node)', () => {
+  afterEach(() => {
+    clearPendingFeedReveal();
+  });
   it('mounts only the latest 10 visible messages on initial thread open while preserving true origIdx', () => {
     const msgs = makeMessages(50);
     const sliced = sliceVisibleMessagesWindow(msgs, INITIAL_VISIBLE_MESSAGES, {
@@ -110,5 +116,34 @@ describe('chatFeedWindowLogic (pure Node)', () => {
     expect(
       shouldTriggerTopAutoLoad({ armed: true, scrollTop: 90, scrollHeight: 1600, clientHeight: 600, prevScrollTop: 220 }),
     ).toBe(true);
+  });
+
+  it('expands window via forceIncludeMessageId and forceIncludeDbId for search jump targets (P1-1)', () => {
+    const msgs = makeMessages(50);
+    const byMsgId = buildChatFeedPlan(msgs, {
+      threadId: 'h1:g1',
+      isSimple: false,
+      sessionDividerAnchor: null,
+      isHiddenCompletedApproval: () => false,
+      windowSize: INITIAL_VISIBLE_MESSAGES,
+      forceIncludeMessageId: 'm_12',
+    });
+    expect(byMsgId.hiddenMemoryCount).toBe(12);
+    expect(byMsgId.visibleCount).toBe(38);
+
+    const byDbId = buildChatFeedPlan(msgs, {
+      threadId: 'h1:g1',
+      isSimple: false,
+      sessionDividerAnchor: null,
+      isHiddenCompletedApproval: () => false,
+      windowSize: INITIAL_VISIBLE_MESSAGES,
+      forceIncludeDbId: 8, // m_7 has dbId 8
+    });
+    expect(byDbId.hiddenMemoryCount).toBe(7);
+    expect(byDbId.visibleCount).toBe(43);
+
+    dispatchFeedRevealMessage({ threadId: 'h1:g1', messageId: 'm_7', dbId: 8 });
+    expect(getPendingFeedRevealForThread('h1:g1')).toEqual({ threadId: 'h1:g1', messageId: 'm_7', dbId: 8 });
+    expect(getPendingFeedRevealForThread('h1:other')).toBeNull();
   });
 });

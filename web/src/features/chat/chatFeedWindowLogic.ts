@@ -4,6 +4,38 @@ import type { SessionDividerAnchor } from '@/features/chat/chatMessageFeedLogic'
 export const INITIAL_VISIBLE_MESSAGES = 10;
 export const LOAD_MORE_STEP = 10;
 export const TOP_AUTOLOAD_THRESHOLD_PX = 120;
+export const FEED_REVEAL_MESSAGE_EVENT = 'musedesk:feed-reveal-message';
+const PENDING_REVEAL_TTL_MS = 5000;
+
+export interface FeedRevealMessageDetail {
+  threadId: string;
+  messageId?: string;
+  dbId?: number;
+}
+
+let pendingReveal: (FeedRevealMessageDetail & { expiresAt: number }) | null = null;
+
+export function dispatchFeedRevealMessage(detail: FeedRevealMessageDetail): void {
+  if (!detail.threadId) return;
+  pendingReveal = { ...detail, expiresAt: Date.now() + PENDING_REVEAL_TTL_MS };
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    window.dispatchEvent(new CustomEvent<FeedRevealMessageDetail>(FEED_REVEAL_MESSAGE_EVENT, { detail }));
+  }
+}
+
+export function getPendingFeedRevealForThread(threadId: string): FeedRevealMessageDetail | null {
+  if (!pendingReveal || !threadId) return null;
+  if (Date.now() > pendingReveal.expiresAt) {
+    pendingReveal = null;
+    return null;
+  }
+  if (pendingReveal.threadId !== threadId) return null;
+  return { threadId: pendingReveal.threadId, messageId: pendingReveal.messageId, dbId: pendingReveal.dbId };
+}
+
+export function clearPendingFeedReveal(): void {
+  pendingReveal = null;
+}
 
 export interface VisibleMessageEntry {
   m: ChatMessage;
@@ -21,6 +53,7 @@ export interface SliceWindowOptions {
   sessionDividerAnchor?: SessionDividerAnchor;
   highlightedStepId?: string | null;
   forceIncludeMessageId?: string | null;
+  forceIncludeDbId?: number | null;
   isHiddenCompletedApproval: (m: ChatMessage) => boolean;
 }
 
@@ -32,28 +65,29 @@ export function sliceVisibleMessagesWindow(
   const visible: VisibleMessageEntry[] = [];
   for (let origIdx = 0; origIdx < messages.length; origIdx += 1) {
     const m = messages[origIdx];
-    if (!options.isHiddenCompletedApproval(m)) {
-      visible.push({ m, origIdx });
-    }
+    if (!options.isHiddenCompletedApproval(m)) visible.push({ m, origIdx });
   }
 
   const effectiveLimit = Math.max(INITIAL_VISIBLE_MESSAGES, Math.floor(windowSize || INITIAL_VISIBLE_MESSAGES));
   let startIdx = Math.max(0, visible.length - effectiveLimit);
 
+  const expandTo = (idx: number) => {
+    if (idx >= 0 && idx < startIdx) startIdx = idx;
+  };
+
   const anchor = options.sessionDividerAnchor;
   if (anchor && anchor.threadId === options.threadId && anchor.firstUnreadMsgId) {
-    const unreadIdx = visible.findIndex(({ m }) => m.id === anchor.firstUnreadMsgId);
-    if (unreadIdx >= 0 && unreadIdx < startIdx) startIdx = unreadIdx;
+    expandTo(visible.findIndex(({ m }) => m.id === anchor.firstUnreadMsgId));
   }
-
   if (options.forceIncludeMessageId) {
-    const targetIdx = visible.findIndex(({ m }) => m.id === options.forceIncludeMessageId);
-    if (targetIdx >= 0 && targetIdx < startIdx) startIdx = targetIdx;
+    expandTo(visible.findIndex(({ m }) => m.id === options.forceIncludeMessageId));
   }
-
+  if (typeof options.forceIncludeDbId === 'number' && options.forceIncludeDbId > 0) {
+    const targetDbId = Math.floor(options.forceIncludeDbId);
+    expandTo(visible.findIndex(({ m }) => m.dbId === targetDbId));
+  }
   if (options.highlightedStepId) {
-    const stepIdx = visible.findIndex(({ m }) => m.workflowMeta?.stepId === options.highlightedStepId);
-    if (stepIdx >= 0 && stepIdx < startIdx) startIdx = stepIdx;
+    expandTo(visible.findIndex(({ m }) => m.workflowMeta?.stepId === options.highlightedStepId));
   }
 
   return {

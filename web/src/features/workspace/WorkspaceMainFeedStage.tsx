@@ -137,7 +137,7 @@ export function WorkspaceMainFeedStage({ nav, scroll, chat, onChangeUIMode, onCo
   return (
     <ChatMessageFeed
       activeHost={activeHost} activeThread={activeThread} agents={agents} hostAgents={nav.hostAgents}
-      threads={threads} uiMode={nav.uiMode} isSimple={nav.isSimple} feedRef={scroll.feedRef}
+      threads={threads} uiMode={nav.uiMode} isSimple={nav.isSimple} feedRef={scroll.feedRef} autoFollowRef={scroll.autoFollowRef}
       sessionDividerAnchor={scroll.sessionDividerAnchor} highlightedStepId={nav.highlightedStepId}
       expandedApprovals={nav.expandedApprovals} setExpandedApprovals={nav.setExpandedApprovals}
       attachmentCache={attachmentCache} localImageCache={localImageCache}

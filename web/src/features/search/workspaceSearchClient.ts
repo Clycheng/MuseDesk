@@ -1,3 +1,4 @@
+import { dispatchFeedRevealMessage } from '@/features/chat/chatFeedWindowLogic';
 import { GENERAL_WORKSPACE_ID, matchesSelectedWorkspace } from '@/features/sidebar/workspaceScope';
 import { hostWS } from '@/lib/ws';
 import { getMinDbId } from '@/stores/slices/wsDispatchMessagesPage';
@@ -137,6 +138,7 @@ export async function jumpToSearchedMessage(
   const nonce = ++activeJumpNonce, resolvedTid = resolveFullThreadId(hostId, fullThreadId);
   const deadline = Date.now() + (opts?.maxWaitMs ?? 2500);
   let backfillCount = 0;
+  dispatchFeedRevealMessage({ threadId: resolvedTid, messageId, dbId });
   while (Date.now() <= deadline) {
     if (nonce !== activeJumpNonce) return false;
     const byDb = typeof dbId === 'number' && dbId > 0 ? document.querySelector<HTMLElement>(`[data-message-db-id="${Math.floor(dbId)}"]`) : null;
@@ -147,6 +149,7 @@ export async function jumpToSearchedMessage(
       setTimeout(() => el.classList?.remove(...HIGHLIGHT_CLASSES), opts?.highlightMs ?? 2000);
       return true;
     }
+    dispatchFeedRevealMessage({ threadId: resolvedTid, messageId, dbId });
     if (typeof dbId === 'number' && dbId > 0 && backfillCount < (opts?.maxBackfillPages ?? 2)) {
       const st = useWorkspaceStore.getState(), th = st.threads.find((t) => t.id === resolvedTid), oldest = th ? getMinDbId(th.messages) : 0;
       if (th && oldest > dbId && th.hasMoreBefore !== false && !st.loadingOlderByThread[resolvedTid]) {

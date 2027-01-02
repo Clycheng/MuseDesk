@@ -1,4 +1,4 @@
-import type { Dispatch, RefObject, SetStateAction } from 'react';
+import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from 'react';
 import { WorkflowApprovalCard, WorkflowDeliverableCard, WorkflowProcessFold } from '@/components/WorkflowCards';
 import { AgentMessageRow } from '@/features/chat/AgentMessageRow';
 import { ChatFeedTrailingCards } from '@/features/chat/ChatFeedTrailingCards';
@@ -19,7 +19,7 @@ import type { Agent, ChatMessage, Host, Thread } from '@/types/musedesk';
 export interface ChatMessageFeedProps {
   activeHost: Host; activeThread: Thread; agents: Agent[]; hostAgents: Agent[]; threads: Thread[];
   uiMode: UIMode; isSimple: boolean; sessionDividerAnchor: SessionDividerAnchor; highlightedStepId: string | null;
-  feedRef?: RefObject<HTMLDivElement | null>;
+  feedRef?: RefObject<HTMLDivElement | null>; autoFollowRef?: MutableRefObject<boolean>;
   expandedApprovals: Record<string, boolean>; setExpandedApprovals: Dispatch<SetStateAction<Record<string, boolean>>>;
   attachmentCache: Record<string, string>; attachmentTextCache: Record<string, string>; attachmentLoading: Record<string, boolean>;
   localImageCache?: Record<string, LocalImageCacheItem>;
@@ -45,7 +45,7 @@ export interface ChatMessageFeedProps {
 export function ChatMessageFeed(props: ChatMessageFeedProps) {
   const {
     activeHost, activeThread, agents, hostAgents, threads, uiMode, isSimple,
-    sessionDividerAnchor, highlightedStepId, feedRef, expandedApprovals, setExpandedApprovals,
+    sessionDividerAnchor, highlightedStepId, feedRef, autoFollowRef, expandedApprovals, setExpandedApprovals,
     attachmentCache, attachmentTextCache, attachmentLoading, localImageCache, agentById, isHiddenCompletedApproval,
     onRequestAttachmentPreview, onOpenLightbox, onOpenInlineFilePreview, onOpenLocalImage,
     onOpenLocalFile, onDownloadLocalFile, onOpenMemory, onPinConstraint, onJumpThread,
@@ -65,6 +65,7 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
     hasMoreBefore: Boolean(activeThread.hasMoreBefore),
     loadingOlder,
     feedRef,
+    autoFollowRef,
     fetchThreadMessages,
   });
   const plan = buildChatFeedPlan(activeThread.messages, {
@@ -75,6 +76,8 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
     isHiddenCompletedApproval,
     windowSize: topLoader.visibleLimit,
     highlightedStepId,
+    forceIncludeMessageId: topLoader.revealMessageId,
+    forceIncludeDbId: topLoader.revealDbId,
   });
   topLoader.syncHiddenMemoryCount(plan.hiddenMemoryCount);
   const canLoadOlder = (plan.hiddenMemoryCount > 0 || Boolean(activeThread.hasMoreBefore)) && plan.visibleCount > 0;
