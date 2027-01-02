@@ -1,7 +1,8 @@
-import { Check, Copy, FileCode2, FileText, Image as ImageIcon } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { FileCode2, FileText, Image as ImageIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { resolveSafeWorkspaceDocLink, tokenizeMentions } from '@/components/markdownHelpers';
-import { useT } from '@/lib/i18n';
+
+export { CodeBlock, MarkdownCodeBlock, type CodeBlockProps } from './MarkdownCodeBlock';
 
 const IMAGE_PATH_RE = /\.(png|jpe?g|webp|gif|svg|avif|bmp|ico)(?:$|[?#])/i;
 
@@ -11,50 +12,6 @@ export interface InlineContext {
   workspaceRoot?: string;
   onOpenLocalImage?: (localPath: string) => void;
   onOpenLocalFile?: (localPath: string) => void;
-}
-
-export function CodeBlock({ lang, code }: { lang: string; code: string }) {
-  const { pick } = useT();
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleCopy = () => {
-    navigator.clipboard?.writeText(code).catch(() => {});
-    setCopied(true);
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      setCopied(false);
-    }, 1500);
-  };
-
-  return (
-    <div className="my-2 overflow-hidden rounded-2xl bg-[#12141c] text-zinc-100 ring-1 ring-white/8">
-      <div className="flex items-center justify-between border-b border-white/8 px-3.5 py-1.5 text-[11px] text-zinc-400">
-        <span className="font-mono uppercase">{lang || 'code'}</span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-200 transition hover:bg-white/20"
-        >
-          {copied ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
-          {copied ? pick('已复制', 'Copied') : pick('复制', 'Copy')}
-        </button>
-      </div>
-      <pre className="overflow-x-auto px-3.5 py-2.5 font-mono text-[12.5px] leading-relaxed">
-        <code>{code}</code>
-      </pre>
-    </div>
-  );
 }
 
 export function renderMentions(text: string, agentNames: string[], keyPrefix: string): ReactNode {

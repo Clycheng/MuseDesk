@@ -36,7 +36,7 @@ export function MarkdownBody({
           if (seg.lang.toLowerCase() === 'mermaid') {
             return <MermaidBlock key={`mmd-${sIdx}`} code={seg.code} streaming={seg.streaming} />;
           }
-          return <CodeBlock key={`cb-${sIdx}`} lang={seg.lang} code={seg.code} />;
+          return <CodeBlock key={`cb-${sIdx}`} lang={seg.lang} code={seg.code} streaming={seg.streaming} />;
         }
 
         const parsedBlocks = parseMarkdownTextBlocks(seg.raw);
