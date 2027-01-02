@@ -4,6 +4,7 @@ import {
   createApiDraft, createEditDraft, createPluginCliDraft, type EngineFormDraft,
   type EngineFormValidationError, type TestResultState, validateEngineForm,
 } from '@/features/engines/engineFormHelpers';
+import { buildQuickModelSwitchPayload, validateClientModelName } from '@/features/engines/engineModelHelpers';
 import {
   API_ENGINE_PRESETS, isApiEngine, isClaudeCompatEngine, isPluginCliEngine, PLUGIN_CLI_PRESETS, validateEngineSlug,
 } from '@/lib/constants';
@@ -32,6 +33,7 @@ export function useEnginesModalController({
   const [customEngines, setCustomEngines] = useState<PublicCustomEngineConfig[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [switchingModelId, setSwitchingModelId] = useState<string | null>(null);
   const [itemTestState, setItemTestState] = useState<Record<string, TestResultState>>({});
   const [editingEngine, setEditingEngine] = useState<PublicCustomEngineConfig | null>(null);
   const [draft, setDraft] = useState<EngineFormDraft>(() => createApiDraft(API_ENGINE_PRESETS[0], [], false));
@@ -48,6 +50,7 @@ export function useEnginesModalController({
   const prevOnlineRef = useRef<boolean>(false);
   const lastSavedCategoryRef = useRef<'api' | 'plugin_cli'>('api');
   const lastDeletedCategoryRef = useRef<'api' | 'plugin_cli' | 'claude_compat'>('api');
+  const lastSwitchedModelRef = useRef<{ id: string; displayName: string; model: string } | null>(null);
 
   const hostId = host?.id ?? null;
   const hostOnline = Boolean(host && host.status === 'online' && wsStatus === 'connected');
@@ -94,8 +97,8 @@ export function useEnginesModalController({
     if (!open || typeof window === 'undefined') return;
     const onEnv = (evt: Event) =>
       dispatchEnginesWsEnvelope((evt as CustomEvent<WsEnvelope>).detail, {
-        view, pick, onFlash, lastSavedCategoryRef, lastDeletedCategoryRef,
-        setLoading, setListError, setCustomEngines, setSaving, setTogglingId, setFormError,
+        view, pick, onFlash, lastSavedCategoryRef, lastDeletedCategoryRef, lastSwitchedModelRef,
+        setLoading, setListError, setCustomEngines, setSaving, setTogglingId, setSwitchingModelId, setFormError,
         setView, setEditingEngine, setDeleting, setDeleteTarget, setFormTestState, setItemTestState,
       });
     window.addEventListener('musedesk:ws-envelope', onEnv);
@@ -156,6 +159,17 @@ export function useEnginesModalController({
     setTogglingId(eng.id);
     if (!hostWS.send('engines.upsert', '', '', buildToggleEnginePayload(eng))) setTogglingId(null);
   };
+  const handleQuickSwitchModel = (eng: PublicCustomEngineConfig, nextModel: string) => {
+    if (!hostOnline || switchingModelId !== null) return;
+    const valid = validateClientModelName(nextModel);
+    if (!valid.ok || !valid.value || valid.value === eng.model) return;
+    setListError(null); setSwitchingModelId(eng.id);
+    lastSwitchedModelRef.current = { id: eng.id, displayName: eng.displayName, model: valid.value };
+    if (!hostWS.send('engines.upsert', '', '', buildQuickModelSwitchPayload(eng, valid.value))) {
+      setSwitchingModelId(null); lastSwitchedModelRef.current = null;
+      setListError(pick('主机未在线，无法切换默认模型', 'Host offline. Cannot switch model.'));
+    }
+  };
   const handleTestItem = (eng: PublicCustomEngineConfig) => {
     if (!hostOnline) return;
     setItemTestState((prev) => ({ ...prev, [eng.id]: { status: 'testing' } }));
@@ -176,11 +190,11 @@ export function useEnginesModalController({
   const deleteMeta = useMemo(() => computeEngineDeleteMeta(deleteTarget, hostAgents, host, isEn), [deleteTarget, hostAgents, host, isEn]);
 
   return {
-    view, loading, customEngines, listError, togglingId, itemTestState, editingEngine, draft, advancedOpen,
+    view, loading, customEngines, listError, togglingId, switchingModelId, itemTestState, editingEngine, draft, advancedOpen,
     saving, formError, formTestState, deleteTarget, deleting, focusedArgIdxRef, advancedSectionRef,
     hostOnline, hostAgents, claudeCompatList, apiEngineList, pluginCliList, slugTrimmed, slugValid, slugConflict, deleteMeta,
     setAdvancedOpen, setDeleteTarget, updateDraft, fetchList, applyApiPreset, applyPluginCliPreset,
     openAddApiForm, openAddPluginCliForm, switchAddCategory, openEditForm, handleTestForm, handleSaveForm,
-    handleToggleEnabled, handleTestItem, handleConfirmDelete, backToList: () => { setView('list'); setFormError(null); },
+    handleToggleEnabled, handleQuickSwitchModel, handleTestItem, handleConfirmDelete, backToList: () => { setView('list'); setFormError(null); },
   };
 }

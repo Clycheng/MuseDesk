@@ -410,6 +410,8 @@ function builtinFallbackInfo(uiKey: BuiltinEngineKey, state?: UIEngineState): En
     displayName: uiKey,
     kind: 'builtin_cli',
     provider: id,
+    model: state?.model,
+    ...(state?.availableModels && state.availableModels.length > 0 ? { availableModels: [...state.availableModels] } : {}),
     accentColor: ENGINE_HEX[uiKey],
     contextWindow: 200000,
     enabled: true,
@@ -1014,6 +1016,9 @@ export function mapEngineList(list?: EngineInfo[]): Record<string, UIEngineState
       kind,
       provider: it.provider || (isBuiltin ? toBackendEngineId(ui) : kind === 'plugin_cli' ? 'custom_cli' : 'custom'),
       model: it.model,
+      ...(Array.isArray(it.availableModels) && it.availableModels.length > 0
+        ? { availableModels: [...it.availableModels] }
+        : {}),
       command: it.command,
       accentColor: it.accentColor,
       contextWindow: it.contextWindow,
@@ -1047,6 +1052,9 @@ export function getHostEngineList(host: Host | null | undefined): EngineInfo[] {
       kind: st.kind || 'api_openai',
       provider: st.provider || (isCli ? 'custom_cli' : isCompat ? 'custom_cc' : 'custom'),
       model: st.model,
+      ...(Array.isArray(st.availableModels) && st.availableModels.length > 0
+        ? { availableModels: [...st.availableModels] }
+        : {}),
       command: st.command,
       accentColor: st.accentColor,
       contextWindow: st.contextWindow || (isCompat ? 200000 : 128000),
