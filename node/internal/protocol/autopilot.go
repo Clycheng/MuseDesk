@@ -9,14 +9,34 @@ import (
 const (
 	EnvelopeTypeRuntimeSetAutopilot                                                                                                    = "runtime.setAutopilot"
 	EnvelopeTypeRuntimeInitAutopilotConstitution                                                                                       = "runtime.initAutopilotConstitution"
+	EnvelopeTypeRuntimeReadAutopilotConstitution                                                                                       = "runtime.readAutopilotConstitution"
+	EnvelopeTypeRuntimeSaveAutopilotConstitution                                                                                       = "runtime.saveAutopilotConstitution"
+	EnvelopeTypeRuntimeAutopilotConstitution                                                                                           = "runtime.autopilotConstitution"
 	CodeAutopilotBudgetExhausted, CodeAutopilotWaveLimit, CodeAutopilotResourceGuard                                                   = "autopilot_budget_exhausted", "autopilot_wave_limit", "autopilot_resource_guard"
 	AutopilotWaveOutcomeCompleted, AutopilotWaveOutcomeBudgetExhausted, AutopilotWaveOutcomeStalled, AutopilotWaveOutcomeResourceGuard = "completed", "budget_exhausted", "stalled", "resource_guard"
+	ErrCodeConstitutionConflict, ErrCodeConstitutionTruncated, ErrCodeConstitutionTooLarge                                             = "conflict", "truncated", "too_large"
+	ErrCodeConstitutionInvalidPath, ErrCodeConstitutionInvalidUTF8, ErrCodeConstitutionNotFound                                        = "invalid_path", "invalid_utf8", "not_found"
 	DefaultAutopilotMaxWavesPerDay, MinAutopilotMaxWavesPerDay, MaxAutopilotMaxWavesPerDay                                             = 6, 1, 20
 	DefaultAutopilotMaxTurnsPerWave, MinAutopilotMaxTurnsPerWave, MaxAutopilotMaxTurnsPerWave                                          = 30, 5, 60
 	DefaultAutopilotMaxConsecutiveFailures, MinAutopilotMaxConsecutiveFailures, MaxAutopilotMaxConsecutiveFailures                     = 2, 1, 5
 	DefaultAutopilotCooldownSec, MinAutopilotCooldownSec, MaxAutopilotCooldownSec                                                      = 60, 10, 600
-	DefaultAutopilotConstitutionPath, MaxAutopilotConstitutionPathLen, MaxAutopilotRecentWaves                                         = "EVOLUTION.md", 160, 10
+	DefaultAutopilotConstitutionPath, MaxAutopilotConstitutionPathLen, MaxAutopilotRecentWaves, MaxAutopilotConstitutionBytes          = "EVOLUTION.md", 160, 10, 32 * 1024
 )
+
+// AutopilotConstitutionPayload is the wire response for runtime.read/saveAutopilotConstitution.
+type AutopilotConstitutionPayload struct {
+	ThreadID         string `json:"threadId"`
+	ConstitutionPath string `json:"constitutionPath"`
+	Found            bool   `json:"found"`
+	Content          string `json:"content"`
+	SHA256           string `json:"sha256"`
+	SizeBytes        int64  `json:"sizeBytes"`
+	Truncated        bool   `json:"truncated"`
+	Action           string `json:"action"`
+	Saved            bool   `json:"saved"`
+	ErrorCode        string `json:"errorCode,omitempty"`
+	Error            string `json:"error,omitempty"`
+}
 
 // ThreadAutopilotWaveRecord captures a compact audit entry for a finished or halted wave.
 type ThreadAutopilotWaveRecord struct {
