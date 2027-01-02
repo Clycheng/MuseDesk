@@ -2,18 +2,31 @@ package protocol
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
 const (
-	EnvelopeTypeRuntimeSetAutopilot                                                                                = "runtime.setAutopilot"
-	CodeAutopilotBudgetExhausted, CodeAutopilotWaveLimit, CodeAutopilotResourceGuard                               = "autopilot_budget_exhausted", "autopilot_wave_limit", "autopilot_resource_guard"
-	DefaultAutopilotMaxWavesPerDay, MinAutopilotMaxWavesPerDay, MaxAutopilotMaxWavesPerDay                         = 6, 1, 20
-	DefaultAutopilotMaxTurnsPerWave, MinAutopilotMaxTurnsPerWave, MaxAutopilotMaxTurnsPerWave                      = 30, 5, 60
-	DefaultAutopilotMaxConsecutiveFailures, MinAutopilotMaxConsecutiveFailures, MaxAutopilotMaxConsecutiveFailures = 2, 1, 5
-	DefaultAutopilotCooldownSec, MinAutopilotCooldownSec, MaxAutopilotCooldownSec                                  = 60, 10, 600
-	DefaultAutopilotConstitutionPath, MaxAutopilotConstitutionPathLen                                              = "EVOLUTION.md", 160
+	EnvelopeTypeRuntimeSetAutopilot                                                                                                    = "runtime.setAutopilot"
+	EnvelopeTypeRuntimeInitAutopilotConstitution                                                                                       = "runtime.initAutopilotConstitution"
+	CodeAutopilotBudgetExhausted, CodeAutopilotWaveLimit, CodeAutopilotResourceGuard                                                   = "autopilot_budget_exhausted", "autopilot_wave_limit", "autopilot_resource_guard"
+	AutopilotWaveOutcomeCompleted, AutopilotWaveOutcomeBudgetExhausted, AutopilotWaveOutcomeStalled, AutopilotWaveOutcomeResourceGuard = "completed", "budget_exhausted", "stalled", "resource_guard"
+	DefaultAutopilotMaxWavesPerDay, MinAutopilotMaxWavesPerDay, MaxAutopilotMaxWavesPerDay                                             = 6, 1, 20
+	DefaultAutopilotMaxTurnsPerWave, MinAutopilotMaxTurnsPerWave, MaxAutopilotMaxTurnsPerWave                                          = 30, 5, 60
+	DefaultAutopilotMaxConsecutiveFailures, MinAutopilotMaxConsecutiveFailures, MaxAutopilotMaxConsecutiveFailures                     = 2, 1, 5
+	DefaultAutopilotCooldownSec, MinAutopilotCooldownSec, MaxAutopilotCooldownSec                                                      = 60, 10, 600
+	DefaultAutopilotConstitutionPath, MaxAutopilotConstitutionPathLen, MaxAutopilotRecentWaves                                         = "EVOLUTION.md", 160, 10
 )
+
+// ThreadAutopilotWaveRecord captures a compact audit entry for a finished or halted wave.
+type ThreadAutopilotWaveRecord struct {
+	WaveIndex    int    `json:"waveIndex"`
+	Outcome      string `json:"outcome"`
+	Turns        int    `json:"turns"`
+	SignalCount  int    `json:"signalCount"`
+	FinishedAtMs int64  `json:"finishedAtMs"`
+	Reason       string `json:"reason,omitempty"`
+}
 
 // ThreadAutopilotConfig defines per-group Wave Autopilot safety budgets and constitution path.
 type ThreadAutopilotConfig struct {
@@ -26,18 +39,19 @@ type ThreadAutopilotConfig struct {
 
 // ThreadAutopilotState is the wire-visible Wave Autopilot state for a free group.
 type ThreadAutopilotState struct {
-	Enabled             bool                  `json:"enabled"`
-	Config              ThreadAutopilotConfig `json:"config"`
-	WaveIndex           int                   `json:"waveIndex"`
-	WavesToday          int                   `json:"wavesToday"`
-	WavesDayKey         string                `json:"wavesDayKey,omitempty"`
-	WaveTurns           int                   `json:"waveTurns"`
-	ConsecutiveFailures int                   `json:"consecutiveFailures"`
-	HandoffStreak       int                   `json:"handoffStreak"`
-	CooldownUntilMs     int64                 `json:"cooldownUntilMs,omitempty"`
-	LastStopReason      string                `json:"lastStopReason,omitempty"`
-	ConstitutionFound   bool                  `json:"constitutionFound"`
-	LastSignalCount     int                   `json:"lastSignalCount"`
+	Enabled             bool                        `json:"enabled"`
+	Config              ThreadAutopilotConfig       `json:"config"`
+	WaveIndex           int                         `json:"waveIndex"`
+	WavesToday          int                         `json:"wavesToday"`
+	WavesDayKey         string                      `json:"wavesDayKey,omitempty"`
+	WaveTurns           int                         `json:"waveTurns"`
+	ConsecutiveFailures int                         `json:"consecutiveFailures"`
+	HandoffStreak       int                         `json:"handoffStreak"`
+	CooldownUntilMs     int64                       `json:"cooldownUntilMs,omitempty"`
+	LastStopReason      string                      `json:"lastStopReason,omitempty"`
+	ConstitutionFound   bool                        `json:"constitutionFound"`
+	LastSignalCount     int                         `json:"lastSignalCount"`
+	RecentWaves         []ThreadAutopilotWaveRecord `json:"recentWaves,omitempty"`
 }
 
 // DefaultAutopilotConfig returns safe default budgets for Wave Autopilot.
@@ -127,11 +141,40 @@ func NormalizeAutopilotConfig(cfg ThreadAutopilotConfig) ThreadAutopilotConfig {
 	}
 }
 
-// Clone returns a shallow copy of ThreadAutopilotState safe for cross-goroutine broadcast.
+// NormalizeAutopilotRecentWaves validates, clamps, and deep-copies recent wave audit records.
+func NormalizeAutopilotRecentWaves(in []ThreadAutopilotWaveRecord) []ThreadAutopilotWaveRecord {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]ThreadAutopilotWaveRecord, 0, min(len(in), MaxAutopilotRecentWaves))
+	for _, r := range in {
+		switch r.Outcome {
+		case AutopilotWaveOutcomeCompleted, AutopilotWaveOutcomeBudgetExhausted, AutopilotWaveOutcomeStalled, AutopilotWaveOutcomeResourceGuard:
+		default:
+			continue
+		}
+		reason := strings.TrimSpace(r.Reason)
+		if rs := []rune(reason); len(rs) > 120 {
+			reason = string(rs[:120])
+		}
+		out = append(out, ThreadAutopilotWaveRecord{
+			WaveIndex: max(1, r.WaveIndex), Outcome: r.Outcome,
+			Turns: max(0, r.Turns), SignalCount: max(0, r.SignalCount),
+			FinishedAtMs: max(0, r.FinishedAtMs), Reason: reason,
+		})
+		if len(out) >= MaxAutopilotRecentWaves {
+			break
+		}
+	}
+	return out
+}
+
+// Clone returns a deep-copied ThreadAutopilotState safe for cross-goroutine broadcast.
 func (s *ThreadAutopilotState) Clone() *ThreadAutopilotState {
 	if s == nil {
 		return nil
 	}
 	cp := *s
+	cp.RecentWaves = slices.Clone(s.RecentWaves)
 	return &cp
 }

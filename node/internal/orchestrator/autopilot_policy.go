@@ -46,8 +46,22 @@ func (o *Orchestrator) emitAutopilotDailySummary(threadID string, ap storage.Thr
 	})
 }
 
+func (o *Orchestrator) currentAutopilotSignalCount(threadID string) int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if th := o.threads[threadID]; th != nil && th.Autopilot != nil {
+		return th.Autopilot.LastSignalCount
+	}
+	return 0
+}
+
 func (o *Orchestrator) haltAutopilotRun(ctx context.Context, threadID, runStatus, errCode, reason string, ap storage.ThreadRunAutopilotRow) {
 	ap.LastStopReason = reason
+	appendAutopilotWaveRecord(&ap, protocol.ThreadAutopilotWaveRecord{
+		WaveIndex: max(1, ap.WaveIndex), Outcome: mapAutopilotHaltOutcome(errCode),
+		Turns: ap.WaveTurns, SignalCount: o.currentAutopilotSignalCount(threadID),
+		FinishedAtMs: o.autopilotNow().UnixMilli(), Reason: reason,
+	})
 	o.persistAndSyncAutopilot(threadID, ap)
 	o.finalizeThreadRunIfNotShutdown(ctx, threadID, runStatus, reason)
 	o.emitThreadErrorEvent(threadID, errCode, reason)
@@ -130,6 +144,11 @@ func (o *Orchestrator) RecordAutopilotTurnOutcome(
 	}
 	ap.WaveTurns++
 	if waveDone {
+		appendAutopilotWaveRecord(&ap, protocol.ThreadAutopilotWaveRecord{
+			WaveIndex: ap.WaveIndex, Outcome: protocol.AutopilotWaveOutcomeCompleted,
+			Turns: ap.WaveTurns, SignalCount: o.currentAutopilotSignalCount(threadID),
+			FinishedAtMs: o.autopilotNow().UnixMilli(), Reason: "WAVE_DONE",
+		})
 		ap.WavesToday++
 		ap.WaveIndex++
 		ap.WaveTurns, ap.ConsecutiveFailures, ap.HandoffStreak, ap.LastStopReason = 0, 0, 0, ""

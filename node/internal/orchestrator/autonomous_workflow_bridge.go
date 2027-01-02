@@ -30,6 +30,21 @@ func (o *Orchestrator) handleIncomingRuntime(ctx context.Context, env protocol.E
 			o.emitThreadErrorEvent(tid, "invalid_autopilot_config", err.Error())
 			o.broadcastAutopilotAuthoritativeState(tid)
 		}
+	case protocol.EnvelopeTypeRuntimeInitAutopilotConstitution:
+		var rawPath string
+		if rawVal, hasPath := env.Body["constitutionPath"]; hasPath {
+			s, ok := rawVal.(string)
+			if !ok {
+				o.emitThreadErrorEvent(tid, "init_autopilot_constitution_failed", "constitutionPath must be a string")
+				o.broadcastAutopilotAuthoritativeState(tid)
+				return true
+			}
+			rawPath = s
+		}
+		if err := o.InitAutopilotConstitution(tid, rawPath); err != nil {
+			o.emitThreadErrorEvent(tid, "init_autopilot_constitution_failed", err.Error())
+			o.broadcastAutopilotAuthoritativeState(tid)
+		}
 	case "runtime.resume":
 		action, _ := env.Body["action"].(string)
 		if action == "" {
