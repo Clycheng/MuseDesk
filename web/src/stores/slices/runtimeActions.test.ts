@@ -528,4 +528,73 @@ describe('US-03N1 runtime mode & recovery UI actions', () => {
     expect(get().threads.find((t) => t.id === 'h1:g_new')?.autopilot?.wavesToday).toBe(3);
     expect(get().threads.find((t) => t.id === 'h1:g_legacy')?.autopilot).toBeUndefined();
   });
+
+  it('Wave 14C: parseThreadAutopilot forwards recentWaves and initAutopilotConstitution validates free group/path/online', () => {
+    const parsed = parseThreadAutopilot({
+      enabled: true,
+      config: { maxWavesPerDay: 6, maxTurnsPerWave: 30, maxConsecutiveFailures: 2, cooldownSec: 60 },
+      waveIndex: 3,
+      wavesToday: 2,
+      waveTurns: 0,
+      recentWaves: [
+        { waveIndex: 2, outcome: 'completed', turns: 9, signalCount: 1, finishedAtMs: 1735800000000, reason: 'done' },
+      ],
+    });
+    expect(parsed?.recentWaves).toEqual([
+      { waveIndex: 2, outcome: 'completed', turns: 9, signalCount: 1, finishedAtMs: 1735800000000, reason: 'done' },
+    ]);
+
+    const { slice, flashMock } = makeHarness({
+      threads: [
+        {
+          id: 'h1:g_1',
+          rawId: 'g_1',
+          hostId: 'h1',
+          type: 'group',
+          name: '研发群',
+          agentId: '',
+          members: [],
+          lead: '',
+          workspace: '/repo',
+          changes: 0,
+          writer: null,
+          typing: [],
+          messages: [],
+        },
+        {
+          id: 'h1:dm_1',
+          rawId: 'dm_1',
+          hostId: 'h1',
+          type: 'dm',
+          name: '单聊',
+          agentId: 'h1:a1',
+          members: [],
+          lead: '',
+          workspace: '/repo',
+          changes: 0,
+          writer: null,
+          typing: [],
+          messages: [],
+        },
+      ],
+    });
+
+    // Rejects DM and invalid/sensitive paths without sending WS
+    expect(slice.initAutopilotConstitution('h1:dm_1', 'EVOLUTION.md')).toBe(false);
+    expect(slice.initAutopilotConstitution('h1:g_1', '../escape.md')).toBe(false);
+    expect(slice.initAutopilotConstitution('h1:g_1', '.env')).toBe(false);
+    expect(wsSendMock).not.toHaveBeenCalled();
+
+    // Sends normalized path for valid free group
+    expect(slice.initAutopilotConstitution('h1:g_1', '  ./docs/EVOLUTION.md  ')).toBe(true);
+    expect(wsSendMock).toHaveBeenCalledWith('runtime.initAutopilotConstitution', 'g_1', '', {
+      threadId: 'g_1',
+      constitutionPath: 'docs/EVOLUTION.md',
+    });
+
+    // Offline guard returns false and flashes
+    wsSendMock.mockReturnValue(false);
+    expect(slice.initAutopilotConstitution('h1:g_1', 'EVOLUTION.md')).toBe(false);
+    expect(flashMock).toHaveBeenCalled();
+  });
 });

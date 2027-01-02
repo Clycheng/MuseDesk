@@ -243,6 +243,7 @@ export interface WorkspaceStore {
   runtimeRecoveryByThread: Record<string, RuntimeRecoveryCard | null>;
   setThreadRunMode: (threadId: string, runMode: ThreadRunMode) => boolean;
   setThreadAutopilot: (threadId: string, enabled: boolean, config?: Partial<ThreadAutopilotConfig>) => boolean;
+  initAutopilotConstitution: (threadId: string, constitutionPath?: string) => boolean;
   sendRuntimeResume: (threadId: string, action: 'continue' | 'skip' | 'stop') => boolean;
   clearRuntimeStall: (threadId: string) => boolean;
   switchGroupToExecutionAndContinue: (threadId: string) => boolean;

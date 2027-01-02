@@ -1,4 +1,4 @@
-import { buildOptimisticAutopilotState } from '@/features/group/drawers/groupAutopilotHelpers';
+import { buildOptimisticAutopilotState, validateAutopilotConstitutionPath } from '@/features/group/drawers/groupAutopilotHelpers';
 import { useI18nStore } from '@/lib/i18n';
 import { hostWS } from '@/lib/ws';
 import type { StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
@@ -10,6 +10,7 @@ export type WorkflowRuntimeActionsSlice = Pick<
   | 'setGroupRelayLimit'
   | 'setThreadRunMode'
   | 'setThreadAutopilot'
+  | 'initAutopilotConstitution'
   | 'sendRuntimeResume'
   | 'clearRuntimeStall'
   | 'switchGroupToExecutionAndContinue'
@@ -125,6 +126,24 @@ export function createWorkflowRuntimeActions(set: StoreSet, get: StoreGet): Work
       } else {
         flashLoc('已关闭全自动进化', 'Wave Autopilot disabled');
       }
+      return true;
+    },
+
+    initAutopilotConstitution: (threadId, constitutionPath) => {
+      const t = get().threads.find((x) => x.id === threadId);
+      if (!t || t.type !== 'group' || t.workflow) return false;
+      const rawTarget = constitutionPath !== undefined ? constitutionPath : t.autopilot?.config.constitutionPath;
+      const check = validateAutopilotConstitutionPath(rawTarget);
+      if (!check.ok) {
+        flashLoc('宪法路径不合法，请使用工作区内非敏感相对路径。', 'Invalid constitution path. Use a safe workspace-relative path.');
+        return false;
+      }
+      const rawTid = t.rawId || t.id;
+      if (!hostWS.send('runtime.initAutopilotConstitution', rawTid, '', { threadId: rawTid, constitutionPath: check.value })) {
+        flashLoc('主机当前离线，恢复在线后可创建默认宪法模板。', 'Host is offline. Reconnect to create default constitution template.');
+        return false;
+      }
+      flashLoc(`正在创建默认模板 ${check.value}…`, `Creating default template ${check.value}…`);
       return true;
     },
 

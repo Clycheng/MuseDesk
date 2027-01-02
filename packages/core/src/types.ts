@@ -579,6 +579,17 @@ export interface RuntimeRecoveryCard {
   actions?: string[];
 }
 
+export type ThreadAutopilotWaveOutcome = 'completed' | 'budget_exhausted' | 'stalled' | 'resource_guard';
+
+export interface ThreadAutopilotWaveRecord {
+  waveIndex: number;
+  outcome: ThreadAutopilotWaveOutcome;
+  turns: number;
+  signalCount: number;
+  finishedAtMs: number;
+  reason?: string;
+}
+
 export interface ThreadAutopilotConfig {
   maxWavesPerDay: number;
   maxTurnsPerWave: number;
@@ -600,6 +611,7 @@ export interface ThreadAutopilotState {
   lastStopReason?: string;
   constitutionFound?: boolean;
   lastSignalCount?: number;
+  recentWaves?: ThreadAutopilotWaveRecord[];
 }
 
 export interface Thread {
