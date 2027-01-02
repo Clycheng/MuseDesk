@@ -29,7 +29,8 @@ const (
 // automatic pause / stall / relay checkpoint that should proactively notify IM channels.
 func IsAutoPauseEventCode(code string) bool {
 	switch code {
-	case CodeRuntimeStalled, CodeRelayLimitReached, CodeRuntimeSafetyValve, CodeSafetyValve:
+	case CodeRuntimeStalled, CodeRelayLimitReached, CodeRuntimeSafetyValve, CodeSafetyValve,
+		CodeAutopilotBudgetExhausted, CodeAutopilotWaveLimit, CodeAutopilotResourceGuard:
 		return true
 	default:
 		return false

@@ -23,6 +23,7 @@ func (o *Orchestrator) snapshotSyncCoreLocked() (string, []*AgentRecord, []*Thre
 		cp := *t
 		cp.Workflow = protocol.CloneWorkflowState(t.Workflow)
 		cp.RelayCheckpoint = t.RelayCheckpoint.PublicView()
+		cp.Autopilot = t.Autopilot.Clone()
 		if t.Messages != nil {
 			cp.Messages = append([]MessageRecord(nil), t.Messages...)
 		}

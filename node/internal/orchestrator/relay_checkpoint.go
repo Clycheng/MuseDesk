@@ -154,29 +154,72 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(ctx context.Context, threadID
 	var lastSpeakerID, lastSpeakerName, lastReplyText, lastTurnEnd string
 	var lastCompleted, anyProgress bool
 	for len(queue) > 0 {
-		if ctx.Err() != nil || o.checkRelayPreStepLimit(ctx, threadID, isFreeGroup, isExecutionMode, executedTurns, roundLimit, queue, summaryList) {
+		if ctx.Err() != nil {
 			return
 		}
 		step := queue[0]
+		if isFreeGroup {
+			apHandled, apBlocked := o.CheckAutopilotPreStep(ctx, threadID, step.agentID)
+			if apBlocked {
+				return
+			}
+			if !apHandled && o.checkRelayPreStepLimit(ctx, threadID, isFreeGroup, isExecutionMode, executedTurns, roundLimit, queue, summaryList) {
+				return
+			}
+		} else if o.checkRelayPreStepLimit(ctx, threadID, isFreeGroup, isExecutionMode, executedTurns, roundLimit, queue, summaryList) {
+			return
+		}
 		queue = queue[1:]
 		replyText, madeProgress, postPerm, blocked := o.runRelayStepTurn(ctx, threadID, step, meta, isFreeGroup)
 		if blocked {
 			return
 		}
 		if replyText == "" {
+			if ctx.Err() == nil && isFreeGroup && !o.isTargetThreadUserStopped(threadID) {
+				if _, tripped := o.RecordAutopilotFailure(ctx, threadID, "模型本轮未返回有效输出"); tripped {
+					return
+				}
+			}
 			continue
 		}
 		executedTurns++
 		senderName, next := o.resolveSenderAndNextMentions(threadID, step.agentID, replyText)
+		prevSummary := summaryList
 		summaryList = recordRelaySummaryItem(summaryList, step.agentID, senderName, replyText)
 		lastSpeakerID, lastSpeakerName, lastReplyText = step.agentID, senderName, replyText
 		lastTurnEnd, lastCompleted = parseTurnEndSignal(replyText), hasCompletionMarker(replyText)
+		waveDone := HasWaveDoneMarker(replyText)
+		hasQueuedNext := len(queue) > 0 || len(next) > 0
+		if isFreeGroup && (waveDone || (lastTurnEnd == "done" && hasQueuedNext)) {
+			if apHandled, _, waveReset := o.RecordAutopilotTurnOutcome(ctx, threadID, ProgressSubstantive, true); apHandled && waveReset {
+				executedTurns = 0
+				anyProgress = true
+				if lastCompleted || lastTurnEnd == "await_user" || (lastTurnEnd == "done" && !hasQueuedNext) {
+					o.handleRelayTerminalSignal(ctx, threadID, lastTurnEnd, lastCompleted)
+					return
+				}
+				for _, mid := range next {
+					queue = enqueueOrMergeRelayStepWithPerm(queue, mid, senderName, replyText, step.hop+1, postPerm)
+				}
+				continue
+			}
+		}
 		if o.handleRelayTerminalSignal(ctx, threadID, lastTurnEnd, lastCompleted) {
 			return
 		}
 		anyProgress = anyProgress || madeProgress
-		if isFreeGroup && isExecutionMode && o.checkExecutionStall(ctx, threadID, madeProgress, meta.IsWatchdogNudge, executedTurns) {
-			return
+		if isFreeGroup {
+			kind, _ := ClassifyRelayTurnProgress(RelayProgressInput{
+				AgentID: step.agentID, ReplyText: replyText, MadeSideEffectOrSignal: madeProgress,
+				NextMentionIDs: next, RecentSummaries: prevSummary,
+			})
+			apHandled, apStalled, _ := o.RecordAutopilotTurnOutcome(ctx, threadID, kind, false)
+			if apStalled {
+				return
+			}
+			if !apHandled && isExecutionMode && o.checkExecutionStall(ctx, threadID, madeProgress, meta.IsWatchdogNudge, executedTurns) {
+				return
+			}
 		}
 		for _, mid := range next {
 			queue = enqueueOrMergeRelayStepWithPerm(queue, mid, senderName, replyText, step.hop+1, postPerm)

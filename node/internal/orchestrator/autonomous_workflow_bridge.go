@@ -18,6 +18,10 @@ func (o *Orchestrator) handleIncomingRuntime(ctx context.Context, env protocol.E
 			mode, _ = env.Body["mode"].(string)
 		}
 		_ = o.SetThreadRunMode(tid, mode)
+	case protocol.EnvelopeTypeRuntimeSetAutopilot:
+		enabled, _ := env.Body["enabled"].(bool)
+		cfg := parseAutopilotConfigBody(env.Body)
+		_ = o.SetThreadAutopilot(tid, enabled, cfg)
 	case "runtime.resume":
 		action, _ := env.Body["action"].(string)
 		if action == "" {
