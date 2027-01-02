@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Loader2, Pin } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
@@ -11,7 +11,9 @@ import { deriveAgentMessageViewState, hasVisibleAgentMessageContent } from '@/fe
 import { ApprovalMessageCard } from '@/features/chat/ApprovalMessageCard';
 import { CollapsibleMessageBody } from '@/features/chat/CollapsibleMessageBody';
 import { InlineLocalImageStrip, type InlineLocalImageItem } from '@/features/chat/InlineLocalImageStrip';
+import { MessageBubbleActionsBar } from '@/features/chat/MessageBubbleActionsBar';
 import { extractRulePinText } from '@/features/chat/messageDetails';
+import { buildQuotedReplyText } from '@/features/chat/messageQuickActions';
 import { RelayReceiptList } from '@/features/chat/RelayMessageCard';
 import { isSharedMemberHost } from '@/features/team/teamApi';
 import type { LocalImageCacheItem } from '@/stores/slices/types';
@@ -48,6 +50,8 @@ export interface AgentMessageRowProps {
   onJumpToAttentionThread: (threadId: string) => void;
   onSwitchToGeek: () => void;
   onAnswerPermission: (threadId: string, msgIndex: number, allow: boolean, trustTarget?: boolean) => void;
+  onQuoteReply?: (quoteBlock: string) => void;
+  onFlash?: (msg: string) => void;
 }
 
 export function AgentMessageRow(props: AgentMessageRowProps) {
@@ -56,9 +60,9 @@ export function AgentMessageRow(props: AgentMessageRowProps) {
     uiMode, isSimple, isApprovalExpanded, attachmentCache, attachmentTextCache, attachmentLoading,
     localImageCache = {}, onToggleApprovalExpand, onRequestAttachmentPreview, onOpenLightbox,
     onOpenInlineFilePreview, onOpenLocalImage, onOpenLocalFile, onPinConstraint, onJumpThread,
-    onJumpToAttentionThread, onSwitchToGeek, onAnswerPermission,
+    onJumpToAttentionThread, onSwitchToGeek, onAnswerPermission, onQuoteReply, onFlash,
   } = props;
-  const { pick } = useT();
+  const { pick, locale } = useT();
   const [autoExpandSteps, setAutoExpandSteps] = useState(false);
   const lazyKey = m.dbId ? messageLazyKey(activeThread.id, m.dbId) : '';
   const loadingSteps = useWorkspaceStore((s) => Boolean(lazyKey && s.loadingStepsByMsg[lazyKey]));
@@ -68,8 +72,9 @@ export function AgentMessageRow(props: AgentMessageRowProps) {
 
   if (!hasVisibleAgentMessageContent(m)) return null;
 
+  const isSharedView = isSharedMemberHost(activeHost);
   const { eng, workLogEntries, hasText, hasThought, showLazyStepsPill, showPinRuleButton, showInlineLocalImages } =
-    deriveAgentMessageViewState({ message: m, senderEngine: sender?.engine, hasLocalImageHandler: Boolean(onOpenLocalImage), isSharedMember: isSharedMemberHost(activeHost) });
+    deriveAgentMessageViewState({ message: m, senderEngine: sender?.engine, hasLocalImageHandler: Boolean(onOpenLocalImage), isSharedMember: isSharedView });
 
   return (
     <motion.div
@@ -127,19 +132,15 @@ export function AgentMessageRow(props: AgentMessageRowProps) {
                 </div>
               )}
             </div>
-            {showPinRuleButton && (
-              <div className="mt-1.5 flex justify-start md:pointer-events-none md:absolute md:-bottom-3 md:left-2 md:z-10 md:mt-0 md:opacity-0 md:transition-opacity md:duration-150 md:group-hover/bubble:pointer-events-auto md:group-hover/bubble:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
-                <button
-                  type="button"
-                  data-testid="save-message-memory-btn"
-                  onClick={() => onPinConstraint(extractRulePinText(m.text))}
-                  title="存为当前空间长期规则（永久保留且严格隔离在当前空间）"
-                  className="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-2 text-[11px] font-medium text-[var(--ink-2)] shadow-xs backdrop-blur-md transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
-                >
-                  <Pin size={10.5} />
-                  <span>存为空间规则</span>
-                </button>
-              </div>
+            {!m.streaming && (
+              <MessageBubbleActionsBar
+                align="left" copyText={m.text} onFlash={onFlash}
+                onQuoteReply={!isSharedView && onQuoteReply ? () => {
+                  const q = buildQuotedReplyText({ rawText: m.text, senderLabel: sender?.name || m.senderName || m.from, mentionAgentName: activeThread.type === 'group' ? sender?.name : undefined, isZh: locale !== 'en' });
+                  if (q) onQuoteReply(q);
+                } : undefined}
+                pinButton={showPinRuleButton ? { label: '存为空间规则', testId: 'save-message-memory-btn', title: '存为当前空间长期规则（永久保留且严格隔离在当前空间）', onClick: () => onPinConstraint(extractRulePinText(m.text)) } : undefined}
+              />
             )}
           </div>
         )}
@@ -157,17 +158,10 @@ export function AgentMessageRow(props: AgentMessageRowProps) {
           </div>
         )}
         {m.approval?.kind === 'platform_admin_plan' && (
-          <PlatformAdminPlanCard
-            approval={m.approval}
-            uiMode={uiMode}
-            onAnswer={(allow) => onAnswerPermission(activeThread.id, origIdx, allow, false)}
-          />
+          <PlatformAdminPlanCard approval={m.approval} uiMode={uiMode} onAnswer={(allow) => onAnswerPermission(activeThread.id, origIdx, allow, false)} />
         )}
         <ApprovalMessageCard
-          message={m}
-          isSimple={isSimple}
-          isOpen={isApprovalExpanded}
-          onToggleExpand={onToggleApprovalExpand}
+          message={m} isSimple={isSimple} isOpen={isApprovalExpanded} onToggleExpand={onToggleApprovalExpand}
           onAnswer={(allow, trustTarget) => onAnswerPermission(activeThread.id, origIdx, allow, trustTarget)}
         />
       </div>
