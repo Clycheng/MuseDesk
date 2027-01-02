@@ -245,7 +245,7 @@ describe('ChatMessageFeed (pure Node Vitest)', () => {
     expect(onPinConstraint).toHaveBeenCalledWith('请 @前端工程师 核对');
 
     (byTestId('load-older-messages-btn')[0].props.onClick as () => void)();
-    expect(fetchSpy).toHaveBeenCalledWith('h1:g1', { beforeId: 101, limit: 30 });
+    expect(fetchSpy).toHaveBeenCalledWith('h1:g1', { beforeId: 101, limit: 10 });
 
     const simpleTree = renderFeed({ ...props, isSimple: true, uiMode: 'simple' });
     expect(findAll(simpleTree, (el) => el.type === 'button' && textOf(el).includes('固定记忆'))).toHaveLength(0);

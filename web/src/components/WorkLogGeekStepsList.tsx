@@ -14,6 +14,7 @@ export function summarizeStep(entry: WorkLogEntry): { label: string; detail: str
 export interface GeekWorkLogStepsListProps {
   entries: WorkLogEntry[];
   cleanThought: string;
+  hasRunning?: boolean;
   expandedStepIds: Record<string, boolean>;
   pick: PickFn;
   onToggleStep: (id: string) => void;
@@ -22,6 +23,7 @@ export interface GeekWorkLogStepsListProps {
 export function GeekWorkLogStepsList({
   entries,
   cleanThought,
+  hasRunning = false,
   expandedStepIds,
   pick,
   onToggleStep,
@@ -32,7 +34,7 @@ export function GeekWorkLogStepsList({
         <div className="rounded-xl bg-[var(--surface-solid)]/80 px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--ink-2)] ring-1 ring-black/4 dark:ring-white/6">
           <div className="mb-1 flex items-center gap-1 text-[10.5px] font-semibold text-[var(--ink-3)]">
             <Brain size={11} />
-            {pick('实时思考', 'Live Thinking')}
+            {hasRunning ? pick('实时思考', 'Live Thinking') : pick('思考过程', 'Thought')}
           </div>
           <div className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words">{cleanThought}</div>
         </div>

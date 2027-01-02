@@ -88,7 +88,8 @@ export function AgentMessageRow(props: AgentMessageRowProps) {
         {(workLogEntries.length > 0 || hasThought) && (
           <WorkLogCard
             entries={workLogEntries} thought={m.thought} streaming={Boolean(m.streaming)}
-            hasFinalText={hasText} defaultExpanded={autoExpandSteps} uiMode={uiMode} onSwitchToGeek={onSwitchToGeek}
+            interrupted={Boolean(m.interrupted)} hasFinalText={hasText} defaultExpanded={autoExpandSteps}
+            uiMode={uiMode} onSwitchToGeek={onSwitchToGeek}
           />
         )}
         {showLazyStepsPill && m.dbId && (

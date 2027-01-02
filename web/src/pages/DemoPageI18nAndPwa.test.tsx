@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { useI18nStore, type Locale } from '@/lib/i18n';
 import { DemoPage } from './DemoPage';
+import { listDemoScenarios } from './demo/demoPlaybackLogic';
 import { getDemoScenarioSeed } from './demoScenarioData';
 
 const INITIAL_LOCALE: Locale = useI18nStore.getState().locale;
@@ -34,19 +35,14 @@ afterEach(() => {
 });
 
 describe('Wave 7W: /demo EN zero-CJK, mobile viewport/IME, and iPhone Safari PWA assets', () => {
-  it('guarantees zero CJK characters in both English demo scenario seeds and default EN DemoPage HTML', () => {
+  it('guarantees zero CJK characters in all 6 English demo scenarios and default EN DemoPage HTML', () => {
     const enEngineering = getDemoScenarioSeed('engineering', false);
     const enBusiness = getDemoScenarioSeed('business', false);
-
-    const engJson = JSON.stringify(enEngineering);
-    const bizJson = JSON.stringify(enBusiness);
-    expect(engJson).not.toMatch(CJK_RE);
-    expect(bizJson).not.toMatch(CJK_RE);
-
-    expect(engJson).toContain('5-hour');
-    expect(engJson).toContain('Codex');
-    expect(engJson).toContain('SQLite');
-    expect(bizJson).toContain('[Final]');
+    expect(JSON.stringify(enEngineering)).not.toMatch(CJK_RE);
+    expect(JSON.stringify(enBusiness)).not.toMatch(CJK_RE);
+    for (const sc of listDemoScenarios(false)) {
+      expect(JSON.stringify(sc)).not.toMatch(CJK_RE);
+    }
 
     useI18nStore.setState({ locale: 'en' });
     const enHtml = renderToStaticMarkup(
@@ -55,8 +51,9 @@ describe('Wave 7W: /demo EN zero-CJK, mobile viewport/IME, and iPhone Safari PWA
       </MemoryRouter>,
     );
     expect(enHtml).toContain('data-testid="demo-page"');
-    expect(enHtml).toContain('data-scenario="engineering"');
+    expect(enHtml).toContain('data-scenario="fullstack"');
     expect(enHtml).toContain('Engineering Delivery Squad');
+    expect(enHtml).toContain('100% Free');
     expect(enHtml).toContain('h-[var(--app-vh,100dvh)]');
     expect(enHtml).toContain('text-[16px]');
     expect(enHtml).toContain('safe-pb');
@@ -67,16 +64,18 @@ describe('Wave 7W: /demo EN zero-CJK, mobile viewport/IME, and iPhone Safari PWA
     expect(enHtml).not.toMatch(CJK_RE);
   });
 
-  it('keeps Chinese /demo defaulting to the business scenario with isolated workspace copy', () => {
+  it('defaults Chinese /demo to the 6-scenario fullstack delivery loop with pure-free local CTA', () => {
     useI18nStore.setState({ locale: 'zh-CN' });
     const zhHtml = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/demo']}>
         <DemoPage />
       </MemoryRouter>,
     );
-    expect(zhHtml).toContain('data-scenario="business"');
+    expect(zhHtml).toContain('data-scenario="fullstack"');
+    expect(zhHtml).toContain('全栈研发自动交付闭环');
     expect(zhHtml).toContain('商业决策与内容交付组');
     expect(zhHtml).toContain('采纳修改并定稿');
+    expect(zhHtml).toContain('纯免费 · 接入我的电脑');
     expect(zhHtml).toContain('href="/zh"');
   });
 

@@ -4,6 +4,7 @@ import { AgentAvatar, GroupAvatar } from '@/components/Avatar';
 import { DynamicIsland } from '@/components/DynamicIsland';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import type { ShowcaseTabId } from '@/components/landing/showcaseData';
+import type { DemoScenarioId } from './demo/demoTypes';
 import type { ImeGuardHandle } from '@/lib/imeGuard';
 import type { Agent, EngineKey, Host, Thread } from '@/types/musedesk';
 
@@ -13,8 +14,9 @@ export interface DemoHeaderBarProps {
   host: Host;
   agents: Agent[];
   activeThread: Thread;
-  scenario: ShowcaseTabId;
+  scenario: ShowcaseTabId | DemoScenarioId;
   flashText: string | null;
+  hideLegacyScenarioTabs?: boolean;
   agentById: (id: string) => Agent | undefined;
   onSelectScenario: (next: ShowcaseTabId) => void;
   onSwapEngine: (from: EngineKey, to: EngineKey) => void;
@@ -30,6 +32,7 @@ export function DemoHeaderBar({
   activeThread,
   scenario,
   flashText,
+  hideLegacyScenarioTabs = false,
   agentById,
   onSelectScenario,
   onSwapEngine,
@@ -76,14 +79,16 @@ export function DemoHeaderBar({
           </div>
         </div>
 
-        <div role="tablist" aria-label={pick('切换体验场景', 'Switch demo scenario')} className="hidden items-center gap-1 rounded-full bg-[var(--fill-2)] p-0.5 lg:inline-flex">
-          <button type="button" role="tab" aria-selected={scenario === 'business'} data-track="cta_showcase_tab_a" onClick={() => onSelectScenario('business')} className={tabCls(scenario === 'business')}>
-            {pick('商业决策与内容组', 'Business & Content')}
-          </button>
-          <button type="button" role="tab" aria-selected={scenario === 'engineering'} data-track="cta_showcase_tab_b" onClick={() => onSelectScenario('engineering')} className={tabCls(scenario === 'engineering')}>
-            {pick('研发交付示例', 'Engineering Example')}
-          </button>
-        </div>
+        {!hideLegacyScenarioTabs && (
+          <div role="tablist" aria-label={pick('切换体验场景', 'Switch demo scenario')} className="hidden items-center gap-1 rounded-full bg-[var(--fill-2)] p-0.5 lg:inline-flex">
+            <button type="button" role="tab" aria-selected={scenario === 'business'} data-track="cta_showcase_tab_a" onClick={() => onSelectScenario('business')} className={tabCls(scenario === 'business')}>
+              {pick('商业决策与内容组', 'Business & Content')}
+            </button>
+            <button type="button" role="tab" aria-selected={scenario === 'engineering'} data-track="cta_showcase_tab_b" onClick={() => onSelectScenario('engineering')} className={tabCls(scenario === 'engineering')}>
+              {pick('研发交付示例', 'Engineering Example')}
+            </button>
+          </div>
+        )}
 
         <div className="hidden shrink-0 md:block">
           <DynamicIsland authenticated host={host} agents={agents} flashText={flashText} onSwapEngine={onSwapEngine} />
@@ -109,14 +114,16 @@ export function DemoHeaderBar({
         </div>
       </header>
 
-      <div className="flex items-center justify-center gap-1.5 border-b border-[var(--sep)] bg-[var(--surface)] px-3 py-2 lg:hidden">
-        <button type="button" onClick={() => onSelectScenario('business')} className={mobTabCls(scenario === 'business')}>
-          {pick('商业决策与内容组', 'Business & Content')}
-        </button>
-        <button type="button" onClick={() => onSelectScenario('engineering')} className={mobTabCls(scenario === 'engineering')}>
-          {pick('研发交付示例', 'Engineering Example')}
-        </button>
-      </div>
+      {!hideLegacyScenarioTabs && (
+        <div className="flex items-center justify-center gap-1.5 border-b border-[var(--sep)] bg-[var(--surface)] px-3 py-2 lg:hidden">
+          <button type="button" onClick={() => onSelectScenario('business')} className={mobTabCls(scenario === 'business')}>
+            {pick('商业决策与内容组', 'Business & Content')}
+          </button>
+          <button type="button" onClick={() => onSelectScenario('engineering')} className={mobTabCls(scenario === 'engineering')}>
+            {pick('研发交付示例', 'Engineering Example')}
+          </button>
+        </div>
+      )}
     </>
   );
 }

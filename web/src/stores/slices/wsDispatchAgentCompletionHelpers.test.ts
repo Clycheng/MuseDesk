@@ -59,6 +59,8 @@ describe('wsDispatchAgentCompletionHelpers pure reducers', () => {
       aid: 'h1:a1', finishedId: 'stream_1', isInterrupted: true, needsUserAction: 'invalid', now: 1000,
     });
     expect(interrupted.messages[0].needsUserAction).toBeUndefined();
+    expect(interrupted.messages[0].interrupted).toBe(true);
+    expect(interrupted.messages[0].workLog?.[0].status).toBe('failed');
     expect(interrupted.messages[2].approval?.decision).toBe('interrupted');
     expect(interrupted.messages[3].approval?.done).toBe(true);
   });

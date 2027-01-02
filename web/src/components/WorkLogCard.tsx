@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, Check, ChevronDown, Loader2 } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, Loader2, Terminal } from 'lucide-react';
 import type { WorkLogEntry } from '@musedesk/core';
 import { useT } from '@/lib/i18n';
 import { aggregateSimpleWorkLogStages, type UIMode } from '@/lib/uiMode';
+import { resolveWorkLogHeaderState, shouldAutoCollapseWorkLog } from './workLogCardHelpers';
 import { SimpleWorkLogView } from './WorkLogCardViews';
 import { GeekWorkLogStepsList, summarizeStep } from './WorkLogGeekStepsList';
 
@@ -11,6 +12,7 @@ export interface WorkLogCardProps {
   entries: WorkLogEntry[];
   thought?: string;
   streaming?: boolean;
+  interrupted?: boolean;
   hasFinalText?: boolean;
   defaultExpanded?: boolean;
   uiMode?: UIMode;
@@ -45,6 +47,7 @@ export function WorkLogCard({
   entries,
   thought,
   streaming = false,
+  interrupted = false,
   hasFinalText = false,
   defaultExpanded = false,
   uiMode = 'geek',
@@ -70,11 +73,11 @@ export function WorkLogCard({
     }
   }, [isSimple]);
 
-  // Auto-open while working in Geek mode; gently collapse once reply text arrives unless user manually opened it
+  // Auto-open while working in Geek mode; always collapse once finished/interrupted unless user manually toggled
   useEffect(() => {
-    if (isSimple || userToggled) return;
-    if (hasRunning && !hasFinalText) setExpanded(true);
-    else if (!hasRunning && hasFinalText) setExpanded(false);
+    const action = shouldAutoCollapseWorkLog({ isSimple, userToggled, hasRunning, hasFinalText });
+    if (action === 'expand') setExpanded(true);
+    else if (action === 'collapse') setExpanded(false);
   }, [isSimple, hasRunning, hasFinalText, userToggled]);
 
   const aggregatedStages = useMemo(() => (isSimple ? aggregateSimpleWorkLogStages(entries) : []), [isSimple, entries]);
@@ -103,15 +106,14 @@ export function WorkLogCard({
 
   const activeStep = [...entries].reverse().find((e) => e.status === 'running') ?? entries[entries.length - 1];
   const activeTitle = activeStep ? summarizeStep(activeStep).label : pick('思考中…', 'Thinking…');
-  const headerText = hasRunning
-    ? entries.length > 0
-      ? pick(`正在执行 · 第 ${entries.length} 步`, `Running · Step ${entries.length}`)
-      : pick('正在思考…', 'Thinking…')
-    : entries.length > 0
-      ? failedCount > 0
-        ? pick(`已执行 ${entries.length} 步（${failedCount} 步异常）`, `Ran ${entries.length} steps (${failedCount} failed)`)
-        : pick(`已完成 ${entries.length} 个步骤`, `Completed ${entries.length} steps`)
-      : pick('思考过程', 'Thinking');
+  const { tone, headerText } = resolveWorkLogHeaderState({
+    entriesCount: entries.length,
+    failedCount,
+    hasRunning,
+    hasFinalText,
+    interrupted,
+    pick,
+  });
 
   return (
     <div className="w-full max-w-[min(620px,85vw)] overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)]/85 shadow-2xs backdrop-blur-xl">
@@ -120,10 +122,12 @@ export function WorkLogCard({
         onClick={toggleExpanded}
         className="flex w-full items-center gap-2 px-3 py-2 text-left transition hover:bg-[var(--fill-2)]/70"
       >
-        {hasRunning ? (
+        {tone === 'running' ? (
           <Loader2 size={13} className="shrink-0 animate-spin text-[var(--accent)]" />
-        ) : failedCount > 0 ? (
+        ) : tone === 'interrupted' || tone === 'warn' ? (
           <AlertCircle size={13} className="shrink-0 text-amber-500" />
+        ) : tone === 'neutral' ? (
+          <Terminal size={13} className="shrink-0 text-[var(--ink-3)]" />
         ) : (
           <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#34c759]/15 text-[#34c759]">
             <Check size={10} strokeWidth={3} />
@@ -152,6 +156,7 @@ export function WorkLogCard({
             <GeekWorkLogStepsList
               entries={entries}
               cleanThought={cleanThought}
+              hasRunning={hasRunning}
               expandedStepIds={expandedStepIds}
               pick={pick}
               onToggleStep={(id) => setExpandedStepIds((prev) => ({ ...prev, [id]: !prev[id] }))}

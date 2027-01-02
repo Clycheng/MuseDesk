@@ -1,3 +1,4 @@
+import { sliceVisibleMessagesWindow } from '@/features/chat/chatFeedWindowLogic';
 import type { ChatMessage, WorkflowState } from '@/types/musedesk';
 
 export interface DeliverableEntry {
@@ -16,12 +17,13 @@ export type ChatFeedItem =
   | { kind: 'agent'; key: string; message: ChatMessage; origIdx: number; cont: boolean };
 
 export interface ChatFeedPlan {
-  visibleCount: number; items: ChatFeedItem[]; renderedDeliverableIds: Set<string>; renderedApproval: boolean;
+  visibleCount: number; hiddenMemoryCount: number; items: ChatFeedItem[]; renderedDeliverableIds: Set<string>; renderedApproval: boolean;
 }
 
 export interface ChatFeedPlanOptions {
   threadId: string; workflow?: WorkflowState; isSimple: boolean;
   sessionDividerAnchor: SessionDividerAnchor; isHiddenCompletedApproval: (m: ChatMessage) => boolean;
+  windowSize?: number; highlightedStepId?: string | null;
 }
 
 export function buildDeliverableIndex(workflow?: WorkflowState): Map<string, DeliverableEntry> {
@@ -49,8 +51,21 @@ export function isDeliverableAwaitingApproval(workflow: WorkflowState | undefine
 }
 
 export function buildChatFeedPlan(messages: ChatMessage[], options: ChatFeedPlanOptions): ChatFeedPlan {
-  const { threadId, workflow, isSimple, sessionDividerAnchor, isHiddenCompletedApproval } = options;
-  const visible = messages.map((m, origIdx) => ({ m, origIdx })).filter(({ m }) => !isHiddenCompletedApproval(m));
+  const { threadId, workflow, isSimple, sessionDividerAnchor, isHiddenCompletedApproval, windowSize, highlightedStepId } = options;
+  const sliced =
+    typeof windowSize === 'number'
+      ? sliceVisibleMessagesWindow(messages, windowSize, {
+          threadId,
+          sessionDividerAnchor,
+          highlightedStepId,
+          isHiddenCompletedApproval,
+        })
+      : {
+          entries: messages.map((m, origIdx) => ({ m, origIdx })).filter(({ m }) => !isHiddenCompletedApproval(m)),
+          totalVisibleCount: messages.filter((m) => !isHiddenCompletedApproval(m)).length,
+          hiddenMemoryCount: 0,
+        };
+  const visible = sliced.entries;
   const deliverableById = buildDeliverableIndex(workflow);
   const renderedDeliverableIds = new Set<string>();
   const items: ChatFeedItem[] = [];
@@ -88,5 +103,11 @@ export function buildChatFeedPlan(messages: ChatMessage[], options: ChatFeedPlan
       items.push({ kind: 'agent', key: m.id, message: m, origIdx, cont: Boolean(prev && prev.from === m.from && !prev.relayMeta) });
     }
   }
-  return { visibleCount: visible.length, items, renderedDeliverableIds, renderedApproval };
+  return {
+    visibleCount: visible.length,
+    hiddenMemoryCount: sliced.hiddenMemoryCount,
+    items,
+    renderedDeliverableIds,
+    renderedApproval,
+  };
 }
