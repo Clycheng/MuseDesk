@@ -34,6 +34,7 @@ export interface ChatHeaderVisibility {
   showDocsButton: boolean;
   showDiffButton: boolean;
   showOverflowMenu: boolean;
+  showLanguageSwitcher: boolean;
   languageWrapperClass: string;
 }
 
@@ -67,14 +68,15 @@ export function resolveChatHeaderVisibility(input: ChatHeaderVisibilityInput): C
     showGenesisPill: Boolean(showGenesisFloatingPill && activeGenesis && activeHost),
     showDemoLink: !user || !activeHost,
     showWorkspaceIsolationBar: hasHost && !isSharedMember,
-    showTeamCenter: hasHost && !isNonOwner,
+    showTeamCenter: false,
     showWorkspaceTools: hasHost && !isSharedMember,
     showContextHealth: Boolean(!isSimple && activeHost && !isSharedMember && activeThread),
     showFilesButton: hasHost && !isSharedMember,
     showDocsButton: hasHost,
     showDiffButton: Boolean(showGitDiffEntry && !isNonOwner && activeThread),
     showOverflowMenu: hasHost,
-    languageWrapperClass: hasHost ? 'hidden shrink-0 lg:block' : 'shrink-0',
+    showLanguageSwitcher: !hasHost,
+    languageWrapperClass: hasHost ? 'hidden' : 'shrink-0',
   };
 }
 
