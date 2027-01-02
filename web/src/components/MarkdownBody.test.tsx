@@ -129,6 +129,10 @@ function findActionButton(node: ReactNode, action: string): AnyEl | undefined {
   return findAllByType(node, 'button').find((b) => b.props['data-codeblock-action'] === action);
 }
 
+function findTableActionButton(node: ReactNode, action: string): AnyEl | undefined {
+  return findAllByType(node, 'button').find((b) => b.props['data-table-action'] === action);
+}
+
 async function flushMicrotasks() {
   await Promise.resolve();
   await Promise.resolve();
@@ -137,6 +141,9 @@ async function flushMicrotasks() {
 describe('MarkdownBody modular split & interactive callbacks', () => {
   const originalWindow = globalThis.window;
   const originalNavigator = globalThis.navigator;
+  const originalDocument = globalThis.document;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
 
   beforeEach(() => {
     resetHooks();
@@ -155,6 +162,9 @@ describe('MarkdownBody modular split & interactive callbacks', () => {
     vi.useRealTimers();
     Object.defineProperty(globalThis, 'window', { value: originalWindow, configurable: true });
     Object.defineProperty(globalThis, 'navigator', { value: originalNavigator, configurable: true });
+    Object.defineProperty(globalThis, 'document', { value: originalDocument, configurable: true });
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
   });
 
   it('copies CodeBlock text reliably, resets after 1500ms, handles failure, and clears pending timer on unmount', async () => {
@@ -324,15 +334,102 @@ describe('MarkdownBody modular split & interactive callbacks', () => {
     const tableEl = findByType<Parameters<typeof MarkdownTableBlock>[0]>(tree, MarkdownTableBlock)!;
     expect(tableEl).not.toBeNull();
     expect(tableEl.props.aligns).toEqual(['left', 'center', 'right']);
-    const tableRendered = MarkdownTableBlock(tableEl.props);
+    resetHooks();
+    const tableRendered = renderHooked(() => MarkdownTableBlock(tableEl.props));
     const ths = findAllByType(tableRendered, 'th');
     expect(String(ths[0].props.className)).toContain('text-left');
     expect(String(ths[1].props.className)).toContain('text-center');
     expect(String(ths[2].props.className)).toContain('text-right');
+    expect(collectText(tableRendered)).toContain('1 行 × 3 列');
+    expect(collectText(findTableActionButton(tableRendered, 'copy'))).toContain('复制表格');
+    expect(collectText(findTableActionButton(tableRendered, 'download-csv'))).toContain('下载 CSV');
 
     const text = collectText(tree);
     expect(text).toContain('已完成');
     expect(text).toContain('待办');
     expect(text).toContain('⚠ 注意边界条件');
+  });
+
+  it('supports MarkdownTableBlock TSV copy, safe CSV download, failure guidance, and unmount cleanup', async () => {
+    const props: Parameters<typeof MarkdownTableBlock>[0] = {
+      tblKey: 'tbl-1',
+      headers: ['**字段**', '值'],
+      aligns: ['left', 'right'],
+      rows: [['=SUM(A1)', '`sk-proj-secret123456`']],
+      isDoc: true,
+      inlineCtx: { agentNames: [] },
+    };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const clearSpy = vi.spyOn(window, 'clearTimeout');
+    Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText } }, configurable: true });
+
+    let tree = renderHooked(() => MarkdownTableBlock(props));
+    (findTableActionButton(tree, 'copy')!.props.onClick as () => void)();
+    await flushMicrotasks();
+    expect(writeText).toHaveBeenCalledWith('字段\t值\n=SUM(A1)\t[REDACTED]');
+    tree = renderHooked(() => MarkdownTableBlock(props));
+    expect(collectText(findTableActionButton(tree, 'copy'))).toContain('已复制');
+    vi.advanceTimersByTime(1500);
+    tree = renderHooked(() => MarkdownTableBlock(props));
+    expect(collectText(findTableActionButton(tree, 'copy'))).toContain('复制表格');
+
+    // Copy failure never reports 已复制 and shows role="status" banner
+    const failWrite = vi.fn().mockRejectedValue(new Error('denied'));
+    Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: failWrite } }, configurable: true });
+    (findTableActionButton(tree, 'copy')!.props.onClick as () => void)();
+    await flushMicrotasks();
+    tree = renderHooked(() => MarkdownTableBlock(props));
+    expect(collectText(findTableActionButton(tree, 'copy'))).toContain('复制失败');
+    expect(collectText(findTableActionButton(tree, 'copy'))).not.toContain('已复制');
+    expect(collectText(tree)).toContain('剪贴板不可用，请手动选中表格内容复制');
+    vi.advanceTimersByTime(3000);
+    tree = renderHooked(() => MarkdownTableBlock(props));
+    expect(collectText(findTableActionButton(tree, 'copy'))).toContain('复制表格');
+
+    // Download CSV success with BOM + neutralized formula + cleanup
+    const blobs: Blob[] = [];
+    URL.createObjectURL = vi.fn((b: Blob) => { blobs.push(b); return 'blob:csv-1'; }) as typeof URL.createObjectURL;
+    const revokeSpy = vi.fn();
+    URL.revokeObjectURL = revokeSpy;
+    const anchor = { href: '', download: '', style: { display: '' }, click: vi.fn() };
+    Object.defineProperty(globalThis, 'document', {
+      value: { createElement: vi.fn(() => anchor), body: { appendChild: vi.fn(), removeChild: vi.fn() } },
+      configurable: true,
+    });
+    (findTableActionButton(tree, 'download-csv')!.props.onClick as () => void)();
+    tree = renderHooked(() => MarkdownTableBlock(props));
+    expect(collectText(findTableActionButton(tree, 'download-csv'))).toContain('已下载');
+    expect(revokeSpy).toHaveBeenCalledWith('blob:csv-1');
+    const csvBytes = new Uint8Array(await blobs[0].arrayBuffer());
+    expect(Array.from(csvBytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    expect(await blobs[0].text()).toBe('字段,值\r\n\'=SUM(A1),[REDACTED]');
+
+    // Unmount clears active download timer cleanly
+    resetHooks();
+    expect(clearSpy).toHaveBeenCalled();
+
+    // Download failure when document unavailable shows role="status" guidance
+    Object.defineProperty(globalThis, 'document', { value: undefined, configurable: true });
+    tree = renderHooked(() => MarkdownTableBlock(props));
+    (findTableActionButton(tree, 'download-csv')!.props.onClick as () => void)();
+    tree = renderHooked(() => MarkdownTableBlock(props));
+    expect(collectText(findTableActionButton(tree, 'download-csv'))).toContain('下载失败');
+    expect(collectText(tree)).toContain('当前环境不支持文件下载，请改用「复制表格」');
+    vi.advanceTimersByTime(3000);
+    tree = renderHooked(() => MarkdownTableBlock(props));
+    expect(collectText(findTableActionButton(tree, 'download-csv'))).toContain('下载 CSV');
+
+    // Unmounting while copy promise is in flight never schedules a stray timeout
+    resetHooks();
+    const setSpy = vi.spyOn(window, 'setTimeout');
+    let resolveDeferred!: () => void;
+    const deferredWrite = vi.fn(() => new Promise<void>((r) => { resolveDeferred = r; }));
+    Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: deferredWrite } }, configurable: true });
+    tree = renderHooked(() => MarkdownTableBlock(props));
+    (findTableActionButton(tree, 'copy')!.props.onClick as () => void)();
+    resetHooks();
+    resolveDeferred();
+    await flushMicrotasks();
+    expect(setSpy).not.toHaveBeenCalled();
   });
 });

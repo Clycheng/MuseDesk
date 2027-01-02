@@ -52,11 +52,11 @@ export function buildSafeMarkdownFilename(prefix: string, rawName: string | unde
   return `${prefix}-${slug}-${ymd}.md`;
 }
 
-export function downloadMarkdownFile(filename: string, content: string): boolean {
+export function downloadTextFile(filename: string, content: string, mimeType = 'text/plain;charset=utf-8'): boolean {
   if (typeof document === 'undefined' || !document.body || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function' || typeof Blob === 'undefined') {
     return false;
   }
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
+  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
   try {
     const a = document.createElement('a');
     a.href = url; a.download = filename; a.style.display = 'none';
@@ -64,4 +64,8 @@ export function downloadMarkdownFile(filename: string, content: string): boolean
     try { a.click(); } finally { document.body.removeChild(a); }
     return true;
   } catch { return false; } finally { URL.revokeObjectURL(url); }
+}
+
+export function downloadMarkdownFile(filename: string, content: string): boolean {
+  return downloadTextFile(filename, content, 'text/markdown;charset=utf-8');
 }
