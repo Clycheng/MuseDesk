@@ -441,3 +441,27 @@ a[href] {
     transition: none !important;
   }
 }
+
+/* ===== Wave 18C · Local chat reading font size & density preferences ===== */
+[data-chat-density="compact"] {
+  gap: 0.5rem;
+}
+[data-chat-density="relaxed"] {
+  gap: 1.25rem;
+}
+[data-chat-font="large"] [data-markdown-variant="chat"] {
+  font-size: 16px;
+  line-height: 1.72;
+}
+[data-chat-font="large"] [data-chat-msg-text] {
+  font-size: 16px;
+  line-height: 1.7;
+}
+[data-chat-font="xlarge"] [data-markdown-variant="chat"] {
+  font-size: 17.5px;
+  line-height: 1.75;
+}
+[data-chat-font="xlarge"] [data-chat-msg-text] {
+  font-size: 17.5px;
+  line-height: 1.72;
+}

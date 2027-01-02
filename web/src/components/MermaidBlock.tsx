@@ -82,6 +82,7 @@ export function MermaidBlock({ code, streaming = false }: { code: string; stream
 
   const handleDownloadPng = async () => {
     if (!diagram || pngStatus === 'exporting') return;
+    if (pngTimerRef.current !== null) { window.clearTimeout(pngTimerRef.current); pngTimerRef.current = null; }
     setPngStatus('exporting');
     let ok = false;
     try { ok = await exportMermaidSvgToPng({ svg: diagram.svg, width: diagram.width, height: diagram.height, isDark }); } catch { ok = false; }

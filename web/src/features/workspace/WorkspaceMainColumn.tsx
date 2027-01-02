@@ -8,6 +8,7 @@ import { dispatchFeedRevealMessage } from '@/features/chat/chatFeedWindowLogic';
 import { ChatComposer } from '@/features/composer/ChatComposer';
 import { isNonOwnerHost } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
+import { useReadingPrefs } from '@/lib/readingPrefs';
 import { removeStarredMessage, useStarredMessages } from '@/lib/starredMessages';
 import type { UIMode } from '@/lib/uiMode';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
@@ -60,6 +61,7 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
   const [searchFocusNonce, setSearchFocusNonce] = useState(0);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const starredItems = useStarredMessages(activeHost?.id, activeThread?.id);
+  const readingPrefs = useReadingPrefs();
   const hasModal = Boolean(nav.agentModal || nav.groupModal || nav.archiveModal || nav.docsOpen || nav.showMemory || nav.mediaOpen || nav.channelsOpen || nav.schedulesOpen || nav.memorySyncOpen || nav.cmdPaletteOpen || nav.skillsModal || nav.wizardModal || nav.hostModal || nav.accountModal || nav.enginesModal || nav.settingsOpen || nav.diffOpen || nav.lightboxUrl || nav.shareTargetAgent);
 
   useEffect(() => { setSearchOpen(false); setStarredOpen(false); setHighlightedMessageId(null); }, [activeThread?.id]);
@@ -166,6 +168,8 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
       >
         <div
           ref={scroll.feedInnerRef}
+          data-chat-font={readingPrefs.fontSize}
+          data-chat-density={readingPrefs.density}
           className={`mx-auto flex w-full flex-col gap-3.5 ${nav.isEmbeddedTalentStudio ? 'max-w-[840px]' : 'max-w-[780px]'}`}
         >
           <WorkspaceMainFeedStage
