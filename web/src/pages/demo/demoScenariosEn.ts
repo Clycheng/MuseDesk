@@ -117,7 +117,7 @@ export function buildEnCoreScenarios(): Record<'fullstack' | 'prototype' | 'mode
       diff: { branch: 'feat/incremental-sync', changedFiles: ['M  src/sync/checkpoint.ts (+49/-8)'], diffText: '+// Context preserved across Claude -> DeepSeek hot-swap' },
       approvalMeta: {
         title: 'Hot-Swap Continuation Green', approveLabel: 'Approve & Apply', rejectLabel: 'Cross-Check on Codex',
-        approvedSteps: 'Verified all 19 tests after model swap', approvedText: '[Final] Continuation continued cleanly after swapping from Claude (95%) to DeepSeek.',
+        approvedSteps: 'Verified all 19 tests after model swap', approvedText: '[Final] Task resumed cleanly after swapping from Claude (95%) to DeepSeek.',
         rejectedText: 'Routed patch to Codex for an independent second pass.',
       },
       threads: [

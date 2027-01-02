@@ -1,5 +1,5 @@
 import { AlertTriangle, ChevronDown, ChevronRight, Loader2, OctagonX, Play, RotateCcw, Sparkles } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GroupAutopilotBudgetPanel, hasAutopilotBreakerTripped } from '@/features/group/drawers/GroupAutopilotBudgetPanel';
 import { GroupAutopilotConstitutionModal } from '@/features/group/drawers/GroupAutopilotConstitutionModal';
 import { GroupAutopilotConstitutionPanel } from '@/features/group/drawers/GroupAutopilotConstitutionPanel';
@@ -30,7 +30,7 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
   const [nowMs, setNowMs] = useState(() => Date.now());
   const triggerTimerRef = useRef<number | null>(null);
 
-  const autopilot = resolveThreadAutopilot(thread.autopilot);
+  const autopilot = useMemo(() => resolveThreadAutopilot(thread.autopilot), [thread.autopilot]);
   const cooldownUntilMs = autopilot.cooldownUntilMs ?? 0;
   const isRunning = thread.typing.length > 0 || thread.runStatus === 'running';
 
@@ -171,7 +171,7 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
                 onOpenConstitutionEditor={() => setEditorOpen(true)}
                 onPreviewSignals={handlePreviewSignals}
               />
-              <GroupAutopilotHistoryPanel recentWaves={autopilot.recentWaves} />
+              <GroupAutopilotHistoryPanel recentWaves={autopilot.recentWaves} groupName={thread.name} autopilot={autopilot} onFlash={flash} />
             </div>
           )}
         </div>
