@@ -27,10 +27,10 @@ export function ChatHeaderIdentity({
 
   if (!user || !activeHost) {
     return (
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div className="flex min-w-[88px] flex-1 items-center gap-2.5">
         <img src="/logo.svg" alt="" width={34} height={34} className="shrink-0 rounded-[10px] shadow-xs" />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[15px] font-semibold">{user ? '开始使用 MuseDesk' : 'MuseDesk'}</div>
+          <div className="min-w-[48px] truncate text-[15px] font-semibold">{user ? '开始使用 MuseDesk' : 'MuseDesk'}</div>
           <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
             {user ? '3 步接入你的第一台电脑' : '远程 AI 协同工作台'}
           </div>
@@ -42,12 +42,12 @@ export function ChatHeaderIdentity({
   if (!activeThread) {
     const readyCount = getHostEngineList(activeHost).filter((e) => isEngineReady(activeHost, e.engine)).length;
     return (
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div className="flex min-w-[88px] flex-1 items-center gap-2.5">
         <span className="shrink-0">
           <HostIcon kind={activeHost.kind} size={34} />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[15px] font-semibold">{activeHost.name}</div>
+          <div className="min-w-[48px] truncate text-[15px] font-semibold">{activeHost.name}</div>
           <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
             {isSimple
               ? activeHost.status === 'online'
@@ -66,7 +66,7 @@ export function ChatHeaderIdentity({
   if (activeThread.type === 'group') {
     const members = activeThread.members.map((id) => agentById(id)).filter((m): m is Agent => Boolean(m));
     return (
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div className="flex min-w-[88px] flex-1 items-center gap-2.5">
         <span className="shrink-0">
           <GroupAvatar
             threadId={activeThread.rawId || activeThread.id}
@@ -77,7 +77,7 @@ export function ChatHeaderIdentity({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-[15px] font-semibold">{activeThread.name}</span>
+            <span className="min-w-[48px] truncate text-[15px] font-semibold">{activeThread.name}</span>
             <ThreadRunStatusBadge status={activeThread.runStatus} />
           </div>
           <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
@@ -103,14 +103,14 @@ export function ChatHeaderIdentity({
       type="button"
       onClick={onOpenSettingsDrawer}
       title={summary || (a ? `${a.name} · ${a.role}` : '')}
-      className="group -ml-1.5 flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition hover:bg-[var(--fill-2)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+      className="group -ml-1.5 flex min-w-[88px] flex-1 items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition hover:bg-[var(--fill-2)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
     >
       <span className="shrink-0">
         <AgentAvatar name={a?.name || 'A'} grad={a?.grad || 0} size={34} />
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-[14.5px] font-semibold sm:text-[15px]">
+          <span className="min-w-[48px] truncate text-[14.5px] font-semibold sm:text-[15px]">
             {a?.name || (isSimple ? pick('成员', 'Member') : 'Agent')}
           </span>
           {isSimple && a && <AIBadge />}
@@ -121,15 +121,10 @@ export function ChatHeaderIdentity({
               className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#eef2ff] px-1.5 py-0.5 text-[10px] leading-tight font-semibold text-[#3730a3] ring-1 ring-indigo-500/20 sm:px-2 sm:text-[11px] dark:bg-indigo-500/20 dark:text-[#c7d2fe] dark:ring-indigo-400/25"
             >
               <ShieldCheck size={11} className="hidden shrink-0 sm:inline-block" aria-hidden="true" />
-              <span className="sm:hidden">{isSimple ? pick('总管', 'Mgr') : 'Admin'}</span>
+              <span className="sm:hidden">{pick('总管', isSimple ? 'Mgr' : 'Admin')}</span>
               <span className="hidden sm:inline">
-                {isSimple ? pick('平台总管', 'Manager') : pick('平台秘书 · Admin', 'Secretary · Admin')}
+                {pick('平台总管', isSimple ? 'Manager' : 'Platform Admin')}
               </span>
-            </span>
-          )}
-          {a?.role && (
-            <span className="hidden shrink-0 rounded-full bg-[var(--fill-2)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-2)] sm:inline-flex">
-              {a.role}
             </span>
           )}
           <ChevronRight

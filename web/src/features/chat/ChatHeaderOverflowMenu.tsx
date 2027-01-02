@@ -49,24 +49,14 @@ export function ChatHeaderOverflowMenu({
 
   return (
     <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
-      {!isSharedMember && (
-        <button
-          type="button"
-          onClick={onOpenSettingsOrHost}
-          aria-label="详情和设置"
-          title="详情和设置"
-          className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] whitespace-nowrap transition hover:bg-[var(--fill-strong)] lg:inline-flex"
-        >
-          <MoreHorizontal size={16} />
-        </button>
-      )}
-
       <button
         type="button"
+        data-testid="chat-header-overflow-btn"
         onClick={() => setMobileMoreOpen((v) => !v)}
-        aria-label="更多操作"
+        aria-label={pick('更多操作', 'More actions')}
+        title={pick('更多操作与语言设置', 'More actions & language')}
         aria-expanded={mobileMoreOpen}
-        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] whitespace-nowrap transition hover:bg-[var(--fill-strong)] lg:hidden"
+        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] whitespace-nowrap transition hover:bg-[var(--fill-strong)]"
       >
         <MoreHorizontal size={16} />
       </button>
@@ -74,11 +64,12 @@ export function ChatHeaderOverflowMenu({
       <AnimatePresence>
         {mobileMoreOpen && (
           <motion.div
+            data-testid="chat-header-overflow-menu"
             initial={{ opacity: 0, y: -4, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.96 }}
             transition={APPLE_SPRING}
-            className="absolute top-[calc(100%+6px)] right-0 z-50 w-52 overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--elevated)] p-1.5 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.28)] backdrop-blur-2xl lg:hidden"
+            className="absolute top-[calc(100%+6px)] right-0 z-50 w-52 overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--elevated)] p-1.5 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.28)] backdrop-blur-2xl"
           >
             {!isSharedMember && (
               <button
@@ -88,7 +79,7 @@ export function ChatHeaderOverflowMenu({
                   setMobileMoreOpen(false);
                   onOpenFiles();
                 }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)] lg:hidden"
               >
                 <FolderOpen size={14} className="shrink-0 text-sky-500" />
                 <span>{pick('工作区文件', 'Workspace Files')}</span>
@@ -101,7 +92,7 @@ export function ChatHeaderOverflowMenu({
                 setMobileMoreOpen(false);
                 onOpenDocs();
               }}
-              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
+              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)] lg:hidden"
             >
               <BookOpen size={14} className="shrink-0 text-[var(--accent)]" />
               <span className="flex-1">{t('wb.docs')}</span>
@@ -138,7 +129,7 @@ export function ChatHeaderOverflowMenu({
                   setMobileMoreOpen(false);
                   onOpenDiff();
                 }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)] lg:hidden"
               >
                 <FileDiff size={14} className="shrink-0 text-[#34c759]" />
                 <span className="flex-1">{pick('代码改动', 'Changes')}</span>
@@ -150,17 +141,19 @@ export function ChatHeaderOverflowMenu({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                onOpenSettingsOrHost();
-              }}
-              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
-            >
-              <Settings size={14} className="shrink-0 text-[var(--ink-2)]" />
-              <span>{pick('详情和设置', 'Details & Settings')}</span>
-            </button>
+            {!isSharedMember && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  onOpenSettingsOrHost();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--fill-2)]"
+              >
+                <Settings size={14} className="shrink-0 text-[var(--ink-2)]" />
+                <span>{pick('详情和设置', 'Details & Settings')}</span>
+              </button>
+            )}
 
             <div className="my-1 h-px bg-[var(--sep)]" />
 

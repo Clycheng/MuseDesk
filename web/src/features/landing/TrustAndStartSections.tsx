@@ -5,17 +5,16 @@ import type { SeoLocale } from '@/content/seoRegistry';
 import { copyTextWithFallback } from '@/lib/contact';
 import { useT } from '@/lib/i18n';
 import { detectDefaultInstallPlatform, type InstallPlatform } from '@/lib/installPlatform';
-import { LandingExtensionSlot } from '@/plugins/edition';
 import { LandingPrivacySection } from './LandingPrivacySection';
 import { ANDROID_APK_URL, GITHUB_RELEASES_URL, GITHUB_REPO_URL } from './landingStageData';
 import { buildLandingInstallCommand, resolveLandingIsZh, resolveLandingOrigin } from './trustAndStartHelpers';
 
 export interface TrustAndStartSectionsProps {
   locale?: SeoLocale;
-  onOpenWaitlist: (scene?: 'cloud_managed' | 'enterprise' | 'extra_hosts') => void;
+  onOpenWaitlist?: (scene?: 'cloud_managed' | 'enterprise' | 'extra_hosts') => void;
 }
 
-export function TrustAndStartSections({ locale, onOpenWaitlist }: TrustAndStartSectionsProps) {
+export function TrustAndStartSections({ locale }: TrustAndStartSectionsProps) {
   const { locale: storeLocale } = useT();
   const isZh = resolveLandingIsZh(locale, storeLocale);
   const pick = (zh: string, en: string) => (isZh ? zh : en);
@@ -178,24 +177,7 @@ export function TrustAndStartSections({ locale, onOpenWaitlist }: TrustAndStartS
                   </a>
                 </div>
               </div>
-
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--sep)] pt-3.5 text-xs text-[var(--ink-2)]">
-                <span>{pick('不想配本机？可登记免装云端或私有部署', 'Need managed cloud or private hosting?')}</span>
-                <button
-                  type="button"
-                  data-track="cta_hero_waitlist"
-                  onClick={() => onOpenWaitlist('cloud_managed')}
-                  className="font-semibold text-[var(--accent)] hover:underline underline-offset-4"
-                >
-                  {pick('登记需求 →', 'Join waitlist →')}
-                </button>
-              </div>
             </div>
-          </div>
-
-          {/* Commercial Edition Compact Strip (Cloud) / Empty in OSS */}
-          <div className="mt-5">
-            <LandingExtensionSlot />
           </div>
         </div>
       </section>

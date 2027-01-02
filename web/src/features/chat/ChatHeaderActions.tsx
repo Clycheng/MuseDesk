@@ -7,7 +7,6 @@ import { LowDiskAlertPill } from '@/components/LowDiskAlertPill';
 import { NotificationBell } from '@/components/NotificationBell';
 import { WorkspaceIsolationBar } from '@/components/WorkspaceIsolationBar';
 import { ChatHeaderOverflowMenu } from '@/features/chat/ChatHeaderOverflowMenu';
-import { TeamCenterTrigger } from '@/features/team/TeamCenterTrigger';
 import { WorkspaceToolsMenu } from '@/features/workspace/WorkspaceToolsMenu';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
@@ -91,9 +90,11 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
         <GenesisFloatingPill session={activeGenesis} placement="header" onOpen={props.onOpenGenesis} />
       )}
 
-      <div className={vis.languageWrapperClass}>
-        <LanguageSwitcher iconOnly />
-      </div>
+      {vis.showLanguageSwitcher && (
+        <div className={vis.languageWrapperClass}>
+          <LanguageSwitcher iconOnly />
+        </div>
+      )}
 
       {vis.showDemoLink && (
         <Link
@@ -109,13 +110,6 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
           activeWorkspace={topbarWorkspace} workspaces={workspaces} engines={workspaceEngines}
           isIsolatedTenant={vis.isIsolatedTenant} onUpdateWorkspace={props.onUpdateWorkspace}
           onCreateWorkspace={props.onCreateWorkspace} onCopyWorkspaceStyle={props.onCopyWorkspaceStyle}
-        />
-      )}
-
-      {vis.showTeamCenter && activeHost && (
-        <TeamCenterTrigger
-          host={activeHost} activeThread={activeThread} wsStatus={props.wsStatus}
-          topbarWorkspace={topbarWorkspace} workspaces={workspaces} agents={props.agents} threads={props.threads}
         />
       )}
 

@@ -2,7 +2,6 @@ import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { getMuseDeskPlugins } from '@musedesk/core';
 import { useT } from '@/lib/i18n';
-import { BillingSlot } from '@/plugins/edition';
 import { ModalShell } from '@/components/ModalShell';
 import { UIModeSwitcher } from '@/components/UIModeSwitcher';
 import type { UIMode } from '@/lib/uiMode';
@@ -70,7 +69,6 @@ export function AccountModal({
             <div className="text-xs opacity-80">{isSimple ? pick('项技能', 'Skills') : pick('个技能', 'Skills')}</div>
           </div>
         </div>
-        <BillingSlot identity={user} />
       </div>
 
       <div className="mt-4 divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)] text-sm">

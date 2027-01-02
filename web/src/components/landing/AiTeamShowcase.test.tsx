@@ -106,7 +106,8 @@ describe('US-03W2 showcaseData, AiTeamShowcase & DemoPage', () => {
     );
     expect(landingHtml).toContain('data-track="cta_hero_demo"');
     expect(landingHtml).toContain('data-track="cta_hero_app"');
-    expect(landingHtml).toContain('data-track="cta_hero_waitlist"');
+    expect(landingHtml).not.toContain('data-track="cta_hero_waitlist"');
+    expect(landingHtml).toContain('100% free after signup');
     expect(landingHtml).toContain('data-testid="real-workspace-hero-stage"');
     expect(landingHtml).toContain('data-testid="hero-approve-btn"');
     expect(landingHtml).toContain('data-track="cta_showcase_approve"');

@@ -42,7 +42,7 @@ describe('chatHeaderActionsModel', () => {
     const vis = resolveChatHeaderVisibility(makeInput({ user: null, activeHost: null, showGenesisFloatingPill: true }));
     expect(vis).toMatchObject({
       showDemoLink: true, showNotificationBell: false, showWorkspaceIsolationBar: false,
-      showDocsButton: false, showOverflowMenu: false, languageWrapperClass: 'shrink-0',
+      showDocsButton: false, showOverflowMenu: false, showLanguageSwitcher: true, languageWrapperClass: 'shrink-0',
     });
     expect(resolveWorkspaceEngineOptions(null)).toEqual([]);
   });
@@ -53,9 +53,9 @@ describe('chatHeaderActionsModel', () => {
     expect(vis).toMatchObject({
       isSharedMember: false, isNonOwner: false, isIsolatedTenant: false,
       showNotificationBell: true, showLowDiskAlert: true, showDemoLink: false,
-      showWorkspaceIsolationBar: true, showTeamCenter: true, showWorkspaceTools: true,
+      showWorkspaceIsolationBar: true, showTeamCenter: false, showWorkspaceTools: true,
       showContextHealth: true, showFilesButton: true, showDocsButton: true,
-      showDiffButton: true, showOverflowMenu: true, languageWrapperClass: 'hidden shrink-0 lg:block',
+      showDiffButton: true, showOverflowMenu: true, showLanguageSwitcher: false, languageWrapperClass: 'hidden',
     });
     expect(resolveWorkspaceEngineOptions(ownerHost)).toEqual([
       { id: 'Claude', label: 'Claude Local' },

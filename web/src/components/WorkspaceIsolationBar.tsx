@@ -118,7 +118,7 @@ export function WorkspaceIsolationBar({
             ? `当前隔离空间：${label}（Git 身份：${activeWorkspace.gitAuthorEmail}）· 点击配置空间隔离`
             : `当前隔离空间：${label} · 点击配置空间色标、目录白名单与 Git 身份`
         }
-        className="inline-flex h-8 max-w-[190px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-2.5 text-xs font-semibold text-[var(--ink)] shadow-2xs transition hover:bg-[var(--fill)]"
+        className="inline-flex h-8 max-w-[140px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--sep)] bg-[var(--surface-solid)] px-2.5 text-xs font-semibold text-[var(--ink)] shadow-2xs transition hover:bg-[var(--fill)] sm:max-w-[156px]"
       >
         <span
           className="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-black/10 dark:ring-white/15"

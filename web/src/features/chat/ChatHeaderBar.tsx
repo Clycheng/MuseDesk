@@ -81,7 +81,7 @@ export function ChatHeaderBar(props: ChatHeaderBarProps) {
   return (
     <>
       <header className="safe-pt relative z-30 flex min-h-16 shrink-0 items-center gap-2 border-b border-[var(--sep)] bg-[var(--surface)] px-3 backdrop-blur-2xl sm:gap-3 sm:px-5">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <div className="flex min-w-[116px] flex-1 items-center gap-2.5">
           <button
             type="button"
             data-testid="mobile-sidebar-menu-btn"

@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { GenesisFloatingPill } from '@/components/GenesisFloatingPill';
-import { NodeUpgradeBanner } from '@/components/NodeUpgradeBanner';
 import { WorkflowPipelineBar } from '@/components/WorkflowPipelineBar';
 import { ChatHeaderBar } from '@/features/chat/ChatHeaderBar';
 import { ChatComposer } from '@/features/composer/ChatComposer';
@@ -46,8 +45,8 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
     queuedMessages, notifyLevel, selectThread, flash, removeQueuedMessage, clearThreadQueue,
     steerThreadNow, switchAgentEngine, setAgentPermission, setWorkflowGateMode, interruptThread,
     requestDiff, refreshQuotas, listLocalDir, fetchThreadMemory, updateWorkspaceConfig,
-    createWorkspace, copyWorkspaceStyle, triggerContextHandoff, triggerNodeUpgrade,
-    dismissNodeUpgrade, clearNodeUpgradeState, setGenesisMinimized, setNotifyLevel, markAllThreadsRead,
+    createWorkspace, copyWorkspaceStyle, triggerContextHandoff,
+    setGenesisMinimized, setNotifyLevel, markAllThreadsRead,
   } = useWorkspaceStore();
 
   const { activeHost, activeThread } = nav;
@@ -97,19 +96,6 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
         onOpenDocs={() => nav.setDocsOpen(true)}
         onOpenDiff={() => { if (activeThread) { requestDiff(activeThread.id); nav.setDiffOpen(true); } }}
       />
-
-      {user && activeHost && !isNonOwner && (
-        <NodeUpgradeBanner
-          host={activeHost} uiMode={nav.uiMode} target={nav.activeUpgradeTarget}
-          upgradeState={nav.activeUpgradeState} dismissed={nav.activeUpgradeDismissed}
-          onTriggerUpgrade={() => triggerNodeUpgrade(activeHost.id)}
-          onDismiss={() => {
-            if (nav.activeUpgradeTarget) dismissNodeUpgrade(activeHost.id, nav.activeUpgradeTarget.targetVersion);
-          }}
-          onOpenManualUpdate={() => nav.setWizardModal(true)}
-          onClearState={() => clearNodeUpgradeState(activeHost.id)}
-        />
-      )}
 
       {nav.showGenesisFloatingPill && nav.activeGenesis && activeHost && (
         <GenesisFloatingPill

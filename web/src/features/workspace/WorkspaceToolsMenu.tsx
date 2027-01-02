@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, BookMarked, ChevronDown, Share2, Sparkles, UserPlus } from 'lucide-react';
+import { Activity, BookMarked, ChevronDown, Share2, Sparkles, Users } from 'lucide-react';
 import { EvolutionScoreboardPanel } from '@/features/evolution/EvolutionScoreboardPanel';
 import { HubModal } from '@/features/hub/HubModal';
 import { GENERAL_WORKSPACE_ID, matchesSelectedWorkspace } from '@/features/sidebar/workspaceScope';
@@ -69,11 +69,11 @@ export function WorkspaceToolsMenu({ host, activeThread, wsStatus = 'connected',
           type="button"
           data-testid="topbar-workspace-tools-btn"
           onClick={() => setMenuOpen((v) => !v)}
-          title={pick('空间规矩与团队班底', 'Workspace Rules & Team Bundle')}
+          title={pick('团队与空间设置', 'Team & Workspace Settings')}
           className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 text-xs font-semibold whitespace-nowrap text-[var(--ink)] transition hover:bg-[var(--fill-strong)]"
         >
-          <BookMarked size={13} className="shrink-0 text-amber-500" />
-          <span className="hidden xl:inline">{pick('规矩/班底', 'Rules & Team')}</span>
+          <Users size={13} className="shrink-0 text-[var(--accent)]" />
+          <span className="hidden xl:inline">{pick('团队与空间', 'Team & Space')}</span>
           <ChevronDown size={12} className="text-[var(--ink-2)]" />
         </button>
 
@@ -104,8 +104,8 @@ export function WorkspaceToolsMenu({ host, activeThread, wsStatus = 'connected',
                   <span>{pick('进化战绩与优化建议', 'Evolution Scoreboard')}</span>
                 </button>
                 <button type="button" data-testid="menu-open-team-invite" onClick={() => { setMenuOpen(false); setInviteOpen(true); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--fill)]">
-                  <UserPlus size={14} className="text-emerald-500" />
-                  <span>{pick('邀请团队协作', 'Invite Collaborators')}</span>
+                  <Users size={14} className="text-emerald-500" />
+                  <span>{pick('团队管理与协作邀请', 'Team & Collaborators')}</span>
                 </button>
               </>
             )}

@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Download, Github } from 'lucide-react';
 import { PublicSiteFooter, PublicSiteTopbar } from '@/components/PublicSiteChrome';
-import { OssWaitlistFallbackModal } from '@/components/landing/LandingDeploySection';
 import type { SeoLocale } from '@/content/seoRegistry';
 import { ANDROID_APK_URL, GITHUB_REPO_URL } from '@/features/landing/landingStageData';
 import { MobileSecretaryStage } from '@/features/landing/MobileSecretaryStage';
@@ -19,7 +18,6 @@ export function LandingPage({ locale }: LandingPageProps = {}) {
   const { locale: storeLocale } = useT();
   const effectiveLocale: SeoLocale = locale ?? (storeLocale === 'zh-CN' ? 'zh-CN' : 'en');
   const isZh = effectiveLocale === 'zh-CN';
-  const [ossWaitlistOpen, setOssWaitlistOpen] = useState(false);
 
   if (typeof window === 'undefined' && locale && useI18nStore.getState().locale !== locale) {
     useI18nStore.setState({ locale });
@@ -38,20 +36,6 @@ export function LandingPage({ locale }: LandingPageProps = {}) {
       : 'MuseDesk — Run your local AI team on autopilot';
     document.documentElement.lang = effectiveLocale;
   }, [effectiveLocale, isZh]);
-
-  const handleOpenWaitlist = useCallback(
-    (scene: 'cloud_managed' | 'enterprise' | 'extra_hosts' = 'cloud_managed') => {
-      const ev = new CustomEvent('musedesk:open-waitlist', {
-        cancelable: true,
-        detail: { scene },
-      });
-      const interceptedByCloud = !window.dispatchEvent(ev);
-      if (!interceptedByCloud) {
-        setOssWaitlistOpen(true);
-      }
-    },
-    [],
-  );
 
   return (
     <div
@@ -127,8 +111,8 @@ export function LandingPage({ locale }: LandingPageProps = {}) {
 
             <p className="mt-3 text-xs text-[var(--ink-3)]">
               {isZh
-                ? '源码公开 · 个人免费（自带模型账号）· 代码和记录不上传'
-                : 'Source-available (PolyForm NC 1.0) · Free for personal use (BYO accounts) · Code stays local'}
+                ? '源码公开 · 注册即全功能免费 · 纯本地运行 · 代码与密钥不上传'
+                : 'Source-available (PolyForm NC 1.0) · 100% free after signup · Local-first · Code & keys never uploaded'}
             </p>
 
             <RealWorkspaceHeroStage />
@@ -141,13 +125,11 @@ export function LandingPage({ locale }: LandingPageProps = {}) {
         {/* SCREEN 3: 3-Tab Team Capabilities Stage */}
         <TeamCapabilitiesStage />
 
-        {/* SCREEN 4 (Privacy Table) & SCREEN 5 (Two-Card Start + Commercial Extension Slot) */}
-        <TrustAndStartSections locale={effectiveLocale} onOpenWaitlist={handleOpenWaitlist} />
+        {/* SCREEN 4 (Privacy Table) & SCREEN 5 (Two-Card Local Quick Start) */}
+        <TrustAndStartSections locale={effectiveLocale} />
       </main>
 
       <PublicSiteFooter locale={effectiveLocale} currentRoute="home" />
-
-      <OssWaitlistFallbackModal open={ossWaitlistOpen} onClose={() => setOssWaitlistOpen(false)} />
     </div>
   );
 }

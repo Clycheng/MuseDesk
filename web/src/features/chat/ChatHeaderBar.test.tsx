@@ -218,6 +218,31 @@ describe('Wave 8D: ChatHeaderBar decomposition & identity/status slot regression
 
     expect(html).toContain('data-testid="header-platform-admin-badge"');
     expect(html).toContain('平台总管');
+    expect(html).not.toContain('平台秘书 · Admin');
     expect(html).not.toContain('data-testid="geek-attention-pill"');
+  });
+
+  it('Wave 12A P0-3: deduplicates role pill, removes Chinese-English mix, and folds language & team triggers cleanly', () => {
+    useI18nStore.setState({ locale: 'zh-CN' });
+    const html = renderHeader({
+      activeThread: { ...DM_THREAD, runStatus: 'running' },
+      uiMode: 'geek',
+      isSimple: false,
+      mobileMoreOpen: true,
+    });
+
+    expect(html).toContain('平台总管');
+    expect(html).not.toContain('平台秘书 · Admin');
+    expect(html).toContain('运行中');
+    expect(html).not.toContain('>Running<');
+    // Role appears only in title attr + responsive subtitles, never duplicated as a title-row pill span
+    expect(html).not.toContain('>总控调度</span>');
+    expect(html.match(/总控调度/g)?.length).toBe(3);
+    expect(html).not.toContain('data-testid="topbar-team-center-btn"');
+    expect(html).toContain('data-testid="topbar-workspace-tools-btn"');
+    expect(html).toContain('团队与空间');
+    expect(html).toContain('data-testid="chat-header-overflow-btn"');
+    expect(html).toContain('data-testid="chat-header-overflow-menu"');
+    expect(html).toContain('语言');
   });
 });
