@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '@/lib/i18n';
+import { shouldToggleShortcutsModal } from '@/lib/keyboardShortcuts';
 import { loadInitialUIMode, loadStoredUIMode, resolveDefaultUIMode, saveUIMode, type UIMode } from '@/lib/uiMode';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { Agent } from '@/types/musedesk';
@@ -35,6 +36,7 @@ export function useWorkspaceModalsAndNav() {
   const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [memorySyncOpen, setMemorySyncOpen] = useState(false);
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
+  const [shortcutsModal, setShortcutsModal] = useState(false);
   const [skillsModal, setSkillsModal] = useState(false);
   const [wizardModal, setWizardModal] = useState(false);
   const [hostModal, setHostModal] = useState(false);
@@ -55,6 +57,33 @@ export function useWorkspaceModalsAndNav() {
   const [highlightedStepId, setHighlightedStepId] = useState<string | null>(null);
   const [workflowPromptMode, setWorkflowPromptMode] = useState<Record<string, 'revise' | 'supplement'>>({});
   const isSimple = uiMode === 'simple';
+
+  const shortcutsGuardRef = useRef({ isOpen: false, hasBlockingOverlay: true });
+  shortcutsGuardRef.current = {
+    isOpen: shortcutsModal,
+    hasBlockingOverlay:
+      !user ||
+      Boolean(lightbox) ||
+      store.localImageViewer.open ||
+      store.localFileViewer.open ||
+      agentModal || talentStudioOpen || groupModal || archiveModal || docsOpen || showMemory ||
+      mediaOpen || channelsOpen || schedulesOpen || memorySyncOpen || cmdPaletteOpen ||
+      skillsModal || wizardModal || hostModal || accountModal || enginesModal ||
+      settingsOpen || diffOpen || Boolean(shareTargetAgent),
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const guard = shortcutsGuardRef.current;
+      const domDialogOpen = !guard.isOpen && typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]'));
+      if (!shouldToggleShortcutsModal(e, { isOpen: guard.isOpen, hasBlockingOverlay: guard.hasBlockingOverlay || domDialogOpen })) return;
+      e.preventDefault();
+      setShortcutsModal((prev) => !prev);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     if (!mobileMoreOpen) return;
@@ -134,7 +163,7 @@ export function useWorkspaceModalsAndNav() {
     hostMenuOpen, setHostMenuOpen, mobileMoreOpen, setMobileMoreOpen, agentModal, setAgentModal,
     talentStudioOpen, setTalentStudioOpen, groupModal, setGroupModal, archiveModal, setArchiveModal,
     docsOpen, setDocsOpen, showMemory, setShowMemory, mediaOpen, setMediaOpen, channelsOpen, setChannelsOpen,
-    schedulesOpen, setSchedulesOpen, memorySyncOpen, setMemorySyncOpen, cmdPaletteOpen, setCmdPaletteOpen,
+    schedulesOpen, setSchedulesOpen, memorySyncOpen, setMemorySyncOpen, cmdPaletteOpen, setCmdPaletteOpen, shortcutsModal, setShortcutsModal,
     skillsModal, setSkillsModal, wizardModal, setWizardModal, hostModal, setHostModal, hostDetailFocus, setHostDetailFocus, openHostDetail,
     accountModal, setAccountModal, enginesModal, setEnginesModal, composerEngineMenuOpen, setComposerEngineMenuOpen,
     composerEngineMenuRef, settingsOpen, setSettingsOpen, settingsEditOnOpen, setSettingsEditOnOpen,

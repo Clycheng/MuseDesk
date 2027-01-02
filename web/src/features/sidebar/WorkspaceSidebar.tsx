@@ -74,6 +74,7 @@ export interface WorkspaceSidebarProps {
   onOpenAccountModal: () => void;
   onOpenAgentProfile: (dmThreadId: string) => void;
   onOpenCommandPalette: () => void;
+  onOpenShortcuts?: () => void;
 }
 
 export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
@@ -171,6 +172,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
         onOpenMemorySync={props.onOpenMemorySync} onOpenSchedules={props.onOpenSchedules}
         onOpenChannels={props.onOpenChannels} onChangeUIMode={props.onChangeUIMode}
         onOpenAccount={() => user && props.onOpenAccountModal()}
+        onOpenShortcuts={props.onOpenShortcuts}
       />
     </aside>
   );

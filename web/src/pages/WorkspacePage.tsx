@@ -197,6 +197,7 @@ export function WorkspacePage() {
           nav.openSettingsDrawer(false);
         }}
         onOpenCommandPalette={() => nav.setCmdPaletteOpen(true)}
+        onOpenShortcuts={() => nav.setShortcutsModal(true)}
       />
 
       <WorkspaceMainColumn

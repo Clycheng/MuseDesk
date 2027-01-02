@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { Keyboard, Search, X } from 'lucide-react';
 import type { ThreadAttentionInfo } from '@musedesk/core';
 import {
   jumpToSearchedMessage, resolveFullThreadId, scheduleDebouncedWorkspaceSearch, searchMemberLocal,
@@ -27,6 +27,7 @@ export interface CommandPaletteProps {
   activeThreadId: string | null;
   attentionByThreadId: Record<string, ThreadAttentionInfo | undefined>;
   onSelectThread: (threadId: string) => void;
+  onOpenShortcuts?: () => void;
 }
 
 const REMOTE_DEBOUNCE_MS = 200;
@@ -38,7 +39,7 @@ export function shouldRenderPaletteContent(totalCount: number, remoteLoading: bo
 
 export function CommandPalette({
   open, onOpenChange, activeHost, hostAgents, hostThreads, workspaces,
-  selectedWorkspaceId, activeThreadId, attentionByThreadId, onSelectThread,
+  selectedWorkspaceId, activeThreadId, attentionByThreadId, onSelectThread, onOpenShortcuts,
 }: CommandPaletteProps) {
   const { pick } = useT();
   const ime = useImeGuard();
@@ -160,9 +161,22 @@ export function CommandPalette({
           onSelectMessage={handleSelectMessageHit} onSelectDoc={setActiveDoc} onCloseDoc={() => setActiveDoc(null)}
         />
 
-        <div className="flex items-center justify-between border-t border-[var(--sep)] bg-[var(--fill-2)]/60 px-4 py-2 text-[11px] text-[var(--ink-3)]">
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--sep)] bg-[var(--fill-2)]/60 px-4 py-2 text-[11px] text-[var(--ink-3)]">
           <span>{pick('↑ ↓ 切换 · Enter 瞬移 · Esc 关闭', '↑ ↓ Navigate · Enter Jump · Esc Close')}</span>
-          <span>{pick(`${totalCount} 项结果`, `${totalCount} results`)}</span>
+          <div className="flex items-center gap-3">
+            {onOpenShortcuts && (
+              <button
+                type="button"
+                data-testid="command-palette-shortcuts-btn"
+                onClick={() => { onOpenChange(false); onOpenShortcuts(); }}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--ink-2)] transition hover:bg-[var(--fill)] hover:text-[var(--ink)]"
+              >
+                <Keyboard size={12} aria-hidden="true" />
+                <span>{pick('查看快捷键', 'View shortcuts')}</span>
+              </button>
+            )}
+            <span>{pick(`${totalCount} 项结果`, `${totalCount} results`)}</span>
+          </div>
         </div>
       </div>
     </div>
