@@ -19,33 +19,42 @@ const (
 )
 
 type autonomousState struct {
-	runtimeMu              sync.Mutex
-	userStoppedLatch       map[string]bool
-	startupRecoveryPending map[string]bool
-	workflowRecoverySystem map[string]bool
-	brokenChainGen         map[string]uint64
-	brokenChainCancels     map[string]context.CancelFunc
-	recoveryDelay          time.Duration
-	brokenChainDelay       time.Duration
-	watchdogInterval       time.Duration
-	quotaBreaker           *QuotaCircuitBreaker
-	evalHardTimeout        time.Duration
-	evalDailyLimit         int
-	evalLaneInvoker        EvalLaneInvoker
-	autopilotNowFn         func() time.Time
+	runtimeMu                   sync.Mutex
+	userStoppedLatch            map[string]bool
+	startupRecoveryPending      map[string]bool
+	workflowRecoverySystem      map[string]bool
+	brokenChainGen              map[string]uint64
+	brokenChainCancels          map[string]context.CancelFunc
+	recoveryDelay               time.Duration
+	brokenChainDelay            time.Duration
+	watchdogInterval            time.Duration
+	quotaBreaker                *QuotaCircuitBreaker
+	evalHardTimeout             time.Duration
+	evalDailyLimit              int
+	evalLaneInvoker             EvalLaneInvoker
+	autopilotNowFn              func() time.Time
+	autopilotCooldownDelayFn    func(cooldownSec int) time.Duration
+	autopilotCooldowns          map[string]*autopilotCooldownEntry
+	autopilotCooldownGen        map[string]uint64
+	autopilotSummaryEmitted     map[string]bool
+	autopilotRecoveredCooldowns map[string]int64
 }
 
 func newAutonomousState() autonomousState {
 	return autonomousState{
-		userStoppedLatch:       map[string]bool{},
-		startupRecoveryPending: map[string]bool{},
-		workflowRecoverySystem: map[string]bool{},
-		brokenChainGen:         map[string]uint64{},
-		brokenChainCancels:     map[string]context.CancelFunc{},
-		recoveryDelay:          DefaultRecoveryDelay,
-		brokenChainDelay:       DefaultBrokenChainDelay,
-		watchdogInterval:       DefaultWatchdogInterval,
-		quotaBreaker:           NewQuotaCircuitBreaker(),
+		userStoppedLatch:            map[string]bool{},
+		startupRecoveryPending:      map[string]bool{},
+		workflowRecoverySystem:      map[string]bool{},
+		brokenChainGen:              map[string]uint64{},
+		brokenChainCancels:          map[string]context.CancelFunc{},
+		recoveryDelay:               DefaultRecoveryDelay,
+		brokenChainDelay:            DefaultBrokenChainDelay,
+		watchdogInterval:            DefaultWatchdogInterval,
+		quotaBreaker:                NewQuotaCircuitBreaker(),
+		autopilotCooldowns:          map[string]*autopilotCooldownEntry{},
+		autopilotCooldownGen:        map[string]uint64{},
+		autopilotSummaryEmitted:     map[string]bool{},
+		autopilotRecoveredCooldowns: map[string]int64{},
 	}
 }
 

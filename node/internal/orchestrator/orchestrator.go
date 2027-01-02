@@ -164,6 +164,7 @@ func New(hostID, dataDir, defaultWorkspace string, drivers map[protocol.EngineID
 	o.mu.Unlock()
 	o.restoreFromDB()
 	o.scheduleStartupRecovery()
+	o.resumeRecoveredAutopilotCooldowns()
 	if idleTTL := effectiveSessionIdleTTL(); idleTTL > 0 {
 		o.reaperDone = make(chan struct{})
 		go o.runSessionIdleReaper(idleTTL, computeSessionSweepInterval(idleTTL))
@@ -202,6 +203,7 @@ func (o *Orchestrator) Close() error {
 	reaperDone := o.reaperDone
 	o.mu.Unlock()
 	o.stopHostSyncTimer()
+	o.stopAllAutopilotCooldowns()
 	o.stopMaintenance()
 	o.closeTenantManager()
 	if cancel != nil {

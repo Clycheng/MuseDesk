@@ -140,6 +140,12 @@ func (o *Orchestrator) hydrateThreadRunsAndQueuesLocked() {
 			o.syncThreadRunToMemoryLocked(tid, *row)
 			if ap, aerr := o.store.GetThreadRunAutopilot(tid, wsID, o.autopilotNow()); aerr == nil && ap != nil {
 				o.syncThreadAutopilotToMemoryLocked(tid, ap.ToProtocol())
+				if ap.Enabled && ap.CooldownUntilMs > 0 && th.Type == "group" && th.Workflow == nil && row.Status != storage.RunStatusUserStopped {
+					if o.auto.autopilotRecoveredCooldowns == nil {
+						o.auto.autopilotRecoveredCooldowns = map[string]int64{}
+					}
+					o.auto.autopilotRecoveredCooldowns[tid] = ap.CooldownUntilMs
+				}
 			}
 			if row.Status == storage.RunStatusUserStopped {
 				o.auto.userStoppedLatch[tid] = true

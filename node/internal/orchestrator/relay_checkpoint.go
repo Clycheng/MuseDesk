@@ -198,6 +198,10 @@ func (o *Orchestrator) dispatchChainWithCheckpoint(ctx context.Context, threadID
 					o.handleRelayTerminalSignal(ctx, threadID, lastTurnEnd, lastCompleted)
 					return
 				}
+				if !hasQueuedNext {
+					o.handleAutopilotWaveDoneIdle(ctx, threadID)
+					return
+				}
 				for _, mid := range next {
 					queue = enqueueOrMergeRelayStepWithPerm(queue, mid, senderName, replyText, step.hop+1, postPerm)
 				}

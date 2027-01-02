@@ -57,16 +57,17 @@ func TestThreadRunsAutopilot_IdempotentMigrationWorkspaceScopeAndDayRollover(t *
 		t.Fatalf("expected scope mismatch error when saving under wrong workspace")
 	}
 
-	// Record waves_today on day1 and verify automatic rollover on day2.
+	// Record waves_today & cooldown_until_ms on day1 and verify automatic rollover on day2.
 	saved.WorkspaceID = "ws_alpha"
 	saved.WavesToday = 4
 	saved.WaveTurns = 7
 	saved.HandoffStreak = 2
+	saved.CooldownUntilMs = day1.Add(45 * time.Second).UnixMilli()
 	if _, err := st.SaveThreadRunAutopilot(saved, day1); err != nil {
 		t.Fatalf("SaveThreadRunAutopilot: %v", err)
 	}
 	gotDay1, err := st.GetThreadRunAutopilot("g_auto", "ws_alpha", day1)
-	if err != nil || gotDay1 == nil || gotDay1.WavesToday != 4 || gotDay1.WaveTurns != 7 {
+	if err != nil || gotDay1 == nil || gotDay1.WavesToday != 4 || gotDay1.WaveTurns != 7 || gotDay1.CooldownUntilMs != saved.CooldownUntilMs {
 		t.Fatalf("unexpected day1 row: %+v err=%v", gotDay1, err)
 	}
 	gotDay2, err := st.GetThreadRunAutopilot("g_auto", "ws_alpha", day2)
@@ -74,9 +75,9 @@ func TestThreadRunsAutopilot_IdempotentMigrationWorkspaceScopeAndDayRollover(t *
 		t.Fatalf("expected day2 waves_today rollover to 0, got %+v err=%v", gotDay2, err)
 	}
 
-	// Disable autopilot preserves counters while clearing enabled.
+	// Disable autopilot preserves counters while clearing enabled & cooldown_until_ms.
 	disabled, err := st.SetThreadRunAutopilotEnabled("g_auto", "ws_alpha", false, nil, day1)
-	if err != nil || disabled.Enabled {
-		t.Fatalf("expected disabled autopilot, got %+v err=%v", disabled, err)
+	if err != nil || disabled.Enabled || disabled.CooldownUntilMs != 0 {
+		t.Fatalf("expected disabled autopilot with cooldown_until_ms=0, got %+v err=%v", disabled, err)
 	}
 }
