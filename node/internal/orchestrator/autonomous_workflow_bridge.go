@@ -20,8 +20,16 @@ func (o *Orchestrator) handleIncomingRuntime(ctx context.Context, env protocol.E
 		_ = o.SetThreadRunMode(tid, mode)
 	case protocol.EnvelopeTypeRuntimeSetAutopilot:
 		enabled, _ := env.Body["enabled"].(bool)
-		cfg := parseAutopilotConfigBody(env.Body)
-		_ = o.SetThreadAutopilot(tid, enabled, cfg)
+		cfg, err := parseAutopilotConfigBody(env.Body)
+		if err != nil {
+			o.emitThreadErrorEvent(tid, "invalid_autopilot_config", err.Error())
+			o.broadcastAutopilotAuthoritativeState(tid)
+			return true
+		}
+		if err := o.SetThreadAutopilot(tid, enabled, cfg); err != nil {
+			o.emitThreadErrorEvent(tid, "invalid_autopilot_config", err.Error())
+			o.broadcastAutopilotAuthoritativeState(tid)
+		}
 	case "runtime.resume":
 		action, _ := env.Body["action"].(string)
 		if action == "" {
