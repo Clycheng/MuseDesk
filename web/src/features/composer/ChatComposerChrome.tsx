@@ -72,3 +72,21 @@ export function renderBroadcastAllHint({
     </div>
   );
 }
+
+export interface DraftStatusBarParams { hasDraft: boolean; onClearDraft: () => void; pick: ComposerPickFn; }
+
+export function renderDraftStatusBar({ hasDraft, onClearDraft, pick }: DraftStatusBarParams) {
+  if (!hasDraft) return null;
+  return (
+    <div data-testid="composer-draft-bar" className="mb-1 flex items-center justify-between gap-2 px-1.5 text-[11px] text-[var(--ink-3)]">
+      <span>{pick('已保存本地草稿', 'Draft saved locally')}</span>
+      <button
+        type="button" data-testid="composer-clear-draft-btn" onClick={onClearDraft}
+        aria-label={pick('清空当前会话草稿', 'Clear draft for current chat')}
+        className="rounded-md px-1.5 py-0.5 font-medium text-[var(--ink-2)] transition hover:bg-[var(--fill)] hover:text-[var(--ink)]"
+      >
+        {pick('清空草稿', 'Clear draft')}
+      </button>
+    </div>
+  );
+}

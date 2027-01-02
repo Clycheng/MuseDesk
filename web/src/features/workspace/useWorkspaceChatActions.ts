@@ -1,20 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { readFileAsPendingAttachment } from '@/features/chat/chatHelpers';
 import { applyMentionInsertion } from '@/features/chat/mentionComposer';
+import { buildThreadDraftKey, clearThreadDraft, flushThreadDraftByKey, getThreadDraft } from '@/lib/threadDrafts';
 import { MAX_REFERENCED_FILES } from '@/lib/workspaceFiles';
 import { hostWS } from '@/lib/ws';
 import type { ArchivedSession, PendingAttachment, ReferencedLocalFile } from '@/types/musedesk';
 import {
-  filterMentionCandidates,
-  formatPinnedConstraintSnippet,
-  MAX_PENDING_ATTACHMENTS,
-  partitionPendingFiles,
-  planCitedLocalFilesUpdate,
-  resolveExamplePromptFallbackMessage,
+  filterMentionCandidates, formatPinnedConstraintSnippet, MAX_PENDING_ATTACHMENTS,
+  partitionPendingFiles, planCitedLocalFilesUpdate, resolveExamplePromptFallbackMessage,
   type WorkspaceChatActionsInput,
 } from './workspaceChatActionHelpers';
 
 export type { WorkspaceChatActionsInput } from './workspaceChatActionHelpers';
+
+const DRAFT_DEBOUNCE_MS = 200;
 
 export function useWorkspaceChatActions({
   activeHost, activeThread, activeThreadId, activeDmAgent, activeDmOnline, canDirectSendExample,
@@ -25,16 +24,44 @@ export function useWorkspaceChatActions({
 }: WorkspaceChatActionsInput) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [input, setInput] = useState('');
+  const initialDraftKey = buildThreadDraftKey(activeHost?.id, activeThreadId);
+  const activeDraftKeyRef = useRef<string>(initialDraftKey);
+  const [input, setInputState] = useState(() => (initialDraftKey ? getThreadDraft(activeHost?.id, activeThreadId) : ''));
+  const inputRef = useRef<string>(input);
+  inputRef.current = input;
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelDraftTimer = () => { if (draftTimerRef.current !== null) { clearTimeout(draftTimerRef.current); draftTimerRef.current = null; } };
+  const setInput = (next: string) => { inputRef.current = next; setInputState(next); };
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const [citedSessions, setCitedSessions] = useState<ArchivedSession[]>([]);
   const [referencedFiles, setReferencedFiles] = useState<ReferencedLocalFile[]>([]);
-  const [citeOpen, setCiteOpen] = useState(false);
-  const [citeQuery, setCiteQuery] = useState('');
+  const [citeOpen, setCiteOpen] = useState(false); const [citeQuery, setCiteQuery] = useState('');
   const [dragActive, setDragActive] = useState(false);
-  const [mentionOpen, setMentionOpen] = useState(false);
-  const [mentionQuery, setMentionQuery] = useState('');
+  const [mentionOpen, setMentionOpen] = useState(false); const [mentionQuery, setMentionQuery] = useState('');
   const [mentionIndex, setMentionIndex] = useState(0);
+
+  useEffect(() => {
+    const nextKey = buildThreadDraftKey(activeHost?.id, activeThreadId);
+    if (nextKey === activeDraftKeyRef.current) return;
+    cancelDraftTimer(); flushThreadDraftByKey(activeDraftKeyRef.current, inputRef.current);
+    activeDraftKeyRef.current = nextKey;
+    const restored = nextKey ? getThreadDraft(activeHost?.id, activeThreadId) : '';
+    inputRef.current = restored; setInputState(restored);
+    setMentionOpen(false); setMentionQuery(''); setMentionIndex(0); setCiteOpen(false); setCiteQuery('');
+  }, [activeHost?.id, activeThreadId]);
+
+  useEffect(() => {
+    if (!activeDraftKeyRef.current) return;
+    cancelDraftTimer();
+    draftTimerRef.current = setTimeout(() => { draftTimerRef.current = null; flushThreadDraftByKey(activeDraftKeyRef.current, inputRef.current); }, DRAFT_DEBOUNCE_MS);
+    return cancelDraftTimer;
+  }, [input]);
+
+  useEffect(() => {
+    const onFlush = () => { cancelDraftTimer(); flushThreadDraftByKey(activeDraftKeyRef.current, inputRef.current); };
+    if (typeof window !== 'undefined') window.addEventListener('beforeunload', onFlush);
+    return () => { if (typeof window !== 'undefined') window.removeEventListener('beforeunload', onFlush); onFlush(); };
+  }, []);
 
   // Keep pinned if pending attachment bar grows the composer
   useEffect(() => {
@@ -100,6 +127,8 @@ export function useWorkspaceChatActions({
 
   const handleSend = () => {
     if (!input.trim() && pendingAttachments.length === 0 && referencedFiles.length === 0) return;
+    cancelDraftTimer();
+    clearThreadDraft(activeHost?.id, activeThreadId);
     autoFollowRef.current = true; setSessionDividerAnchor(null); setShowScrollBottom(false);
     sendMessage(input, { attachments: pendingAttachments, citedSessionIds: citedSessions.map((s) => s.id), referencedFiles });
     setInput(''); setPendingAttachments([]); setCitedSessions([]); setReferencedFiles([]); setMentionOpen(false); setCiteOpen(false);
@@ -107,6 +136,13 @@ export function useWorkspaceChatActions({
       setWorkflowPromptMode((prev) => { const next = { ...prev }; delete next[activeThread.id]; return next; });
     }
     requestAnimationFrame(() => scrollToBottom(true));
+  };
+
+  const clearCurrentDraft = () => {
+    cancelDraftTimer(); clearThreadDraft(activeHost?.id, activeThreadId);
+    setInput(''); setMentionOpen(false); setMentionQuery(''); setCiteOpen(false);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+    flash(pick('已清空当前会话草稿', 'Cleared current chat draft'));
   };
 
   const handleCiteFile = (incoming: ReferencedLocalFile | ReferencedLocalFile[]) => {
@@ -150,7 +186,7 @@ export function useWorkspaceChatActions({
     citedSessions, setCitedSessions, referencedFiles, setReferencedFiles, citeOpen, setCiteOpen,
     citeQuery, setCiteQuery, dragActive, setDragActive, mentionOpen, setMentionOpen,
     mentionQuery, setMentionQuery, mentionIndex, setMentionIndex, mentionCandidates, insertMention,
-    addFiles, handleExamplePrompt, handleSend, handleCiteFile, handlePinConstraint,
+    addFiles, handleExamplePrompt, handleSend, clearCurrentDraft, handleCiteFile, handlePinConstraint,
     handleAnswerPermission, handleWorkflowAction,
   };
 }

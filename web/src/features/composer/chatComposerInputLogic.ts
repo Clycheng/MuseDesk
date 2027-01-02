@@ -64,6 +64,7 @@ export interface ChatComposerProps {
   onOpenEnginesModal: () => void;
   onOpenLightbox: (url: string) => void;
   onSendVoice?: (text: string) => void;
+  onClearDraft?: () => void;
 }
 
 export function hasComposerPayload(input: string, pendingAttachmentsCount: number, referencedFilesCount: number): boolean {

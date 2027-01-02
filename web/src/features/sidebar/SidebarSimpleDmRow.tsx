@@ -3,9 +3,12 @@ import type { ThreadAttentionInfo } from '@musedesk/core';
 import { AIBadge } from '@/components/AIBadge';
 import { AgentAvatar } from '@/components/Avatar';
 import { AttentionPrefix, QuickMarkReadButton, UnreadBadge } from '@/features/sidebar/SidebarAttentionControls';
+import { SidebarDraftBadge } from '@/features/sidebar/SidebarDraftBadge';
 import { SidebarPinButton } from '@/features/sidebar/SidebarGroupMembers';
+import { formatSidebarDraftPreview } from '@/features/sidebar/sidebarPreview';
 import { resolveSimpleDmSubtitle, type SimpleChatRowPickFn } from '@/features/sidebar/sidebarSimpleChatRowHelpers';
 import { APPLE_SPRING } from '@/lib/constants';
+import { useThreadDraft } from '@/lib/threadDrafts';
 import type { Agent, Thread } from '@/types/musedesk';
 
 export interface SidebarSimpleDmRowProps {
@@ -28,6 +31,8 @@ export function SidebarSimpleDmRow({
   onSelectThread, onCloseSidebar, onTogglePin, onMarkThreadRead, pick,
 }: SidebarSimpleDmRowProps) {
   const subtitle = resolveSimpleDmSubtitle(agent, dm, info, dmPreviewText, pick);
+  const draft = useThreadDraft(dm.hostId, dm.id);
+  const showDraft = !active && info?.tier !== 1 && Boolean(draft.trim());
 
   return (
     <div className={`group/row relative rounded-2xl transition ${active ? 'text-white' : 'hover:bg-[var(--fill-2)]'}`}>
@@ -61,10 +66,19 @@ export function SidebarSimpleDmRow({
             <span className="mt-0.5 flex items-center justify-between gap-2">
               <span className={`flex min-w-0 flex-1 items-center gap-1.5 text-xs ${active ? 'text-white/85' : 'text-[var(--ink-2)]'}`}>
                 <AttentionPrefix info={info} active={active} />
-                {subtitle.kind === 'working' && (
-                  <span className={`h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${active ? 'bg-white' : 'bg-[var(--accent)]'}`} />
+                {showDraft ? (
+                  <>
+                    <SidebarDraftBadge active={active} draft={draft} pick={pick} />
+                    <span className="min-w-0 flex-1 truncate">{formatSidebarDraftPreview(draft)}</span>
+                  </>
+                ) : (
+                  <>
+                    {subtitle.kind === 'working' && (
+                      <span className={`h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${active ? 'bg-white' : 'bg-[var(--accent)]'}`} />
+                    )}
+                    <span className="min-w-0 flex-1 truncate">{subtitle.text}</span>
+                  </>
                 )}
-                <span className="min-w-0 flex-1 truncate">{subtitle.text}</span>
               </span>
               <UnreadBadge info={info} active={active} />
             </span>
