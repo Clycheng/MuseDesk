@@ -5,26 +5,27 @@ GOPATH_BIN := $(shell go env GOPATH 2>/dev/null)/bin
 GOLANGCI_LINT := $(shell command -v golangci-lint 2>/dev/null || (test -x "$(GOPATH_BIN)/golangci-lint" && echo "$(GOPATH_BIN)/golangci-lint"))
 BIOME := ./web/node_modules/.bin/biome
 
-.PHONY: help check check-web check-go lint-web test-core test-web build-web lint-go test-go size-ratchet wt-gate
+.PHONY: help check check-web check-go lint-web test-core test-web copy-lint build-web lint-go test-go size-ratchet wt-gate
 
 help:
 	@echo "MuseDesk Quality Gate Targets:"
-	@echo "  make check         Run full CI quality gate (Biome, core tests, web typecheck/Vitest/build, golangci-lint, Go -race, size-ratchet)"
-	@echo "  make check-web     Run web/core quality gate (Biome, core tests, web typecheck/Vitest, size-ratchet)"
+	@echo "  make check         Run full CI quality gate (Biome, core tests, web typecheck/Vitest/build, copy-lint, golangci-lint, Go -race, size-ratchet)"
+	@echo "  make check-web     Run web/core quality gate (Biome, core tests, web typecheck/Vitest, copy-lint, size-ratchet)"
 	@echo "  make check-go      Run Go quality gate (golangci-lint, Go vet/-race, size-ratchet)"
 	@echo "  make lint-web      Run Biome checks on web/ and packages/core/"
 	@echo "  make test-core     Run packages/core contract tests"
 	@echo "  make test-web      Run web TypeScript typecheck + Vitest unit tests"
+	@echo "  make copy-lint     Run copy governance lint + unit tests (scripts/copy-lint.mjs)"
 	@echo "  make build-web     Run web production build"
 	@echo "  make lint-go       Run incremental golangci-lint on node/ and relay/"
 	@echo "  make test-go       Run go vet + go test -race on node/ and relay/"
 	@echo "  make size-ratchet  Run file-size ratchet gate (scripts/size-ratchet.mjs)"
 	@echo "  make wt-gate       Run isolated worktree gate (scripts/wt-gate.sh)"
 
-check: lint-web test-core test-web build-web lint-go test-go size-ratchet
+check: lint-web test-core test-web copy-lint build-web lint-go test-go size-ratchet
 	@echo "[make check] ALL GATES PASSED"
 
-check-web: lint-web test-core test-web size-ratchet
+check-web: lint-web test-core test-web copy-lint size-ratchet
 	@echo "[make check-web] WEB GATES PASSED"
 
 check-go: lint-go test-go size-ratchet
@@ -39,6 +40,9 @@ test-core:
 
 test-web:
 	cd web && npm run typecheck && npm run test
+
+copy-lint:
+	node scripts/copy-lint.mjs web/src README.md README.zh-CN.md && node --test scripts/copy-lint.test.mjs
 
 build-web:
 	cd web && npm run build
