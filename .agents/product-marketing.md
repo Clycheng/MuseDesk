@@ -12,9 +12,9 @@
 | 维度 | 实测数字 / 事实 | 核验来源（代码/测试/脚本） |
 | :--- | :--- | :--- |
 | 安装体积（`v0.6.148`） | `musedesk-node` 单二进制 `16.8–18.7 MB`（6 平台：`darwin-arm64` 17.25 MB / `darwin-amd64` 18.51 MB / `linux-amd64` 18.15 MB / `linux-arm64` 16.78 MB / `windows-amd64.exe` 18.67 MB / `windows-arm64.exe` 17.06 MB）；原生 Kotlin Android APK `2.01 MB`（`2,006,668 B`） | `https://musedesk.cc/downloads/manifest.json`（`v0.6.148`，7/7 资产 `HEAD 200` + SHA256） |
-| 支持平台与本地引擎 | 服务端守护进程支持 macOS / Linux / Windows（arm64 & amd64）；客户端支持浏览器 PWA、原生 Kotlin Android App 与微信接入；本地引擎支持 Claude Code CLI、Codex CLI、Antigravity ACP 及 OpenAI / Anthropic 兼容自定义 API，支持模型芯片零密钥一键切换（Wave 14A） | `node/internal/provider/`、`web/src/components/AccountsModal.tsx`、`.github/workflows/release.yml` |
-| 隐私与本地存储边界 | 代码、密钥与对话记录保存在用户本机 `~/.musedesk/data/`；每个工作区独立 `workspace_id` 隔离 SQLite + FTS5 记忆索引与本地 MCP 检索（`$0` 额外检索模型费）；无云端代码库，`/api/cloud-proxy/v1/chat/completions` 恒返 `503` | `node/internal/storage/`、`node/internal/mcp/`、`node/internal/relay/`、`README.zh-CN.md` |
-| 群聊自动巡航（Wave Autopilot） | 支持 4 道熔断保护、三态防误锁、群 `EVOLUTION.md` 沙箱只读挂载（含符号链接越界与敏感路径拦截）、0-Token 工作区隔离巡检信号、一键 `O_CREATE\|O_EXCL` 原子创建默认模板、`SHA-256` 乐观锁在线编辑（上限 `32 KiB`）与最近 10 波次执行时间线（Wave 13A–15A） | `node/internal/groupchat/autopilot_constitution_*.go`、`web/src/components/group/` |
+| 支持平台与本地引擎 | 服务端守护进程支持 macOS / Linux / Windows（arm64 & amd64）；客户端支持浏览器 PWA、原生 Kotlin Android App 与微信接入；本地引擎支持 Claude Code CLI、Codex CLI、Antigravity ACP 及 OpenAI / Anthropic 兼容自定义 API，支持模型芯片零密钥一键切换（Wave 14A） | `node/internal/driver/`、`web/src/components/AccountsModal.tsx`、`.github/workflows/release.yml` |
+| 隐私与本地存储边界 | 代码、密钥与对话记录保存在用户本机 `~/.musedesk/data/`；每个工作区独立 `workspace_id` 隔离 SQLite + FTS5 记忆索引与本地 MCP 检索（`$0` 额外检索模型费）；无云端代码库，`/api/cloud-proxy/v1/chat/completions` 恒返 `503` | `node/internal/storage/`、`node/internal/memorymcp/`、`relay/`、`README.zh-CN.md` |
+| 群聊自动巡航（Wave Autopilot） | 支持 4 道熔断保护、三态防误锁、群 `EVOLUTION.md` 沙箱只读挂载（含符号链接越界与敏感路径拦截）、0-Token 工作区隔离巡检信号、一键 `O_CREATE\|O_EXCL` 原子创建默认模板、`SHA-256` 乐观锁在线编辑（上限 `32 KiB`）与最近 10 波次执行时间线（Wave 13A–15A） | `node/internal/orchestrator/autopilot_constitution_*.go`、`web/src/features/group/drawers/` |
 | 免登录演示与自动化质量基线 | 公开 `/demo` 含 6 套可点击交互剧本；Vitest 纯 Node 单元测试覆盖 `219` 个测试文件 / `816` 条用例（`0 jsdom`）；Go `node/` 与 `relay/` 全量 `go test -race` + `golangci-lint` 绿灯；单文件上限硬锁 `web <= 227L`、`Go <= 468L`、`Android <= 249L` | `web/src/pages/demo/`、`Makefile`、`scripts/size-ratchet.mjs`、GitHub Actions CI `53307184417` |
 
 ## 3. 明确的能力边界与已知限制（诚实披露，不隐瞒）
