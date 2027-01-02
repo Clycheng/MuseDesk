@@ -1,4 +1,4 @@
-import { BookOpen, FileDiff, FolderOpen, Search, Star } from 'lucide-react';
+import { BookOpen, FileDiff, FolderOpen, Search, Star, StickyNote } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import { getCounterButtonWidthClass } from './chatHeaderActionsModel';
 
@@ -7,6 +7,8 @@ export interface ChatHeaderQuickButtonsProps {
   searchOpen?: boolean;
   starredOpen?: boolean;
   starredCount?: number;
+  notesOpen?: boolean;
+  hasNote?: boolean;
   showFilesButton: boolean;
   showDocsButton: boolean;
   showDiffButton: boolean;
@@ -14,6 +16,7 @@ export interface ChatHeaderQuickButtonsProps {
   diffChangesCount: number;
   onToggleSearch?: () => void;
   onToggleStarred?: () => void;
+  onToggleNotes?: () => void;
   onOpenFiles: () => void;
   onOpenDocs: () => void;
   onOpenDiff: () => void;
@@ -24,6 +27,8 @@ export function ChatHeaderQuickButtons({
   searchOpen = false,
   starredOpen = false,
   starredCount = 0,
+  notesOpen = false,
+  hasNote = false,
   showFilesButton,
   showDocsButton,
   showDiffButton,
@@ -31,6 +36,7 @@ export function ChatHeaderQuickButtons({
   diffChangesCount,
   onToggleSearch,
   onToggleStarred,
+  onToggleNotes,
   onOpenFiles,
   onOpenDocs,
   onOpenDiff,
@@ -62,6 +68,21 @@ export function ChatHeaderQuickButtons({
           <Star size={14} className={starredCount > 0 || starredOpen ? 'shrink-0 fill-amber-400 text-amber-500' : 'shrink-0'} aria-hidden="true" />
           {starredCount > 0 && (
             <span data-testid="topbar-chat-starred-count" className="font-mono text-[10.5px] font-semibold tabular-nums">{starredCount}</span>
+          )}
+        </button>
+      )}
+
+      {showSearchButton && onToggleNotes && (
+        <button
+          type="button" data-testid="topbar-chat-notes-btn" onClick={onToggleNotes} aria-pressed={notesOpen}
+          title={pick('打开本机便签', 'Open local scratchpad')} aria-label={pick('打开本机便签', 'Open local scratchpad')}
+          className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition ${
+            notesOpen ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--fill)] text-[var(--ink)] hover:bg-[var(--fill-strong)]'
+          }`}
+        >
+          <StickyNote size={14} className="shrink-0" aria-hidden="true" />
+          {hasNote && (
+            <span data-testid="topbar-chat-notes-dot" className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
           )}
         </button>
       )}

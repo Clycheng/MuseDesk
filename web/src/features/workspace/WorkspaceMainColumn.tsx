@@ -2,14 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { GenesisFloatingPill } from '@/components/GenesisFloatingPill';
 import { WorkflowPipelineBar } from '@/components/WorkflowPipelineBar';
 import { ChatHeaderBar } from '@/features/chat/ChatHeaderBar';
+import { ChatScratchpadBar } from '@/features/chat/ChatScratchpadBar';
 import { ChatSearchBar } from '@/features/chat/ChatSearchBar';
 import { ChatStarredBar } from '@/features/chat/ChatStarredBar';
 import { dispatchFeedRevealMessage } from '@/features/chat/chatFeedWindowLogic';
 import { ChatComposer } from '@/features/composer/ChatComposer';
 import { isNonOwnerHost } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
+import { appendSnippetToDraft } from '@/lib/promptSnippets';
 import { useReadingPrefs } from '@/lib/readingPrefs';
 import { removeStarredMessage, useStarredMessages } from '@/lib/starredMessages';
+import { useThreadNote } from '@/lib/threadNotes';
 import type { UIMode } from '@/lib/uiMode';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { ChatFeedScrollAndJumpState } from './useChatFeedScrollAndJump';
@@ -56,20 +59,20 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
 
   const { activeHost, activeThread } = nav;
   const isNonOwner = isNonOwnerHost(activeHost);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [starredOpen, setStarredOpen] = useState(false);
+  const [topPanel, setTopPanel] = useState<'none' | 'search' | 'starred' | 'notes'>('none');
   const [searchFocusNonce, setSearchFocusNonce] = useState(0);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const starredItems = useStarredMessages(activeHost?.id, activeThread?.id);
+  const threadNote = useThreadNote(activeHost?.id, activeThread?.id);
   const readingPrefs = useReadingPrefs();
   const hasModal = Boolean(nav.agentModal || nav.groupModal || nav.archiveModal || nav.docsOpen || nav.showMemory || nav.mediaOpen || nav.channelsOpen || nav.schedulesOpen || nav.memorySyncOpen || nav.cmdPaletteOpen || nav.skillsModal || nav.wizardModal || nav.hostModal || nav.accountModal || nav.enginesModal || nav.settingsOpen || nav.diffOpen || nav.lightboxUrl || nav.shareTargetAgent);
 
-  useEffect(() => { setSearchOpen(false); setStarredOpen(false); setHighlightedMessageId(null); }, [activeThread?.id]);
+  useEffect(() => { setTopPanel('none'); setHighlightedMessageId(null); }, [activeThread?.id]);
   useEffect(() => {
     if (!activeThread || hasModal) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
-        e.preventDefault(); setStarredOpen(false); setSearchOpen(true); setSearchFocusNonce((n) => n + 1);
+        e.preventDefault(); setTopPanel('search'); setSearchFocusNonce((n) => n + 1);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -98,22 +101,14 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
         aggregateBadgeToneClass={attention.aggregateBadgeToneClass} visibleDocsCount={nav.visibleDocsCount}
         showGitDiffEntry={nav.showGitDiffEntry} memPct={nav.memPct} memBadgeClass={nav.memBadgeClass}
         mobileMoreOpen={nav.mobileMoreOpen} setMobileMoreOpen={nav.setMobileMoreOpen} agentById={nav.agentById}
-        onOpenSidebar={() => nav.setSbOpen(true)}
-        onOpenSettingsDrawer={() => nav.openSettingsDrawer(false)}
-        onOpenSettingsOrHost={() => {
-          if (activeThread) nav.openSettingsDrawer(false);
-          else if (activeHost && !isNonOwner) nav.openHostDetail('default');
-        }}
-        onJumpToAttention={scroll.jumpToAttentionTarget}
-        onOpenWizard={() => nav.setWizardModal(true)}
+        onOpenSidebar={() => nav.setSbOpen(true)} onOpenSettingsDrawer={() => nav.openSettingsDrawer(false)}
+        onOpenSettingsOrHost={() => { if (activeThread) nav.openSettingsDrawer(false); else if (activeHost && !isNonOwner) nav.openHostDetail('default'); }}
+        onJumpToAttention={scroll.jumpToAttentionTarget} onOpenWizard={() => nav.setWizardModal(true)}
         onOpenHostDetail={() => { if (!isNonOwner) nav.openHostDetail('default'); }}
         onOpenHostMaintenance={() => { if (!isNonOwner) nav.openHostDetail('maintenance'); }}
         onOpenEngines={() => { if (!isNonOwner) nav.setEnginesModal(true); }}
-        onRefreshQuota={refreshQuotas}
-        onSelectThread={(tid) => { nav.setTalentStudioOpen(false); selectThread(tid); }}
-        onFlashOfflineSimple={() =>
-          flash(pick('当前电脑离线，请检查电脑上的 MuseDesk 连接状态。', 'Computer is offline. Check the MuseDesk connection on your computer.'))
-        }
+        onRefreshQuota={refreshQuotas} onSelectThread={(tid) => { nav.setTalentStudioOpen(false); selectThread(tid); }}
+        onFlashOfflineSimple={() => flash(pick('当前电脑离线，请检查电脑上的 MuseDesk 连接状态。', 'Computer is offline. Check the MuseDesk connection on your computer.'))}
         onChangeUIMode={onChangeUIMode} onChangeNotifyLevel={setNotifyLevel} onMarkAllRead={markAllThreadsRead}
         onOpenGenesis={() => { if (activeHost) setGenesisMinimized(activeHost.id, false); nav.setTalentStudioOpen(true); }}
         onUpdateWorkspace={updateWorkspaceConfig} onCreateWorkspace={createWorkspace} onCopyWorkspaceStyle={copyWorkspaceStyle}
@@ -122,10 +117,12 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
         onOpenFiles={() => { nav.setMediaOpen(true); listLocalDir('', activeThread?.workspace || ''); }}
         onOpenDocs={() => nav.setDocsOpen(true)}
         onOpenDiff={() => { if (activeThread) { requestDiff(activeThread.id); nav.setDiffOpen(true); } }}
-        searchOpen={searchOpen}
-        onToggleSearch={() => setSearchOpen((prev) => { if (prev) setHighlightedMessageId(null); else { setStarredOpen(false); setSearchFocusNonce((n) => n + 1); } return !prev; })}
-        starredOpen={starredOpen} starredCount={starredItems.length}
-        onToggleStarred={() => setStarredOpen((prev) => { if (prev) setHighlightedMessageId(null); else setSearchOpen(false); return !prev; })}
+        searchOpen={topPanel === 'search'}
+        onToggleSearch={() => setTopPanel((p) => { if (p === 'search') { setHighlightedMessageId(null); return 'none'; } setSearchFocusNonce((n) => n + 1); return 'search'; })}
+        starredOpen={topPanel === 'starred'} starredCount={starredItems.length}
+        onToggleStarred={() => { setHighlightedMessageId(null); setTopPanel((p) => (p === 'starred' ? 'none' : 'starred')); }}
+        notesOpen={topPanel === 'notes'} hasNote={Boolean(threadNote.trim())}
+        onToggleNotes={() => { setHighlightedMessageId(null); setTopPanel((p) => (p === 'notes' ? 'none' : 'notes')); }}
       />
 
       {nav.showGenesisFloatingPill && nav.activeGenesis && activeHost && (
@@ -142,20 +139,31 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
         />
       )}
 
-      {searchOpen && activeThread && (
+      {topPanel === 'search' && activeThread && (
         <ChatSearchBar
           thread={activeThread} agents={agents} hasMoreBefore={Boolean(activeThread.hasMoreBefore)}
           focusNonce={searchFocusNonce} onHighlightMatch={revealAndHighlightMessage}
-          onClose={() => { setSearchOpen(false); setHighlightedMessageId(null); }}
+          onClose={() => { setTopPanel('none'); setHighlightedMessageId(null); }}
         />
       )}
 
-      {starredOpen && activeHost && activeThread && (
+      {topPanel === 'starred' && activeHost && activeThread && (
         <ChatStarredBar
           thread={activeThread} items={starredItems} hasMoreBefore={Boolean(activeThread.hasMoreBefore)}
           onJumpToMessage={revealAndHighlightMessage}
           onRemoveStar={(mid) => removeStarredMessage(activeHost.id, activeThread.id, mid)}
-          onClose={() => { setStarredOpen(false); setHighlightedMessageId(null); }}
+          onClose={() => { setTopPanel('none'); setHighlightedMessageId(null); }}
+        />
+      )}
+
+      {topPanel === 'notes' && activeHost && activeThread && (
+        <ChatScratchpadBar
+          hostId={activeHost.id} threadId={activeThread.id}
+          onInsertToInput={(text) => {
+            chat.setInput(appendSnippetToDraft(chat.input, text));
+            requestAnimationFrame(() => { const el = chat.textareaRef.current; if (el) { el.focus(); const len = el.value.length; el.setSelectionRange(len, len); } });
+          }}
+          onClose={() => setTopPanel('none')}
         />
       )}
 
