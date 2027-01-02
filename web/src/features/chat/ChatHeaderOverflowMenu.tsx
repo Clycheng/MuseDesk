@@ -4,10 +4,12 @@ import { APPLE_SPRING } from '@/lib/constants';
 import { LOCALES, useT, type Locale } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
 import { UIModeSwitcher } from '@/components/UIModeSwitcher';
-import type { Thread, ThreadMemoryState } from '@/types/musedesk';
+import { ChatExportMenuItems } from '@/features/chat/ChatExportMenuItems';
+import type { Agent, Thread, ThreadMemoryState } from '@/types/musedesk';
 
 export function ChatHeaderOverflowMenu({
   activeThread,
+  agents = [],
   isSimple,
   isSharedMember = false,
   isNonOwner = false,
@@ -27,6 +29,7 @@ export function ChatHeaderOverflowMenu({
   onChangeUIMode,
 }: {
   activeThread: Thread | null;
+  agents?: Agent[];
   isSimple: boolean;
   isSharedMember?: boolean;
   isNonOwner?: boolean;
@@ -153,6 +156,10 @@ export function ChatHeaderOverflowMenu({
                 <Settings size={14} className="shrink-0 text-[var(--ink-2)]" />
                 <span>{pick('详情和设置', 'Details & Settings')}</span>
               </button>
+            )}
+
+            {activeThread && (
+              <ChatExportMenuItems thread={activeThread} agents={agents} onAfterAction={() => setMobileMoreOpen(false)} />
             )}
 
             <div className="my-1 h-px bg-[var(--sep)]" />

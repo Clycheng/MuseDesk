@@ -138,7 +138,7 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
 
       {vis.showOverflowMenu && (
         <ChatHeaderOverflowMenu
-          activeThread={activeThread} isSimple={isSimple} isSharedMember={vis.isSharedMember}
+          activeThread={activeThread} agents={props.agents} isSimple={isSimple} isSharedMember={vis.isSharedMember}
           isNonOwner={vis.isNonOwner} uiMode={uiMode} visibleDocsCount={visibleDocsCount}
           showGitDiffEntry={showGitDiffEntry} activeMemory={activeMemory} memPct={memPct}
           memBadgeClass={memBadgeClass} mobileMoreOpen={mobileMoreOpen} setMobileMoreOpen={setMobileMoreOpen}
