@@ -61,6 +61,9 @@ export interface ChatHeaderActionsProps {
   onOpenHostMaintenance?: () => void;
   searchOpen?: boolean;
   onToggleSearch?: () => void;
+  starredOpen?: boolean;
+  starredCount?: number;
+  onToggleStarred?: () => void;
 }
 
 export function ChatHeaderActions(props: ChatHeaderActionsProps) {
@@ -133,6 +136,7 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
 
       <ChatHeaderQuickButtons
         showSearchButton={Boolean(activeThread)} searchOpen={props.searchOpen} onToggleSearch={props.onToggleSearch}
+        starredOpen={props.starredOpen} starredCount={props.starredCount} onToggleStarred={props.onToggleStarred}
         showFilesButton={vis.showFilesButton} showDocsButton={vis.showDocsButton}
         showDiffButton={vis.showDiffButton} visibleDocsCount={visibleDocsCount}
         diffChangesCount={activeThread?.changes ?? 0}

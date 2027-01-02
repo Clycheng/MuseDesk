@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import { Star } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import { extractUserMessageFileRefs, isLocalImageExt } from '@/lib/workspaceFiles';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
@@ -24,6 +25,8 @@ export interface ChatUserMessageRowProps {
   onPinConstraint: (text: string) => void;
   onQuoteReply?: (quoteBlock: string) => void;
   onFlash?: (msg: string) => void;
+  isStarred?: boolean;
+  onToggleStar?: () => void;
 }
 
 export function ChatUserMessageRow({
@@ -42,8 +45,10 @@ export function ChatUserMessageRow({
   onPinConstraint,
   onQuoteReply,
   onFlash,
+  isStarred,
+  onToggleStar,
 }: ChatUserMessageRowProps) {
-  const { locale } = useT();
+  const { locale, pick } = useT();
   const hasAtts = Boolean(message.attachments && message.attachments.length > 0);
   const parsedRefs = extractUserMessageFileRefs(message.text || '');
   const hasFileRefs = parsedRefs.refs.length > 0;
@@ -83,8 +88,14 @@ export function ChatUserMessageRow({
             isMemberBubble
               ? 'bg-emerald-600 text-white shadow-[0_6px_16px_-10px_rgba(16,185,129,0.55)]'
               : 'bg-[var(--accent)] text-white shadow-[0_6px_16px_-10px_var(--accent)]'
-          } ${hasAtts ? 'p-2' : 'px-3.5 py-2.5'}`}
+          } ${isStarred ? 'ring-2 ring-amber-300/80' : ''} ${hasAtts ? 'p-2' : 'px-3.5 py-2.5'}`}
         >
+          {isStarred && (
+            <div data-testid="msg-starred-indicator" className={`mb-0.5 inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-200 ${hasAtts ? 'px-1.5' : ''}`}>
+              <Star size={10} className="fill-amber-300 text-amber-200" aria-hidden="true" />
+              <span>{pick('已收藏', 'Starred')}</span>
+            </div>
+          )}
           {hasAtts && message.attachments && (
             <AttachmentGallery
               attachments={message.attachments}
@@ -128,6 +139,7 @@ export function ChatUserMessageRow({
               if (q) onQuoteReply(q);
             } : undefined}
             pinButton={!isSimple && !isSharedView ? { label: '固定记忆', title: '固定为「必须遵守」记忆（新开一轮时永久保留）', onClick: () => onPinConstraint(displayBody) } : undefined}
+            starButton={onToggleStar ? { starred: Boolean(isStarred), onClick: onToggleStar } : undefined}
           />
         )}
       </div>

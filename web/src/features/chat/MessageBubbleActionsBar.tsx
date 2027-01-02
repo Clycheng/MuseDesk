@@ -1,4 +1,4 @@
-import { Check, Copy, CornerUpLeft, Pin } from 'lucide-react';
+import { Check, Copy, CornerUpLeft, Pin, Star } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { stripMessageCopyText } from '@/features/chat/messageQuickActions';
 import { copyTextWithFallback } from '@/lib/contact';
@@ -13,12 +13,18 @@ export interface MessageBubblePinButton {
   onClick: () => void;
 }
 
+export interface MessageBubbleStarButton {
+  starred: boolean;
+  onClick: () => void;
+}
+
 export interface MessageBubbleActionsBarProps {
   align: 'left' | 'right';
   copyText: string;
   onQuoteReply?: () => void;
   onFlash?: (msg: string) => void;
   pinButton?: MessageBubblePinButton;
+  starButton?: MessageBubbleStarButton;
 }
 
 export function MessageBubbleActionsBar({
@@ -27,6 +33,7 @@ export function MessageBubbleActionsBar({
   onQuoteReply,
   onFlash,
   pinButton,
+  starButton,
 }: MessageBubbleActionsBarProps) {
   const { pick } = useT();
   const [copied, setCopied] = useState(false);
@@ -37,7 +44,7 @@ export function MessageBubbleActionsBar({
   }, []);
 
   const cleanCopy = stripMessageCopyText(copyText);
-  if (!cleanCopy && !pinButton) return null;
+  if (!cleanCopy && !pinButton && !starButton) return null;
 
   const handleCopy = async () => {
     if (!cleanCopy) return;
@@ -78,6 +85,19 @@ export function MessageBubbleActionsBar({
         >
           <CornerUpLeft size={10.5} aria-hidden="true" />
           <span>{pick('引用回复', 'Quote reply')}</span>
+        </button>
+      )}
+      {starButton && (
+        <button
+          type="button" data-testid="msg-star-btn" aria-pressed={starButton.starred} onClick={starButton.onClick}
+          title={starButton.starred ? pick('取消收藏', 'Unstar message') : pick('收藏消息', 'Star message')}
+          aria-label={starButton.starred ? pick('取消收藏', 'Unstar message') : pick('收藏消息', 'Star message')}
+          className={starButton.starred
+            ? 'inline-flex h-6 items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/12 px-2 text-[11px] font-medium text-amber-700 shadow-xs backdrop-blur-md transition hover:bg-amber-500/20 dark:text-amber-300'
+            : btnCls}
+        >
+          <Star size={10.5} className={starButton.starred ? 'fill-amber-400 text-amber-500' : ''} aria-hidden="true" />
+          <span>{starButton.starred ? pick('已收藏', 'Starred') : pick('收藏', 'Star')}</span>
         </button>
       )}
       {pinButton && (

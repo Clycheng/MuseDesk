@@ -1,4 +1,4 @@
-import type { Dispatch, MutableRefObject, ReactNode, RefObject, SetStateAction } from 'react';
+import { type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction, useMemo } from 'react';
 import { WorkflowApprovalCard, WorkflowDeliverableCard, WorkflowProcessFold } from '@/components/WorkflowCards';
 import { AgentMessageRow } from '@/features/chat/AgentMessageRow';
 import { ChatFeedTrailingCards } from '@/features/chat/ChatFeedTrailingCards';
@@ -9,8 +9,11 @@ import { buildChatFeedPlan, type SessionDividerAnchor } from '@/features/chat/ch
 import type { InlineLocalImageItem } from '@/features/chat/InlineLocalImageStrip';
 import { RelayIncomingMessageCard } from '@/features/chat/RelayMessageCard';
 import { useChatFeedTopLoader } from '@/features/chat/useChatFeedTopLoader';
+import { formatSenderIdentityBadge } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
+import { toggleStarredMessage, useStarredMessages } from '@/lib/starredMessages';
 import type { UIMode } from '@/lib/uiMode';
+import { extractUserMessageFileRefs } from '@/lib/workspaceFiles';
 import type { LocalImageCacheItem } from '@/stores/slices/types';
 import { getMinDbId } from '@/stores/slices/wsDispatchMessagesPage';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
@@ -55,9 +58,15 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
     onJumpToAttentionThread, onSwitchToGeek, onAnswerPermission, onWorkflowAction,
     onSetWorkflowPromptMode, onRelayCheckpointAction, onQuoteReply, onFlash,
   } = props;
-  const { pick } = useT();
+  const { pick, locale } = useT();
   const loadingOlder = useWorkspaceStore((s) => Boolean(s.loadingOlderByThread[activeThread.id]));
   const fetchThreadMessages = useWorkspaceStore((s) => s.fetchThreadMessages);
+  const starredItems = useStarredMessages(activeHost.id, activeThread.id);
+  const starredIdSet = useMemo(() => new Set(starredItems.map((it) => it.messageId)), [starredItems]);
+  const handleToggleStar = (msg: ChatMessage, senderLabel: string, rawText: string) => {
+    const res = toggleStarredMessage(activeHost.id, activeThread.id, { messageId: msg.id, dbId: msg.dbId, senderLabel, rawText, ts: msg.ts });
+    onFlash?.(res.starred ? pick('已收藏消息', 'Message starred') : pick('已取消收藏', 'Message unstarred'));
+  };
   const oldestDbId = getMinDbId(activeThread.messages);
   const activeWf = activeThread.type === 'group' ? activeThread.workflow : undefined;
   const hostAgentNames = hostAgents.map((a) => a.name).filter(Boolean);
@@ -148,15 +157,19 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
           return wrapHighlighted(item.message.id, item.key, <RelayIncomingMessageCard key={item.key} message={item.message} threads={threads} hostAgents={hostAgents} isSimple={isSimple} renderRefFileIcon={renderRefFileIcon} onJumpThread={onJumpThread} onOpenLocalImage={onOpenLocalImage} onOpenLocalFile={onOpenLocalFile} />);
         }
         if (item.kind === 'user') {
-          return wrapHighlighted(item.message.id, item.key, <ChatUserMessageRow key={item.key} message={item.message} activeHost={activeHost} hostAgentNames={hostAgentNames} isSimple={isSimple} attachmentCache={attachmentCache} attachmentTextCache={attachmentTextCache} attachmentLoading={attachmentLoading} onRequestAttachmentPreview={onRequestAttachmentPreview} onOpenLightbox={onOpenLightbox} onOpenInlineFilePreview={onOpenInlineFilePreview} onOpenLocalImage={onOpenLocalImage} onOpenLocalFile={onOpenLocalFile} onPinConstraint={onPinConstraint} onQuoteReply={onQuoteReply} onFlash={onFlash} />);
+          const parsedRefs = extractUserMessageFileRefs(item.message.text || '');
+          const cleanBody = parsedRefs.refs.length > 0 ? parsedRefs.body : item.message.text;
+          const userLabel = formatSenderIdentityBadge(item.message, locale !== 'en')?.label || (locale !== 'en' ? '我' : 'User');
+          return wrapHighlighted(item.message.id, item.key, <ChatUserMessageRow key={item.key} message={item.message} activeHost={activeHost} hostAgentNames={hostAgentNames} isSimple={isSimple} attachmentCache={attachmentCache} attachmentTextCache={attachmentTextCache} attachmentLoading={attachmentLoading} onRequestAttachmentPreview={onRequestAttachmentPreview} onOpenLightbox={onOpenLightbox} onOpenInlineFilePreview={onOpenInlineFilePreview} onOpenLocalImage={onOpenLocalImage} onOpenLocalFile={onOpenLocalFile} onPinConstraint={onPinConstraint} onQuoteReply={onQuoteReply} onFlash={onFlash} isStarred={starredIdSet.has(item.message.id)} onToggleStar={() => handleToggleStar(item.message, userLabel, cleanBody)} />);
         }
         if (item.kind !== 'agent') return null;
+        const agentSender = agentById(item.message.from);
         return wrapHighlighted(
           item.message.id,
           item.key,
           <AgentMessageRow
             key={item.key} message={item.message} origIdx={item.origIdx} cont={item.cont}
-            sender={agentById(item.message.from)} activeHost={activeHost} activeThread={activeThread} hostAgentNames={hostAgentNames}
+            sender={agentSender} activeHost={activeHost} activeThread={activeThread} hostAgentNames={hostAgentNames}
             threads={threads} uiMode={uiMode} isSimple={isSimple} isApprovalExpanded={Boolean(expandedApprovals[item.message.id])}
             attachmentCache={attachmentCache} attachmentTextCache={attachmentTextCache} attachmentLoading={attachmentLoading}
             localImageCache={localImageCache}
@@ -166,6 +179,8 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
             onOpenLocalFile={onOpenLocalFile} onPinConstraint={onPinConstraint} onJumpThread={onJumpThread}
             onJumpToAttentionThread={onJumpToAttentionThread} onSwitchToGeek={onSwitchToGeek} onAnswerPermission={onAnswerPermission}
             onQuoteReply={onQuoteReply} onFlash={onFlash}
+            isStarred={starredIdSet.has(item.message.id)}
+            onToggleStar={() => handleToggleStar(item.message, agentSender?.name || item.message.senderName || item.message.from, item.message.text)}
           />,
         );
       })}
