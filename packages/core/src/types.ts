@@ -584,6 +584,7 @@ export interface ThreadAutopilotConfig {
   maxTurnsPerWave: number;
   maxConsecutiveFailures: number;
   cooldownSec: number;
+  constitutionPath?: string;
 }
 
 export interface ThreadAutopilotState {
@@ -597,6 +598,8 @@ export interface ThreadAutopilotState {
   handoffStreak: number;
   cooldownUntilMs?: number;
   lastStopReason?: string;
+  constitutionFound?: boolean;
+  lastSignalCount?: number;
 }
 
 export interface Thread {

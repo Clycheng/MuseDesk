@@ -333,7 +333,7 @@ describe('US-03N1 runtime mode & recovery UI actions', () => {
 
     const parsed = parseThreadAutopilot({
       enabled: true,
-      config: { maxWavesPerDay: 99, maxTurnsPerWave: 0, maxConsecutiveFailures: 3, cooldownSec: 45 },
+      config: { maxWavesPerDay: 99, maxTurnsPerWave: 0, maxConsecutiveFailures: 3, cooldownSec: 45, constitutionPath: 'docs/EVOLUTION.md' },
       waveIndex: 2,
       wavesToday: 1,
       wavesDayKey: '2027-01-02',
@@ -342,10 +342,12 @@ describe('US-03N1 runtime mode & recovery UI actions', () => {
       handoffStreak: 2,
       cooldownUntilMs: 1700000000000,
       lastStopReason: '  本机水位偏高  ',
+      constitutionFound: true,
+      lastSignalCount: 4,
     });
     expect(parsed).toEqual({
       enabled: true,
-      config: { maxWavesPerDay: 20, maxTurnsPerWave: 30, maxConsecutiveFailures: 3, cooldownSec: 45 },
+      config: { maxWavesPerDay: 20, maxTurnsPerWave: 30, maxConsecutiveFailures: 3, cooldownSec: 45, constitutionPath: 'docs/EVOLUTION.md' },
       waveIndex: 2,
       wavesToday: 1,
       wavesDayKey: '2027-01-02',
@@ -354,7 +356,15 @@ describe('US-03N1 runtime mode & recovery UI actions', () => {
       handoffStreak: 2,
       cooldownUntilMs: 1700000000000,
       lastStopReason: '本机水位偏高',
+      constitutionFound: true,
+      lastSignalCount: 4,
     });
+
+    // Legacy node omitting constitutionFound/lastSignalCount/constitutionPath degrades safely
+    const legacy = parseThreadAutopilot({ enabled: false, config: { maxWavesPerDay: 6 } });
+    expect(legacy?.config.constitutionPath).toBe('EVOLUTION.md');
+    expect(legacy?.constitutionFound).toBeUndefined();
+    expect(legacy?.lastSignalCount).toBeUndefined();
   });
 
   it('setThreadAutopilot sends runtime.setAutopilot, syncs execution mode, preserves budget, and guards offline/non-free groups', () => {
@@ -403,7 +413,7 @@ describe('US-03N1 runtime mode & recovery UI actions', () => {
     expect(wsSendMock).toHaveBeenCalledWith('runtime.setAutopilot', 'g_1', '', {
       threadId: 'g_1',
       enabled: true,
-      config: { maxWavesPerDay: 10, maxTurnsPerWave: 30, maxConsecutiveFailures: 2, cooldownSec: 60 },
+      config: { maxWavesPerDay: 10, maxTurnsPerWave: 30, maxConsecutiveFailures: 2, cooldownSec: 60, constitutionPath: 'EVOLUTION.md' },
     });
     expect(get().threads[0].runMode).toBe('execution');
     expect(get().threads[0].runStatus).toBe('idle');
@@ -411,12 +421,12 @@ describe('US-03N1 runtime mode & recovery UI actions', () => {
     expect(get().threads[0].autopilot?.enabled).toBe(true);
     expect(get().threads[0].autopilot?.waveIndex).toBe(1);
 
-    // Partial update must carry previous maxWavesPerDay=10 so backend doesn't reset it
-    expect(slice.setThreadAutopilot('h1:g_1', true, { maxTurnsPerWave: 45 })).toBe(true);
+    // Partial update must carry previous maxWavesPerDay=10 and forward constitutionPath
+    expect(slice.setThreadAutopilot('h1:g_1', true, { maxTurnsPerWave: 45, constitutionPath: 'docs/CONSTITUTION.md' })).toBe(true);
     expect(wsSendMock).toHaveBeenLastCalledWith('runtime.setAutopilot', 'g_1', '', {
       threadId: 'g_1',
       enabled: true,
-      config: { maxWavesPerDay: 10, maxTurnsPerWave: 45, maxConsecutiveFailures: 2, cooldownSec: 60 },
+      config: { maxWavesPerDay: 10, maxTurnsPerWave: 45, maxConsecutiveFailures: 2, cooldownSec: 60, constitutionPath: 'docs/CONSTITUTION.md' },
     });
 
     // Offline guard does not mutate local state

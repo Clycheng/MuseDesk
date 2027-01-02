@@ -1,16 +1,27 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it } from 'vitest';
+import { useI18nStore, type Locale } from '@/lib/i18n';
+import { GroupAutopilotConstitutionPanel } from './GroupAutopilotConstitutionPanel';
 import {
   AUTOPILOT_MAX_TURNS_OPTIONS,
   AUTOPILOT_MAX_WAVES_OPTIONS,
   buildOptimisticAutopilotState,
   DEFAULT_AUTOPILOT_CONFIG,
+  DEFAULT_AUTOPILOT_CONSTITUTION_PATH,
   formatAutopilotHeaderBadge,
   formatAutopilotMetrics,
   formatAutopilotNotice,
   normalizeAutopilotConfig,
   parseAutopilotSummaryNotice,
   resolveThreadAutopilot,
+  validateAutopilotConstitutionPath,
 } from './groupAutopilotHelpers';
+
+const INITIAL_LOCALE: Locale = useI18nStore.getState().locale;
+afterEach(() => {
+  useI18nStore.setState({ locale: INITIAL_LOCALE });
+});
 
 describe('groupAutopilotHelpers', () => {
   it('exposes spec budget options and normalizes out-of-range or invalid values safely', () => {
@@ -29,6 +40,7 @@ describe('groupAutopilotHelpers', () => {
       maxTurnsPerWave: 30,
       maxConsecutiveFailures: 2,
       cooldownSec: 600,
+      constitutionPath: 'EVOLUTION.md',
     });
     expect(
       normalizeAutopilotConfig({
@@ -42,6 +54,7 @@ describe('groupAutopilotHelpers', () => {
       maxTurnsPerWave: 5,
       maxConsecutiveFailures: 5,
       cooldownSec: 10,
+      constitutionPath: 'EVOLUTION.md',
     });
   });
 
@@ -67,6 +80,7 @@ describe('groupAutopilotHelpers', () => {
       maxTurnsPerWave: 45,
       maxConsecutiveFailures: 3,
       cooldownSec: 90,
+      constitutionPath: 'EVOLUTION.md',
     });
     expect(enabled.nextState.enabled).toBe(true);
     expect(enabled.nextState.waveIndex).toBe(1);
@@ -178,5 +192,61 @@ describe('groupAutopilotHelpers', () => {
       reason: '今日全部波次已完成',
       rawText: '【每日波次总结】今日全部波次已完成',
     });
+  });
+
+  it('validates constitution paths strictly, preserves optimistic constitution fields, and renders panel cleanly in ZH/EN', () => {
+    expect(DEFAULT_AUTOPILOT_CONSTITUTION_PATH).toBe('EVOLUTION.md');
+    expect(validateAutopilotConstitutionPath('')).toEqual({ ok: true, value: 'EVOLUTION.md' });
+    expect(validateAutopilotConstitutionPath('  ./docs/EVOLUTION.md  ')).toEqual({ ok: true, value: 'docs/EVOLUTION.md' });
+    expect(validateAutopilotConstitutionPath('docs\\rules.md')).toEqual({ ok: true, value: 'docs/rules.md' });
+
+    expect(validateAutopilotConstitutionPath('/etc/passwd')).toEqual({ ok: false, reason: 'absolute_path' });
+    expect(validateAutopilotConstitutionPath('\\windows\\win.ini')).toEqual({ ok: false, reason: 'absolute_path' });
+    expect(validateAutopilotConstitutionPath('C:\\secret.md')).toEqual({ ok: false, reason: 'absolute_path' });
+    expect(validateAutopilotConstitutionPath('../EVOLUTION.md')).toEqual({ ok: false, reason: 'unsafe_segment' });
+    expect(validateAutopilotConstitutionPath('docs/../../secret.md')).toEqual({ ok: false, reason: 'unsafe_segment' });
+    expect(validateAutopilotConstitutionPath('file:///etc/passwd')).toEqual({ ok: false, reason: 'illegal_scheme' });
+    expect(validateAutopilotConstitutionPath('docs/a\0b.md')).toEqual({ ok: false, reason: 'illegal_scheme' });
+    expect(validateAutopilotConstitutionPath('a'.repeat(161))).toEqual({ ok: false, reason: 'too_long' });
+    expect(validateAutopilotConstitutionPath('docs/')).toEqual({ ok: false, reason: 'trailing_slash' });
+    expect(validateAutopilotConstitutionPath('docs/CON.md')).toEqual({ ok: false, reason: 'unsafe_segment' });
+
+    // Preserves constitutionFound/lastSignalCount on unrelated budget update; clears constitutionFound when path changes
+    const cur = {
+      ...resolveThreadAutopilot(undefined),
+      enabled: true,
+      constitutionFound: true,
+      lastSignalCount: 3,
+      config: { ...DEFAULT_AUTOPILOT_CONFIG, constitutionPath: 'docs/EVOLUTION.md' },
+    };
+    const samePath = buildOptimisticAutopilotState(cur, true, { maxWavesPerDay: 10 });
+    expect(samePath.config.constitutionPath).toBe('docs/EVOLUTION.md');
+    expect(samePath.nextState.constitutionFound).toBe(true);
+    expect(samePath.nextState.lastSignalCount).toBe(3);
+
+    const newPath = buildOptimisticAutopilotState(cur, true, { constitutionPath: 'PLAN.md' });
+    expect(newPath.config.constitutionPath).toBe('PLAN.md');
+    expect(newPath.nextState.constitutionFound).toBeUndefined();
+    expect(newPath.nextState.lastSignalCount).toBe(3);
+
+    // SSR renders mounted/unmounted/legacy states and EN 0 CJK
+    useI18nStore.setState({ locale: 'zh-CN' });
+    const zhMounted = renderToStaticMarkup(
+      createElement(GroupAutopilotConstitutionPanel, { autopilot: cur, hostOffline: false, onSaveConstitutionPath: () => {} }),
+    );
+    expect(zhMounted).toContain('已挂载 docs/EVOLUTION.md');
+    expect(zhMounted).toContain('启动前巡检信号：3 条');
+
+    useI18nStore.setState({ locale: 'en' });
+    const enLegacy = renderToStaticMarkup(
+      createElement(GroupAutopilotConstitutionPanel, {
+        autopilot: resolveThreadAutopilot(undefined),
+        hostOffline: false,
+        onSaveConstitutionPath: () => {},
+      }),
+    );
+    expect(enLegacy).toContain('Not reported by legacy node');
+    expect(enLegacy).toContain('Pre-wave patrol signals: idle');
+    expect(enLegacy).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });

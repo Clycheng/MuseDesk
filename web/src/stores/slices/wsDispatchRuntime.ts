@@ -43,6 +43,11 @@ export function parseThreadAutopilot(raw: unknown): ThreadAutopilotState | undef
       : undefined;
   const lastStopReason =
     typeof obj.lastStopReason === 'string' && obj.lastStopReason.trim() ? obj.lastStopReason.trim() : undefined;
+  const constitutionFound = typeof obj.constitutionFound === 'boolean' ? obj.constitutionFound : undefined;
+  const lastSignalCount =
+    typeof obj.lastSignalCount === 'number' && Number.isFinite(obj.lastSignalCount) && obj.lastSignalCount >= 0
+      ? Math.floor(obj.lastSignalCount)
+      : undefined;
   return {
     enabled: Boolean(obj.enabled),
     config: normalizeAutopilotConfig(rawCfg),
@@ -54,6 +59,8 @@ export function parseThreadAutopilot(raw: unknown): ThreadAutopilotState | undef
     handoffStreak: nonNegInt(obj.handoffStreak),
     ...(cooldownUntilMs !== undefined ? { cooldownUntilMs } : {}),
     ...(lastStopReason ? { lastStopReason } : {}),
+    ...(constitutionFound !== undefined ? { constitutionFound } : {}),
+    ...(lastSignalCount !== undefined ? { lastSignalCount } : {}),
   };
 }
 
