@@ -100,8 +100,10 @@ func (o *Orchestrator) SetThreadAutopilot(threadID string, enabled bool, cfg *pr
 
 	if enabled {
 		o.clearUserStoppedLatch(tid)
+		o.cancelAutopilotCooldown(tid, true)
 	} else {
 		o.cancelBrokenChainTimer(tid)
+		o.cancelAutopilotCooldown(tid, true)
 	}
 
 	o.auto.runtimeMu.Lock()
@@ -150,11 +152,13 @@ func (o *Orchestrator) disableAutopilotOnStop(threadID, reason string) {
 	if tid == "" {
 		return
 	}
+	o.cancelAutopilotCooldown(tid, false)
 	ap, ok := o.loadThreadAutopilot(tid)
 	if !ok || !ap.Enabled {
 		return
 	}
 	ap.Enabled = false
+	ap.CooldownUntilMs = 0
 	ap.LastStopReason = strings.TrimSpace(reason)
 	o.persistAndSyncAutopilot(tid, ap)
 }

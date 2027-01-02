@@ -3,11 +3,48 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/musedesk/musedesk/node/internal/procguard"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/storage"
 )
+
+func (o *Orchestrator) emitAutopilotDailySummary(threadID string, ap storage.ThreadRunAutopilotRow, stopReason string) {
+	tid := strings.TrimSpace(threadID)
+	if tid == "" {
+		return
+	}
+	dayKey := strings.TrimSpace(ap.WavesDayKey)
+	if dayKey == "" {
+		dayKey = o.autopilotNow().Local().Format("2006-01-02")
+	}
+	dedupKey := fmt.Sprintf("%s|%s|%d", tid, dayKey, ap.WavesToday)
+	o.auto.runtimeMu.Lock()
+	if o.auto.autopilotSummaryEmitted == nil {
+		o.auto.autopilotSummaryEmitted = map[string]bool{}
+	}
+	if o.auto.autopilotSummaryEmitted[dedupKey] {
+		o.auto.runtimeMu.Unlock()
+		return
+	}
+	o.auto.autopilotSummaryEmitted[dedupKey] = true
+	o.auto.runtimeMu.Unlock()
+
+	reason := strings.TrimSpace(stopReason)
+	if reason == "" {
+		reason = "已完成今日波次计划"
+	}
+	summary := fmt.Sprintf(
+		"【每日波次总结】日期：%s｜已完成波次：%d/%d｜下一波次：第 %d 波｜收口原因：%s",
+		dayKey, ap.WavesToday, ap.Config.MaxWavesPerDay, max(1, ap.WaveIndex), reason,
+	)
+	o.appendMessage(tid, MessageRecord{From: "system", Text: summary, TS: o.autopilotNow().UnixMilli()})
+	o.sendEnv(protocol.EnvelopeTypeAgentEvent, tid, "", map[string]any{
+		"kind":    "system.notice",
+		"message": summary,
+	})
+}
 
 func (o *Orchestrator) haltAutopilotRun(ctx context.Context, threadID, runStatus, errCode, reason string, ap storage.ThreadRunAutopilotRow) {
 	ap.LastStopReason = reason
@@ -24,6 +61,7 @@ func (o *Orchestrator) CheckAutopilotPreStep(ctx context.Context, threadID, next
 	}
 	if ap.WavesToday >= ap.Config.MaxWavesPerDay {
 		reason := fmt.Sprintf("今日全自动进化已达预算上限（%d/%d 波），已自动停机等待次日重置或手动调整。", ap.WavesToday, ap.Config.MaxWavesPerDay)
+		o.emitAutopilotDailySummary(threadID, ap, reason)
 		o.haltAutopilotRun(ctx, threadID, storage.RunStatusCompleted, protocol.CodeAutopilotBudgetExhausted, reason, ap)
 		return true, true
 	}
@@ -134,4 +172,22 @@ func (o *Orchestrator) saveAndBroadcastAutopilot(threadID string, ap storage.Thr
 	o.persistAndSyncAutopilot(threadID, ap)
 	row, _ := o.getOrInitThreadRunRow(threadID)
 	o.broadcastRuntimeState(row)
+}
+
+func (o *Orchestrator) resolveAutopilotLeadAgent(threadID string) string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	th := o.threads[threadID]
+	if th == nil || th.Type != "group" || th.Workflow != nil {
+		return ""
+	}
+	if th.LeadAgentID != "" && o.agents[th.LeadAgentID] != nil {
+		return th.LeadAgentID
+	}
+	for _, mid := range th.Members {
+		if o.agents[mid] != nil {
+			return mid
+		}
+	}
+	return ""
 }

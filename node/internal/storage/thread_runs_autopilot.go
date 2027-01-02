@@ -81,6 +81,7 @@ func (s *Store) initThreadRunsAutopilotColumns() error {
 		`ALTER TABLE thread_runs ADD COLUMN wave_turns INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE thread_runs ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE thread_runs ADD COLUMN handoff_streak INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE thread_runs ADD COLUMN cooldown_until_ms INTEGER NOT NULL DEFAULT 0`,
 	} {
 		_, _ = s.db.Exec(ddl)
 	}
@@ -110,11 +111,11 @@ func (s *Store) GetThreadRunAutopilot(threadID, workspaceID string, now time.Tim
 	var row ThreadRunAutopilotRow
 	err := s.db.QueryRow(`SELECT thread_id, workspace_id, autopilot_enabled, autopilot_config_json,
 		wave_index, waves_today, waves_day_key, wave_turns, consecutive_failures, handoff_streak,
-		paused_reason, updated_at
+		cooldown_until_ms, paused_reason, updated_at
 		FROM thread_runs WHERE thread_id=? AND workspace_id=?`, tid, ws).Scan(
 		&row.ThreadID, &row.WorkspaceID, &enabledInt, &cfgJSON,
 		&row.WaveIndex, &row.WavesToday, &dayKey, &row.WaveTurns,
-		&row.ConsecutiveFailures, &row.HandoffStreak, &pausedReason, &row.UpdatedAt,
+		&row.ConsecutiveFailures, &row.HandoffStreak, &row.CooldownUntilMs, &pausedReason, &row.UpdatedAt,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -155,11 +156,11 @@ func (s *Store) SaveThreadRunAutopilot(row ThreadRunAutopilotRow, now time.Time)
 	}
 	res, err := s.db.Exec(`UPDATE thread_runs SET
 		autopilot_enabled=?, autopilot_config_json=?, wave_index=?, waves_today=?, waves_day_key=?,
-		wave_turns=?, consecutive_failures=?, handoff_streak=?, updated_at=?
+		wave_turns=?, consecutive_failures=?, handoff_streak=?, cooldown_until_ms=?, updated_at=?
 		WHERE thread_id=? AND workspace_id=?`,
 		boolToInt(row.Enabled), encodeAutopilotConfigJSON(row.Config),
 		row.WaveIndex, row.WavesToday, row.WavesDayKey,
-		row.WaveTurns, row.ConsecutiveFailures, row.HandoffStreak,
+		row.WaveTurns, row.ConsecutiveFailures, row.HandoffStreak, row.CooldownUntilMs,
 		row.UpdatedAt, row.ThreadID, row.WorkspaceID,
 	)
 	if err != nil {
@@ -199,6 +200,8 @@ func (s *Store) SetThreadRunAutopilotEnabled(
 		if next.WaveIndex == 0 {
 			next.WaveIndex = 1
 		}
+	} else {
+		next.CooldownUntilMs = 0
 	}
 	saved, err := s.SaveThreadRunAutopilot(next, now)
 	if err != nil || s == nil || s.db == nil {

@@ -34,6 +34,7 @@ func (o *Orchestrator) HandleUserMessageWithOptions(ctx context.Context, threadI
 	o.clearUserStoppedLatch(threadID)
 	o.markStartupRecoveryHandled(threadID)
 	o.cancelBrokenChainTimer(threadID)
+	o.cancelAutopilotCooldown(threadID, true)
 	// Serialize turns strictly per thread (FIFO) so concurrent user follow-ups never
 	// race on the same EngineSession event channel, never fuse two turns into one bubble,
 	// and always persist [User1 -> Agent1 -> User2 -> Agent2] in exact order.
