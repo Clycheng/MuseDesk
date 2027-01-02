@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Star } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
@@ -52,6 +52,8 @@ export interface AgentMessageRowProps {
   onAnswerPermission: (threadId: string, msgIndex: number, allow: boolean, trustTarget?: boolean) => void;
   onQuoteReply?: (quoteBlock: string) => void;
   onFlash?: (msg: string) => void;
+  isStarred?: boolean;
+  onToggleStar?: () => void;
 }
 
 export function AgentMessageRow(props: AgentMessageRowProps) {
@@ -60,7 +62,7 @@ export function AgentMessageRow(props: AgentMessageRowProps) {
     uiMode, isSimple, isApprovalExpanded, attachmentCache, attachmentTextCache, attachmentLoading,
     localImageCache = {}, onToggleApprovalExpand, onRequestAttachmentPreview, onOpenLightbox,
     onOpenInlineFilePreview, onOpenLocalImage, onOpenLocalFile, onPinConstraint, onJumpThread,
-    onJumpToAttentionThread, onSwitchToGeek, onAnswerPermission, onQuoteReply, onFlash,
+    onJumpToAttentionThread, onSwitchToGeek, onAnswerPermission, onQuoteReply, onFlash, isStarred, onToggleStar,
   } = props;
   const { pick, locale } = useT();
   const [autoExpandSteps, setAutoExpandSteps] = useState(false);
@@ -112,7 +114,13 @@ export function AgentMessageRow(props: AgentMessageRowProps) {
         )}
         {hasText && (
           <div className="group/bubble relative max-w-full">
-            <div className="max-w-full overflow-hidden rounded-[20px] rounded-tl-md bg-[var(--bubble-in)] px-4 py-3 shadow-xs ring-1 ring-black/5 dark:ring-white/8">
+            <div className={`max-w-full overflow-hidden rounded-[20px] rounded-tl-md bg-[var(--bubble-in)] px-4 py-3 shadow-xs ring-1 ${isStarred ? 'ring-amber-400/55' : 'ring-black/5 dark:ring-white/8'}`}>
+              {isStarred && (
+                <div data-testid="msg-starred-indicator" className="mb-1 inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-600 dark:text-amber-300">
+                  <Star size={10} className="fill-amber-400 text-amber-500" aria-hidden="true" />
+                  <span>{pick('已收藏', 'Starred')}</span>
+                </div>
+              )}
               <CollapsibleMessageBody
                 text={m.text} streaming={Boolean(m.streaming)} agentNames={hostAgentNames}
                 onOpenLocalImage={onOpenLocalImage} onOpenLocalFile={onOpenLocalFile}
@@ -140,6 +148,7 @@ export function AgentMessageRow(props: AgentMessageRowProps) {
                   if (q) onQuoteReply(q);
                 } : undefined}
                 pinButton={showPinRuleButton ? { label: '存为空间规则', testId: 'save-message-memory-btn', title: '存为当前空间长期规则（永久保留且严格隔离在当前空间）', onClick: () => onPinConstraint(extractRulePinText(m.text)) } : undefined}
+                starButton={onToggleStar ? { starred: Boolean(isStarred), onClick: onToggleStar } : undefined}
               />
             )}
           </div>

@@ -3,11 +3,12 @@ import { GenesisFloatingPill } from '@/components/GenesisFloatingPill';
 import { WorkflowPipelineBar } from '@/components/WorkflowPipelineBar';
 import { ChatHeaderBar } from '@/features/chat/ChatHeaderBar';
 import { ChatSearchBar } from '@/features/chat/ChatSearchBar';
+import { ChatStarredBar } from '@/features/chat/ChatStarredBar';
 import { dispatchFeedRevealMessage } from '@/features/chat/chatFeedWindowLogic';
-import type { ChatSearchMatch } from '@/features/chat/chatSearchHelpers';
 import { ChatComposer } from '@/features/composer/ChatComposer';
 import { isNonOwnerHost } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
+import { removeStarredMessage, useStarredMessages } from '@/lib/starredMessages';
 import type { UIMode } from '@/lib/uiMode';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { ChatFeedScrollAndJumpState } from './useChatFeedScrollAndJump';
@@ -55,27 +56,29 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
   const { activeHost, activeThread } = nav;
   const isNonOwner = isNonOwnerHost(activeHost);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [starredOpen, setStarredOpen] = useState(false);
   const [searchFocusNonce, setSearchFocusNonce] = useState(0);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const starredItems = useStarredMessages(activeHost?.id, activeThread?.id);
   const hasModal = Boolean(nav.agentModal || nav.groupModal || nav.archiveModal || nav.docsOpen || nav.showMemory || nav.mediaOpen || nav.channelsOpen || nav.schedulesOpen || nav.memorySyncOpen || nav.cmdPaletteOpen || nav.skillsModal || nav.wizardModal || nav.hostModal || nav.accountModal || nav.enginesModal || nav.settingsOpen || nav.diffOpen || nav.lightboxUrl || nav.shareTargetAgent);
 
-  useEffect(() => { setSearchOpen(false); setHighlightedMessageId(null); }, [activeThread?.id]);
+  useEffect(() => { setSearchOpen(false); setStarredOpen(false); setHighlightedMessageId(null); }, [activeThread?.id]);
   useEffect(() => {
     if (!activeThread || hasModal) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
-        e.preventDefault(); setSearchOpen(true); setSearchFocusNonce((n) => n + 1);
+        e.preventDefault(); setStarredOpen(false); setSearchOpen(true); setSearchFocusNonce((n) => n + 1);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [activeThread?.id, hasModal]);
 
-  const handleHighlightSearchMatch = useCallback((match: ChatSearchMatch | null) => {
-    setHighlightedMessageId(match?.messageId ?? null);
-    if (!match || !activeThread) return;
+  const revealAndHighlightMessage = useCallback((target: { messageId: string; dbId?: number } | null) => {
+    setHighlightedMessageId(target?.messageId ?? null);
+    if (!target || !activeThread) return;
     scroll.autoFollowRef.current = false;
-    dispatchFeedRevealMessage({ threadId: activeThread.id, messageId: match.messageId, dbId: match.dbId });
+    dispatchFeedRevealMessage({ threadId: activeThread.id, messageId: target.messageId, dbId: target.dbId });
     requestAnimationFrame(() => requestAnimationFrame(() => {
       scroll.feedRef.current?.querySelector<HTMLElement>('[data-search-highlighted="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }));
@@ -118,7 +121,9 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
         onOpenDocs={() => nav.setDocsOpen(true)}
         onOpenDiff={() => { if (activeThread) { requestDiff(activeThread.id); nav.setDiffOpen(true); } }}
         searchOpen={searchOpen}
-        onToggleSearch={() => setSearchOpen((prev) => { if (prev) setHighlightedMessageId(null); else setSearchFocusNonce((n) => n + 1); return !prev; })}
+        onToggleSearch={() => setSearchOpen((prev) => { if (prev) setHighlightedMessageId(null); else { setStarredOpen(false); setSearchFocusNonce((n) => n + 1); } return !prev; })}
+        starredOpen={starredOpen} starredCount={starredItems.length}
+        onToggleStarred={() => setStarredOpen((prev) => { if (prev) setHighlightedMessageId(null); else setSearchOpen(false); return !prev; })}
       />
 
       {nav.showGenesisFloatingPill && nav.activeGenesis && activeHost && (
@@ -138,8 +143,17 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
       {searchOpen && activeThread && (
         <ChatSearchBar
           thread={activeThread} agents={agents} hasMoreBefore={Boolean(activeThread.hasMoreBefore)}
-          focusNonce={searchFocusNonce} onHighlightMatch={handleHighlightSearchMatch}
+          focusNonce={searchFocusNonce} onHighlightMatch={revealAndHighlightMessage}
           onClose={() => { setSearchOpen(false); setHighlightedMessageId(null); }}
+        />
+      )}
+
+      {starredOpen && activeHost && activeThread && (
+        <ChatStarredBar
+          thread={activeThread} items={starredItems} hasMoreBefore={Boolean(activeThread.hasMoreBefore)}
+          onJumpToMessage={revealAndHighlightMessage}
+          onRemoveStar={(mid) => removeStarredMessage(activeHost.id, activeThread.id, mid)}
+          onClose={() => { setStarredOpen(false); setHighlightedMessageId(null); }}
         />
       )}
 

@@ -1,16 +1,19 @@
-import { BookOpen, FileDiff, FolderOpen, Search } from 'lucide-react';
+import { BookOpen, FileDiff, FolderOpen, Search, Star } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import { getCounterButtonWidthClass } from './chatHeaderActionsModel';
 
 export interface ChatHeaderQuickButtonsProps {
   showSearchButton?: boolean;
   searchOpen?: boolean;
+  starredOpen?: boolean;
+  starredCount?: number;
   showFilesButton: boolean;
   showDocsButton: boolean;
   showDiffButton: boolean;
   visibleDocsCount: number;
   diffChangesCount: number;
   onToggleSearch?: () => void;
+  onToggleStarred?: () => void;
   onOpenFiles: () => void;
   onOpenDocs: () => void;
   onOpenDiff: () => void;
@@ -19,12 +22,15 @@ export interface ChatHeaderQuickButtonsProps {
 export function ChatHeaderQuickButtons({
   showSearchButton = false,
   searchOpen = false,
+  starredOpen = false,
+  starredCount = 0,
   showFilesButton,
   showDocsButton,
   showDiffButton,
   visibleDocsCount,
   diffChangesCount,
   onToggleSearch,
+  onToggleStarred,
   onOpenFiles,
   onOpenDocs,
   onOpenDiff,
@@ -42,6 +48,21 @@ export function ChatHeaderQuickButtons({
           }`}
         >
           <Search size={14} className="shrink-0" aria-hidden="true" />
+        </button>
+      )}
+
+      {showSearchButton && onToggleStarred && (
+        <button
+          type="button" data-testid="topbar-chat-starred-btn" onClick={onToggleStarred} aria-pressed={starredOpen}
+          title={pick('查看收藏消息', 'View starred messages')} aria-label={pick('查看收藏消息', 'View starred messages')}
+          className={`inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full text-xs font-semibold transition ${
+            starredCount > 0 ? 'px-2.5' : 'w-8'
+          } ${starredOpen ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300' : 'bg-[var(--fill)] text-[var(--ink)] hover:bg-[var(--fill-strong)]'}`}
+        >
+          <Star size={14} className={starredCount > 0 || starredOpen ? 'shrink-0 fill-amber-400 text-amber-500' : 'shrink-0'} aria-hidden="true" />
+          {starredCount > 0 && (
+            <span data-testid="topbar-chat-starred-count" className="font-mono text-[10.5px] font-semibold tabular-nums">{starredCount}</span>
+          )}
         </button>
       )}
 
