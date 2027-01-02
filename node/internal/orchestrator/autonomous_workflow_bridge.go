@@ -45,6 +45,28 @@ func (o *Orchestrator) handleIncomingRuntime(ctx context.Context, env protocol.E
 			o.emitThreadErrorEvent(tid, "init_autopilot_constitution_failed", err.Error())
 			o.broadcastAutopilotAuthoritativeState(tid)
 		}
+	case protocol.EnvelopeTypeRuntimeReadAutopilotConstitution:
+		rawPath, ok := env.Body["constitutionPath"].(string)
+		if _, hasPath := env.Body["constitutionPath"]; hasPath && !ok {
+			o.emitAutopilotConstitutionPayload(protocol.AutopilotConstitutionPayload{
+				ThreadID: tid, Action: "read", ErrorCode: protocol.ErrCodeConstitutionInvalidPath, Error: "constitutionPath must be a string",
+			})
+			return true
+		}
+		o.ReadAutopilotConstitution(tid, rawPath)
+	case protocol.EnvelopeTypeRuntimeSaveAutopilotConstitution:
+		rawPath, okPath := env.Body["constitutionPath"].(string)
+		content, okContent := env.Body["content"].(string)
+		expectedSha, okSha := env.Body["expectedSha256"].(string)
+		_, hasPath := env.Body["constitutionPath"]
+		_, hasSha := env.Body["expectedSha256"]
+		if (hasPath && !okPath) || !okContent || (hasSha && !okSha) {
+			o.emitAutopilotConstitutionPayload(protocol.AutopilotConstitutionPayload{
+				ThreadID: tid, ConstitutionPath: rawPath, Action: "save", ErrorCode: protocol.ErrCodeConstitutionInvalidPath, Error: "invalid save payload types",
+			})
+			return true
+		}
+		o.SaveAutopilotConstitution(tid, rawPath, content, expectedSha)
 	case "runtime.resume":
 		action, _ := env.Body["action"].(string)
 		if action == "" {
