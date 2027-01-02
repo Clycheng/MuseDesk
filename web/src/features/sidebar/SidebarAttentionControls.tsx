@@ -1,122 +1,15 @@
-import { Check, CheckCheck, CheckCircle2 } from 'lucide-react';
-import { formatBadgeCount, type SidebarFilterMode, type ThreadAttentionInfo } from '@musedesk/core';
+import { CheckCheck, CheckCircle2 } from 'lucide-react';
+import { formatBadgeCount, type SidebarFilterMode } from '@musedesk/core';
 import { useT } from '@/lib/i18n';
+import { resolveScopedMarkReadFlash } from './sidebarAttentionHelpers';
+
+export { AttentionPrefix, QuickMarkReadButton, UnreadBadge } from './SidebarAttentionBadges';
 
 export interface ScopedNeedsMeStats {
   count: number;
   hasTier1: boolean;
   unreadCount: number;
   unreadThreadIds: string[];
-}
-
-export function AttentionPrefix({
-  info,
-  active,
-}: {
-  info: ThreadAttentionInfo | undefined;
-  active: boolean;
-}) {
-  const { pick } = useT();
-  if (!info || info.kind === 'none' || info.kind === 'unread') return null;
-  if (info.kind === 'reply_needed') {
-    return (
-      <span
-        data-testid="thread-attention-badge"
-        data-attention-kind="reply_needed"
-        className={`shrink-0 text-[11px] font-semibold ${
-          active ? 'text-white/95' : 'text-[var(--accent)] dark:text-[#60a5fa]'
-        }`}
-      >
-        [{pick('等你回复', 'Reply')}]
-      </span>
-    );
-  }
-  const label =
-    info.kind === 'approval'
-      ? pick('待确认', 'Approve')
-      : info.kind === 'workflow_gate'
-        ? pick('等你拍板', 'Sign-off')
-        : pick('已暂停', 'Paused');
-  const cls = active
-    ? info.urgentRed
-      ? 'bg-white/95 text-[#991b1b]'
-      : 'bg-white/95 text-[#92400e]'
-    : info.urgentRed
-      ? 'bg-[#fee2e2] text-[#991b1b] dark:bg-[#3a1618] dark:text-[#fca5a5]'
-      : 'bg-[#fef3c7] text-[#92400e] dark:bg-[#2e2412] dark:text-[#fcd34d]';
-  return (
-    <span
-      data-testid="thread-attention-badge"
-      data-attention-kind={info.kind}
-      className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] leading-tight font-semibold ${cls}`}
-    >
-      [{label}]
-    </span>
-  );
-}
-
-export function UnreadBadge({
-  info,
-  active,
-}: {
-  info: ThreadAttentionInfo | undefined;
-  active: boolean;
-}) {
-  if (!info || info.unreadCount <= 0) return null;
-  const toneClass = active
-    ? info.tier === 1
-      ? 'bg-white text-[#d92d20]'
-      : info.tier === 2
-        ? 'bg-white text-[var(--accent)] dark:text-[#0068d6]'
-        : 'bg-white/25 text-white'
-    : info.tier === 1
-      ? 'bg-[#d92d20] text-white dark:bg-[#dc2626]'
-      : info.tier === 2
-        ? 'bg-[var(--accent)] text-white dark:bg-[#0068d6]'
-        : 'bg-[#e5e7eb] text-[#374151] dark:bg-white/16 dark:text-[#e5e7eb]';
-  const quickMarkSpacer = !active
-    ? 'mr-7 transition-opacity md:mr-0 md:group-hover/row:opacity-0 md:group-focus-within/row:opacity-0'
-    : '';
-  return (
-    <span
-      data-testid="thread-unread-badge"
-      data-attention-tier={String(info.tier)}
-      className={`inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full px-1.5 text-[10.5px] font-bold tabular-nums ${toneClass} ${quickMarkSpacer}`}
-    >
-      {formatBadgeCount(info.unreadCount)}
-    </span>
-  );
-}
-
-export function QuickMarkReadButton({
-  threadId,
-  info,
-  active,
-  onMarkThreadRead,
-}: {
-  threadId: string;
-  info: ThreadAttentionInfo | undefined;
-  active: boolean;
-  onMarkThreadRead: (threadId: string) => void;
-}) {
-  const { pick } = useT();
-  if (active || !info || info.unreadCount <= 0) return null;
-  return (
-    <button
-      type="button"
-      data-testid="thread-mark-read-btn"
-      data-thread-id-target={threadId}
-      aria-label={pick('标为已读', 'Mark as read')}
-      title={pick('标为已读', 'Mark as read')}
-      onClick={(e) => {
-        e.stopPropagation();
-        onMarkThreadRead(threadId);
-      }}
-      className="absolute right-2.5 bottom-2 z-20 inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] transition active:bg-[var(--accent)] active:text-white md:pointer-events-none md:bg-[var(--surface-solid)] md:opacity-0 md:ring-1 md:ring-[var(--sep)] md:shadow-xs md:hover:bg-[var(--accent)] md:hover:text-white md:hover:ring-transparent md:group-hover/row:pointer-events-auto md:group-hover/row:opacity-100 md:group-focus-within/row:pointer-events-auto md:group-focus-within/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] dark:md:hover:bg-[#0068d6]"
-    >
-      <Check size={12} strokeWidth={2.6} aria-hidden="true" />
-    </button>
-  );
 }
 
 export function SidebarAttentionFilter({
@@ -183,16 +76,7 @@ export function SidebarAttentionFilter({
           onClick={() => {
             const hadTier1 = scopedNeedsMeStats.hasTier1;
             const cleared = onMarkThreadsRead(scopedNeedsMeStats.unreadThreadIds);
-            if (cleared > 0) {
-              onFlash(
-                hadTier1
-                  ? pick(
-                      '已清除未读，待确认和拍板项已保留',
-                      'Unread cleared; pending approvals and sign-offs kept',
-                    )
-                  : pick('已清除当前列表未读', 'Cleared unread in this list'),
-              );
-            }
+            if (cleared > 0) onFlash(resolveScopedMarkReadFlash(hadTier1, pick));
           }}
           className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium text-[var(--ink-2)] transition hover:bg-[var(--fill)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
