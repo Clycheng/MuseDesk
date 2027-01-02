@@ -62,6 +62,7 @@ describe('storeHelpers & store slices', () => {
         value: {
           setTimeout: globalThis.setTimeout.bind(globalThis),
           clearTimeout: globalThis.clearTimeout.bind(globalThis),
+          dispatchEvent: () => true,
         },
         configurable: true,
         writable: true,
@@ -200,5 +201,40 @@ describe('storeHelpers & store slices', () => {
     expect(useWorkspaceStore.getState().genesisByHost.h1?.minimized).toBe(true);
     state.clearGenesisSession('h1');
     expect(useWorkspaceStore.getState().genesisByHost.h1).toBeUndefined();
+  });
+
+  it('clears stale model override on cross-engine switch and honors explicit empty model in agent.updated (P1-1)', () => {
+    useWorkspaceStore.setState({
+      agents: [{ ...agent, engine: 'Claude', model: 'claude-opus-4-1' }],
+    });
+
+    // Cross-engine switch without explicit model clears stale model optimistically
+    useWorkspaceStore.getState().switchAgentEngine('h1:dm-a1', 'h1:a1', 'Codex');
+    expect(useWorkspaceStore.getState().agents[0].engine).toBe('Codex');
+    expect(useWorkspaceStore.getState().agents[0].model).toBeUndefined();
+
+    // Same-engine model override sets new model cleanly
+    useWorkspaceStore.getState().switchAgentEngine('h1:dm-a1', 'h1:a1', 'Codex', 'gpt-5.4');
+    expect(useWorkspaceStore.getState().agents[0].model).toBe('gpt-5.4');
+
+    // Legacy node omitting "model" key in agent.updated preserves existing model
+    useWorkspaceStore.getState().handleEnvelope({
+      v: 1,
+      type: 'agent.updated',
+      hostId: 'h1',
+      agentId: 'a1',
+      body: { agent: { id: 'a1', name: 'Alice' } },
+    });
+    expect(useWorkspaceStore.getState().agents[0].model).toBe('gpt-5.4');
+
+    // Updated node explicitly broadcasting model: "" clears model on all clients
+    useWorkspaceStore.getState().handleEnvelope({
+      v: 1,
+      type: 'agent.updated',
+      hostId: 'h1',
+      agentId: 'a1',
+      body: { agent: { id: 'a1', model: '' } },
+    });
+    expect(useWorkspaceStore.getState().agents[0].model).toBeUndefined();
   });
 });

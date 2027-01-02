@@ -61,7 +61,15 @@ export function createAgentsSlice(set: StoreSet, get: StoreGet): AgentsSlice {
       set({
         agents: get().agents.map((x) =>
           x.id === agentId
-            ? { ...x, engine, ...(cleanModel !== undefined ? { model: cleanModel || undefined } : {}) }
+            ? {
+                ...x,
+                engine,
+                ...(cleanModel !== undefined
+                  ? { model: cleanModel || undefined }
+                  : x.engine !== engine
+                    ? { model: undefined }
+                    : {}),
+              }
             : x,
         ),
         threads: get().threads.map((x) =>

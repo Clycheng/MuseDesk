@@ -58,6 +58,7 @@ describe('engineModelHelpers (pure Node)', () => {
     expect(validateClientModelName('--model=evil')).toMatchObject({ ok: false, reason: 'leading_dash' });
     expect(validateClientModelName('gpt 4o')).toMatchObject({ ok: false, reason: 'invalid_chars' });
     expect(validateClientModelName('gpt"4o')).toMatchObject({ ok: false, reason: 'invalid_chars' });
+    expect(validateClientModelName('gpt\\4o')).toMatchObject({ ok: false, reason: 'invalid_chars' });
     expect(validateClientModelName('a'.repeat(129))).toMatchObject({ ok: false, reason: 'too_long' });
   });
 

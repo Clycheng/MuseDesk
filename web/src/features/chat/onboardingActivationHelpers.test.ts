@@ -3,6 +3,7 @@ import {
   buildFirstSquadGroupPayload,
   FIRST_SQUAD_STARTER_PROMPTS,
   isMobileOnboardingContext,
+  resolveOllamaPreProbeModel,
   ZERO_ENGINE_QUICK_PRESETS,
 } from '@/features/chat/onboardingActivationHelpers';
 
@@ -61,5 +62,29 @@ describe('onboardingActivationHelpers (pure Node)', () => {
     const enPayload = buildFirstSquadGroupPayload(true);
     expect(enPayload.groupName).toBe('3-Agent AI Squad');
     expect(enPayload.autoHirePresets.map((m) => m.presetId)).toEqual(['starter-pm', 'starter-dev', 'starter-reviewer']);
+  });
+
+  it('resolves live Ollama models before testing to prevent 404 on uninstalled defaults (P1-2)', () => {
+    expect(
+      resolveOllamaPreProbeModel(
+        { ok: true, source: 'live', models: ['llama3.2:latest', 'deepseek-r1:8b'] },
+        'qwen2.5-coder:14b',
+      ),
+    ).toEqual({ ok: true, model: 'llama3.2:latest', models: ['llama3.2:latest', 'deepseek-r1:8b'] });
+
+    expect(
+      resolveOllamaPreProbeModel(
+        { ok: true, source: 'live', models: ['llama3.2:latest', 'deepseek-r1:8b'] },
+        'deepseek-r1:8b',
+      ),
+    ).toEqual({ ok: true, model: 'deepseek-r1:8b', models: ['llama3.2:latest', 'deepseek-r1:8b'] });
+
+    expect(
+      resolveOllamaPreProbeModel({ ok: true, source: 'preset', models: ['qwen2.5-coder:14b'], warning: 'connection refused' }, 'qwen2.5-coder:14b'),
+    ).toEqual({ ok: false, reason: 'empty', detail: 'connection refused' });
+
+    expect(
+      resolveOllamaPreProbeModel({ ok: false, models: [], error: 'host offline' }, 'qwen2.5-coder:14b'),
+    ).toEqual({ ok: false, reason: 'unreachable', detail: 'host offline' });
   });
 });

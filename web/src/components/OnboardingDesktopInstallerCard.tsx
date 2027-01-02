@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, Laptop, Smartphone } from 'lucide-react';
 import { isMobileOnboardingContext } from '@/features/chat/onboardingActivationHelpers';
 import { GITHUB_RELEASES_URL } from '@/features/landing/landingStageData';
@@ -14,12 +14,20 @@ export function OnboardingDesktopInstallerCard({ origin, pairCode, pick }: Onboa
   const isMobile = isMobileOnboardingContext();
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const urlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const codeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (urlTimerRef.current !== null) clearTimeout(urlTimerRef.current);
+    if (codeTimerRef.current !== null) clearTimeout(codeTimerRef.current);
+  }, []);
 
   const handleCopyUrl = async () => {
     const ok = await copyTextWithFallback(origin);
     if (ok) {
       setCopiedUrl(true);
-      window.setTimeout(() => setCopiedUrl(false), 1800);
+      if (urlTimerRef.current !== null) clearTimeout(urlTimerRef.current);
+      urlTimerRef.current = setTimeout(() => { setCopiedUrl(false); urlTimerRef.current = null; }, 1800);
     }
   };
 
@@ -28,7 +36,8 @@ export function OnboardingDesktopInstallerCard({ origin, pairCode, pick }: Onboa
     const ok = await copyTextWithFallback(pairCode);
     if (ok) {
       setCopiedCode(true);
-      window.setTimeout(() => setCopiedCode(false), 1800);
+      if (codeTimerRef.current !== null) clearTimeout(codeTimerRef.current);
+      codeTimerRef.current = setTimeout(() => { setCopiedCode(false); codeTimerRef.current = null; }, 1800);
     }
   };
 

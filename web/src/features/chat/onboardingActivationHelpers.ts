@@ -108,3 +108,15 @@ export function buildFirstSquadGroupPayload(isEn: boolean): {
     autoHirePresets,
   };
 }
+
+export function resolveOllamaPreProbeModel(
+  res: { ok: boolean; source?: string; models: string[]; warning?: string; error?: string },
+  currentModel: string,
+): { ok: true; model: string; models: string[] } | { ok: false; reason: 'unreachable' | 'empty'; detail?: string } {
+  if (!res.ok) return { ok: false, reason: 'unreachable', detail: res.error };
+  if (res.source !== 'live' || res.models.length === 0) {
+    return { ok: false, reason: 'empty', detail: res.warning };
+  }
+  const cur = currentModel.trim();
+  return { ok: true, model: cur && res.models.includes(cur) ? cur : res.models[0], models: res.models };
+}

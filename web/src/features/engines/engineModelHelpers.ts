@@ -41,7 +41,7 @@ export function validateClientModelName(raw: string): {
   if (value.startsWith('-')) return { ok: false, value, reason: 'leading_dash' };
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
-    if (code <= 0x20 || code === 0x7f || value[i] === '"' || value[i] === "'" || value[i] === '`') {
+    if (code <= 0x20 || code === 0x7f || value[i] === '"' || value[i] === "'" || value[i] === '`' || value[i] === '\\') {
       return { ok: false, value, reason: 'invalid_chars' };
     }
   }
