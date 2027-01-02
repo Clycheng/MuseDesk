@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ func (o *Orchestrator) syncThreadAutopilotToMemoryLocked(threadID string, ap *pr
 		if next != nil && th.Autopilot != nil {
 			next.ConstitutionFound = th.Autopilot.ConstitutionFound
 			next.LastSignalCount = th.Autopilot.LastSignalCount
+			next.LastSignals = slices.Clone(th.Autopilot.LastSignals)
 		}
 		th.Autopilot = next
 	}

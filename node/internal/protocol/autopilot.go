@@ -13,8 +13,10 @@ const (
 	EnvelopeTypeRuntimeSaveAutopilotConstitution                                                                                       = "runtime.saveAutopilotConstitution"
 	EnvelopeTypeRuntimeAutopilotConstitution                                                                                           = "runtime.autopilotConstitution"
 	EnvelopeTypeRuntimeTriggerAutopilotWave                                                                                            = "runtime.triggerAutopilotWave"
+	EnvelopeTypeRuntimePreviewAutopilotSignals                                                                                         = "runtime.previewAutopilotSignals"
 	CodeAutopilotBudgetExhausted, CodeAutopilotWaveLimit, CodeAutopilotResourceGuard                                                   = "autopilot_budget_exhausted", "autopilot_wave_limit", "autopilot_resource_guard"
 	CodeAutopilotWaveBusy, CodeAutopilotNotEnabled                                                                                     = "autopilot_wave_busy", "autopilot_not_enabled"
+	MaxAutopilotPreWaveSignals, MaxAutopilotSignalRunes                                                                                = 5, 160
 	AutopilotWaveOutcomeCompleted, AutopilotWaveOutcomeBudgetExhausted, AutopilotWaveOutcomeStalled, AutopilotWaveOutcomeResourceGuard = "completed", "budget_exhausted", "stalled", "resource_guard"
 	ErrCodeConstitutionConflict, ErrCodeConstitutionTruncated, ErrCodeConstitutionTooLarge                                             = "conflict", "truncated", "too_large"
 	ErrCodeConstitutionInvalidPath, ErrCodeConstitutionInvalidUTF8, ErrCodeConstitutionNotFound                                        = "invalid_path", "invalid_utf8", "not_found"
@@ -73,6 +75,7 @@ type ThreadAutopilotState struct {
 	LastStopReason      string                      `json:"lastStopReason,omitempty"`
 	ConstitutionFound   bool                        `json:"constitutionFound"`
 	LastSignalCount     int                         `json:"lastSignalCount"`
+	LastSignals         []string                    `json:"lastSignals,omitempty"`
 	RecentWaves         []ThreadAutopilotWaveRecord `json:"recentWaves,omitempty"`
 }
 
@@ -191,12 +194,34 @@ func NormalizeAutopilotRecentWaves(in []ThreadAutopilotWaveRecord) []ThreadAutop
 	return out
 }
 
+// NormalizeAutopilotSignals trims, drops blanks, clips each item to <=160 runes, and caps at 5 entries.
+func NormalizeAutopilotSignals(in []string) []string {
+	out := make([]string, 0, min(len(in), MaxAutopilotPreWaveSignals))
+	for _, raw := range in {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		if rs := []rune(s); len(rs) > MaxAutopilotSignalRunes {
+			s = string(rs[:MaxAutopilotSignalRunes])
+		}
+		if out = append(out, s); len(out) >= MaxAutopilotPreWaveSignals {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // Clone returns a deep-copied ThreadAutopilotState safe for cross-goroutine broadcast.
 func (s *ThreadAutopilotState) Clone() *ThreadAutopilotState {
 	if s == nil {
 		return nil
 	}
 	cp := *s
+	cp.LastSignals = slices.Clone(s.LastSignals)
 	cp.RecentWaves = slices.Clone(s.RecentWaves)
 	return &cp
 }

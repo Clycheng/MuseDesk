@@ -130,7 +130,7 @@ func (o *Orchestrator) TriggerAutopilotWave(ctx context.Context, threadID string
 
 	wctx := o.buildAutopilotWaveContext(ctx, tid, ap.Config)
 	sigCount := wctx.SignalCount
-	o.applyAutopilotContextMeta(tid, wctx.ConstitutionPath, wctx.ConstitutionFound, &sigCount)
+	o.applyAutopilotContextSignals(tid, wctx.ConstitutionPath, wctx.ConstitutionFound, &sigCount, wctx.Signals)
 	if row, okRow := o.getOrInitThreadRunRow(tid); okRow {
 		o.broadcastRuntimeState(row)
 	}
