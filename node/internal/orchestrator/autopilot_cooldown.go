@@ -174,7 +174,7 @@ func (o *Orchestrator) runAutopilotCooldownWakeup(ctx context.Context, threadID 
 	}
 	wctx := o.buildAutopilotWaveContext(ctx, threadID, ap.Config)
 	sigCount := wctx.SignalCount
-	o.applyAutopilotContextMeta(threadID, wctx.ConstitutionFound, &sigCount)
+	o.applyAutopilotContextMeta(threadID, wctx.ConstitutionPath, wctx.ConstitutionFound, &sigCount)
 	if row, okRow := o.getOrInitThreadRunRow(threadID); okRow {
 		o.broadcastRuntimeState(row)
 	}

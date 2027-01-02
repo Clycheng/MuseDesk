@@ -168,10 +168,12 @@ func formatAutopilotWakeupPrompt(waveNo, wavesToday, maxWaves int, wctx autopilo
 	return b.String()
 }
 
-func (o *Orchestrator) applyAutopilotContextMeta(threadID string, constitutionFound bool, signalCount *int) {
+func (o *Orchestrator) applyAutopilotContextMeta(threadID, expectedPath string, constitutionFound bool, signalCount *int) {
 	o.mu.Lock()
 	if th := o.threads[threadID]; th != nil && th.Autopilot != nil {
-		th.Autopilot.ConstitutionFound = constitutionFound
+		if expectedPath == "" || th.Autopilot.Config.ConstitutionPath == expectedPath {
+			th.Autopilot.ConstitutionFound = constitutionFound
+		}
 		if signalCount != nil {
 			th.Autopilot.LastSignalCount = *signalCount
 		}
@@ -191,7 +193,7 @@ func (o *Orchestrator) refreshAllAutopilotConstitutionStatus() {
 	}
 	o.mu.Unlock()
 	for _, item := range list {
-		_, _, found := readAutopilotConstitution(item.wsRoot, item.cPath)
-		o.applyAutopilotContextMeta(item.tid, found, nil)
+		cleanPath, _, found := readAutopilotConstitution(item.wsRoot, item.cPath)
+		o.applyAutopilotContextMeta(item.tid, cleanPath, found, nil)
 	}
 }

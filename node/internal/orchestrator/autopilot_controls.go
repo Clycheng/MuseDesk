@@ -174,13 +174,42 @@ func (o *Orchestrator) SetThreadAutopilot(threadID string, enabled bool, cfg *pr
 	o.mu.Unlock()
 	o.auto.runtimeMu.Unlock()
 
-	// Probe constitution presence strictly outside locks, preserving existing LastSignalCount.
+	// Probe constitution presence strictly outside locks, preserving existing LastSignalCount
+	// and guarding against stale overwrite if ConstitutionPath changed concurrently.
 	_, _, found := readAutopilotConstitution(wsRoot, saved.Config.ConstitutionPath)
-	o.applyAutopilotContextMeta(tid, found, nil)
+	o.applyAutopilotContextMeta(tid, saved.Config.ConstitutionPath, found, nil)
 
 	o.broadcastRuntimeState(runRow)
 	o.MarkSyncDirty()
 	return nil
+}
+
+// broadcastAutopilotAuthoritativeState rolls back optimistic client state after an invalid runtime.setAutopilot.
+func (o *Orchestrator) broadcastAutopilotAuthoritativeState(threadID string) {
+	ap, ok := o.loadThreadAutopilot(threadID)
+	if !ok {
+		return
+	}
+	o.mu.Lock()
+	var wsRoot string
+	if th := o.threads[threadID]; th != nil {
+		wsRoot = firstNonEmpty(strings.TrimSpace(th.WorkspacePath), strings.TrimSpace(o.defaultWorkspace))
+	}
+	o.mu.Unlock()
+	_, _, found := readAutopilotConstitution(wsRoot, ap.Config.ConstitutionPath)
+	o.mu.Lock()
+	if th := o.threads[threadID]; th != nil && th.Type == "group" && th.Workflow == nil {
+		if th.Autopilot == nil {
+			th.Autopilot = ap.ToProtocol()
+		}
+		if th.Autopilot.Config.ConstitutionPath == ap.Config.ConstitutionPath {
+			th.Autopilot.ConstitutionFound = found
+		}
+	}
+	o.mu.Unlock()
+	if row, okRow := o.getOrInitThreadRunRow(threadID); okRow {
+		o.broadcastRuntimeState(row)
+	}
 }
 
 func (o *Orchestrator) disableAutopilotOnStop(threadID, reason string) {

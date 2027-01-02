@@ -310,3 +310,94 @@ func TestAutopilotCooldownWakeup_InjectsConstitutionAndSignalsAndSyncsState(t *t
 		t.Fatalf("expected broadcast ConstitutionFound=true & LastSignalCount=1, got found=%v signals=%d", gotFound, gotSignals)
 	}
 }
+
+func TestAutopilotWireReject_BroadcastsAuthoritativeRollbackAndCASGuard(t *testing.T) {
+	dataDir, wsDir := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(wsDir, "EVOLUTION.md"), []byte("# 宪法"), 0o600); err != nil {
+		t.Fatalf("write EVOLUTION.md: %v", err)
+	}
+	docsDir := filepath.Join(wsDir, "docs")
+	if err := os.MkdirAll(docsDir, 0o700); err != nil {
+		t.Fatalf("mkdir docs: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(docsDir, "PRINCIPLES.md"), []byte("# 原则"), 0o600); err != nil {
+		t.Fatalf("write PRINCIPLES.md: %v", err)
+	}
+
+	var mu sync.Mutex
+	var errCodes []string
+	var broadcasts []*protocol.ThreadAutopilotState
+	o := New("h_ap_rb", dataDir, wsDir, nil, nil, func(env protocol.Envelope) {
+		mu.Lock()
+		defer mu.Unlock()
+		if env.Type == protocol.EnvelopeTypeAgentEvent && env.Body["kind"] == "error" {
+			if code, _ := env.Body["code"].(string); code != "" {
+				errCodes = append(errCodes, code)
+			}
+		}
+		if env.Type == protocol.EnvelopeTypeRuntimeStateUpdated {
+			if ap, ok := env.Body["autopilot"].(*protocol.ThreadAutopilotState); ok && ap != nil {
+				broadcasts = append(broadcasts, ap.Clone())
+			}
+		}
+	})
+	defer func() { _ = o.Close() }()
+
+	a1 := o.CreateAgent("负责人", "Lead", protocol.EngineClaude, wsDir)
+	a2 := o.CreateAgent("研发", "Dev", protocol.EngineClaude, wsDir)
+	grp := o.CreateGroup("回滚群", []string{a1.ID, a2.ID}, a1.ID, wsDir)
+
+	// 1) Brand-new group (th.Autopilot == nil) receiving sensitive ".env" must emit error AND rollback runtime.state.updated.
+	o.handleIncomingRuntime(context.Background(), protocol.Envelope{
+		Type: protocol.EnvelopeTypeRuntimeSetAutopilot,
+		Body: map[string]any{"threadId": grp.ID, "enabled": true, "config": map[string]any{"constitutionPath": ".env"}},
+	})
+	mu.Lock()
+	if len(errCodes) != 1 || errCodes[0] != "invalid_autopilot_config" {
+		mu.Unlock()
+		t.Fatalf("expected invalid_autopilot_config error, got %v", errCodes)
+	}
+	if len(broadcasts) == 0 {
+		mu.Unlock()
+		t.Fatalf("expected authoritative runtime.state.updated rollback on invalid wire config")
+	}
+	rb1 := broadcasts[len(broadcasts)-1]
+	mu.Unlock()
+	if rb1.Enabled || rb1.Config.ConstitutionPath != protocol.DefaultAutopilotConstitutionPath || !rb1.ConstitutionFound {
+		t.Fatalf("unexpected rollback state for fresh group: %+v", rb1)
+	}
+
+	// 2) Valid custom path then rejected "../escape.md" must roll back to docs/PRINCIPLES.md and preserve LastSignalCount.
+	if err := o.SetThreadAutopilot(grp.ID, true, &protocol.ThreadAutopilotConfig{ConstitutionPath: "docs/PRINCIPLES.md"}); err != nil {
+		t.Fatalf("SetThreadAutopilot custom: %v", err)
+	}
+	o.mu.Lock()
+	o.threads[grp.ID].Autopilot.LastSignalCount = 4
+	o.mu.Unlock()
+	o.handleIncomingRuntime(context.Background(), protocol.Envelope{
+		Type: protocol.EnvelopeTypeRuntimeSetAutopilot,
+		Body: map[string]any{"threadId": grp.ID, "enabled": true, "config": map[string]any{"constitutionPath": "../escape.md"}},
+	})
+	mu.Lock()
+	rb2 := broadcasts[len(broadcasts)-1]
+	mu.Unlock()
+	if !rb2.Enabled || rb2.Config.ConstitutionPath != "docs/PRINCIPLES.md" || !rb2.ConstitutionFound || rb2.LastSignalCount != 4 {
+		t.Fatalf("unexpected rollback state for configured group: %+v", rb2)
+	}
+
+	// 3) CAS guard (P2-2): stale expectedPath must not clobber current ConstitutionFound.
+	o.applyAutopilotContextMeta(grp.ID, "EVOLUTION.md", false, nil)
+	o.mu.Lock()
+	stillFound := o.threads[grp.ID].Autopilot.ConstitutionFound
+	o.mu.Unlock()
+	if !stillFound {
+		t.Fatalf("expected stale expectedPath probe to be ignored by CAS guard")
+	}
+	o.applyAutopilotContextMeta(grp.ID, "docs/PRINCIPLES.md", false, nil)
+	o.mu.Lock()
+	updatedFound := o.threads[grp.ID].Autopilot.ConstitutionFound
+	o.mu.Unlock()
+	if updatedFound {
+		t.Fatalf("expected matching expectedPath probe to update ConstitutionFound")
+	}
+}
