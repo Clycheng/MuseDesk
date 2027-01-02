@@ -145,19 +145,27 @@ func (s *agySession) initContextWindowFromSessionResp(raw json.RawMessage) {
 	var res struct {
 		Model  string `json:"model"`
 		Models *struct {
-			CurrentModelID string `json:"currentModelId"`
+			CurrentModelID  string            `json:"currentModelId"`
+			AvailableModels []json.RawMessage `json:"availableModels"`
 		} `json:"models"`
 	}
 	if json.Unmarshal(raw, &res) != nil {
 		return
 	}
 	modelID := strings.TrimSpace(res.Model)
-	if modelID == "" && res.Models != nil {
-		modelID = strings.TrimSpace(res.Models.CurrentModelID)
+	var discovered []string
+	if res.Models != nil {
+		if modelID == "" {
+			modelID = strings.TrimSpace(res.Models.CurrentModelID)
+		}
+		discovered = ParseAvailableModelItems(res.Models.AvailableModels)
 	}
 	if modelID != "" {
 		s.modelID.Store(modelID)
 		s.lastContextWindow.Store(int64(defaultAgyContextWindowForModel(modelID, int(s.lastContextWindow.Load()))))
+	}
+	if s.driver != nil && (modelID != "" || len(discovered) > 0) {
+		s.driver.RecordDiscoveredModels(modelID, discovered)
 	}
 }
 

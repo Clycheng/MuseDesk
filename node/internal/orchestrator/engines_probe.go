@@ -243,6 +243,49 @@ func (o *Orchestrator) handleEnginesTest(ctx context.Context, body map[string]an
 	})
 }
 
+type dynamicModelLister interface {
+	AvailableModels() ([]string, bool)
+}
+
+func (o *Orchestrator) resolveBuiltinEngineModels(eid protocol.EngineID) ([]string, string) {
+	defaults := driver.BuiltinEngineModels(eid)
+	if len(defaults) == 0 {
+		return nil, ""
+	}
+	o.mu.Lock()
+	drv := o.drivers[eid]
+	o.mu.Unlock()
+	if lister, ok := drv.(dynamicModelLister); ok {
+		models, hasLive := lister.AvailableModels()
+		if len(models) > 0 {
+			if hasLive {
+				return models, "live"
+			}
+			return models, "builtin"
+		}
+	}
+	return defaults, "builtin"
+}
+
+func (o *Orchestrator) syncEngineModelsInCapabilities(eid protocol.EngineID, models []string) {
+	if eid == "" || len(models) == 0 {
+		return
+	}
+	o.mu.Lock()
+	var caps []protocol.EngineStatus
+	for i := range o.lastEngines {
+		if o.lastEngines[i].Engine == eid {
+			o.lastEngines[i].AvailableModels = append([]string(nil), models...)
+			caps = append([]protocol.EngineStatus(nil), o.lastEngines...)
+			break
+		}
+	}
+	o.mu.Unlock()
+	if len(caps) > 0 {
+		o.sendHostCapabilities(caps)
+	}
+}
+
 func (o *Orchestrator) handleEnginesModelsList(ctx context.Context, body map[string]any) {
 	if isCloudSandboxMode() {
 		o.sendEnv("engines.models.result", "", "", map[string]any{
@@ -258,12 +301,14 @@ func (o *Orchestrator) handleEnginesModelsList(ctx context.Context, body map[str
 			targetID = strings.ToLower(strings.TrimSpace(engStr))
 		}
 	}
-	if builtinModels := driver.BuiltinEngineModels(protocol.EngineID(targetID)); len(builtinModels) > 0 {
+	eid := protocol.EngineID(targetID)
+	if builtinModels, src := o.resolveBuiltinEngineModels(eid); len(builtinModels) > 0 {
+		o.syncEngineModelsInCapabilities(eid, builtinModels)
 		o.sendEnv("engines.models.result", "", "", map[string]any{
 			"ok":     true,
 			"id":     targetID,
 			"models": builtinModels,
-			"source": "builtin",
+			"source": src,
 		})
 		return
 	}
@@ -296,6 +341,9 @@ func (o *Orchestrator) handleEnginesModelsList(ctx context.Context, body map[str
 		Source:   "local",
 	}
 	models, source, warn := driver.DiscoverEngineModels(ctx, cfg)
+	if targetID != "" && len(models) > 0 {
+		o.syncEngineModelsInCapabilities(eid, models)
+	}
 	payload := map[string]any{
 		"ok":     true,
 		"id":     targetID,
