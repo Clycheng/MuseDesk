@@ -112,4 +112,55 @@ describe('Wave 14C: groupAutopilotHistoryHelpers & panels (pure Node)', () => {
     );
     expect(mountedEn).not.toContain('data-testid="group-autopilot-constitution-init"');
   });
+
+  it('Wave 16A: renders export buttons, filter pills, empty issues filter state, and expandable long reasons (ZH & EN 0 CJK)', () => {
+    const longReason = 'Wave stalled because integration tests timed out while waiting for workspace lock release across two retries.';
+    const ap = {
+      ...resolveThreadAutopilot(undefined),
+      enabled: true,
+      constitutionFound: true,
+      recentWaves: [
+        { waveIndex: 5, outcome: 'completed' as const, turns: 10, signalCount: 0, finishedAtMs: Date.UTC(2027, 0, 2, 11, 0), reason: 'Short ok' },
+        { waveIndex: 4, outcome: 'stalled' as const, turns: 6, signalCount: 2, finishedAtMs: Date.UTC(2027, 0, 2, 10, 0), reason: longReason },
+      ],
+    };
+
+    useI18nStore.setState({ locale: 'zh-CN' });
+    const zh = renderToStaticMarkup(
+      createElement(GroupAutopilotHistoryPanel, { recentWaves: ap.recentWaves, groupName: '研发群', autopilot: ap }),
+    );
+    expect(zh).toContain('data-testid="group-autopilot-report-copy"');
+    expect(zh).toContain('复制演进日报');
+    expect(zh).toContain('data-testid="group-autopilot-report-download"');
+    expect(zh).toContain('下载 .md');
+    expect(zh).toContain('全部 (2)');
+    expect(zh).toContain('仅异常 (1)');
+    expect(zh).not.toContain('data-testid="group-autopilot-history-reason-toggle-5-0"');
+    expect(zh).toContain('data-testid="group-autopilot-history-reason-toggle-4-1"');
+
+    useI18nStore.setState({ locale: 'en' });
+    const en = renderToStaticMarkup(
+      createElement(GroupAutopilotHistoryPanel, { recentWaves: ap.recentWaves, groupName: 'Core', autopilot: ap }),
+    );
+    expect(en).toContain('Copy Wave Report');
+    expect(en).toContain('Download .md');
+    expect(en).toContain('All (2)');
+    expect(en).toContain('Issues Only (1)');
+    expect(en).not.toMatch(/[\u4e00-\u9fff]/);
+
+    // Empty issues-only filter state shows Show All action button (EN 0 CJK)
+    const onlyCompleted = [ap.recentWaves[0]];
+    const filterEmptyEn = renderToStaticMarkup(
+      createElement(GroupAutopilotHistoryPanel, {
+        recentWaves: onlyCompleted,
+        groupName: 'Core',
+        autopilot: { ...ap, recentWaves: onlyCompleted },
+        initialFilter: 'issues',
+      }),
+    );
+    expect(filterEmptyEn).toContain('data-testid="group-autopilot-history-filter-empty"');
+    expect(filterEmptyEn).toContain('data-testid="group-autopilot-history-show-all"');
+    expect(filterEmptyEn).toContain('Show All');
+    expect(filterEmptyEn).not.toMatch(/[\u4e00-\u9fff]/);
+  });
 });
