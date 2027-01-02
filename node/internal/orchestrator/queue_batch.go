@@ -97,9 +97,9 @@ func (o *Orchestrator) commitQueuedBatch(threadID string, batch []QueuedMessage,
 	combinedPrompt := displayTexts[0]
 	if len(displayTexts) > 1 {
 		var sb strings.Builder
-		sb.WriteString(fmt.Sprintf("用户在上一轮执行期间连续补充了以下 %d 条消息（已按发送顺序自动合并），请综合理解并一次性处理：\n", len(displayTexts)))
+		_, _ = fmt.Fprintf(&sb, "用户在上一轮执行期间连续补充了以下 %d 条消息（已按发送顺序自动合并），请综合理解并一次性处理：\n", len(displayTexts))
 		for i, txt := range displayTexts {
-			sb.WriteString(fmt.Sprintf("%d. %s\n", i+1, txt))
+			_, _ = fmt.Fprintf(&sb, "%d. %s\n", i+1, txt)
 		}
 		combinedPrompt = strings.TrimSpace(sb.String())
 	}
