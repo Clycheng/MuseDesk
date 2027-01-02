@@ -1,14 +1,19 @@
 import { AlertTriangle, Loader2, Maximize2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import { copyTextWithFallback } from '@/lib/contact';
 import { useT } from '@/lib/i18n';
 import { MermaidBlockHeader } from './MermaidBlockHeader';
 import { MermaidLightbox } from './MermaidLightbox';
 import {
   buildMermaidCacheKey, canShowMermaidDiagramActions, formatMermaidError, resolveMermaidViewState,
 } from './mermaidBlockLogic';
+import { exportMermaidSvgToPng, type MermaidCopyStatus, type MermaidPngStatus } from './mermaidExport';
 import {
   type CachedDiagram, diagramCache, downloadSvg, renderMermaidSerialized, usePrefersDark,
 } from './mermaidRenderer';
+
+const SUCCESS_RESET_MS = 1500;
+const FAILED_RESET_MS = 3000;
 
 export function MermaidBlock({ code, streaming = false }: { code: string; streaming?: boolean }) {
   const { pick } = useT();
@@ -21,15 +26,20 @@ export function MermaidBlock({ code, streaming = false }: { code: string; stream
   const [error, setError] = useState<string | null>(null);
   const [rendering, setRendering] = useState<boolean>(() => !streaming && !diagramCache.has(cacheKey));
   const [mode, setMode] = useState<'diagram' | 'code'>('diagram');
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<MermaidCopyStatus>('idle');
+  const [pngStatus, setPngStatus] = useState<MermaidPngStatus>('idle');
   const [expanded, setExpanded] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const pngTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
-  useEffect(() => () => {
-    if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = null;
-    }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) { window.clearTimeout(copyTimerRef.current); copyTimerRef.current = null; }
+      if (pngTimerRef.current !== null) { window.clearTimeout(pngTimerRef.current); pngTimerRef.current = null; }
+    };
   }, []);
 
   useEffect(() => {
@@ -58,11 +68,30 @@ export function MermaidBlock({ code, streaming = false }: { code: string; stream
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [trimmed, isDark, streaming, cacheKey]);
 
-  const handleCopy = () => {
-    navigator.clipboard?.writeText(code).catch(() => {});
-    setCopied(true);
+  const handleCopy = async () => {
+    let ok = false;
+    try { ok = await copyTextWithFallback(code); } catch { ok = false; }
+    if (!mountedRef.current) return;
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => { copyTimerRef.current = null; setCopied(false); }, 1500);
+    setCopyStatus(ok ? 'copied' : 'failed');
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      if (mountedRef.current) setCopyStatus('idle');
+    }, ok ? SUCCESS_RESET_MS : FAILED_RESET_MS);
+  };
+
+  const handleDownloadPng = async () => {
+    if (!diagram || pngStatus === 'exporting') return;
+    setPngStatus('exporting');
+    let ok = false;
+    try { ok = await exportMermaidSvgToPng({ svg: diagram.svg, width: diagram.width, height: diagram.height, isDark }); } catch { ok = false; }
+    if (!mountedRef.current) return;
+    if (pngTimerRef.current !== null) window.clearTimeout(pngTimerRef.current);
+    setPngStatus(ok ? 'done' : 'failed');
+    pngTimerRef.current = window.setTimeout(() => {
+      pngTimerRef.current = null;
+      if (mountedRef.current) setPngStatus('idle');
+    }, ok ? SUCCESS_RESET_MS : FAILED_RESET_MS);
   };
 
   const hasDiagram = Boolean(diagram);
@@ -75,10 +104,20 @@ export function MermaidBlock({ code, streaming = false }: { code: string; stream
       className="my-2.5 overflow-hidden rounded-2xl border border-[var(--sep)] bg-[var(--surface-solid)] shadow-xs"
     >
       {MermaidBlockHeader({
-        streaming, mode, error, hasDiagram, showDiagramActions, copied, pick,
+        streaming, mode, error, hasDiagram, showDiagramActions, copyStatus, pngStatus, pick,
         onSelectMode: setMode, onExpand: () => setExpanded(true),
-        onDownload: () => diagram && downloadSvg(diagram.svg), onCopy: handleCopy,
+        onDownload: () => diagram && downloadSvg(diagram.svg),
+        onDownloadPng: () => void handleDownloadPng(),
+        onCopy: () => void handleCopy(),
       })}
+
+      {(copyStatus === 'failed' || pngStatus === 'failed') && (
+        <div role="status" data-mermaid-status={pngStatus === 'failed' ? 'png-failed' : 'copy-failed'} className="border-b border-amber-500/20 bg-amber-500/10 px-3.5 py-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+          {pngStatus === 'failed'
+            ? pick('PNG 导出失败，请改用「下载 SVG」', 'PNG export failed — try "Download SVG" instead')
+            : pick('剪贴板不可用，请手动选中源码复制', 'Clipboard unavailable — select source code to copy manually')}
+        </div>
+      )}
 
       {viewState === 'streaming' || viewState === 'code' ? (
         <pre className={`overflow-x-auto bg-[#12141c] px-3.5 py-2.5 font-mono text-[12.5px] leading-relaxed ${viewState === 'streaming' ? 'text-zinc-200' : 'text-zinc-100'}`}>
@@ -117,7 +156,10 @@ export function MermaidBlock({ code, streaming = false }: { code: string; stream
       )}
 
       {expanded && diagram && (
-        <MermaidLightbox svg={diagram.svg} width={diagram.width} onClose={() => setExpanded(false)} onDownload={() => downloadSvg(diagram.svg)} />
+        <MermaidLightbox
+          svg={diagram.svg} width={diagram.width} onClose={() => setExpanded(false)}
+          onDownload={() => downloadSvg(diagram.svg)} onDownloadPng={() => void handleDownloadPng()} pngStatus={pngStatus}
+        />
       )}
     </div>
   );

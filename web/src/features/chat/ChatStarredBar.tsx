@@ -22,6 +22,13 @@ function clearTimer(id: TimerHandle): void {
   else clearTimeout(id);
 }
 
+export function findLoadedStarredMessage<T extends { id: string; dbId?: number }>(
+  messages: readonly T[],
+  target: { messageId: string; dbId?: number },
+): T | undefined {
+  return messages.find((m) => m.id === target.messageId || (target.dbId !== undefined && m.dbId === target.dbId));
+}
+
 export interface ChatStarredBarProps {
   thread: Thread;
   items: readonly StarredMessageRecord[];
@@ -43,7 +50,7 @@ export function ChatStarredBar({
   const fetchThreadMessages = useWorkspaceStore((s) => s.fetchThreadMessages);
   const loadingOlder = loadingOlderProp ?? storeLoadingOlder;
   const [copyStatus, setCopyStatus] = useState<CopyStatus>('idle');
-  const [missingMessageId, setMissingMessageId] = useState<string | null>(null);
+  const [missingTarget, setMissingTarget] = useState<{ messageId: string; dbId?: number } | null>(null);
   const timerRef = useRef<TimerHandle | null>(null);
   const mountedRef = useRef(true);
 
@@ -51,8 +58,8 @@ export function ChatStarredBar({
     mountedRef.current = true;
     return () => { mountedRef.current = false; if (timerRef.current !== null) { clearTimer(timerRef.current); timerRef.current = null; } };
   }, []);
-  useEffect(() => { setMissingMessageId(null); }, [thread.id]);
-  useEffect(() => { if (missingMessageId && thread.messages.some((m) => m.id === missingMessageId)) setMissingMessageId(null); }, [missingMessageId, thread.messages]);
+  useEffect(() => { setMissingTarget(null); }, [thread.id]);
+  useEffect(() => { if (missingTarget && findLoadedStarredMessage(thread.messages, missingTarget)) setMissingTarget(null); }, [missingTarget, thread.messages]);
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
@@ -73,9 +80,9 @@ export function ChatStarredBar({
   };
 
   const handleSelectItem = (item: StarredMessageRecord) => {
-    const found = thread.messages.find((m) => m.id === item.messageId || (item.dbId !== undefined && m.dbId === item.dbId));
-    if (!found) { setMissingMessageId(item.messageId); return; }
-    setMissingMessageId(null);
+    const found = findLoadedStarredMessage(thread.messages, item);
+    if (!found) { setMissingTarget({ messageId: item.messageId, dbId: item.dbId }); return; }
+    setMissingTarget(null);
     onJumpToMessage({ messageId: found.id, dbId: found.dbId ?? item.dbId });
   };
 
@@ -122,7 +129,7 @@ export function ChatStarredBar({
           </div>
         )}
 
-        {missingMessageId && (
+        {missingTarget && (
           <div role="status" data-testid="chat-starred-not-loaded" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
             <span>{pick('该消息尚未加载到当前页面，请先加载更早消息后重试', 'This message is not loaded yet — load older messages and try again')}</span>
             {hasMoreBefore && (

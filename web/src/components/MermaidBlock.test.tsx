@@ -68,6 +68,7 @@ vi.mock('@/lib/i18n', () => ({
 }));
 
 const renderMock = vi.fn();
+const exportPngMock = vi.fn();
 vi.mock('./mermaidRenderer', async () => {
   const actual = await vi.importActual<typeof import('./mermaidRenderer')>('./mermaidRenderer');
   return {
@@ -75,6 +76,14 @@ vi.mock('./mermaidRenderer', async () => {
     usePrefersDark: () => false,
     renderMermaidSerialized: (...args: unknown[]) => renderMock(...args),
     downloadSvg: vi.fn(),
+  };
+});
+
+vi.mock('./mermaidExport', async () => {
+  const actual = await vi.importActual<typeof import('./mermaidExport')>('./mermaidExport');
+  return {
+    ...actual,
+    exportMermaidSvgToPng: (...args: unknown[]) => exportPngMock(...args),
   };
 });
 
@@ -169,6 +178,7 @@ describe('MermaidBlock & MermaidLightbox modular split regression', () => {
     resetHooks();
     diagramCache.clear();
     renderMock.mockReset();
+    exportPngMock.mockReset();
     winListeners.clear();
     vi.useFakeTimers();
     vi.stubGlobal('document', { body: {} });
@@ -229,11 +239,18 @@ describe('MermaidBlock & MermaidLightbox modular split regression', () => {
     tree = renderHooked(() => MermaidBlock({ code: 'graph TD; A-->B;' }));
     const lightboxEl = findByType<Parameters<typeof MermaidLightbox>[0]>(tree, MermaidLightbox);
     expect(lightboxEl).not.toBeNull();
+    expect(typeof lightboxEl?.props.onDownloadPng).toBe('function');
+    expect(lightboxEl?.props.pngStatus).toBe('idle');
 
-    // Render Lightbox independently and verify Escape calls onClose + SSR guard
+    // Render Lightbox independently and verify PNG button, Escape calls onClose + SSR guard
     resetHooks();
     const onClose = vi.fn();
-    renderHooked(() => MermaidLightbox({ svg: '<svg/>', width: 300, onClose, onDownload: vi.fn() }));
+    const onDownloadPng = vi.fn();
+    const lbTree = renderHooked(() => MermaidLightbox({ svg: '<svg/>', width: 300, onClose, onDownload: vi.fn(), onDownloadPng, pngStatus: 'idle' }));
+    const lbPngBtn = findAllByType(lbTree, 'button').find((b) => b.props['data-mermaid-action'] === 'lightbox-download-png');
+    expect(lbPngBtn).toBeTruthy();
+    (lbPngBtn!.props.onClick as () => void)();
+    expect(onDownloadPng).toHaveBeenCalledTimes(1);
     const stopPropagation = vi.fn();
     for (const fn of winListeners.get('keydown') ?? []) fn({ key: 'Escape', stopPropagation } as unknown as Event);
     expect(stopPropagation).toHaveBeenCalledTimes(1);
@@ -251,15 +268,19 @@ describe('MermaidBlock & MermaidLightbox modular split regression', () => {
     renderMock.mockRejectedValue(new Error('Syntax error in text\nline 2'));
 
     let tree = renderHooked(() => MermaidBlock({ code: 'graph INVALID' }));
-    const copyBtn = findAllByType(tree, 'button').find((b) => collectText(b).includes('复制'))!;
+    const copyBtn = findAllByType(tree, 'button').find((b) => b.props['data-mermaid-action'] === 'copy')!;
     (copyBtn.props.onClick as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
     expect(writeText).toHaveBeenCalledWith('graph INVALID');
 
     tree = renderHooked(() => MermaidBlock({ code: 'graph INVALID' }));
     expect(collectText(tree)).toContain('已复制');
 
     // Second click clears prior timeout
-    (findAllByType(tree, 'button').find((b) => collectText(b).includes('已复制'))!.props.onClick as () => void)();
+    (findAllByType(tree, 'button').find((b) => b.props['data-mermaid-action'] === 'copy')!.props.onClick as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
     const clearsAfterReclick = clearSpy.mock.calls.length;
     expect(clearsAfterReclick).toBeGreaterThanOrEqual(1);
 
@@ -275,5 +296,60 @@ describe('MermaidBlock & MermaidLightbox modular split regression', () => {
     const clearsBeforeUnmount = clearSpy.mock.calls.length;
     resetHooks();
     expect(clearSpy.mock.calls.length).toBeGreaterThan(clearsBeforeUnmount);
+  });
+
+  it('handles copy failure honestly, prevents unmount timer leaks, and exports 2x PNG with success/failure banners', async () => {
+    renderMock.mockResolvedValue({ svg: '<svg viewBox="0 0 320 180"><g/></svg>', width: 320, height: 180 });
+    const failWrite = vi.fn().mockRejectedValue(new Error('denied'));
+    vi.stubGlobal('navigator', { clipboard: { writeText: failWrite } });
+
+    let tree = renderHooked(() => MermaidBlock({ code: 'graph TD; A-->B;' }));
+    vi.advanceTimersByTime(60);
+    await Promise.resolve();
+    await Promise.resolve();
+    tree = renderHooked(() => MermaidBlock({ code: 'graph TD; A-->B;' }));
+
+    // Copy failure never shows 已复制 and renders inline guidance
+    (findAllByType(tree, 'button').find((b) => b.props['data-mermaid-action'] === 'copy')!.props.onClick as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
+    tree = renderHooked(() => MermaidBlock({ code: 'graph TD; A-->B;' }));
+    expect(collectText(tree)).toContain('复制失败');
+    expect(collectText(tree)).not.toContain('已复制');
+    expect(collectText(tree)).toContain('剪贴板不可用，请手动选中源码复制');
+    vi.advanceTimersByTime(3000);
+    tree = renderHooked(() => MermaidBlock({ code: 'graph TD; A-->B;' }));
+    expect(collectText(tree)).not.toContain('剪贴板不可用');
+
+    // PNG export success then failure guidance
+    exportPngMock.mockResolvedValueOnce(true);
+    (findAllByType(tree, 'button').find((b) => b.props['data-mermaid-action'] === 'download-png')!.props.onClick as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
+    tree = renderHooked(() => MermaidBlock({ code: 'graph TD; A-->B;' }));
+    expect(collectText(tree)).toContain('已导出');
+    vi.advanceTimersByTime(1500);
+
+    exportPngMock.mockResolvedValueOnce(false);
+    tree = renderHooked(() => MermaidBlock({ code: 'graph TD; A-->B;' }));
+    (findAllByType(tree, 'button').find((b) => b.props['data-mermaid-action'] === 'download-png')!.props.onClick as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
+    tree = renderHooked(() => MermaidBlock({ code: 'graph TD; A-->B;' }));
+    expect(collectText(tree)).toContain('导出失败');
+    expect(collectText(tree)).toContain('PNG 导出失败，请改用「下载 SVG」');
+
+    // Unmounting while in-flight copy resolves schedules zero stray timers
+    resetHooks();
+    let resolveCopy!: () => void;
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(() => new Promise<void>((r) => { resolveCopy = r; })) } });
+    tree = renderHooked(() => MermaidBlock({ code: 'graph TD; X-->Y;', streaming: true }));
+    const setSpy = vi.spyOn(window, 'setTimeout');
+    (findAllByType(tree, 'button').find((b) => b.props['data-mermaid-action'] === 'copy')!.props.onClick as () => void)();
+    resetHooks();
+    resolveCopy();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(setSpy).not.toHaveBeenCalled();
   });
 });
