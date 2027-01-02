@@ -24,6 +24,7 @@ type ThreadRunAutopilotRow struct {
 	HandoffStreak       int
 	CooldownUntilMs     int64
 	LastStopReason      string
+	RecentWaves         []protocol.ThreadAutopilotWaveRecord
 	UpdatedAt           int64
 }
 
@@ -40,7 +41,13 @@ func (r ThreadRunAutopilotRow) ToProtocol() *protocol.ThreadAutopilotState {
 		HandoffStreak:       r.HandoffStreak,
 		CooldownUntilMs:     r.CooldownUntilMs,
 		LastStopReason:      r.LastStopReason,
+		RecentWaves:         protocol.NormalizeAutopilotRecentWaves(r.RecentWaves),
 	}
+}
+
+type autopilotPersistedBlob struct {
+	protocol.ThreadAutopilotConfig
+	RecentWaves []protocol.ThreadAutopilotWaveRecord `json:"recentWaves,omitempty"`
 }
 
 func autopilotDayKey(now time.Time) string {
@@ -50,18 +57,21 @@ func autopilotDayKey(now time.Time) string {
 	return now.Local().Format("2006-01-02")
 }
 
-func decodeAutopilotConfigJSON(raw string) protocol.ThreadAutopilotConfig {
-	cfg := protocol.DefaultAutopilotConfig()
+func decodeAutopilotBlobJSON(raw string) (protocol.ThreadAutopilotConfig, []protocol.ThreadAutopilotWaveRecord) {
+	blob := autopilotPersistedBlob{ThreadAutopilotConfig: protocol.DefaultAutopilotConfig()}
 	if strings.TrimSpace(raw) == "" {
-		return cfg
+		return blob.ThreadAutopilotConfig, nil
 	}
-	_ = json.Unmarshal([]byte(raw), &cfg)
-	return protocol.NormalizeAutopilotConfig(cfg)
+	_ = json.Unmarshal([]byte(raw), &blob)
+	return protocol.NormalizeAutopilotConfig(blob.ThreadAutopilotConfig), protocol.NormalizeAutopilotRecentWaves(blob.RecentWaves)
 }
 
-func encodeAutopilotConfigJSON(cfg protocol.ThreadAutopilotConfig) string {
-	norm := protocol.NormalizeAutopilotConfig(cfg)
-	b, err := json.Marshal(norm)
+func encodeAutopilotBlobJSON(cfg protocol.ThreadAutopilotConfig, waves []protocol.ThreadAutopilotWaveRecord) string {
+	blob := autopilotPersistedBlob{
+		ThreadAutopilotConfig: protocol.NormalizeAutopilotConfig(cfg),
+		RecentWaves:           protocol.NormalizeAutopilotRecentWaves(waves),
+	}
+	b, err := json.Marshal(blob)
 	if err != nil {
 		return "{}"
 	}
@@ -124,7 +134,7 @@ func (s *Store) GetThreadRunAutopilot(threadID, workspaceID string, now time.Tim
 		return nil, err
 	}
 	row.Enabled = enabledInt != 0
-	row.Config = decodeAutopilotConfigJSON(cfgJSON)
+	row.Config, row.RecentWaves = decodeAutopilotBlobJSON(cfgJSON)
 	row.WavesDayKey = strings.TrimSpace(dayKey)
 	row.LastStopReason = strings.TrimSpace(pausedReason)
 	applyAutopilotDayRollover(&row, now)
@@ -139,6 +149,7 @@ func (s *Store) SaveThreadRunAutopilot(row ThreadRunAutopilotRow, now time.Time)
 	}
 	row.WorkspaceID = NormalizeWorkspaceScope(row.WorkspaceID)
 	row.Config = protocol.NormalizeAutopilotConfig(row.Config)
+	row.RecentWaves = protocol.NormalizeAutopilotRecentWaves(row.RecentWaves)
 	applyAutopilotDayRollover(&row, now)
 	if now.IsZero() {
 		now = time.Now()
@@ -158,7 +169,7 @@ func (s *Store) SaveThreadRunAutopilot(row ThreadRunAutopilotRow, now time.Time)
 		autopilot_enabled=?, autopilot_config_json=?, wave_index=?, waves_today=?, waves_day_key=?,
 		wave_turns=?, consecutive_failures=?, handoff_streak=?, cooldown_until_ms=?, updated_at=?
 		WHERE thread_id=? AND workspace_id=?`,
-		boolToInt(row.Enabled), encodeAutopilotConfigJSON(row.Config),
+		boolToInt(row.Enabled), encodeAutopilotBlobJSON(row.Config, row.RecentWaves),
 		row.WaveIndex, row.WavesToday, row.WavesDayKey,
 		row.WaveTurns, row.ConsecutiveFailures, row.HandoffStreak, row.CooldownUntilMs,
 		row.UpdatedAt, row.ThreadID, row.WorkspaceID,
