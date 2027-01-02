@@ -86,7 +86,7 @@ export const DEEP_COMPARE_LINKS: Record<SeoLocale, DeepCompareEntry[]> = {
   'zh-CN': [
     { path: '/zh/vs/cc-haha', label: 'MuseDesk vs cc-haha 实测对比', note: '多端生态与双号分库、轻量化占用的真实取舍' },
     { path: '/zh/guides/weixin-yuancheng-kongzhi-claude-code', label: '微信与手机远程指挥 4 方案横评', note: '官方 /rc、cc-haha、Tailscale+SSH 与 MuseDesk 对比' },
-    { path: '/zh/guides/claude-code-xianliu-qiehuan-codex', label: 'Claude Code 限流切 Codex 指南', note: '零依赖脚本与同对话无缝切换对比' },
+    { path: '/zh/guides/claude-code-xianliu-qiehuan-codex', label: 'Claude Code 限流切 Codex 指南', note: '零依赖脚本与同对话直切引擎对比' },
     { path: '/zh/guides/yiji-duozhanghao-claude-code-geli', label: '一台电脑双号分库隔离指南', note: '为什么只设 CLAUDE_CONFIG_DIR 还会串记忆' },
     { path: '/zh/faq', label: '常见问题（16 条直答）', note: '数据隐私、iOS 现状与 PolyForm NC 1.0 免费边界' },
   ],

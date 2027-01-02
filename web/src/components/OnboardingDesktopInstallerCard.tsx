@@ -98,7 +98,7 @@ export function OnboardingDesktopInstallerCard({ origin, pairCode, pick }: Onboa
           <p className="mt-1 text-xs leading-relaxed text-[var(--ink-2)]">
             {pick(
               '双击安装后自动常驻托盘并接入你的工作台，数据与代码 100% 留在本机，也支持随时切到手机浏览器远程续聊。',
-              'Double-click to install and connect automatically. Data stays 100% local, and your phone syncs seamlessly.',
+              'Double-click to install and connect automatically. Data stays 100% local, and your phone stays in sync.',
             )}
           </p>
         </div>

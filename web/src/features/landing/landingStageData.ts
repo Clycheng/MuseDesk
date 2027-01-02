@@ -135,7 +135,7 @@ export const SWAP_ENGINE_OPTIONS: SwapEngineOption[] = [
     key: 'Codex',
     label: 'Codex',
     note: { zh: '快速改代码与跑测试', en: 'Fast edits & tests' },
-    reply: { zh: '无缝接手同一会话上下文，无需重讲背景，正在跑本地校验。', en: 'Picked up the exact thread context with zero re-explaining.' },
+    reply: { zh: '直接接手同一会话上下文，无需重讲背景，正在跑本地校验。', en: 'Picked up the exact thread context with zero re-explaining.' },
   },
   {
     key: 'DeepSeek',

@@ -61,7 +61,7 @@ export const SHOWCASE_SCENARIOS: Record<ShowcaseTabId, ShowcaseScenario> = {
         roleTag: '审稿与改写',
         badge: '拦下 2 处空话',
         accent: 'amber',
-        text: '拦下 2 处空话并改写：① 原句「一站式赋能你的增长飞轮」→ 改「90 分钟拆完你当前最卡转化的环节，带走 3 条下周就能改的动作」；② 原句「名额有限欲购从速」→ 删掉，改「每周只接 5 位，满员顺延下周」。',
+        text: '拦下 2 处空话并改写：① 原句「一站式赋能你的增长飞轮」→ 改「90 分钟拆完你当前最卡转化的环节，带走 3 条下周就能改的动作」；② 原句「名额有限欲购从速」→ 删掉，改「每周只接 5 位，满员顺延下周」。', // copy-lint-allow: anti-slop demo before/after example
       },
     ],
     approval: {

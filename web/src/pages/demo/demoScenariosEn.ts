@@ -117,7 +117,7 @@ export function buildEnCoreScenarios(): Record<'fullstack' | 'prototype' | 'mode
       diff: { branch: 'feat/incremental-sync', changedFiles: ['M  src/sync/checkpoint.ts (+49/-8)'], diffText: '+// Context preserved across Claude -> DeepSeek hot-swap' },
       approvalMeta: {
         title: 'Hot-Swap Continuation Green', approveLabel: 'Approve & Apply', rejectLabel: 'Cross-Check on Codex',
-        approvedSteps: 'Verified all 19 tests after model swap', approvedText: '[Final] Continuation completed seamlessly after swapping from Claude (95%) to DeepSeek.',
+        approvedSteps: 'Verified all 19 tests after model swap', approvedText: '[Final] Continuation continued cleanly after swapping from Claude (95%) to DeepSeek.',
         rejectedText: 'Routed patch to Codex for an independent second pass.',
       },
       threads: [
@@ -136,7 +136,7 @@ export function buildEnCoreScenarios(): Record<'fullstack' | 'prototype' | 'mode
         { id: 'swap_deepseek', label: 'Swap squad to DeepSeek', userPrompt: 'Hot-swap the squad to DeepSeek API.', replies: [{ from: 'a1', steps: 'Engine swapped -> api-deepseek', text: 'Swapped to DeepSeek with full thread memory intact.' }], effect: { swapEngineTo: 'api-deepseek' } },
         { id: 'swap_codex', label: 'Verify on Codex', userPrompt: 'Swap reviewer to OpenAI Codex for a second pass.', replies: [{ from: 'a3', steps: 'Engine swapped -> Codex', text: 'Verified on Codex (gpt-5.4): all idempotency invariants hold.' }], effect: { swapEngineTo: 'Codex' } },
       ],
-      freeReplyLeadSteps: 'Continued seamlessly on active engine', freeReplyReviewerSteps: 'Verified memory continuity',
+      freeReplyLeadSteps: 'Continued on active engine', freeReplyReviewerSteps: 'Verified memory continuity',
       buildFreeReplyLead: (p) => `Picked up "${p}" on the active engine with all locked workspace constraints preserved.`,
       buildFreeReplyReviewer: (p) => `Continuity verified for "${p}" across the engine switch.`,
     },

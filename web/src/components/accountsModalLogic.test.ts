@@ -66,7 +66,10 @@ describe('accountsModalLogic (pure Node)', () => {
     expect(errCustom).toEqual({ ok: false, feedback: { kind: 'err', text: 'duplicate name' } });
 
     const errFallback = mapAccountActionResult(undefined, pickEn);
-    expect(errFallback).toEqual({ ok: false, feedback: { kind: 'err', text: 'Action failed' } });
+    expect(errFallback).toEqual({
+      ok: false,
+      feedback: { kind: 'err', text: 'Could not update account. Check your host connection and try again.' },
+    });
 
     const created = mapAccountActionResult({ ok: true, loginCmd: 'CODEX_HOME=~/p codex login' }, pickZh);
     expect(created.ok).toBe(true);

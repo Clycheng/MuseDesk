@@ -95,7 +95,7 @@ export function getEnglishDemoScenarioSeed(scenario: ShowcaseTabId, host: Host):
         branch: 'launch-copy (Isolated Local Space)',
         changedFiles: ['pricing-matrix.md', 'launch-post.md', 'hero-copy.md'],
         diffText:
-          '@@ launch-post.md\n- Supercharge your AI synergy with an all-in-one cloud platform!\n+ [Final] One local workspace for Claude Code & Codex. Switch mid-task on 5-hour limits, keep work and personal repos in separate local SQLite DBs, and approve diffs from your phone.',
+          '@@ launch-post.md\n- Supercharge your AI synergy with an all-in-one cloud platform!\n+ [Final] One local workspace for Claude Code & Codex. Switch mid-task on 5-hour limits, keep work and personal repos in separate local SQLite DBs, and approve diffs from your phone.', // copy-lint-allow: anti-slop demo before/after example
       },
       approvalMeta: {
         title: 'Sign-off required',

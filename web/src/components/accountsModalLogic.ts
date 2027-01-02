@@ -71,7 +71,10 @@ export function mapAccountActionResult(
   if (!body?.ok) {
     return {
       ok: false,
-      feedback: { kind: 'err', text: String(body?.error || pick('操作失败', 'Action failed')) },
+      feedback: {
+        kind: 'err',
+        text: String(body?.error || pick('未能更新账号，请检查本机节点连接后重试', 'Could not update account. Check your host connection and try again.')),
+      },
     };
   }
   return {

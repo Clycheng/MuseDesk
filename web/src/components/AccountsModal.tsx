@@ -50,9 +50,9 @@ export function AccountsModal({
               <div className="flex items-center gap-1.5">
                 <button type="button" disabled={ctrl.probing} onClick={() => ctrl.triggerProbe('')} title={pick('实时检测本引擎全部账号的登录与剩余额度', 'Probe login status & remaining quota')} className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--fill)] px-3 text-xs font-semibold text-[var(--ink-2)] transition hover:bg-[var(--fill-strong)] hover:text-[var(--ink)] disabled:opacity-50">
                   <RefreshCw size={12} className={ctrl.probing ? 'animate-spin text-[var(--accent)]' : ''} />
-                  <span className="hidden sm:inline">{ctrl.probing ? pick('检测中…', 'Probing…') : pick('刷新额度', 'Refresh')}</span>
+                  <span className="hidden sm:inline">{ctrl.probing ? pick('检测中…', 'Probing…') : pick('刷新额度', 'Refresh Quota')}</span>
                 </button>
-                <button type="button" onClick={onClose} className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"><X size={15} /></button>
+                <button type="button" aria-label={pick('关闭', 'Close')} onClick={onClose} className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--ink-2)] hover:bg-[var(--fill-strong)]"><X size={15} /></button>
               </div>
             </div>
 
@@ -74,7 +74,7 @@ export function AccountsModal({
                   <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500"><Zap size={14} /></span>
                   <div>
                     <div className="text-xs font-bold text-[var(--ink)]">{pick('额度归零自动轮换同引擎备用号', 'Auto-rotate when quota hits 0%')}</div>
-                    <div className="text-[11px] text-[var(--ink-2)]">{pick('当前账号用满时，自动无缝切换至同引擎余量最充足的账号继续执行', 'Automatically switches to your healthiest alternate login of the same CLI')}</div>
+                    <div className="text-[11px] text-[var(--ink-2)]">{pick('当前账号用满时，自动切到同引擎余量最充足的账号继续执行', 'Automatically switches to your healthiest alternate login of the same CLI')}</div>
                   </div>
                 </div>
                 <button type="button" onClick={ctrl.toggleAutoRotate} className={`relative inline-flex h-6 w-10.5 shrink-0 items-center rounded-full transition ${autoRotate ? 'bg-emerald-500' : 'bg-[var(--fill-strong)]'}`}>
