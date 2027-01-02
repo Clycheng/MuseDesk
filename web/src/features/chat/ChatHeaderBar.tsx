@@ -72,6 +72,8 @@ export interface ChatHeaderBarProps {
   onOpenDocs: () => void;
   onOpenDiff: () => void;
   onOpenHostMaintenance?: () => void;
+  searchOpen?: boolean;
+  onToggleSearch?: () => void;
 }
 
 export function ChatHeaderBar(props: ChatHeaderBarProps) {
@@ -135,6 +137,7 @@ export function ChatHeaderBar(props: ChatHeaderBarProps) {
           onOpenMemory={props.onOpenMemory} onQuickHandoff={props.onQuickHandoff}
           onOpenFiles={props.onOpenFiles} onOpenDocs={props.onOpenDocs}
           onOpenDiff={props.onOpenDiff} onOpenHostMaintenance={props.onOpenHostMaintenance}
+          searchOpen={props.searchOpen} onToggleSearch={props.onToggleSearch}
         />
       </header>
       {props.user && props.activeHost && (

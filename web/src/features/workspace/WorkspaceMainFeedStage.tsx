@@ -39,9 +39,10 @@ export interface WorkspaceMainFeedStageProps {
   chat: WorkspaceChatActionsState;
   onChangeUIMode: (nextMode: UIMode) => void;
   onCopyStart: () => void;
+  highlightedMessageId?: string | null;
 }
 
-export function WorkspaceMainFeedStage({ nav, scroll, chat, onChangeUIMode, onCopyStart }: WorkspaceMainFeedStageProps) {
+export function WorkspaceMainFeedStage({ nav, scroll, chat, onChangeUIMode, onCopyStart, highlightedMessageId }: WorkspaceMainFeedStageProps) {
   const { pick } = useT();
   const {
     user, agents, threads, skills, wsStatus, probingEngines, creatingGroup, createGroupError,
@@ -139,6 +140,7 @@ export function WorkspaceMainFeedStage({ nav, scroll, chat, onChangeUIMode, onCo
       activeHost={activeHost} activeThread={activeThread} agents={agents} hostAgents={nav.hostAgents}
       threads={threads} uiMode={nav.uiMode} isSimple={nav.isSimple} feedRef={scroll.feedRef} autoFollowRef={scroll.autoFollowRef}
       sessionDividerAnchor={scroll.sessionDividerAnchor} highlightedStepId={nav.highlightedStepId}
+      highlightedMessageId={highlightedMessageId}
       expandedApprovals={nav.expandedApprovals} setExpandedApprovals={nav.setExpandedApprovals}
       attachmentCache={attachmentCache} localImageCache={localImageCache}
       attachmentTextCache={attachmentTextCache} attachmentLoading={attachmentLoading}

@@ -59,6 +59,8 @@ export interface ChatHeaderActionsProps {
   onOpenDocs: () => void;
   onOpenDiff: () => void;
   onOpenHostMaintenance?: () => void;
+  searchOpen?: boolean;
+  onToggleSearch?: () => void;
 }
 
 export function ChatHeaderActions(props: ChatHeaderActionsProps) {
@@ -130,6 +132,7 @@ export function ChatHeaderActions(props: ChatHeaderActionsProps) {
       )}
 
       <ChatHeaderQuickButtons
+        showSearchButton={Boolean(activeThread)} searchOpen={props.searchOpen} onToggleSearch={props.onToggleSearch}
         showFilesButton={vis.showFilesButton} showDocsButton={vis.showDocsButton}
         showDiffButton={vis.showDiffButton} visibleDocsCount={visibleDocsCount}
         diffChangesCount={activeThread?.changes ?? 0}

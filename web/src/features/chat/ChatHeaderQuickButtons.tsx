@@ -1,24 +1,30 @@
-import { BookOpen, FileDiff, FolderOpen } from 'lucide-react';
+import { BookOpen, FileDiff, FolderOpen, Search } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import { getCounterButtonWidthClass } from './chatHeaderActionsModel';
 
 export interface ChatHeaderQuickButtonsProps {
+  showSearchButton?: boolean;
+  searchOpen?: boolean;
   showFilesButton: boolean;
   showDocsButton: boolean;
   showDiffButton: boolean;
   visibleDocsCount: number;
   diffChangesCount: number;
+  onToggleSearch?: () => void;
   onOpenFiles: () => void;
   onOpenDocs: () => void;
   onOpenDiff: () => void;
 }
 
 export function ChatHeaderQuickButtons({
+  showSearchButton = false,
+  searchOpen = false,
   showFilesButton,
   showDocsButton,
   showDiffButton,
   visibleDocsCount,
   diffChangesCount,
+  onToggleSearch,
   onOpenFiles,
   onOpenDocs,
   onOpenDiff,
@@ -27,6 +33,18 @@ export function ChatHeaderQuickButtons({
 
   return (
     <>
+      {showSearchButton && onToggleSearch && (
+        <button
+          type="button" data-testid="topbar-chat-search-btn" onClick={onToggleSearch} aria-pressed={searchOpen}
+          title={pick('搜索消息 (⌘/Ctrl+F)', 'Search messages (⌘/Ctrl+F)')} aria-label={pick('搜索消息', 'Search messages')}
+          className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition ${
+            searchOpen ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--fill)] text-[var(--ink)] hover:bg-[var(--fill-strong)]'
+          }`}
+        >
+          <Search size={14} className="shrink-0" aria-hidden="true" />
+        </button>
+      )}
+
       {showFilesButton && (
         <button
           type="button"

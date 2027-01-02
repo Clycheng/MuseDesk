@@ -1,4 +1,4 @@
-import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from 'react';
+import type { Dispatch, MutableRefObject, ReactNode, RefObject, SetStateAction } from 'react';
 import { WorkflowApprovalCard, WorkflowDeliverableCard, WorkflowProcessFold } from '@/components/WorkflowCards';
 import { AgentMessageRow } from '@/features/chat/AgentMessageRow';
 import { ChatFeedTrailingCards } from '@/features/chat/ChatFeedTrailingCards';
@@ -19,6 +19,7 @@ import type { Agent, ChatMessage, Host, Thread } from '@/types/musedesk';
 export interface ChatMessageFeedProps {
   activeHost: Host; activeThread: Thread; agents: Agent[]; hostAgents: Agent[]; threads: Thread[];
   uiMode: UIMode; isSimple: boolean; sessionDividerAnchor: SessionDividerAnchor; highlightedStepId: string | null;
+  highlightedMessageId?: string | null;
   feedRef?: RefObject<HTMLDivElement | null>; autoFollowRef?: MutableRefObject<boolean>;
   expandedApprovals: Record<string, boolean>; setExpandedApprovals: Dispatch<SetStateAction<Record<string, boolean>>>;
   attachmentCache: Record<string, string>; attachmentTextCache: Record<string, string>; attachmentLoading: Record<string, boolean>;
@@ -45,7 +46,7 @@ export interface ChatMessageFeedProps {
 export function ChatMessageFeed(props: ChatMessageFeedProps) {
   const {
     activeHost, activeThread, agents, hostAgents, threads, uiMode, isSimple,
-    sessionDividerAnchor, highlightedStepId, feedRef, autoFollowRef, expandedApprovals, setExpandedApprovals,
+    sessionDividerAnchor, highlightedStepId, highlightedMessageId, feedRef, autoFollowRef, expandedApprovals, setExpandedApprovals,
     attachmentCache, attachmentTextCache, attachmentLoading, localImageCache, agentById, isHiddenCompletedApproval,
     onRequestAttachmentPreview, onOpenLightbox, onOpenInlineFilePreview, onOpenLocalImage,
     onOpenLocalFile, onDownloadLocalFile, onOpenMemory, onPinConstraint, onJumpThread,
@@ -81,6 +82,12 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
   });
   topLoader.syncHiddenMemoryCount(plan.hiddenMemoryCount);
   const canLoadOlder = (plan.hiddenMemoryCount > 0 || Boolean(activeThread.hasMoreBefore)) && plan.visibleCount > 0;
+  const wrapHighlighted = (msgId: string, key: string, node: ReactNode) =>
+    highlightedMessageId && highlightedMessageId === msgId ? (
+      <div key={key} data-message-id={msgId} data-search-highlighted="true" className="rounded-2xl ring-2 ring-[var(--accent)]/60 ring-offset-2 ring-offset-[var(--bg)] transition-shadow">
+        {node}
+      </div>
+    ) : node;
 
   return (
     <>
@@ -132,15 +139,19 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
             </div>
           );
         }
-        if (item.kind === 'system') return <ChatSystemMessageRow key={item.key} message={item.message} activeThread={activeThread} uiMode={uiMode} onOpenMemory={onOpenMemory} />;
+        if (item.kind === 'system') {
+          return wrapHighlighted(item.message.id, item.key, <ChatSystemMessageRow key={item.key} message={item.message} activeThread={activeThread} uiMode={uiMode} onOpenMemory={onOpenMemory} />);
+        }
         if (item.kind === 'relay') {
-          return <RelayIncomingMessageCard key={item.key} message={item.message} threads={threads} hostAgents={hostAgents} isSimple={isSimple} renderRefFileIcon={renderRefFileIcon} onJumpThread={onJumpThread} onOpenLocalImage={onOpenLocalImage} onOpenLocalFile={onOpenLocalFile} />;
+          return wrapHighlighted(item.message.id, item.key, <RelayIncomingMessageCard key={item.key} message={item.message} threads={threads} hostAgents={hostAgents} isSimple={isSimple} renderRefFileIcon={renderRefFileIcon} onJumpThread={onJumpThread} onOpenLocalImage={onOpenLocalImage} onOpenLocalFile={onOpenLocalFile} />);
         }
         if (item.kind === 'user') {
-          return <ChatUserMessageRow key={item.key} message={item.message} activeHost={activeHost} hostAgentNames={hostAgentNames} isSimple={isSimple} attachmentCache={attachmentCache} attachmentTextCache={attachmentTextCache} attachmentLoading={attachmentLoading} onRequestAttachmentPreview={onRequestAttachmentPreview} onOpenLightbox={onOpenLightbox} onOpenInlineFilePreview={onOpenInlineFilePreview} onOpenLocalImage={onOpenLocalImage} onOpenLocalFile={onOpenLocalFile} onPinConstraint={onPinConstraint} />;
+          return wrapHighlighted(item.message.id, item.key, <ChatUserMessageRow key={item.key} message={item.message} activeHost={activeHost} hostAgentNames={hostAgentNames} isSimple={isSimple} attachmentCache={attachmentCache} attachmentTextCache={attachmentTextCache} attachmentLoading={attachmentLoading} onRequestAttachmentPreview={onRequestAttachmentPreview} onOpenLightbox={onOpenLightbox} onOpenInlineFilePreview={onOpenInlineFilePreview} onOpenLocalImage={onOpenLocalImage} onOpenLocalFile={onOpenLocalFile} onPinConstraint={onPinConstraint} />);
         }
         if (item.kind !== 'agent') return null;
-        return (
+        return wrapHighlighted(
+          item.message.id,
+          item.key,
           <AgentMessageRow
             key={item.key} message={item.message} origIdx={item.origIdx} cont={item.cont}
             sender={agentById(item.message.from)} activeHost={activeHost} activeThread={activeThread} hostAgentNames={hostAgentNames}
@@ -152,7 +163,7 @@ export function ChatMessageFeed(props: ChatMessageFeedProps) {
             onOpenInlineFilePreview={onOpenInlineFilePreview} onOpenLocalImage={onOpenLocalImage}
             onOpenLocalFile={onOpenLocalFile} onPinConstraint={onPinConstraint} onJumpThread={onJumpThread}
             onJumpToAttentionThread={onJumpToAttentionThread} onSwitchToGeek={onSwitchToGeek} onAnswerPermission={onAnswerPermission}
-          />
+          />,
         );
       })}
       <ChatFeedTrailingCards
