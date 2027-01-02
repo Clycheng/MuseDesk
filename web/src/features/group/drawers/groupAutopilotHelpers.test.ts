@@ -4,9 +4,11 @@ import {
   AUTOPILOT_MAX_WAVES_OPTIONS,
   buildOptimisticAutopilotState,
   DEFAULT_AUTOPILOT_CONFIG,
+  formatAutopilotHeaderBadge,
   formatAutopilotMetrics,
   formatAutopilotNotice,
   normalizeAutopilotConfig,
+  parseAutopilotSummaryNotice,
   resolveThreadAutopilot,
 } from './groupAutopilotHelpers';
 
@@ -106,5 +108,75 @@ describe('groupAutopilotHelpers', () => {
       text: '旧停机原因',
     });
     expect(formatAutopilotNotice({ ...active, cooldownUntilMs: undefined, lastStopReason: '  ' }, 100_000, true)).toBeNull();
+  });
+
+  it('formats header autopilot badge across disabled, active, cooldown, and expired-cooldown states', () => {
+    expect(formatAutopilotHeaderBadge(undefined, 100_000, true)).toBeNull();
+    expect(formatAutopilotHeaderBadge(resolveThreadAutopilot(undefined), 100_000, true)).toBeNull();
+
+    const base = {
+      ...resolveThreadAutopilot(undefined),
+      enabled: true,
+      wavesToday: 2,
+      config: { ...DEFAULT_AUTOPILOT_CONFIG, maxWavesPerDay: 6 },
+    };
+    expect(formatAutopilotHeaderBadge(base, 100_000, true)).toEqual({
+      kind: 'active',
+      shortLabel: '2/6',
+      fullLabel: '自动波次 2/6',
+    });
+    expect(formatAutopilotHeaderBadge(base, 100_000, false)).toEqual({
+      kind: 'active',
+      shortLabel: '2/6',
+      fullLabel: 'Auto 2/6',
+    });
+
+    const cooling = { ...base, cooldownUntilMs: 100_000 + 44_200 };
+    expect(formatAutopilotHeaderBadge(cooling, 100_000, true)).toEqual({
+      kind: 'cooldown',
+      shortLabel: '45s',
+      fullLabel: '冷却中 45s',
+      cooldownRemainingSec: 45,
+    });
+    expect(formatAutopilotHeaderBadge(cooling, 100_000, false)).toEqual({
+      kind: 'cooldown',
+      shortLabel: '45s',
+      fullLabel: 'Cooldown 45s',
+      cooldownRemainingSec: 45,
+    });
+    expect(formatAutopilotHeaderBadge(cooling, 150_000, true)?.kind).toBe('active');
+  });
+
+  it('parses Chinese and English daily wave summary notices and ignores unrelated system text', () => {
+    expect(parseAutopilotSummaryNotice('普通系统提示')).toBeNull();
+    expect(parseAutopilotSummaryNotice('')).toBeNull();
+
+    const zhText =
+      '【每日波次总结】日期：2027-01-02｜已完成波次：3/3｜下一波次：第 4 波｜收口原因：今日全自动进化已达预算上限（3/3 波），已自动停机等待次日重置或手动调整。';
+    expect(parseAutopilotSummaryNotice(zhText)).toEqual({
+      dayKey: '2027-01-02',
+      wavesText: '3/3',
+      nextWaveText: '第 4 波',
+      reason: '今日全自动进化已达预算上限（3/3 波），已自动停机等待次日重置或手动调整。',
+      rawText: zhText,
+    });
+
+    const enText =
+      '[Daily Wave Summary] Date: 2027-01-02 | Completed Waves: 4/6 | Next Wave: Wave #5 | Stop Reason: Daily budget reached.';
+    expect(parseAutopilotSummaryNotice(enText)).toEqual({
+      dayKey: '2027-01-02',
+      wavesText: '4/6',
+      nextWaveText: 'Wave #5',
+      reason: 'Daily budget reached.',
+      rawText: enText,
+    });
+
+    expect(parseAutopilotSummaryNotice('【每日波次总结】今日全部波次已完成')).toEqual({
+      dayKey: undefined,
+      wavesText: undefined,
+      nextWaveText: undefined,
+      reason: '今日全部波次已完成',
+      rawText: '【每日波次总结】今日全部波次已完成',
+    });
   });
 });

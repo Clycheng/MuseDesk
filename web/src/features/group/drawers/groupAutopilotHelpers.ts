@@ -10,6 +10,21 @@ export const DEFAULT_AUTOPILOT_CONFIG: ThreadAutopilotConfig = {
 export const AUTOPILOT_MAX_WAVES_OPTIONS = [2, 6, 10, 20] as const;
 export const AUTOPILOT_MAX_TURNS_OPTIONS = [20, 30, 45] as const;
 
+export interface AutopilotHeaderBadge {
+  kind: 'active' | 'cooldown';
+  shortLabel: string;
+  fullLabel: string;
+  cooldownRemainingSec?: number;
+}
+
+export interface AutopilotSummaryNotice {
+  dayKey?: string;
+  wavesText?: string;
+  nextWaveText?: string;
+  reason: string;
+  rawText: string;
+}
+
 function clampBudget(v: unknown, defVal: number, minVal: number, maxVal: number): number {
   if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return defVal;
   return Math.min(maxVal, Math.max(minVal, Math.floor(v)));
@@ -47,8 +62,8 @@ export function buildOptimisticAutopilotState(
   const prev = resolveThreadAutopilot(current);
   const config = normalizeAutopilotConfig(configPatch ? { ...prev.config, ...configPatch } : prev.config);
   const nextState: ThreadAutopilotState = enabled
-    ? { ...prev, enabled: true, config, waveIndex: Math.max(1, prev.waveIndex), consecutiveFailures: 0, handoffStreak: 0, lastStopReason: '' }
-    : { ...prev, enabled: false, config };
+    ? { ...prev, enabled: true, config, waveIndex: Math.max(1, prev.waveIndex), consecutiveFailures: 0, handoffStreak: 0, cooldownUntilMs: undefined, lastStopReason: '' }
+    : { ...prev, enabled: false, config, cooldownUntilMs: undefined };
   return { config, nextState };
 }
 
@@ -71,4 +86,42 @@ export function formatAutopilotNotice(
   }
   const reason = state.lastStopReason?.trim();
   return reason ? { kind: 'stopped', text: reason } : null;
+}
+
+export function formatAutopilotHeaderBadge(
+  state: ThreadAutopilotState | undefined | null,
+  nowMs: number,
+  isZh: boolean,
+): AutopilotHeaderBadge | null {
+  if (!state?.enabled) return null;
+  if (typeof state.cooldownUntilMs === 'number' && state.cooldownUntilMs > nowMs) {
+    const sec = Math.max(1, Math.ceil((state.cooldownUntilMs - nowMs) / 1000));
+    return { kind: 'cooldown', shortLabel: `${sec}s`, fullLabel: isZh ? `冷却中 ${sec}s` : `Cooldown ${sec}s`, cooldownRemainingSec: sec };
+  }
+  const cfg = normalizeAutopilotConfig(state.config);
+  const ratio = `${state.wavesToday}/${cfg.maxWavesPerDay}`;
+  return { kind: 'active', shortLabel: ratio, fullLabel: isZh ? `自动波次 ${ratio}` : `Auto ${ratio}` };
+}
+
+const SUMMARY_PREFIX_RE = /^(?:【每日波次总结】|\[Daily Wave Summary\])\s*/i;
+
+export function parseAutopilotSummaryNotice(text: string): AutopilotSummaryNotice | null {
+  const raw = (text || '').trim();
+  if (!raw || !SUMMARY_PREFIX_RE.test(raw)) return null;
+  const body = raw.replace(SUMMARY_PREFIX_RE, '').trim();
+  let dayKey: string | undefined;
+  let wavesText: string | undefined;
+  let nextWaveText: string | undefined;
+  let reason = '';
+  for (const part of body.split(/[｜|]/).map((s) => s.trim()).filter(Boolean)) {
+    const dateM = part.match(/^(?:日期|Date)\s*[：:]\s*(.+)$/i);
+    if (dateM) { dayKey = dateM[1].trim(); continue; }
+    const wavesM = part.match(/^(?:已完成波次|Completed Waves|Waves)\s*[：:]\s*(.+)$/i);
+    if (wavesM) { wavesText = wavesM[1].trim(); continue; }
+    const nextM = part.match(/^(?:下一波次|Next Wave)\s*[：:]\s*(.+)$/i);
+    if (nextM) { nextWaveText = nextM[1].trim(); continue; }
+    const reasonM = part.match(/^(?:收口原因|Stop Reason|Reason)\s*[：:]\s*(.+)$/i);
+    if (reasonM) { reason = reasonM[1].trim(); }
+  }
+  return { dayKey, wavesText, nextWaveText, reason: reason || body || raw, rawText: raw };
 }

@@ -5,6 +5,7 @@ import { useI18nStore, type Locale } from '@/lib/i18n';
 import type { ThreadAttentionInfo } from '@musedesk/core';
 import type { Agent, Host, Thread, User } from '@/types/musedesk';
 import { ChatHeaderBar, type ChatHeaderBarProps } from './ChatHeaderBar';
+import { ChatSystemMessageRow } from './ChatSystemMessageRow';
 
 const INITIAL_LOCALE: Locale = useI18nStore.getState().locale;
 const NOOP = () => {};
@@ -244,5 +245,111 @@ describe('Wave 8D: ChatHeaderBar decomposition & identity/status slot regression
     expect(html).toContain('data-testid="chat-header-overflow-btn"');
     expect(html).toContain('data-testid="chat-header-overflow-menu"');
     expect(html).toContain('语言');
+  });
+
+  it('Wave 13B: renders header autopilot badge only for enabled free groups (active/cooldown, EN 0 CJK) and hides for DM/workflow/off', () => {
+    const activeAp = {
+      enabled: true,
+      config: { maxWavesPerDay: 6, maxTurnsPerWave: 30, maxConsecutiveFailures: 2, cooldownSec: 60 },
+      waveIndex: 2,
+      wavesToday: 2,
+      waveTurns: 5,
+      consecutiveFailures: 0,
+      handoffStreak: 0,
+    };
+
+    useI18nStore.setState({ locale: 'zh-CN' });
+    const zhActive = renderHeader({ activeThread: { ...GROUP_THREAD, autopilot: activeAp } });
+    expect(zhActive).toContain('data-testid="header-autopilot-badge"');
+    expect(zhActive).toContain('data-autopilot-kind="active"');
+    expect(zhActive).toContain('自动波次 2/6');
+    expect(zhActive).toContain('min-w-[48px] truncate');
+
+    const zhCooldown = renderHeader({
+      activeThread: { ...GROUP_THREAD, autopilot: { ...activeAp, cooldownUntilMs: Date.now() + 45_000 } },
+    });
+    expect(zhCooldown).toContain('data-testid="header-autopilot-badge"');
+    expect(zhCooldown).toContain('data-autopilot-kind="cooldown"');
+    expect(zhCooldown).toContain('冷却中 ');
+
+    // Hidden for disabled free group, workflow group, and DM
+    expect(renderHeader({ activeThread: { ...GROUP_THREAD, autopilot: { ...activeAp, enabled: false } } })).not.toContain(
+      'data-testid="header-autopilot-badge"',
+    );
+    expect(
+      renderHeader({
+        activeThread: {
+          ...GROUP_THREAD,
+          autopilot: activeAp,
+          workflow: { templateId: 't1', goal: 'g', gateMode: 'auto', status: 'running', currentStepIndex: 0, steps: [], maxBounces: 2, activeRound: 1, updatedAt: 1 },
+        },
+      }),
+    ).not.toContain('data-testid="header-autopilot-badge"');
+    expect(renderHeader({ activeThread: { ...DM_THREAD, autopilot: activeAp } })).not.toContain(
+      'data-testid="header-autopilot-badge"',
+    );
+
+    // EN locale: 0 CJK in header autopilot badge
+    useI18nStore.setState({ locale: 'en' });
+    const enActive = renderHeader({ activeThread: { ...GROUP_THREAD, name: 'Release Squad', autopilot: activeAp } });
+    expect(enActive).toContain('Auto 2/6');
+    expect(enActive).not.toMatch(/自动波次|冷却中/);
+
+    const enCooldown = renderHeader({
+      activeThread: { ...GROUP_THREAD, name: 'Release Squad', autopilot: { ...activeAp, cooldownUntilMs: Date.now() + 30_000 } },
+    });
+    expect(enCooldown).toContain('Cooldown ');
+    expect(enCooldown).not.toMatch(/自动波次|冷却中/);
+  });
+
+  it('Wave 13B: renders AutopilotSummaryCard for daily wave summary notices (ZH & EN 0 CJK) and preserves normal system pills', () => {
+    useI18nStore.setState({ locale: 'zh-CN' });
+    const zhHtml = renderToStaticMarkup(
+      <ChatSystemMessageRow
+        message={{
+          id: 'sys_ap_1',
+          from: 'system',
+          text: '【每日波次总结】日期：2027-01-02｜已完成波次：3/3｜下一波次：第 4 波｜收口原因：今日全自动进化已达预算上限（3/3 波）。',
+        }}
+        activeThread={GROUP_THREAD}
+        uiMode="geek"
+        onOpenMemory={NOOP}
+      />,
+    );
+    expect(zhHtml).toContain('data-testid="autopilot-summary-card"');
+    expect(zhHtml).toContain('每日波次总结');
+    expect(zhHtml).toContain('2027-01-02');
+    expect(zhHtml).toContain('已完成波次：3/3');
+    expect(zhHtml).toContain('下一波次：第 4 波');
+
+    useI18nStore.setState({ locale: 'en' });
+    const enHtml = renderToStaticMarkup(
+      <ChatSystemMessageRow
+        message={{
+          id: 'sys_ap_2',
+          from: 'system',
+          text: '[Daily Wave Summary] Date: 2027-01-02 | Completed Waves: 3/3 | Next Wave: 第 4 波 | Stop Reason: Daily budget reached.',
+        }}
+        activeThread={GROUP_THREAD}
+        uiMode="geek"
+        onOpenMemory={NOOP}
+      />,
+    );
+    expect(enHtml).toContain('data-testid="autopilot-summary-card"');
+    expect(enHtml).toContain('Daily Wave Summary');
+    expect(enHtml).toContain('Completed: 3/3 waves');
+    expect(enHtml).toContain('Next: Wave #4');
+    expect(enHtml).not.toMatch(/[\u4e00-\u9fff]/);
+
+    const normalHtml = renderToStaticMarkup(
+      <ChatSystemMessageRow
+        message={{ id: 'sys_plain', from: 'system', text: 'Regular system note' }}
+        activeThread={GROUP_THREAD}
+        uiMode="geek"
+        onOpenMemory={NOOP}
+      />,
+    );
+    expect(normalHtml).not.toContain('data-testid="autopilot-summary-card"');
+    expect(normalHtml).toContain('Regular system note');
   });
 });
