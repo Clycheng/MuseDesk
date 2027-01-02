@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { shouldShowComposerStop } from '@musedesk/core';
 import { renderRefFileIcon } from '@/features/chat/chatHelpers';
 import { renderBroadcastAllHint, renderDraftStatusBar, renderJumpToBottomButton } from '@/features/composer/ChatComposerChrome';
@@ -8,9 +8,12 @@ import { ComposerAttachmentStrip } from '@/features/composer/ComposerAttachmentS
 import { ComposerEditorBody } from '@/features/composer/ComposerEditorBody';
 import { ComposerPopovers } from '@/features/composer/ComposerPopovers';
 import { ComposerQueueBar } from '@/features/composer/ComposerQueueBar';
+import { ComposerSnippetsButton } from '@/features/composer/ComposerSnippetsButton';
+import { ComposerSnippetsPopover } from '@/features/composer/ComposerSnippetsPopover';
 import { ComposerToolbar } from '@/features/composer/ComposerToolbar';
 import { WalkieTalkieButton, useComposerWalkieTalkie } from '@/features/voice/WalkieTalkieButton';
 import { useT } from '@/lib/i18n';
+import { appendSnippetToDraft } from '@/lib/promptSnippets';
 
 export type { ChatComposerProps } from '@/features/composer/chatComposerInputLogic';
 
@@ -28,6 +31,13 @@ export function ChatComposer(props: ChatComposerProps) {
     onOpenLightbox, onSendVoice, onClearDraft,
   } = props;
   const { t, pick } = useT();
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
+  useEffect(() => { setSnippetsOpen(false); }, [activeThread.id]);
+  const handleInsertSnippet = (content: string) => {
+    const next = appendSnippetToDraft(input, content);
+    setInput(next); setSnippetsOpen(false);
+    requestAnimationFrame(() => { const el = textareaRef.current; if (!el) return; el.focus(); el.setSelectionRange(next.length, next.length); });
+  };
   const voice = useComposerWalkieTalkie(activeThread, onSendVoice);
   const isBusy = shouldShowComposerStop(activeThread);
   const isGroup = activeThread.type === 'group';
@@ -77,6 +87,8 @@ export function ChatComposer(props: ChatComposerProps) {
           workflowPromptMode={workflowPromptMode} agentById={agentById}
           onClearWorkflowPromptMode={onClearWorkflowPromptMode}
         />
+
+        <ComposerSnippetsPopover open={snippetsOpen} currentInput={input} onSelectSnippet={handleInsertSnippet} onClose={() => setSnippetsOpen(false)} />
 
         <ComposerQueueBar
           items={queuedItems} isSimple={isSimple} renderRefFileIcon={renderRefFileIcon}
@@ -137,6 +149,7 @@ export function ChatComposer(props: ChatComposerProps) {
             onInterrupt={onInterrupt} onSend={onSend} walkieModeActive={voice.modeActive}
             walkieRecording={voice.walkie.recording} ttsSpeaking={voice.tts.speaking}
             onToggleWalkieMode={voice.toggleMode}
+            snippetsSlot={<ComposerSnippetsButton open={snippetsOpen} onToggle={() => { setSnippetsOpen((v) => !v); setMentionOpen(false); setCiteOpen(false); }} />}
           />
         </div>
       </div>

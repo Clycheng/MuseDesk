@@ -1,4 +1,4 @@
-import type { Dispatch, RefObject, SetStateAction } from 'react';
+import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowUp, Hash, ImagePlus, Lock, Shield, Square, Zap } from 'lucide-react';
 import { APPLE_SPRING } from '@/lib/constants';
@@ -34,6 +34,7 @@ export interface ComposerToolbarProps {
   walkieRecording?: boolean;
   ttsSpeaking?: boolean;
   onToggleWalkieMode?: () => void;
+  snippetsSlot?: ReactNode;
 }
 
 export function ComposerToolbar({
@@ -63,6 +64,7 @@ export function ComposerToolbar({
   walkieRecording = false,
   ttsSpeaking = false,
   onToggleWalkieMode,
+  snippetsSlot,
 }: ComposerToolbarProps) {
   const { t, pick } = useT();
 
@@ -88,6 +90,7 @@ export function ComposerToolbar({
             onToggle={onToggleWalkieMode}
           />
         )}
+        {snippetsSlot}
 
         {!isSimple && (
           <button
