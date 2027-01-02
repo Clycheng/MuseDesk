@@ -55,7 +55,7 @@ export function SettingsDrawer(props: SettingsDrawerProps) {
         </button>
         <button
           type="button"
-          disabled={!d.nameInput.trim() || !d.hasProfileChanges}
+          disabled={!d.nameInput.trim() || !d.hasProfileChanges || !d.modelValid}
           onClick={d.handleSaveProfile}
           className="inline-flex h-9.5 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4.5 text-xs font-semibold text-white transition focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-40"
         >
@@ -97,6 +97,8 @@ export function SettingsDrawer(props: SettingsDrawerProps) {
                 setRoleInput={d.setRoleInput}
                 engineInput={d.engineInput}
                 setEngineInput={d.setEngineInput}
+                modelInput={d.modelInput}
+                setModelInput={d.setModelInput}
                 permInput={d.permInput}
                 setPermInput={d.setPermInput}
                 wsInput={d.wsInput}

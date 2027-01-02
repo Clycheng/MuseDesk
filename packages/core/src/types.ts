@@ -42,6 +42,7 @@ export interface EngineInfo {
   kind?: EngineKind;
   provider?: string;
   model?: string;
+  availableModels?: string[];
   command?: string;
   accentColor?: string;
   contextWindow?: number;
@@ -59,6 +60,7 @@ export interface UIEngineState {
   kind?: EngineKind;
   provider?: string;
   model?: string;
+  availableModels?: string[];
   command?: string;
   accentColor?: string;
   contextWindow?: number;
@@ -224,6 +226,7 @@ export interface Agent {
   name: string;
   role: string;
   engine: EngineKey;
+  model?: string;
   grad: number;
   workspace: string;
   permissionMode?: 'auto' | 'ask' | 'readonly';

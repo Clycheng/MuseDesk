@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { validateClientModelName } from '@/features/engines/engineModelHelpers';
 import { isIsolatedTenantHost } from '@/features/team/teamApi';
 import { getCustomApiEngines, getFirstReadyEngine, getRolePreset, isBuiltinEngine, isEngineReady, normalizeAgentProfile, ROLE_PRESETS, toUIEngineKey } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
@@ -22,7 +23,7 @@ export interface CreateAgentModalProps {
   onOpenTalentStudio?: () => void;
   onOpenEngines?: () => void;
   onRefreshEngines?: () => void;
-  onCreate: (name: string, role: string, engine: EngineKey, workspacePath?: string, profile?: AgentProfile) => boolean | void;
+  onCreate: (name: string, role: string, engine: EngineKey, workspacePath?: string, profile?: AgentProfile, model?: string) => boolean | void;
 }
 
 export function useCreateAgentForm(props: CreateAgentModalProps) {
@@ -65,6 +66,7 @@ export function useCreateAgentForm(props: CreateAgentModalProps) {
   const [profileTouched, setProfileTouched] = useState(false);
   const [profileExpanded, setProfileExpanded] = useState(false);
   const [engine, setEngine] = useState<EngineKey>(preferred);
+  const [model, setModel] = useState('');
   const [engineTouched, setEngineTouched] = useState(false);
   const [workspacePath, setWorkspacePath] = useState(defaultWorkspacePath);
   const [submitted, setSubmitted] = useState(false);
@@ -88,6 +90,7 @@ export function useCreateAgentForm(props: CreateAgentModalProps) {
       setProfileTouched(false);
       setProfileExpanded(false);
       setEngine((isIsolatedTenant ? firstTenantApiEngine() : getFirstReadyEngine(host)) || 'Antigravity');
+      setModel('');
       setEngineTouched(false);
       setWorkspacePath(defaultWorkspacePath || '__general__');
       setSubmitted(false);
@@ -147,7 +150,8 @@ export function useCreateAgentForm(props: CreateAgentModalProps) {
     : isEngineReady(host, resolvedEngine);
   const selectedIsBuiltin = isBuiltinEngine(resolvedEngine);
   const isConnecting = wsStatus === 'connecting' || wsStatus === 'reconnecting';
-  const canCreate = hostOnline && !probingEngines && logged && !creating;
+  const modelValid = validateClientModelName(model).ok;
+  const canCreate = hostOnline && !probingEngines && logged && !creating && modelValid;
 
   const buttonLabel = creating
     ? pick(isSimple ? '入职中…' : '创建中…', isSimple ? 'Hiring…' : 'Creating…')
@@ -168,7 +172,12 @@ export function useCreateAgentForm(props: CreateAgentModalProps) {
   const handleSubmit = () => {
     const finalRole = langKey === 'en' ? activePreset.labelEn : activePreset.labelZh;
     const finalName = name.trim() || activeDefaultName || `${finalRole}${existingCount + 1}`;
-    const ok = onCreate(finalName, finalRole, resolvedEngine, workspacePath.trim() || undefined, normalizeAgentProfile(profile));
+    const wsArg = workspacePath.trim() || undefined;
+    const profArg = normalizeAgentProfile(profile);
+    const cleanModel = model.trim();
+    const ok = cleanModel
+      ? onCreate(finalName, finalRole, resolvedEngine, wsArg, profArg, cleanModel)
+      : onCreate(finalName, finalRole, resolvedEngine, wsArg, profArg);
     if (ok === true) setSubmitted(true);
     else if (ok === undefined) onClose();
   };
@@ -178,7 +187,7 @@ export function useCreateAgentForm(props: CreateAgentModalProps) {
     name, setName, setNameTouched, presetKey, activePreset, activeRoleLabel, activeDefaultName,
     officePresets, engineeringPresets, realWorkspaces,
     profile, setProfile, profileTouched, setProfileTouched, profileExpanded, setProfileExpanded,
-    engine, setEngine, setEngineTouched, resolvedEngine, workspacePath, setWorkspacePath,
+    engine, setEngine, model, setModel, setEngineTouched, resolvedEngine, workspacePath, setWorkspacePath,
     presetSeed, handleSelectPreset, handleSubmit,
   };
 }

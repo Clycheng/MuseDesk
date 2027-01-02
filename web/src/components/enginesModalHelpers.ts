@@ -106,12 +106,16 @@ export function dispatchEnginesWsEnvelope(env: WsEnvelope | undefined, ctx: Engi
         : pick('已删除自定义 API 引擎', 'Custom API engine deleted'));
   } else if (env.type === 'engines.test.result') {
     const resId = String(b.id || '');
+    const models = Array.isArray(b.models)
+      ? (b.models as unknown[]).map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean)
+      : undefined;
     const nextState: TestResultState = b.ok
       ? {
           status: 'ok',
           latencyMs: Number(b.latencyMs ?? 0),
           version: typeof b.version === 'string' && b.version ? b.version : undefined,
           resolvedPath: typeof b.resolvedPath === 'string' && b.resolvedPath ? b.resolvedPath : undefined,
+          ...(models && models.length > 0 ? { models } : {}),
         }
       : { status: 'error', error: String(b.error || pick('连接失败', 'Connection failed')) };
     if (ctx.view === 'form') ctx.setFormTestState(nextState);

@@ -2,6 +2,7 @@ import { AlertCircle, Info, Loader2, Plus, ShieldCheck } from 'lucide-react';
 import { EngineLogo } from '@/components/Avatar';
 import { ClaudeCompatPresetCard } from '@/features/engines/ClaudeCompatPresetCard';
 import { ApiEngineCard, PluginCliEngineCard } from '@/features/engines/EngineListCards';
+import { resolveEngineModelOptions } from '@/features/engines/engineModelHelpers';
 import type { TestResultState } from '@/features/engines/engineFormHelpers';
 import { API_ENGINE_PRESETS, BUILTIN_ENGINES, ENGINE_FULL, PLUGIN_CLI_PRESETS, toBackendEngineId } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
@@ -156,6 +157,7 @@ export function EnginesListView({
         <div className="grid grid-cols-1 gap-2 rounded-2xl bg-[var(--fill-2)] p-3 sm:grid-cols-3">
           {BUILTIN_ENGINES.map((e) => {
             const logged = Boolean(host?.engines[e]?.logged);
+            const models = resolveEngineModelOptions(host, e);
             return (
               <div key={e} className="flex items-center gap-2 rounded-xl bg-[var(--surface-solid)] px-2.5 py-2 ring-1 ring-black/5 dark:ring-white/8">
                 <EngineLogo engine={e} size="sm" />
@@ -164,6 +166,7 @@ export function EnginesListView({
                   <div className="flex items-center gap-1 text-[11px] text-[var(--ink-2)]">
                     <span className={`h-1.5 w-1.5 rounded-full ${logged ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
                     <span>{logged ? pick('已登录', 'Signed in') : pick('未登录', 'Signed out')}</span>
+                    {models.length > 0 && <span className="text-[10px] text-[var(--ink-3)]">· {models.length} {pick('模型', 'models')}</span>}
                   </div>
                 </div>
               </div>

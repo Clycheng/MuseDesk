@@ -62,14 +62,16 @@ export function computeHasProfileChanges(params: {
   nameInput: string;
   roleInput: string;
   engineInput: EngineKey;
+  modelInput?: string;
   permInput: 'auto' | 'ask' | 'readonly';
   wsInput: string;
   profileDraft: AgentProfile;
   trustedChanged: boolean;
 }): { profileChanged: boolean; hasProfileChanges: boolean } {
-  const { dmAgent, isSimple, nameInput, roleInput, engineInput, permInput, wsInput, profileDraft, trustedChanged } = params;
+  const { dmAgent, isSimple, nameInput, roleInput, engineInput, modelInput = '', permInput, wsInput, profileDraft, trustedChanged } = params;
   const currentPerm = dmAgent?.permissionMode ?? 'auto';
   const profileChanged = Boolean(dmAgent && !profilesEqual(profileDraft, dmAgent.profile));
+  const modelChanged = Boolean(dmAgent && modelInput.trim() !== (dmAgent.model || ''));
   const hasProfileChanges = Boolean(
     dmAgent &&
       (nameInput.trim() !== dmAgent.name ||
@@ -78,6 +80,7 @@ export function computeHasProfileChanges(params: {
         trustedChanged ||
         (!isSimple &&
           (engineInput !== dmAgent.engine ||
+            modelChanged ||
             permInput !== currentPerm ||
             (wsInput.trim() !== '' &&
               wsInput.trim() !== dmAgent.workspace &&

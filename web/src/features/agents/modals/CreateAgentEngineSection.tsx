@@ -11,11 +11,16 @@ import {
   getFirstReadyEngine,
   isBuiltinEngine,
   isEngineReady,
+  isPluginCliEngine,
+  toBackendEngineId,
 } from '@/lib/constants';
 import { buildClaudeInstallCommand } from '@/features/engines/claudeInstallCmd';
+import { resolveEngineModelOptions } from '@/features/engines/engineModelHelpers';
+import { EngineModelPicker } from '@/features/engines/EngineModelPicker';
 import { isIsolatedTenantHost } from '@/features/team/teamApi';
 import { useT } from '@/lib/i18n';
 import type { WsConnectionStatus } from '@/lib/ws';
+import { fetchEngineModelsAction } from '@/stores/slices/engineModelsAction';
 import type { EngineKey, Host } from '@/types/musedesk';
 import {
   renderCliLoginGuideCard,
@@ -34,6 +39,8 @@ export function CreateAgentEngineSection({
   isConnecting,
   hostOnline,
   probingEngines,
+  model = '',
+  onChangeModel,
   onSelectEngine,
   onSwitchToGeek,
   onOpenEngines,
@@ -48,6 +55,8 @@ export function CreateAgentEngineSection({
   hostOnline: boolean;
   probingEngines: boolean;
   wsStatus?: WsConnectionStatus;
+  model?: string;
+  onChangeModel?: (m: string) => void;
   onSelectEngine: (e: EngineKey) => void;
   onSwitchToGeek?: () => void;
   onOpenEngines?: () => void;
@@ -147,9 +156,27 @@ export function CreateAgentEngineSection({
       ) : !hostOnline ? (
         <p className="mt-2 text-xs text-red-500">{pick(`${host.name} 当前离线，请先在本机启动 musedesk-node start。`, `${host.name} is offline. Run musedesk-node start on that machine.`)}</p>
       ) : logged ? (
-        <p className="mt-2 text-xs text-[var(--ink-2)]">
-          {resolveSelectedEngineDescription({ hostName: host.name, selectedIsBuiltin, selectedDisplayName, selectedEngineInfo, pick })}
-        </p>
+        <div className="mt-2 space-y-2">
+          <p className="text-xs text-[var(--ink-2)]">
+            {resolveSelectedEngineDescription({ hostName: host.name, selectedIsBuiltin, selectedDisplayName, selectedEngineInfo, pick })}
+          </p>
+          {onChangeModel && !isPluginCliEngine(selectedEngineInfo) && (
+            <EngineModelPicker
+              value={model}
+              onChange={onChangeModel}
+              options={resolveEngineModelOptions(host, resolvedEngine, undefined, model)}
+              defaultModelHint={selectedEngineInfo?.model}
+              allowEmptyDefault
+              hostOnline={hostOnline}
+              compact
+              testIdPrefix="create-agent-model"
+              onFetchModels={() => {
+                const bid = toBackendEngineId(resolvedEngine);
+                return fetchEngineModelsAction({ id: bid, engine: bid });
+              }}
+            />
+          )}
+        </div>
       ) : !selectedIsBuiltin ? (
         <div className="mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] p-3 text-left text-xs text-amber-800 dark:text-amber-300">
           <span>

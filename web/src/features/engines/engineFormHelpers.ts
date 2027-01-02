@@ -10,7 +10,7 @@ import type {
 
 export interface TestResultState {
   status: 'idle' | 'testing' | 'ok' | 'error';
-  latencyMs?: number; version?: string; resolvedPath?: string; error?: string;
+  latencyMs?: number; version?: string; resolvedPath?: string; models?: string[]; error?: string;
 }
 export interface EnvDraftRow { uid: string; key: string; value: string; showValue: boolean; }
 export interface EngineFormValidationError { message: string; inAdvanced?: boolean; }

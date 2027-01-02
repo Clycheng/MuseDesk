@@ -2,6 +2,7 @@ import type { GenesisPendingFile } from '@/lib/genesisDraft';
 import type { NodeUpgradeState } from '@/lib/nodeUpgrade';
 import type { WsConnectionStatus } from '@/lib/ws';
 import type { AttentionKind, NotifyLevel, ReadStateMap } from '@musedesk/core';
+import type { EngineModelsListRequest, EngineModelsListResult } from '@/stores/slices/engineModelsAction';
 import type {
   LocalFSState,
   LocalFileViewerState,
@@ -206,8 +207,10 @@ export interface WorkspaceStore {
     workspacePath?: string,
     profile?: AgentProfile,
     greeting?: string,
+    model?: string,
   ) => boolean;
-  switchAgentEngine: (threadId: string, agentId: string, engine: EngineKey) => void;
+  switchAgentEngine: (threadId: string, agentId: string, engine: EngineKey, model?: string) => void;
+  fetchEngineModels: (req: EngineModelsListRequest) => Promise<EngineModelsListResult>;
   setAgentPermission: (agentId: string, mode: 'auto' | 'ask' | 'readonly') => void;
   setAgentWorkspace: (agentId: string, workspacePath: string) => void;
   setAgentPlatformAdmin: (agentId: string, enabled: boolean, uiMode?: 'simple' | 'geek') => void;
@@ -219,6 +222,8 @@ export interface WorkspaceStore {
     includeProfile?: boolean,
     trustedRelayTargets?: string[],
     includeTrustedRelayTargets?: boolean,
+    model?: string,
+    includeModel?: boolean,
   ) => void;
   deleteAgent: (agentId: string) => void;
   createGroup: (

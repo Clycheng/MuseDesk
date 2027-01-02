@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { History, Loader2, Plug, Sparkles, UserPlus } from 'lucide-react';
+import { getFirstReadyEngine } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
 import type { WsConnectionStatus } from '@/lib/ws';
 import type { GenesisSessionView } from '@/stores/useWorkspaceStore';
 import { TalentStudio } from '@/components/TalentStudio';
-import { shouldShowStarterTeamWizard, StarterTeamWizard } from '@/features/onboarding/StarterTeamWizard';
+import { FirstSquadAhaCard } from '@/features/chat/FirstSquadAhaCard';
 import { HostEngineStatusPills } from '@/features/chat/OfflineHostState';
+import { ZeroEngineQuickSetupCard } from '@/features/chat/ZeroEngineQuickSetupCard';
+import { shouldShowStarterTeamWizard, StarterTeamWizard } from '@/features/onboarding/StarterTeamWizard';
 import type {
   Agent,
   AgentProfile,
@@ -65,7 +68,10 @@ export function OnlineEmptyHostState(props: {
     onCancelGenesis, onMinimizeGenesis, onResumeGenesisView,
   } = props;
   const { pick } = useT();
-  const [wizardSkipped, setWizardSkipped] = useState(false);
+  const [wizardMode, setWizardMode] = useState<'aha' | 'starter' | 'manual'>('aha');
+  const hasReadyEngine = getFirstReadyEngine(activeHost) !== null;
+  const hostConnectedReady = activeHost.status === 'online' && wsStatus === 'connected' && !probingEngines;
+  const showZeroEngineQuickSetup = hostConnectedReady && !hasReadyEngine;
 
   const canUseStarterWizard =
     Boolean(onCreateGroup) &&
@@ -74,13 +80,37 @@ export function OnlineEmptyHostState(props: {
       totalHostAgents: hostAgents.length, totalHostGroups, skipped: false,
     });
 
-  if (canUseStarterWizard && !wizardSkipped && onCreateGroup) {
+  if (showZeroEngineQuickSetup) {
+    return (
+      <div className="mx-auto flex w-full max-w-[640px] flex-col items-center gap-4 pt-8 text-center">
+        <ZeroEngineQuickSetupCard hostOnline={wsStatus === 'connected'} onOpenEngines={onOpenEngines} />
+        <HostEngineStatusPills activeHost={activeHost} probingEngines={probingEngines} showDetailedOfflineStatus />
+      </div>
+    );
+  }
+
+  if (canUseStarterWizard && hasReadyEngine && wizardMode === 'aha' && onCreateGroup) {
+    return (
+      <div className="mx-auto flex w-full max-w-[640px] flex-col items-center gap-4 pt-8 text-center">
+        <FirstSquadAhaCard
+          activeHost={activeHost} activeWorkspace={activeWorkspace} creatingGroup={creatingGroup}
+          createGroupError={createGroupError} onCreateGroup={onCreateGroup}
+          onClearCreateGroupError={onClearCreateGroupError}
+          onSwitchToStarterWizard={() => setWizardMode('starter')}
+          onSkipToManual={() => setWizardMode('manual')}
+        />
+        <HostEngineStatusPills activeHost={activeHost} probingEngines={probingEngines} showDetailedOfflineStatus />
+      </div>
+    );
+  }
+
+  if (canUseStarterWizard && wizardMode === 'starter' && onCreateGroup) {
     return (
       <StarterTeamWizard
         activeHost={activeHost} hostAgents={hostAgents} activeWorkspace={activeWorkspace}
         archiveStats={archiveStats} creatingGroup={creatingGroup} createGroupError={createGroupError}
         onCreateGroup={onCreateGroup} onClearCreateGroupError={onClearCreateGroupError || (() => {})}
-        onOpenEngines={onOpenEngines} onOpenArchive={onOpenArchive} onSkipToManual={() => setWizardSkipped(true)}
+        onOpenEngines={onOpenEngines} onOpenArchive={onOpenArchive} onSkipToManual={() => setWizardMode('manual')}
       />
     );
   }
@@ -88,14 +118,14 @@ export function OnlineEmptyHostState(props: {
   if (isSimple) {
     return (
       <>
-        {canUseStarterWizard && wizardSkipped && (
+        {canUseStarterWizard && wizardMode === 'manual' && (
           <div className="mb-2 flex justify-end">
             <button
-              type="button" data-testid="starter-reopen-btn" onClick={() => setWizardSkipped(false)}
+              type="button" data-testid="starter-reopen-btn" onClick={() => setWizardMode('aha')}
               className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent)] hover:brightness-95"
             >
               <Sparkles size={13} />
-              <span>{pick('使用预设团队 1 键组建', 'Use Starter Team Wizard')}</span>
+              <span>{pick('使用 3 人 AI 小组 1 键组建', 'Use 3-Agent Squad Wizard')}</span>
             </button>
           </div>
         )}
@@ -153,13 +183,13 @@ export function OnlineEmptyHostState(props: {
       )}
 
       <div className="mt-6 flex flex-wrap justify-center gap-2.5">
-        {canUseStarterWizard && wizardSkipped && (
+        {canUseStarterWizard && wizardMode === 'manual' && (
           <button
-            type="button" data-testid="starter-reopen-btn" onClick={() => setWizardSkipped(false)}
+            type="button" data-testid="starter-reopen-btn" onClick={() => setWizardMode('aha')}
             className="inline-flex h-10.5 items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-4 text-sm font-semibold text-[var(--accent)]"
           >
             <Sparkles size={14} />
-            <span>{pick('使用预设团队', 'Starter Team')}</span>
+            <span>{pick('使用 3 人小组', '3-Agent Squad')}</span>
           </button>
         )}
         <button
