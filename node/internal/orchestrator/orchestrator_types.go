@@ -32,7 +32,7 @@ type AgentRecord struct {
 	Name                string                  `json:"name"`
 	Role                string                  `json:"role"`
 	Engine              protocol.EngineID       `json:"engine"`
-	Model               string                  `json:"model,omitempty"`
+	Model               string                  `json:"model"`
 	WorkspacePath       string                  `json:"workspacePath"`
 	PermissionMode      protocol.PermissionMode `json:"permissionMode"`
 	Status              string                  `json:"status"`

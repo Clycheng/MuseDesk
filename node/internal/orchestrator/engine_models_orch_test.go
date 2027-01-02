@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -56,11 +57,25 @@ func TestAgentModelPersistenceSwitchAndModelsListRPC(t *testing.T) {
 		t.Fatalf("unexpected agent after switch with model: %+v", orch.agents[ag.ID])
 	}
 	// Switching engine without explicit model clears stale previous-engine model
+	// AND explicitly serializes `"model":""` in agent.updated so clients clear cached model names.
 	if err := orch.SwitchAgentEngine(ag.ID, protocol.EngineClaude); err != nil {
 		t.Fatalf("SwitchAgentEngine failed: %v", err)
 	}
 	if orch.agents[ag.ID].Model != "" {
 		t.Fatalf("expected stale model cleared on engine switch, got %q", orch.agents[ag.ID].Model)
+	}
+	mu.Lock()
+	var lastUpdatedRaw string
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Type == "agent.updated" && events[i].AgentID == ag.ID {
+			b, _ := json.Marshal(events[i])
+			lastUpdatedRaw = string(b)
+			break
+		}
+	}
+	mu.Unlock()
+	if !strings.Contains(lastUpdatedRaw, `"model":""`) {
+		t.Fatalf("expected agent.updated JSON to explicitly contain \"model\":\"\" after clear, got: %s", lastUpdatedRaw)
 	}
 
 	// 3. engines.models.list for built-in CLI engine
