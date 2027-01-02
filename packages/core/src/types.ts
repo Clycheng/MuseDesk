@@ -579,6 +579,26 @@ export interface RuntimeRecoveryCard {
   actions?: string[];
 }
 
+export interface ThreadAutopilotConfig {
+  maxWavesPerDay: number;
+  maxTurnsPerWave: number;
+  maxConsecutiveFailures: number;
+  cooldownSec: number;
+}
+
+export interface ThreadAutopilotState {
+  enabled: boolean;
+  config: ThreadAutopilotConfig;
+  waveIndex: number;
+  wavesToday: number;
+  wavesDayKey?: string;
+  waveTurns: number;
+  consecutiveFailures: number;
+  handoffStreak: number;
+  cooldownUntilMs?: number;
+  lastStopReason?: string;
+}
+
 export interface Thread {
   id: string;
   rawId: string;
@@ -601,6 +621,7 @@ export interface Thread {
   runStatus?: ThreadRunStatus;
   runPausedReason?: string;
   runHasSideEffect?: boolean;
+  autopilot?: ThreadAutopilotState;
   pendingDraftCount?: number;
   /** True when host.state delivered metadata-only history (paged_history_v1). */
   historyPaged?: boolean;

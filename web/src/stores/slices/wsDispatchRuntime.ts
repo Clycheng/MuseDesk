@@ -1,6 +1,14 @@
+import { normalizeAutopilotConfig } from '@/features/group/drawers/groupAutopilotHelpers';
 import { scopedThreadKey } from '@/stores/slices/storeHelpers';
 import type { StoreGet, StoreSet } from '@/stores/slices/types';
-import type { RuntimeRecoveryCard, ThreadRunMode, ThreadRunStatus, WsEnvelope } from '@/types/musedesk';
+import type {
+  RuntimeRecoveryCard,
+  ThreadAutopilotConfig,
+  ThreadAutopilotState,
+  ThreadRunMode,
+  ThreadRunStatus,
+  WsEnvelope,
+} from '@/types/musedesk';
 
 const VALID_THREAD_RUN_STATUSES = new Set<ThreadRunStatus>([
   'idle',
@@ -15,6 +23,38 @@ export function parseThreadRunStatus(raw: unknown): ThreadRunStatus | undefined 
   if (typeof raw !== 'string') return undefined;
   const normalized = raw.trim() as ThreadRunStatus;
   return VALID_THREAD_RUN_STATUSES.has(normalized) ? normalized : undefined;
+}
+
+function nonNegInt(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+}
+
+export function parseThreadAutopilot(raw: unknown): ThreadAutopilotState | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const rawCfg =
+    obj.config && typeof obj.config === 'object' && !Array.isArray(obj.config)
+      ? (obj.config as Partial<ThreadAutopilotConfig>)
+      : undefined;
+  const wavesDayKey = typeof obj.wavesDayKey === 'string' && obj.wavesDayKey.trim() ? obj.wavesDayKey.trim() : undefined;
+  const cooldownUntilMs =
+    typeof obj.cooldownUntilMs === 'number' && Number.isFinite(obj.cooldownUntilMs) && obj.cooldownUntilMs > 0
+      ? Math.floor(obj.cooldownUntilMs)
+      : undefined;
+  const lastStopReason =
+    typeof obj.lastStopReason === 'string' && obj.lastStopReason.trim() ? obj.lastStopReason.trim() : undefined;
+  return {
+    enabled: Boolean(obj.enabled),
+    config: normalizeAutopilotConfig(rawCfg),
+    waveIndex: nonNegInt(obj.waveIndex),
+    wavesToday: nonNegInt(obj.wavesToday),
+    ...(wavesDayKey ? { wavesDayKey } : {}),
+    waveTurns: nonNegInt(obj.waveTurns),
+    consecutiveFailures: nonNegInt(obj.consecutiveFailures),
+    handoffStreak: nonNegInt(obj.handoffStreak),
+    ...(cooldownUntilMs !== undefined ? { cooldownUntilMs } : {}),
+    ...(lastStopReason ? { lastStopReason } : {}),
+  };
 }
 
 export function handleRuntimeEnvelope(
@@ -34,6 +74,7 @@ export function handleRuntimeEnvelope(
       const hasPausedReason = Object.prototype.hasOwnProperty.call(b, 'pausedReason');
       const nextPausedReason = hasPausedReason ? String(b.pausedReason || '') : undefined;
       const nextHasSideEffect = typeof b.hasSideEffect === 'boolean' ? b.hasSideEffect : undefined;
+      const nextAutopilot = parseThreadAutopilot(b.autopilot);
       const shouldClearCard =
         nextStatus === 'running' ||
         nextStatus === 'idle' ||
@@ -49,6 +90,7 @@ export function handleRuntimeEnvelope(
                 ...(nextStatus ? { runStatus: nextStatus } : {}),
                 ...(hasPausedReason ? { runPausedReason: nextPausedReason } : {}),
                 ...(nextHasSideEffect !== undefined ? { runHasSideEffect: nextHasSideEffect } : {}),
+                ...(nextAutopilot ? { autopilot: nextAutopilot } : {}),
               }
             : t,
         ),

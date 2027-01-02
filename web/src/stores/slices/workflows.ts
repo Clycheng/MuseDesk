@@ -19,6 +19,7 @@ export type WorkflowsSlice = Pick<
   | 'setGroupRelayLimit'
   | 'runtimeRecoveryByThread'
   | 'setThreadRunMode'
+  | 'setThreadAutopilot'
   | 'sendRuntimeResume'
   | 'clearRuntimeStall'
   | 'switchGroupToExecutionAndContinue'

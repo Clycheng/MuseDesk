@@ -43,6 +43,7 @@ import type {
   SharedDoc,
   Skill,
   Thread,
+  ThreadAutopilotConfig,
   ThreadMemoryState,
   ThreadRunMode,
   User,
@@ -241,6 +242,7 @@ export interface WorkspaceStore {
   setGroupRelayLimit: (threadId: string, maxTurns: 8 | 15 | 30 | -1) => void;
   runtimeRecoveryByThread: Record<string, RuntimeRecoveryCard | null>;
   setThreadRunMode: (threadId: string, runMode: ThreadRunMode) => boolean;
+  setThreadAutopilot: (threadId: string, enabled: boolean, config?: Partial<ThreadAutopilotConfig>) => boolean;
   sendRuntimeResume: (threadId: string, action: 'continue' | 'skip' | 'stop') => boolean;
   clearRuntimeStall: (threadId: string) => boolean;
   switchGroupToExecutionAndContinue: (threadId: string) => boolean;

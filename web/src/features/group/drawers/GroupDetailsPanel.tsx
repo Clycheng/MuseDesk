@@ -1,6 +1,7 @@
 import { Eraser, Pencil, Trash2 } from 'lucide-react';
 import { GroupAvatar } from '@/components/Avatar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { GroupAutopilotSection } from '@/features/group/drawers/GroupAutopilotSection';
 import { GroupMembersSection } from '@/features/group/drawers/GroupMembersSection';
 import { GroupRunModeSection } from '@/features/group/drawers/GroupRunModeSection';
 import { useT } from '@/lib/i18n';
@@ -97,6 +98,8 @@ export function GroupDetailsPanel({
       />
 
       <GroupRunModeSection host={host} thread={thread} onSetGroupRelayLimit={onSetGroupRelayLimit} />
+
+      <GroupAutopilotSection host={host} thread={thread} />
 
       {(onClearThread || onDeleteGroup) && (
         <div className="space-y-2 pt-2">

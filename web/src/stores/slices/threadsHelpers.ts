@@ -111,6 +111,9 @@ export function buildInterruptedThreadState(thread: Thread): {
   const nextThread: Thread = {
     ...thread,
     typing: [],
+    ...(thread.autopilot?.enabled
+      ? { autopilot: { ...thread.autopilot, enabled: false, lastStopReason: '用户已手动停止' } }
+      : {}),
     messages: thread.messages.map((m) => {
       const needFinishStream = Boolean(m.streaming);
       const needCloseApproval = Boolean(m.approval && !m.approval.done);
