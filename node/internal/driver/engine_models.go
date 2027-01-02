@@ -85,6 +85,55 @@ func mergeModelList(currentModel string, items []string) []string {
 	return out
 }
 
+// MergeEngineModelLists merges currentModel and multiple model slices with validation, deduplication, and cap.
+func MergeEngineModelLists(currentModel string, groups ...[]string) []string {
+	total := 0
+	for _, g := range groups {
+		total += len(g)
+	}
+	flat := make([]string, 0, total)
+	for _, g := range groups {
+		flat = append(flat, g...)
+	}
+	return mergeModelList(currentModel, flat)
+}
+
+// ParseAvailableModelItems extracts safe model IDs from ACP availableModels JSON items
+// (supporting both plain strings and objects with modelId, id, or name fields).
+func ParseAvailableModelItems(raws []json.RawMessage) []string {
+	if len(raws) == 0 {
+		return nil
+	}
+	candidates := make([]string, 0, len(raws))
+	for _, item := range raws {
+		if len(item) == 0 {
+			continue
+		}
+		var s string
+		if json.Unmarshal(item, &s) == nil {
+			candidates = append(candidates, s)
+			continue
+		}
+		var obj struct {
+			ModelID string `json:"modelId"`
+			ID      string `json:"id"`
+			Name    string `json:"name"`
+		}
+		if json.Unmarshal(item, &obj) != nil {
+			continue
+		}
+		switch {
+		case strings.TrimSpace(obj.ModelID) != "":
+			candidates = append(candidates, obj.ModelID)
+		case strings.TrimSpace(obj.ID) != "":
+			candidates = append(candidates, obj.ID)
+		case strings.TrimSpace(obj.Name) != "":
+			candidates = append(candidates, obj.Name)
+		}
+	}
+	return mergeModelList("", candidates)
+}
+
 func resolveModelsEndpoint(provider, baseURL string) (endpoint string, ollama bool, err error) {
 	raw := strings.TrimSpace(baseURL)
 	u, err := url.Parse(raw)

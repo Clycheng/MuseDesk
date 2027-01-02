@@ -15,14 +15,54 @@ import (
 )
 
 type AntigravityDriver struct {
-	todayMessages atomic.Int64
-	probeMu       sync.Mutex
-	lastQuota     *protocol.EngineQuota
+	todayMessages    atomic.Int64
+	probeMu          sync.Mutex
+	lastQuota        *protocol.EngineQuota
+	modelsMu         sync.RWMutex
+	lastModelID      string
+	discoveredModels []string
 }
 
 func NewAntigravityDriver() *AntigravityDriver     { return &AntigravityDriver{} }
 func (d *AntigravityDriver) ID() protocol.EngineID { return protocol.EngineAntigravity }
-func findAgyBinary() string                        { return findAgyBinaryWithEnv(defaultCLILookupEnv()) }
+
+// RecordDiscoveredModels caches validated ACP session model metadata for subsequent Detect/models.list calls.
+func (d *AntigravityDriver) RecordDiscoveredModels(currentModel string, models []string) {
+	if d == nil {
+		return
+	}
+	validCur, err := ValidateModelName(currentModel)
+	if err != nil {
+		validCur = ""
+	}
+	merged := MergeEngineModelLists(validCur, models)
+	if validCur == "" && len(merged) == 0 {
+		return
+	}
+	d.modelsMu.Lock()
+	if validCur != "" {
+		d.lastModelID = validCur
+	}
+	if len(merged) > 0 {
+		d.discoveredModels = MergeEngineModelLists(d.lastModelID, merged, d.discoveredModels)
+	}
+	d.modelsMu.Unlock()
+}
+
+// AvailableModels returns merged ACP-discovered models (if any) plus built-in defaults.
+func (d *AntigravityDriver) AvailableModels() ([]string, bool) {
+	defaults := BuiltinEngineModels(protocol.EngineAntigravity)
+	if d == nil {
+		return defaults, false
+	}
+	d.modelsMu.RLock()
+	cur := d.lastModelID
+	disc := append([]string(nil), d.discoveredModels...)
+	d.modelsMu.RUnlock()
+	hasLive := cur != "" || len(disc) > 0
+	return MergeEngineModelLists(cur, disc, defaults), hasLive
+}
+func findAgyBinary() string { return findAgyBinaryWithEnv(defaultCLILookupEnv()) }
 
 func findAgyBinaryWithEnv(env cliLookupEnv) string {
 	var unixCands, winExtraDirs []string
@@ -51,7 +91,7 @@ func (d *AntigravityDriver) Detect(ctx context.Context) (protocol.EngineStatus, 
 		return st, nil
 	}
 	st.Installed, st.BinPath, st.Version = true, &bin, &ver
-	st.AvailableModels = BuiltinEngineModels(protocol.EngineAntigravity)
+	st.AvailableModels, _ = d.AvailableModels()
 	if q, err := d.Quota(ctx); err == nil && q != nil && q.LoggedIn {
 		st.LoggedIn, st.AccountLabel = true, q.AccountLabel
 	}

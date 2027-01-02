@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/musedesk/musedesk/node/internal/protocol"
@@ -21,6 +23,9 @@ func (o *Orchestrator) snapshotSyncCoreLocked() (string, []*AgentRecord, []*Thre
 	threads := make([]*ThreadRecord, 0, len(o.threads))
 	for _, t := range o.threads {
 		cp := *t
+		cp.Members = slices.Clone(t.Members)
+		cp.NativeRefs = maps.Clone(t.NativeRefs)
+		cp.SyncedCounts = maps.Clone(t.SyncedCounts)
 		cp.Workflow = protocol.CloneWorkflowState(t.Workflow)
 		cp.RelayCheckpoint = t.RelayCheckpoint.PublicView()
 		cp.Autopilot = t.Autopilot.Clone()
