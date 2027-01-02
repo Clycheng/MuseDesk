@@ -581,6 +581,29 @@ export interface RuntimeRecoveryCard {
 
 export type ThreadAutopilotWaveOutcome = 'completed' | 'budget_exhausted' | 'stalled' | 'resource_guard';
 
+export type AutopilotConstitutionErrorCode =
+  | 'conflict'
+  | 'truncated'
+  | 'too_large'
+  | 'invalid_path'
+  | 'invalid_utf8'
+  | 'not_found';
+
+export interface AutopilotConstitutionDoc {
+  threadId: string;
+  constitutionPath: string;
+  found: boolean;
+  content: string;
+  sha256: string;
+  sizeBytes: number;
+  truncated: boolean;
+  action: 'read' | 'save';
+  saved: boolean;
+  errorCode?: AutopilotConstitutionErrorCode;
+  error?: string;
+  updatedAtMs: number;
+}
+
 export interface ThreadAutopilotWaveRecord {
   waveIndex: number;
   outcome: ThreadAutopilotWaveOutcome;

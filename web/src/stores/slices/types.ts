@@ -17,6 +17,7 @@ import type {
   ArchivedSession,
   ArchivePreviewState,
   ArchiveStats,
+  AutopilotConstitutionDoc,
   DiffState,
   DocReaderState,
   DownloadsManifest,
@@ -241,9 +242,17 @@ export interface WorkspaceStore {
   sendRelayCheckpointAction: (threadId: string, action: 'continue' | 'stop') => void;
   setGroupRelayLimit: (threadId: string, maxTurns: 8 | 15 | 30 | -1) => void;
   runtimeRecoveryByThread: Record<string, RuntimeRecoveryCard | null>;
+  autopilotConstitutionByThread: Record<string, AutopilotConstitutionDoc | undefined>;
   setThreadRunMode: (threadId: string, runMode: ThreadRunMode) => boolean;
   setThreadAutopilot: (threadId: string, enabled: boolean, config?: Partial<ThreadAutopilotConfig>) => boolean;
   initAutopilotConstitution: (threadId: string, constitutionPath?: string) => boolean;
+  readAutopilotConstitution: (threadId: string, constitutionPath?: string) => boolean;
+  saveAutopilotConstitution: (
+    threadId: string,
+    constitutionPath: string,
+    content: string,
+    expectedSha256: string,
+  ) => boolean;
   sendRuntimeResume: (threadId: string, action: 'continue' | 'skip' | 'stop') => boolean;
   clearRuntimeStall: (threadId: string) => boolean;
   switchGroupToExecutionAndContinue: (threadId: string) => boolean;
