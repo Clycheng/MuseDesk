@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { shouldShowComposerStop } from '@musedesk/core';
 import { renderRefFileIcon } from '@/features/chat/chatHelpers';
-import { renderBroadcastAllHint, renderJumpToBottomButton } from '@/features/composer/ChatComposerChrome';
+import { renderBroadcastAllHint, renderDraftStatusBar, renderJumpToBottomButton } from '@/features/composer/ChatComposerChrome';
 import { computeComposerMentionState, createComposerKeyDownHandler, resolveComposerPlaceholder } from '@/features/composer/chatComposerHelpers';
 import { type ChatComposerProps, hasComposerPayload, resolveGroupMemberNames } from '@/features/composer/chatComposerInputLogic';
 import { ComposerAttachmentStrip } from '@/features/composer/ComposerAttachmentStrip';
@@ -25,7 +25,7 @@ export function ChatComposer(props: ChatComposerProps) {
     referencedFiles, setReferencedFiles, queuedItems, workflowPromptMode, agentById,
     onAddFiles, onSend, onInterrupt, onSteerNow, onClearQueue, onRemoveQueued,
     onClearWorkflowPromptMode, onSetAgentPermission, onSwitchAgentEngine, onOpenEnginesModal,
-    onOpenLightbox, onSendVoice,
+    onOpenLightbox, onSendVoice, onClearDraft,
   } = props;
   const { t, pick } = useT();
   const voice = useComposerWalkieTalkie(activeThread, onSendVoice);
@@ -102,6 +102,12 @@ export function ChatComposer(props: ChatComposerProps) {
             onCancelTalking={voice.walkie.cancelTalking} onToggleTalking={voice.walkie.toggleTalking}
             onCloseMode={voice.closeMode}
           />
+
+          {renderDraftStatusBar({
+            hasDraft: input.trim().length > 0,
+            onClearDraft: onClearDraft ?? (() => setInput('')),
+            pick,
+          })}
 
           <ComposerAttachmentStrip
             isSimple={isSimple} referencedFiles={referencedFiles} citedSessions={citedSessions}

@@ -179,7 +179,7 @@ export function WorkspaceMainColumn({ nav, attention, scroll, chat, keyboardOpen
           referencedFiles={chat.referencedFiles} setReferencedFiles={chat.setReferencedFiles}
           queuedItems={queuedMessages[activeThread.id] || []}
           workflowPromptMode={nav.workflowPromptMode[activeThread.id]}
-          agentById={nav.agentById} onAddFiles={chat.addFiles} onSend={chat.handleSend}
+          agentById={nav.agentById} onAddFiles={chat.addFiles} onSend={chat.handleSend} onClearDraft={chat.clearCurrentDraft}
           onInterrupt={() => interruptThread(activeThread.id)} onSteerNow={() => steerThreadNow(activeThread.id)}
           onClearQueue={() => clearThreadQueue(activeThread.id)} onRemoveQueued={(msgId) => removeQueuedMessage(activeThread.id, msgId)}
           onClearWorkflowPromptMode={() => {

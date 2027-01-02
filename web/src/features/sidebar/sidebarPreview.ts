@@ -51,3 +51,11 @@ export function resolveDmPreviewText(
   }
   return '';
 }
+
+export function formatSidebarDraftPreview(raw: string, maxChars = 48): string {
+  const normalized = normalizePreviewText(raw);
+  if (!normalized) return '';
+  const limit = Math.max(1, Math.floor(maxChars));
+  const chars = Array.from(normalized);
+  return chars.length > limit ? `${chars.slice(0, limit).join('')}…` : normalized;
+}

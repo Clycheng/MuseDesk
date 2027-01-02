@@ -2,11 +2,13 @@ import { motion } from 'framer-motion';
 import { AgentAvatar, GroupAvatar } from '@/components/Avatar';
 import { APPLE_SPRING, getEngineDisplayName } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
+import { useThreadDraft } from '@/lib/threadDrafts';
 import type { ThreadAttentionInfo } from '@musedesk/core';
 import type { Agent, Host, Thread } from '@/types/musedesk';
 import { AttentionPrefix, QuickMarkReadButton, UnreadBadge } from '@/features/sidebar/SidebarAttentionControls';
+import { SidebarDraftBadge } from '@/features/sidebar/SidebarDraftBadge';
 import { GroupExpandToggleButton, SidebarGroupMembersList, SidebarPinButton } from '@/features/sidebar/SidebarGroupMembers';
-import { resolveDmPreviewText, resolveGroupLastText } from '@/features/sidebar/sidebarPreview';
+import { formatSidebarDraftPreview, resolveDmPreviewText, resolveGroupLastText } from '@/features/sidebar/sidebarPreview';
 
 export interface GeekAgentSidebarItem {
   a: Agent;
@@ -36,6 +38,8 @@ export interface SidebarGeekGroupRowProps {
 export function SidebarGeekGroupRow(props: SidebarGeekGroupRowProps) {
   const { pick } = useT();
   const { g, active, activeThreadId, info, expanded, pinned, memberAgents } = props;
+  const draft = useThreadDraft(g.hostId, g.id);
+  const showDraft = !active && info?.tier !== 1 && Boolean(draft.trim());
   const selectAndClose = (threadId: string) => {
     props.onSelectThread(threadId);
     props.onCloseSidebar();
@@ -65,10 +69,9 @@ export function SidebarGeekGroupRow(props: SidebarGeekGroupRowProps) {
               <span className="mt-0.5 flex items-center justify-between gap-2">
                 <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   <AttentionPrefix info={info} active={active} />
+                  {showDraft && <SidebarDraftBadge active={active} draft={draft} pick={pick} />}
                   <span className={`min-w-0 flex-1 truncate text-xs ${active ? 'text-white/85' : 'text-[var(--ink-2)]'}`}>
-                    {g.typing.length > 0
-                      ? `${props.agentById(g.typing[0])?.name || 'Agent'} 正在输入…`
-                      : resolveGroupLastText(g, props.lastText, props.agentById, pick, false)}
+                    {showDraft ? formatSidebarDraftPreview(draft) : g.typing.length > 0 ? `${props.agentById(g.typing[0])?.name || 'Agent'} 正在输入…` : resolveGroupLastText(g, props.lastText, props.agentById, pick, false)}
                   </span>
                 </span>
                 <UnreadBadge info={info} active={active} />
@@ -121,13 +124,14 @@ export interface SidebarGeekAgentRowProps {
 export function SidebarGeekAgentRow(props: SidebarGeekAgentRowProps) {
   const { pick } = useT();
   const { a, dm, info } = props.item;
+  const draft = useThreadDraft(dm?.hostId, dm?.id);
   if (!dm) return null;
   const active = dm.id === props.activeThreadId;
+  const showDraft = !active && info?.tier !== 1 && Boolean(draft.trim());
   const roleLine = a.profile?.summary || a.role;
   const previewLine = resolveDmPreviewText(dm, props.dmPreviewText, pick);
   const hasAttention = Boolean(info && info.kind !== 'none');
-  const showStatusOrPreview =
-    hasAttention || (a.status === 'working' && dm.typing.length > 0) || Boolean(previewLine);
+  const showStatusOrPreview = hasAttention || showDraft || (a.status === 'working' && dm.typing.length > 0) || Boolean(previewLine);
 
   return (
     <div className={`group/row relative mb-0.5 rounded-2xl transition ${active ? 'text-white' : 'hover:bg-[var(--fill-2)]'}`}>
@@ -174,6 +178,8 @@ export function SidebarGeekAgentRow(props: SidebarGeekAgentRowProps) {
                   <AttentionPrefix info={info} active={active} />
                   {info?.tier === 1 ? (
                     <span className="min-w-0 flex-1 truncate">{previewLine || roleLine}</span>
+                  ) : showDraft ? (
+                    <><SidebarDraftBadge active={active} draft={draft} pick={pick} /><span className="min-w-0 flex-1 truncate">{formatSidebarDraftPreview(draft)}</span></>
                   ) : a.status === 'working' && dm.typing.length > 0 ? (
                     <>
                       <span

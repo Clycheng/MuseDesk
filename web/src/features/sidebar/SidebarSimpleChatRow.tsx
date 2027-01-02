@@ -2,10 +2,13 @@ import { motion } from 'framer-motion';
 import type { ThreadAttentionInfo } from '@musedesk/core';
 import { GroupAvatar } from '@/components/Avatar';
 import { AttentionPrefix, QuickMarkReadButton, UnreadBadge } from '@/features/sidebar/SidebarAttentionControls';
+import { SidebarDraftBadge } from '@/features/sidebar/SidebarDraftBadge';
 import { GroupExpandToggleButton, SidebarGroupMembersList, SidebarPinButton } from '@/features/sidebar/SidebarGroupMembers';
+import { formatSidebarDraftPreview } from '@/features/sidebar/sidebarPreview';
 import { SidebarSimpleDmRow } from '@/features/sidebar/SidebarSimpleDmRow';
 import { resolveSimpleGroupPreview, resolveSimpleGroupPreviewClass } from '@/features/sidebar/sidebarSimpleChatRowHelpers';
 import { APPLE_SPRING } from '@/lib/constants';
+import { useThreadDraft } from '@/lib/threadDrafts';
 import type { Agent, Thread } from '@/types/musedesk';
 
 export type SimpleMixedChatEntry =
@@ -39,6 +42,7 @@ export function SidebarSimpleChatRow(props: SidebarSimpleChatRowProps) {
   const active = entry.thread.id === activeThreadId;
   const shortTime = formatShortTime(entry.lastTs || entry.thread.lastMessageAt || 0);
   const info = entry.info;
+  const draft = useThreadDraft(entry.thread.hostId, entry.thread.id);
 
   if (entry.kind === 'dm') {
     return (
@@ -51,6 +55,7 @@ export function SidebarSimpleChatRow(props: SidebarSimpleChatRowProps) {
   }
 
   const g = entry.thread;
+  const showDraft = !active && info?.tier !== 1 && Boolean(draft.trim());
   const memberAgents = g.members.map((id) => agentById(id)).filter((a): a is Agent => Boolean(a));
   return (
     <div>
@@ -82,8 +87,9 @@ export function SidebarSimpleChatRow(props: SidebarSimpleChatRowProps) {
               <span className="mt-0.5 flex items-center justify-between gap-2">
                 <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   <AttentionPrefix info={info} active={active} />
-                  <span className={`min-w-0 flex-1 truncate text-xs ${resolveSimpleGroupPreviewClass(active, g.workflow?.status)}`}>
-                    {resolveSimpleGroupPreview(g, lastText, agentById, pick)}
+                  {showDraft && <SidebarDraftBadge active={active} draft={draft} pick={pick} />}
+                  <span className={`min-w-0 flex-1 truncate text-xs ${showDraft ? 'text-[var(--ink-2)]' : resolveSimpleGroupPreviewClass(active, g.workflow?.status)}`}>
+                    {showDraft ? formatSidebarDraftPreview(draft) : resolveSimpleGroupPreview(g, lastText, agentById, pick)}
                   </span>
                 </span>
                 <UnreadBadge info={info} active={active} />
