@@ -399,21 +399,30 @@ func (o *Orchestrator) runGenesisBatchCoordinator(
 
 	now := time.Now().UnixMilli()
 	mgr.mu.Lock()
-	if mgr.activeJobs > 0 {
-		mgr.activeJobs--
-	}
 	for i := range st.job.Items {
 		if st.job.Items[i].Status == GenesisItemStatusQueued {
 			st.job.Items[i].Status, st.job.Items[i].FinishedAt = GenesisItemStatusCancelled, now
 			st.job.Cancelled++
 		}
 	}
-	st.job.Status = resolveBatchTerminalStatus(st.job, st.cancelRequested || jobCtx.Err() != nil)
+	terminalStatus := resolveBatchTerminalStatus(st.job, st.cancelRequested || jobCtx.Err() != nil)
+	finalSnap := cloneBatchJob(st.job)
+	finalSnap.Status = terminalStatus
+	finalSnap.UpdatedAt, finalSnap.FinishedAt = now, now
+	mgr.mu.Unlock()
+
+	// Persist durable terminal task_runs row BEFORE exposing terminal status in memory,
+	// so callers polling GetAdminGenesisJobStatus always observe committed SQLite state.
+	o.syncGenesisBatchTaskRun(finalSnap)
+
+	mgr.mu.Lock()
+	if mgr.activeJobs > 0 {
+		mgr.activeJobs--
+	}
+	st.job.Status = terminalStatus
 	st.job.UpdatedAt, st.job.FinishedAt = now, now
 	mgr.evictOldTerminalJobsLocked()
-	finalSnap := cloneBatchJob(st.job)
 	mgr.mu.Unlock()
-	o.syncGenesisBatchTaskRun(finalSnap)
 }
 
 func resolveBatchTerminalStatus(job AdminGenesisBatchJob, cancelled bool) string {
