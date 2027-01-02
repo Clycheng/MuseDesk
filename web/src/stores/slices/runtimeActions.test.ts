@@ -710,4 +710,54 @@ describe('US-03N1 runtime mode & recovery UI actions', () => {
     expect(secondDoc?.sha256).toBe('sha2');
     expect(secondDoc!.updatedAtMs).toBeGreaterThan(firstDoc!.updatedAtMs);
   });
+
+  it('Wave 15C: triggerAutopilotWave guards free group/offline and dispatches runtime.triggerAutopilotWave', () => {
+    const { slice, flashMock } = makeHarness({
+      threads: [
+        {
+          id: 'h1:g_1', rawId: 'g_1', hostId: 'h1', type: 'group', name: '研发群',
+          agentId: '', members: [], lead: '', workspace: '/repo', changes: 0, writer: null, typing: [], messages: [],
+        },
+        {
+          id: 'h1:dm_1', rawId: 'dm_1', hostId: 'h1', type: 'dm', name: '单聊',
+          agentId: 'h1:a1', members: [], lead: '', workspace: '/repo', changes: 0, writer: null, typing: [], messages: [],
+        },
+      ],
+    });
+
+    // Rejects non-free group without sending WS
+    expect(slice.triggerAutopilotWave('h1:dm_1', { resetBreakers: true })).toBe(false);
+    expect(wsSendMock).not.toHaveBeenCalled();
+
+    // Immediate next wave with resetBreakers
+    expect(slice.triggerAutopilotWave('h1:g_1', { resetBreakers: true })).toBe(true);
+    expect(wsSendMock).toHaveBeenLastCalledWith('runtime.triggerAutopilotWave', 'g_1', '', {
+      threadId: 'g_1',
+      resetBreakers: true,
+      resetOnly: false,
+    });
+
+    // Reset breaker only
+    expect(slice.triggerAutopilotWave('h1:g_1', { resetBreakers: true, resetOnly: true })).toBe(true);
+    expect(wsSendMock).toHaveBeenLastCalledWith('runtime.triggerAutopilotWave', 'g_1', '', {
+      threadId: 'g_1',
+      resetBreakers: true,
+      resetOnly: true,
+    });
+
+    // Default options
+    expect(slice.triggerAutopilotWave('h1:g_1')).toBe(true);
+    expect(wsSendMock).toHaveBeenLastCalledWith('runtime.triggerAutopilotWave', 'g_1', '', {
+      threadId: 'g_1',
+      resetBreakers: false,
+      resetOnly: false,
+    });
+
+    // Offline guard returns false and flashes actionable recovery message
+    wsSendMock.mockReturnValue(false);
+    flashMock.mockReset();
+    expect(slice.triggerAutopilotWave('h1:g_1', { resetBreakers: true })).toBe(false);
+    expect(slice.triggerAutopilotWave('h1:g_1', { resetBreakers: true, resetOnly: true })).toBe(false);
+    expect(flashMock).toHaveBeenCalledTimes(2);
+  });
 });
