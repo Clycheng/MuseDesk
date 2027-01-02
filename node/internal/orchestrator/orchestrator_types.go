@@ -32,6 +32,7 @@ type AgentRecord struct {
 	Name                string                  `json:"name"`
 	Role                string                  `json:"role"`
 	Engine              protocol.EngineID       `json:"engine"`
+	Model               string                  `json:"model"`
 	WorkspacePath       string                  `json:"workspacePath"`
 	PermissionMode      protocol.PermissionMode `json:"permissionMode"`
 	Status              string                  `json:"status"`
@@ -141,6 +142,7 @@ type activeSession struct {
 	threadID   string
 	agentID    string
 	engine     protocol.EngineID
+	model      string
 	accountID  string
 	sess       driver.EngineSession
 	inFlight   int
@@ -151,6 +153,7 @@ type CreateAgentOptions struct {
 	Name           string
 	Role           string
 	Engine         protocol.EngineID
+	Model          string
 	WorkspacePath  string
 	PermissionMode protocol.PermissionMode
 	Profile        *protocol.AgentProfile

@@ -89,6 +89,7 @@ type SessionOptions struct {
 	Permission         protocol.PermissionMode
 	EnvOverrides       map[string]string
 	EngineIDOverride   protocol.EngineID
+	Model              string
 	RedactSecrets      []string
 	IsolatedServer     bool
 	MemorySearch       MemorySearchFunc

@@ -129,12 +129,14 @@ func (o *Orchestrator) handlePluginCLIEngineTest(ctx context.Context, targetID, 
 			o.broadcastEngineCapabilitiesAndQuota(ctx, eid, pdrv)
 		}
 	}
+	models, _, _ := driver.DiscoverEngineModels(ctx, cfg)
 	o.sendEnv("engines.test.result", "", "", map[string]any{
 		"ok":           true,
 		"id":           targetID,
 		"latencyMs":    res.LatencyMs,
 		"version":      res.Version,
 		"resolvedPath": res.ResolvedPath,
+		"models":       models,
 	})
 }
 
@@ -165,12 +167,14 @@ func (o *Orchestrator) handleClaudeCompatEngineTest(ctx context.Context, targetI
 		})
 		return
 	}
+	models, _, _ := driver.DiscoverEngineModels(ctx, cfg)
 	o.sendEnv("engines.test.result", "", "", map[string]any{
 		"ok":           true,
 		"id":           targetID,
 		"latencyMs":    res.LatencyMs,
 		"version":      res.Version,
 		"resolvedPath": res.ResolvedPath,
+		"models":       models,
 	})
 }
 
@@ -230,11 +234,78 @@ func (o *Orchestrator) handleEnginesTest(ctx context.Context, body map[string]an
 		})
 		return
 	}
+	models, _, _ := driver.DiscoverEngineModels(ctx, cfg)
 	o.sendEnv("engines.test.result", "", "", map[string]any{
 		"ok":        true,
 		"id":        targetID,
 		"latencyMs": latencyMs,
+		"models":    models,
 	})
+}
+
+func (o *Orchestrator) handleEnginesModelsList(ctx context.Context, body map[string]any) {
+	if isCloudSandboxMode() {
+		o.sendEnv("engines.models.result", "", "", map[string]any{
+			"ok":    false,
+			"error": cloudSandboxEngineLockMsg,
+		})
+		return
+	}
+	in := parseUpsertEngineInput(body)
+	targetID := strings.ToLower(strings.TrimSpace(in.ID))
+	if targetID == "" {
+		if engStr, ok := body["engine"].(string); ok {
+			targetID = strings.ToLower(strings.TrimSpace(engStr))
+		}
+	}
+	if builtinModels := driver.BuiltinEngineModels(protocol.EngineID(targetID)); len(builtinModels) > 0 {
+		o.sendEnv("engines.models.result", "", "", map[string]any{
+			"ok":     true,
+			"id":     targetID,
+			"models": builtinModels,
+			"source": "builtin",
+		})
+		return
+	}
+	var existing *config.CustomEngineConfig
+	if targetID != "" && o.engineStore != nil {
+		if ex, ok := o.engineStore.Get(targetID); ok && ex != nil {
+			existing = ex
+		}
+	}
+	effectiveKind := in.Kind
+	if effectiveKind == "" && existing != nil {
+		effectiveKind = existing.Kind
+	}
+	apiKey := strings.TrimSpace(in.APIKey)
+	if apiKey == "" && !in.ClearAPIKey && existing != nil {
+		apiKey = existing.APIKey
+	}
+	var exProvider, exBase, exModel string
+	if existing != nil {
+		exProvider, exBase, exModel = existing.Provider, existing.BaseURL, existing.Model
+	}
+	cfg := config.CustomEngineConfig{
+		ID:       firstNonEmptyString(targetID, "models-probe"),
+		Kind:     effectiveKind,
+		Provider: firstNonEmptyString(in.Provider, exProvider),
+		BaseURL:  firstNonEmptyString(in.BaseURL, exBase),
+		Model:    firstNonEmptyString(in.Model, exModel),
+		APIKey:   apiKey,
+		Enabled:  true,
+		Source:   "local",
+	}
+	models, source, warn := driver.DiscoverEngineModels(ctx, cfg)
+	payload := map[string]any{
+		"ok":     true,
+		"id":     targetID,
+		"models": models,
+		"source": source,
+	}
+	if warn != "" {
+		payload["warning"] = warn
+	}
+	o.sendEnv("engines.models.result", "", "", payload)
 }
 
 func (o *Orchestrator) broadcastEngineCapabilitiesAndQuota(ctx context.Context, eid protocol.EngineID, drv driver.EngineDriver) {

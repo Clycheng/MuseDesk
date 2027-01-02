@@ -87,19 +87,20 @@ func (d *APIEngineDriver) Detect(_ context.Context) (protocol.EngineStatus, erro
 		accPtr = &l
 	}
 	return protocol.EngineStatus{
-		Engine:        protocol.EngineID(d.cfg.ID),
-		Installed:     true,
-		LoggedIn:      ready,
-		AccountLabel:  accPtr,
-		DisplayName:   d.DisplayName(),
-		Kind:          d.cfg.Kind,
-		Provider:      d.cfg.Provider,
-		Model:         d.cfg.Model,
-		AccentColor:   d.cfg.AccentColor,
-		ContextWindow: d.cfg.ContextWindow,
-		Enabled:       &enabled,
-		Capabilities:  &caps,
-		Source:        d.cfg.Source,
+		Engine:          protocol.EngineID(d.cfg.ID),
+		Installed:       true,
+		LoggedIn:        ready,
+		AccountLabel:    accPtr,
+		DisplayName:     d.DisplayName(),
+		Kind:            d.cfg.Kind,
+		Provider:        d.cfg.Provider,
+		Model:           d.cfg.Model,
+		AvailableModels: RecommendedModelsForProvider(d.cfg.Provider, d.cfg.Kind, d.cfg.Model),
+		AccentColor:     d.cfg.AccentColor,
+		ContextWindow:   d.cfg.ContextWindow,
+		Enabled:         &enabled,
+		Capabilities:    &caps,
+		Source:          d.cfg.Source,
 	}, nil
 }
 
@@ -151,9 +152,13 @@ func (d *APIEngineDriver) OpenSession(_ context.Context, opts SessionOptions) (E
 			sysParts = append(sysParts, toolHint)
 		}
 	}
+	cfg := d.cfg
+	if m, err := ValidateModelName(opts.Model); err == nil && m != "" {
+		cfg.Model = m
+	}
 	baseCtx, baseCancel := context.WithCancel(context.Background())
 	return &apiSession{
-		cfg:          d.cfg,
+		cfg:          cfg,
 		opts:         opts,
 		secret:       secret,
 		systemPrompt: strings.Join(sysParts, "\n\n"),

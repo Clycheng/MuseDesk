@@ -11,7 +11,21 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 )
+
+var (
+	nativeMachineIDOnce   sync.Once
+	cachedNativeMachineID string
+	readNativeMachineIDFn = readNativeMachineID
+)
+
+func cachedReadNativeMachineID() string {
+	nativeMachineIDOnce.Do(func() {
+		cachedNativeMachineID = strings.TrimSpace(readNativeMachineIDFn())
+	})
+	return cachedNativeMachineID
+}
 
 const instanceFingerprintPrefix = "musedesk-inst-v1:"
 
@@ -74,7 +88,7 @@ func ComputeInstanceFingerprint(baseDir string) (string, error) {
 }
 
 func resolveMachineID(baseDir string) (string, error) {
-	if native := strings.TrimSpace(readNativeMachineID()); native != "" {
+	if native := cachedReadNativeMachineID(); native != "" {
 		return native, nil
 	}
 	return loadOrCreateFallbackMachineID(baseDir)

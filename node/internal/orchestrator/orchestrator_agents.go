@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/musedesk/musedesk/node/internal/driver"
 	"github.com/musedesk/musedesk/node/internal/genesis"
 	"github.com/musedesk/musedesk/node/internal/protocol"
 	"github.com/musedesk/musedesk/node/internal/storage"
@@ -29,6 +30,7 @@ func (o *Orchestrator) persistAgentLocked(a *AgentRecord) {
 		Name:                    a.Name,
 		Role:                    a.Role,
 		Engine:                  string(a.Engine),
+		Model:                   a.Model,
 		WorkspacePath:           a.WorkspacePath,
 		PermissionMode:          string(a.PermissionMode),
 		Status:                  a.Status,
@@ -109,11 +111,13 @@ func (o *Orchestrator) CreateAgentWithOptions(opts CreateAgentOptions) *AgentRec
 	default:
 		permMode = protocol.PermissionAuto
 	}
+	safeModel, _ := driver.ValidateModelName(opts.Model)
 	a := &AgentRecord{
 		ID:             id,
 		Name:           name,
 		Role:           role,
 		Engine:         engine,
+		Model:          safeModel,
 		WorkspacePath:  ws,
 		PermissionMode: permMode,
 		Status:         "idle",
@@ -159,18 +163,73 @@ func (o *Orchestrator) CreateAgentWithOptions(opts CreateAgentOptions) *AgentRec
 // SwitchAgentEngine changes an agent's engine and closes its old native session
 // so the next prompt seamlessly bootstraps the new engine with 4-layer shared memory.
 func (o *Orchestrator) SwitchAgentEngine(agentID string, newEngine protocol.EngineID) error {
+	return o.SwitchAgentEngineWithModel(agentID, newEngine, "", false)
+}
+
+// SwitchAgentEngineWithModel changes an agent's engine (and optional model override)
+// and closes its old native session so the next prompt starts cleanly on the new target.
+func (o *Orchestrator) SwitchAgentEngineWithModel(agentID string, newEngine protocol.EngineID, model string, modelPresent bool) error {
+	safeModel := ""
+	if modelPresent {
+		validated, err := driver.ValidateModelName(model)
+		if err != nil {
+			return err
+		}
+		safeModel = validated
+	}
 	o.mu.Lock()
 	a, ok := o.agents[agentID]
 	if !ok {
 		o.mu.Unlock()
 		return fmt.Errorf("agent %s not found", agentID)
 	}
-	a.Engine = newEngine
+	engineChanged := newEngine != "" && a.Engine != newEngine
+	if newEngine != "" {
+		a.Engine = newEngine
+	}
+	if modelPresent {
+		a.Model = safeModel
+	} else if engineChanged {
+		a.Model = ""
+	}
 	o.persistAgentLocked(a)
 	for k, as := range o.sessions {
 		if strings.HasSuffix(k, ":"+agentID) {
 			_ = as.sess.Close()
 			delete(o.sessions, k)
+		}
+	}
+	agentSnap := *a
+	agentSnap.Profile = protocol.CloneAgentProfile(a.Profile)
+	o.mu.Unlock()
+	o.sendEnv("agent.updated", "dm-"+agentID, agentID, map[string]any{"agent": &agentSnap})
+	return nil
+}
+
+// SetAgentModel updates an agent's optional model override without changing its engine.
+func (o *Orchestrator) SetAgentModel(agentID, model string) error {
+	validated, err := driver.ValidateModelName(model)
+	if err != nil {
+		return err
+	}
+	o.mu.Lock()
+	a, ok := o.agents[agentID]
+	if !ok {
+		o.mu.Unlock()
+		return fmt.Errorf("agent %s not found", agentID)
+	}
+	if a.Model == validated {
+		o.mu.Unlock()
+		return nil
+	}
+	a.Model = validated
+	o.persistAgentLocked(a)
+	if a.Status != "working" && a.Status != "waiting" {
+		for k, as := range o.sessions {
+			if strings.HasSuffix(k, ":"+agentID) {
+				_ = as.sess.Close()
+				delete(o.sessions, k)
+			}
 		}
 	}
 	agentSnap := *a

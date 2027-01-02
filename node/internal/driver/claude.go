@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -90,14 +89,16 @@ func (d *ClaudeDriver) Detect(ctx context.Context) (protocol.EngineStatus, error
 	d.probeMu.Lock()
 	defer d.probeMu.Unlock()
 
+	ver, ok := probeCLIVersion(ctx, bin)
+	if !ok {
+		return st, nil
+	}
 	st.Installed = true
 	st.BinPath = &bin
+	st.Version = &ver
+	st.AvailableModels = BuiltinEngineModels(protocol.EngineClaude)
 	pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if out, err := exec.CommandContext(pctx, bin, "--version").CombinedOutput(); err == nil {
-		v := strings.TrimSpace(string(out))
-		st.Version = &v
-	}
 	if out, err := exec.CommandContext(pctx, bin, "auth", "status").Output(); err == nil {
 		if loggedIn, label, ok := parseClaudeAuthStatus(out); ok {
 			st.LoggedIn = loggedIn
@@ -108,7 +109,9 @@ func (d *ClaudeDriver) Detect(ctx context.Context) (protocol.EngineStatus, error
 		}
 	}
 	if d.lastStatus != nil {
-		return *d.lastStatus, nil
+		cp := *d.lastStatus
+		cp.AvailableModels = st.AvailableModels
+		return cp, nil
 	}
 	return st, nil
 }

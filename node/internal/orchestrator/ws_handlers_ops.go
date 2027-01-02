@@ -141,6 +141,8 @@ func (o *Orchestrator) handleIncomingAccountsAndEngines(ctx context.Context, env
 		go o.handleEnginesDelete(ctx, id)
 	case "engines.test":
 		go o.handleEnginesTest(ctx, env.Body)
+	case "engines.models.list":
+		go o.handleEnginesModelsList(ctx, env.Body)
 	default:
 		return false
 	}

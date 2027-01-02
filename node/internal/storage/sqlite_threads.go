@@ -26,19 +26,20 @@ func (s *Store) SaveAgent(a AgentRow) error {
 		adminFlag = 1
 	}
 	_, err := s.db.Exec(`
-INSERT INTO agents(id, name, role, engine, workspace_path, permission_mode, status, profile_json, trusted_relay_targets_json, is_platform_admin, created_at)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO agents(id, name, role, engine, model, workspace_path, permission_mode, status, profile_json, trusted_relay_targets_json, is_platform_admin, created_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   name=excluded.name,
   role=excluded.role,
   engine=excluded.engine,
+  model=excluded.model,
   workspace_path=excluded.workspace_path,
   permission_mode=excluded.permission_mode,
   status=excluded.status,
   profile_json=excluded.profile_json,
   trusted_relay_targets_json=excluded.trusted_relay_targets_json,
   is_platform_admin=excluded.is_platform_admin`,
-		a.ID, a.Name, a.Role, a.Engine, a.WorkspacePath, pm, a.Status, a.ProfileJSON, trustedJSON, adminFlag, time.Now().UnixMilli(),
+		a.ID, a.Name, a.Role, a.Engine, a.Model, a.WorkspacePath, pm, a.Status, a.ProfileJSON, trustedJSON, adminFlag, time.Now().UnixMilli(),
 	)
 	return err
 }
@@ -277,14 +278,14 @@ func (s *Store) LoadAll() ([]AgentRow, []ThreadRow, map[string][]MessageRow, err
 		return nil, nil, nil, nil
 	}
 	var agents []AgentRow
-	rows, err := s.db.Query(`SELECT id, name, role, engine, workspace_path, COALESCE(permission_mode, 'auto'), status, COALESCE(profile_json, ''), COALESCE(trusted_relay_targets_json, '[]'), COALESCE(is_platform_admin, 0) FROM agents ORDER BY created_at ASC`)
+	rows, err := s.db.Query(`SELECT id, name, role, engine, COALESCE(model, ''), workspace_path, COALESCE(permission_mode, 'auto'), status, COALESCE(profile_json, ''), COALESCE(trusted_relay_targets_json, '[]'), COALESCE(is_platform_admin, 0) FROM agents ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	for rows.Next() {
 		var a AgentRow
 		var adminFlag int
-		if err := rows.Scan(&a.ID, &a.Name, &a.Role, &a.Engine, &a.WorkspacePath, &a.PermissionMode, &a.Status, &a.ProfileJSON, &a.TrustedRelayTargetsJSON, &adminFlag); err == nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Role, &a.Engine, &a.Model, &a.WorkspacePath, &a.PermissionMode, &a.Status, &a.ProfileJSON, &a.TrustedRelayTargetsJSON, &adminFlag); err == nil {
 			a.Status = "idle"
 			a.IsPlatformAdmin = adminFlag != 0
 			if a.PermissionMode == "" {
