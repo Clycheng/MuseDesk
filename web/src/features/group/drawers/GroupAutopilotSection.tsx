@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import {
   AUTOPILOT_MAX_TURNS_OPTIONS,
   AUTOPILOT_MAX_WAVES_OPTIONS,
+  formatAutopilotHeaderBadge,
   formatAutopilotMetrics,
   formatAutopilotNotice,
   resolveThreadAutopilot,
@@ -39,6 +40,8 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
   const isRunning = thread.typing.length > 0 || thread.runStatus === 'running';
   const canStop = !hostOffline && (autopilot.enabled || isRunning);
   const notice = formatAutopilotNotice(autopilot, nowMs, isZh);
+  const headerBadge = formatAutopilotHeaderBadge(autopilot, nowMs, isZh);
+  const isCooling = headerBadge?.kind === 'cooldown';
   const budgetRows = [
     {
       key: 'waves' as const,
@@ -80,8 +83,15 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
 
       <div className="space-y-2.5 rounded-2xl bg-[var(--fill-2)] p-3">
         <div className="flex items-center justify-between gap-2">
-          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${autopilot.enabled ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-[var(--fill)] text-[var(--ink-2)]'}`}>
-            {autopilot.enabled ? pick('已开启 · 持续波次推进', 'Active · Auto-Wave') : pick('未开启', 'Off')}
+          <span
+            data-testid="group-autopilot-status-pill"
+            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${isCooling ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : autopilot.enabled ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-[var(--fill)] text-[var(--ink-2)]'}`}
+          >
+            {isCooling
+              ? pick(`冷却中 · ${headerBadge.cooldownRemainingSec}s 后续波`, `Cooling · ${headerBadge.cooldownRemainingSec}s to next wave`)
+              : autopilot.enabled
+                ? pick('已开启 · 持续波次推进', 'Active · Auto-Wave')
+                : pick('未开启', 'Off')}
           </span>
           <button
             type="button" data-testid="group-autopilot-stop-btn" disabled={!canStop}

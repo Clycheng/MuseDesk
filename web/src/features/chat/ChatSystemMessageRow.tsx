@@ -7,7 +7,9 @@ import {
   shouldHideTrailingRelayPausePill,
 } from '@/components/GroupRelayCheckpointCard';
 import { HandoffDividerCard, isHandoffDividerMessage } from '@/components/ContextHealthPill';
+import { AutopilotSummaryCard } from '@/features/chat/AutopilotSummaryCard';
 import { CollabNoticeBanner, parseCollabSystemNotice } from '@/features/chat/CollabNoticeBanner';
+import { parseAutopilotSummaryNotice } from '@/features/group/drawers/groupAutopilotHelpers';
 import type { ChatMessage, Thread } from '@/types/musedesk';
 
 export interface ChatSystemMessageRowProps {
@@ -25,12 +27,16 @@ export function ChatSystemMessageRow({
 }: ChatSystemMessageRowProps) {
   const { locale } = useT();
   const collabNotice = parseCollabSystemNotice(message.text || '');
+  const autopilotSummary = parseAutopilotSummaryNotice(message.text || '');
 
   if (isHandoffDividerMessage(message.text)) {
     return <HandoffDividerCard text={message.text} uiMode={uiMode} onOpenMemory={onOpenMemory} />;
   }
   if (collabNotice) {
     return <CollabNoticeBanner notice={collabNotice} />;
+  }
+  if (autopilotSummary) {
+    return <AutopilotSummaryCard summary={autopilotSummary} />;
   }
   if (/不支持工具调用|does not support tool calling/i.test(message.text || '')) {
     return (

@@ -1,9 +1,11 @@
-import { ChevronRight, ShieldCheck } from 'lucide-react';
+import { ChevronRight, Clock, ShieldCheck, Sparkles } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { getEngineDisplayName, getHostEngineList, isEngineReady } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import { AIBadge } from '@/components/AIBadge';
 import { AgentAvatar, GroupAvatar, HostIcon } from '@/components/Avatar';
 import { ThreadRunStatusBadge } from '@/components/ThreadRunStatusBadge';
+import { formatAutopilotHeaderBadge } from '@/features/group/drawers/groupAutopilotHelpers';
 import type { Agent, Host, Thread, User } from '@/types/musedesk';
 
 export interface ChatHeaderIdentityProps {
@@ -23,7 +25,22 @@ export function ChatHeaderIdentity({
   agentById,
   onOpenSettingsDrawer,
 }: ChatHeaderIdentityProps) {
-  const { pick } = useT();
+  const { pick, locale } = useT();
+  const isZh = locale === 'zh-CN';
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const isFreeGroupAutopilot = activeThread?.type === 'group' && !activeThread.workflow && Boolean(activeThread.autopilot?.enabled);
+  const apCooldownUntilMs = isFreeGroupAutopilot ? (activeThread.autopilot?.cooldownUntilMs ?? 0) : 0;
+
+  useEffect(() => {
+    if (apCooldownUntilMs <= Date.now()) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      const cur = Date.now();
+      setNowMs(cur);
+      if (cur >= apCooldownUntilMs) window.clearInterval(id);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [apCooldownUntilMs]);
 
   if (!user || !activeHost) {
     return (
@@ -65,6 +82,7 @@ export function ChatHeaderIdentity({
 
   if (activeThread.type === 'group') {
     const members = activeThread.members.map((id) => agentById(id)).filter((m): m is Agent => Boolean(m));
+    const apBadge = isFreeGroupAutopilot ? formatAutopilotHeaderBadge(activeThread.autopilot, nowMs, isZh) : null;
     return (
       <div className="flex min-w-[88px] flex-1 items-center gap-2.5">
         <span className="shrink-0">
@@ -79,6 +97,17 @@ export function ChatHeaderIdentity({
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="min-w-[48px] truncate text-[15px] font-semibold">{activeThread.name}</span>
             <ThreadRunStatusBadge status={activeThread.runStatus} />
+            {apBadge && (
+              <button
+                type="button" data-testid="header-autopilot-badge" data-autopilot-kind={apBadge.kind}
+                onClick={onOpenSettingsDrawer} title={apBadge.fullLabel}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] leading-tight font-semibold tabular-nums transition sm:px-2 sm:text-[11px] ${apBadge.kind === 'cooldown' ? 'bg-amber-500/15 text-amber-700 ring-1 ring-amber-500/25 hover:bg-amber-500/25 dark:bg-amber-500/20 dark:text-amber-300' : 'bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/25 hover:bg-emerald-500/25 dark:bg-emerald-500/20 dark:text-emerald-300'}`}
+              >
+                {apBadge.kind === 'cooldown' ? <Clock size={11} className="shrink-0" aria-hidden="true" /> : <Sparkles size={11} className="shrink-0" aria-hidden="true" />}
+                <span className="sm:hidden">{apBadge.shortLabel}</span>
+                <span className="hidden sm:inline">{apBadge.fullLabel}</span>
+              </button>
+            )}
           </div>
           <div className="hidden truncate text-xs text-[var(--ink-2)] sm:block">
             {isSimple
