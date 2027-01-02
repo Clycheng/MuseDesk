@@ -9,7 +9,11 @@ import type { StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
 
 export type AutopilotConstitutionActionsSlice = Pick<
   WorkspaceStore,
-  'autopilotConstitutionByThread' | 'readAutopilotConstitution' | 'saveAutopilotConstitution' | 'triggerAutopilotWave'
+  | 'autopilotConstitutionByThread'
+  | 'readAutopilotConstitution'
+  | 'saveAutopilotConstitution'
+  | 'triggerAutopilotWave'
+  | 'previewAutopilotSignals'
 >;
 
 export function createAutopilotConstitutionActions(
@@ -92,6 +96,21 @@ export function createAutopilotConstitutionActions(
         resetOnly ? '已发送解除熔断指令，正在清零失败计数…' : '已发送立即开波指令，正在启动下一波…',
         resetOnly ? 'Breaker reset requested. Clearing failure counters…' : 'Next wave requested. Starting wave now…',
       );
+      return true;
+    },
+
+    previewAutopilotSignals: (threadId) => {
+      const t = get().threads.find((x) => x.id === threadId);
+      if (!t || t.type !== 'group' || t.workflow) return false;
+      const rawTid = t.rawId || t.id;
+      if (!hostWS.send('runtime.previewAutopilotSignals', rawTid, '', { threadId: rawTid })) {
+        flashLoc(
+          '主机当前离线，请恢复主机连接后再刷新巡检信号。',
+          'Host is offline. Reconnect your host before refreshing signals.',
+        );
+        return false;
+      }
+      flashLoc('正在扫描当前工作区巡检信号…', 'Scanning workspace patrol signals…');
       return true;
     },
   };

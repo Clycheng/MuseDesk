@@ -20,6 +20,7 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
   const readAutopilotConstitution = useWorkspaceStore((s) => s.readAutopilotConstitution);
   const saveAutopilotConstitution = useWorkspaceStore((s) => s.saveAutopilotConstitution);
   const triggerAutopilotWave = useWorkspaceStore((s) => s.triggerAutopilotWave);
+  const previewAutopilotSignals = useWorkspaceStore((s) => s.previewAutopilotSignals);
   const constitutionDoc = useWorkspaceStore((s) => s.autopilotConstitutionByThread[thread.id]);
   const flash = useWorkspaceStore((s) => s.flash);
   const interruptThread = useWorkspaceStore((s) => s.interruptThread);
@@ -54,6 +55,7 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
   const handleReadConstitution = useCallback((p: string) => readAutopilotConstitution(thread.id, p), [readAutopilotConstitution, thread.id]);
   const handleSaveConstitution = useCallback((p: string, c: string, sha: string) => saveAutopilotConstitution(thread.id, p, c, sha), [saveAutopilotConstitution, thread.id]);
   const handleCloseEditor = useCallback(() => setEditorOpen(false), []);
+  const handlePreviewSignals = useCallback(() => previewAutopilotSignals(thread.id), [previewAutopilotSignals, thread.id]);
   const handleUpdateConfig = useCallback((patch: Partial<ThreadAutopilotConfig>) => setThreadAutopilot(thread.id, autopilot.enabled, patch), [autopilot.enabled, setThreadAutopilot, thread.id]);
 
   if (thread.type !== 'group' || thread.workflow) return null;
@@ -167,6 +169,7 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
                 onSaveConstitutionPath={(p) => handleUpdateConfig({ constitutionPath: p })}
                 onInitConstitution={(p) => initAutopilotConstitution(thread.id, p)}
                 onOpenConstitutionEditor={() => setEditorOpen(true)}
+                onPreviewSignals={handlePreviewSignals}
               />
               <GroupAutopilotHistoryPanel recentWaves={autopilot.recentWaves} />
             </div>
