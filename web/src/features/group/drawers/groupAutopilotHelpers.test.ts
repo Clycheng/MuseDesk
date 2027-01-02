@@ -211,6 +211,31 @@ describe('groupAutopilotHelpers', () => {
     expect(validateAutopilotConstitutionPath('docs/')).toEqual({ ok: false, reason: 'trailing_slash' });
     expect(validateAutopilotConstitutionPath('docs/CON.md')).toEqual({ ok: false, reason: 'unsafe_segment' });
 
+    // Sensitive files, directories, extensions, and trailing-dot/space bypasses (P1-1 parity with Go IsSensitiveLocalPath)
+    for (const sensitive of [
+      '.env',
+      '.env.local',
+      'config/prod.env',
+      '.env. ',
+      '.git/config',
+      '.ssh/id_rsa',
+      '.aws/credentials',
+      '.gnupg/pubring.kbx',
+      '.kube/config',
+      '.musedesk/data/node.db',
+      'keychains/login.keychain',
+      'engines.json',
+      'credentials.json',
+      'node.db-wal',
+      'certs/server.pem',
+      'tls/private.key',
+      'id_ed25519',
+      '.npmrc',
+    ]) {
+      expect(validateAutopilotConstitutionPath(sensitive)).toEqual({ ok: false, reason: 'sensitive_path' });
+    }
+    expect(normalizeAutopilotConfig({ constitutionPath: '.env' }).constitutionPath).toBe('EVOLUTION.md');
+
     // Preserves constitutionFound/lastSignalCount on unrelated budget update; clears constitutionFound when path changes
     const cur = {
       ...resolveThreadAutopilot(undefined),
@@ -229,18 +254,30 @@ describe('groupAutopilotHelpers', () => {
     expect(newPath.nextState.constitutionFound).toBeUndefined();
     expect(newPath.nextState.lastSignalCount).toBe(3);
 
-    // SSR renders mounted/unmounted/legacy states and EN 0 CJK
+    // SSR renders mounted/uninitialized/legacy states and EN 0 CJK (P2-3)
     useI18nStore.setState({ locale: 'zh-CN' });
     const zhMounted = renderToStaticMarkup(
-      createElement(GroupAutopilotConstitutionPanel, { autopilot: cur, hostOffline: false, onSaveConstitutionPath: () => {} }),
+      createElement(GroupAutopilotConstitutionPanel, { autopilot: cur, initialized: true, hostOffline: false, onSaveConstitutionPath: () => {} }),
     );
     expect(zhMounted).toContain('已挂载 docs/EVOLUTION.md');
     expect(zhMounted).toContain('启动前巡检信号：3 条');
+
+    const zhUninit = renderToStaticMarkup(
+      createElement(GroupAutopilotConstitutionPanel, {
+        autopilot: resolveThreadAutopilot(undefined),
+        initialized: false,
+        hostOffline: false,
+        onSaveConstitutionPath: () => {},
+      }),
+    );
+    expect(zhUninit).toContain('保存或开启后探测');
+    expect(zhUninit).not.toContain('旧版节点未上报');
 
     useI18nStore.setState({ locale: 'en' });
     const enLegacy = renderToStaticMarkup(
       createElement(GroupAutopilotConstitutionPanel, {
         autopilot: resolveThreadAutopilot(undefined),
+        initialized: true,
         hostOffline: false,
         onSaveConstitutionPath: () => {},
       }),
@@ -248,5 +285,16 @@ describe('groupAutopilotHelpers', () => {
     expect(enLegacy).toContain('Not reported by legacy node');
     expect(enLegacy).toContain('Pre-wave patrol signals: idle');
     expect(enLegacy).not.toMatch(/[\u4e00-\u9fff]/);
+
+    const enUninit = renderToStaticMarkup(
+      createElement(GroupAutopilotConstitutionPanel, {
+        autopilot: resolveThreadAutopilot(undefined),
+        initialized: false,
+        hostOffline: false,
+        onSaveConstitutionPath: () => {},
+      }),
+    );
+    expect(enUninit).toContain('Probed after save/enable');
+    expect(enUninit).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });

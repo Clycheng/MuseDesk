@@ -10,6 +10,7 @@ import type { ThreadAutopilotState } from '@/types/musedesk';
 
 export interface GroupAutopilotConstitutionPanelProps {
   autopilot: ThreadAutopilotState;
+  initialized?: boolean;
   hostOffline: boolean;
   onSaveConstitutionPath: (constitutionPath: string) => void;
 }
@@ -24,6 +25,8 @@ function formatPathError(reason: ConstitutionPathErrorReason, pick: (zh: string,
       return pick('仅允许工作区内相对路径（禁用 / 或盘符）', 'Workspace-relative path only (no leading / or drive letter)');
     case 'trailing_slash':
       return pick('请指向具体 Markdown 文件而非目录', 'Must point to a file, not a directory');
+    case 'sensitive_path':
+      return pick('禁止指向密钥、环境文件或敏感目录（如 .env / .git / .ssh）', 'Sensitive files or directories (.env, .git, .ssh, keys) are not allowed');
     default:
       return pick('禁止包含 ..、非法冒号或保留设备名', 'Disallowed .. traversal, colon, or reserved device segment');
   }
@@ -31,6 +34,7 @@ function formatPathError(reason: ConstitutionPathErrorReason, pick: (zh: string,
 
 export function GroupAutopilotConstitutionPanel({
   autopilot,
+  initialized = true,
   hostOffline,
   onSaveConstitutionPath,
 }: GroupAutopilotConstitutionPanelProps) {
@@ -67,7 +71,9 @@ export function GroupAutopilotConstitutionPanel({
               ? pick(`已挂载 ${savedPath}`, `Mounted ${savedPath}`)
               : found === false
                 ? pick(`未发现 ${savedPath}`, `Not found: ${savedPath}`)
-                : pick('旧版节点未上报', 'Not reported by legacy node')}
+                : initialized
+                  ? pick('旧版节点未上报', 'Not reported by legacy node')
+                  : pick('保存或开启后探测', 'Probed after save/enable')}
           </span>
         </span>
       </div>

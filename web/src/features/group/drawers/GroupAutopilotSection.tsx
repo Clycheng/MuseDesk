@@ -166,7 +166,9 @@ export function GroupAutopilotSection({ host, thread }: { host: Host; thread: Th
                 )}
               </div>
               <GroupAutopilotConstitutionPanel
+                key={thread.id}
                 autopilot={autopilot}
+                initialized={Boolean(thread.autopilot)}
                 hostOffline={hostOffline}
                 onSaveConstitutionPath={(constitutionPath) => setThreadAutopilot(thread.id, autopilot.enabled, { constitutionPath })}
               />
