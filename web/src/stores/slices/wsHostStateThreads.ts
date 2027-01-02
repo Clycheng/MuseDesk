@@ -7,7 +7,7 @@ import {
   mapWireMessage,
   mapWorkflowFromWire,
 } from '@/stores/slices/wireMappers';
-import { parseThreadRunStatus } from '@/stores/slices/wsDispatchRuntime';
+import { parseThreadAutopilot, parseThreadRunStatus } from '@/stores/slices/wsDispatchRuntime';
 import type { Agent, ChatMessage, MemoryCitation, Thread, WorkLogEntry } from '@/types/musedesk';
 
 export function cmpWireRawId(a: Record<string, unknown>, b: Record<string, unknown>): number {
@@ -179,18 +179,13 @@ export function mapHostStateThreads(
     const wireRelayMaxTurns =
       typeof t.relayMaxTurns === 'number' && (t.relayMaxTurns > 0 || t.relayMaxTurns === -1) ? t.relayMaxTurns : undefined;
     const wireRelayCheckpoint = mapRelayCheckpointFromWire(t.relayCheckpoint);
-    const wireRunMode =
-      t.runMode === 'execution' || t.runMode === 'discussion' ? (t.runMode as 'execution' | 'discussion') : undefined;
+    const wireRunMode = t.runMode === 'execution' || t.runMode === 'discussion' ? t.runMode : undefined;
     const wireRunStatus = parseThreadRunStatus(t.runStatus);
-    const wireRunPausedReason =
-      typeof t.runPausedReason === 'string' && t.runPausedReason.trim() ? t.runPausedReason.trim() : undefined;
+    const wireRunPausedReason = typeof t.runPausedReason === 'string' && t.runPausedReason.trim() ? t.runPausedReason.trim() : undefined;
     const wireRunHasSideEffect = typeof t.runHasSideEffect === 'boolean' ? t.runHasSideEffect : undefined;
+    const wireAutopilot = parseThreadAutopilot(t.autopilot);
     const relayCheckpoint =
-      wireRelayCheckpoint !== undefined
-        ? wireRelayCheckpoint
-        : prevThread && prevThread.relayCheckpoint !== undefined
-          ? null
-          : undefined;
+      wireRelayCheckpoint !== undefined ? wireRelayCheckpoint : prevThread?.relayCheckpoint !== undefined ? null : undefined;
 
     return {
       id: fullTid,
@@ -214,6 +209,7 @@ export function mapHostStateThreads(
       ...(wireRunStatus ? { runStatus: wireRunStatus } : {}),
       ...(wireRunPausedReason !== undefined ? { runPausedReason: wireRunPausedReason } : {}),
       ...(wireRunHasSideEffect !== undefined ? { runHasSideEffect: wireRunHasSideEffect } : {}),
+      ...(wireAutopilot ? { autopilot: wireAutopilot } : {}),
       ...(historyPaged !== undefined ? { historyPaged } : {}),
       ...(totalMessages !== undefined ? { totalMessages } : {}),
       ...(hasMoreBefore !== undefined ? { hasMoreBefore } : {}),

@@ -3,7 +3,7 @@ import { createThreadsSlice } from '@/stores/slices/threads';
 import type { StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
 import { createWorkflowsSlice } from '@/stores/slices/workflows';
 import { handleHostStateEnvelope } from '@/stores/slices/wsDispatchHostState';
-import { parseThreadRunStatus } from '@/stores/slices/wsDispatchRuntime';
+import { parseThreadAutopilot, parseThreadRunStatus } from '@/stores/slices/wsDispatchRuntime';
 import { handleEntityAndWorkspaceEnvelope } from '@/stores/slices/wsDispatchWorkspace';
 
 const wsSendMock = vi.fn();
@@ -323,5 +323,199 @@ describe('US-03N1 runtime mode & recovery UI actions', () => {
     threadsSlice.deleteGroup('h1:g_1');
     expect(get().threads.length).toBe(0);
     expect(get().runtimeRecoveryByThread['h1:g_1']).toBeUndefined();
+  });
+
+  it('parseThreadAutopilot normalizes wire payloads and degrades safely for legacy nodes', () => {
+    expect(parseThreadAutopilot(undefined)).toBeUndefined();
+    expect(parseThreadAutopilot(null)).toBeUndefined();
+    expect(parseThreadAutopilot('invalid')).toBeUndefined();
+    expect(parseThreadAutopilot([])).toBeUndefined();
+
+    const parsed = parseThreadAutopilot({
+      enabled: true,
+      config: { maxWavesPerDay: 99, maxTurnsPerWave: 0, maxConsecutiveFailures: 3, cooldownSec: 45 },
+      waveIndex: 2,
+      wavesToday: 1,
+      wavesDayKey: '2027-01-02',
+      waveTurns: 7,
+      consecutiveFailures: 1,
+      handoffStreak: 2,
+      cooldownUntilMs: 1700000000000,
+      lastStopReason: '  本机水位偏高  ',
+    });
+    expect(parsed).toEqual({
+      enabled: true,
+      config: { maxWavesPerDay: 20, maxTurnsPerWave: 30, maxConsecutiveFailures: 3, cooldownSec: 45 },
+      waveIndex: 2,
+      wavesToday: 1,
+      wavesDayKey: '2027-01-02',
+      waveTurns: 7,
+      consecutiveFailures: 1,
+      handoffStreak: 2,
+      cooldownUntilMs: 1700000000000,
+      lastStopReason: '本机水位偏高',
+    });
+  });
+
+  it('setThreadAutopilot sends runtime.setAutopilot, syncs execution mode, preserves budget, and guards offline/non-free groups', () => {
+    const { get, slice, flashMock } = makeHarness({
+      threads: [
+        {
+          id: 'h1:g_1',
+          rawId: 'g_1',
+          hostId: 'h1',
+          type: 'group',
+          name: '研发群',
+          agentId: '',
+          members: [],
+          lead: '',
+          workspace: '/repo',
+          changes: 0,
+          writer: null,
+          typing: [],
+          runMode: 'discussion',
+          runStatus: 'stalled',
+          runPausedReason: '连续无进展',
+          messages: [],
+        },
+        {
+          id: 'h1:dm_1',
+          rawId: 'dm_1',
+          hostId: 'h1',
+          type: 'dm',
+          name: '单聊',
+          agentId: 'h1:a1',
+          members: [],
+          lead: '',
+          workspace: '/repo',
+          changes: 0,
+          writer: null,
+          typing: [],
+          messages: [],
+        },
+      ],
+    });
+
+    expect(slice.setThreadAutopilot('h1:dm_1', true)).toBe(false);
+    expect(wsSendMock).not.toHaveBeenCalled();
+
+    expect(slice.setThreadAutopilot('h1:g_1', true, { maxWavesPerDay: 10 })).toBe(true);
+    expect(wsSendMock).toHaveBeenCalledWith('runtime.setAutopilot', 'g_1', '', {
+      threadId: 'g_1',
+      enabled: true,
+      config: { maxWavesPerDay: 10, maxTurnsPerWave: 30, maxConsecutiveFailures: 2, cooldownSec: 60 },
+    });
+    expect(get().threads[0].runMode).toBe('execution');
+    expect(get().threads[0].runStatus).toBe('idle');
+    expect(get().threads[0].runPausedReason).toBe('');
+    expect(get().threads[0].autopilot?.enabled).toBe(true);
+    expect(get().threads[0].autopilot?.waveIndex).toBe(1);
+
+    // Partial update must carry previous maxWavesPerDay=10 so backend doesn't reset it
+    expect(slice.setThreadAutopilot('h1:g_1', true, { maxTurnsPerWave: 45 })).toBe(true);
+    expect(wsSendMock).toHaveBeenLastCalledWith('runtime.setAutopilot', 'g_1', '', {
+      threadId: 'g_1',
+      enabled: true,
+      config: { maxWavesPerDay: 10, maxTurnsPerWave: 45, maxConsecutiveFailures: 2, cooldownSec: 60 },
+    });
+
+    // Offline guard does not mutate local state
+    wsSendMock.mockReturnValue(false);
+    expect(slice.setThreadAutopilot('h1:g_1', false)).toBe(false);
+    expect(get().threads[0].autopilot?.enabled).toBe(true);
+    expect(flashMock).toHaveBeenCalled();
+
+    // Switching back to discussion mode optimistically disables active autopilot (P1-2)
+    wsSendMock.mockReturnValue(true);
+    expect(slice.setThreadRunMode('h1:g_1', 'discussion')).toBe(true);
+    expect(wsSendMock).toHaveBeenLastCalledWith('runtime.setMode', 'g_1', '', {
+      threadId: 'g_1',
+      runMode: 'discussion',
+    });
+    expect(get().threads[0].runMode).toBe('discussion');
+    expect(get().threads[0].autopilot?.enabled).toBe(false);
+    expect(get().threads[0].autopilot?.lastStopReason).toBe('已切回讨论模式，全自动进化已关闭');
+  });
+
+  it('syncs thread.autopilot via runtime.state.updated, host.state, and interruptThread while staying legacy-safe', () => {
+    const { get, set, threadsSlice } = makeHarness();
+
+    handleEntityAndWorkspaceEnvelope(
+      { v: 1, type: 'runtime.state.updated', threadId: 'g_1', agentId: '', body: {} },
+      'h1',
+      {
+        threadId: 'g_1',
+        runMode: 'execution',
+        runStatus: 'running',
+        autopilot: {
+          enabled: true,
+          config: { maxWavesPerDay: 6, maxTurnsPerWave: 30, maxConsecutiveFailures: 2, cooldownSec: 60 },
+          waveIndex: 2,
+          wavesToday: 1,
+          waveTurns: 5,
+          consecutiveFailures: 0,
+          handoffStreak: 1,
+        },
+      },
+      set,
+      get,
+    );
+    expect(get().threads[0].autopilot?.enabled).toBe(true);
+    expect(get().threads[0].autopilot?.waveTurns).toBe(5);
+
+    // Legacy runtime.state.updated without autopilot field keeps existing state intact
+    handleEntityAndWorkspaceEnvelope(
+      { v: 1, type: 'runtime.state.updated', threadId: 'g_1', agentId: '', body: {} },
+      'h1',
+      { threadId: 'g_1', runStatus: 'running' },
+      set,
+      get,
+    );
+    expect(get().threads[0].autopilot?.enabled).toBe(true);
+
+    // interruptThread immediately disables active autopilot optimistically
+    threadsSlice.interruptThread('h1:g_1');
+    expect(get().threads[0].autopilot?.enabled).toBe(false);
+    expect(get().threads[0].autopilot?.lastStopReason).toBe('用户已手动停止');
+
+    // host.state hydrates autopilot and degrades safely on legacy threads
+    handleHostStateEnvelope(
+      'h1',
+      {
+        workspace: '/repo',
+        agents: [],
+        threads: [
+          {
+            id: 'g_new',
+            type: 'group',
+            name: '新节点群',
+            members: [],
+            leadAgentId: '',
+            workspacePath: '/repo',
+            autopilot: {
+              enabled: true,
+              config: { maxWavesPerDay: 8, maxTurnsPerWave: 25, maxConsecutiveFailures: 2, cooldownSec: 60 },
+              waveIndex: 4,
+              wavesToday: 3,
+              waveTurns: 9,
+            },
+            messages: [],
+          },
+          {
+            id: 'g_legacy',
+            type: 'group',
+            name: '老节点群',
+            members: [],
+            leadAgentId: '',
+            workspacePath: '/repo',
+            messages: [],
+          },
+        ],
+      },
+      set,
+      get,
+    );
+    expect(get().threads.find((t) => t.id === 'h1:g_new')?.autopilot?.wavesToday).toBe(3);
+    expect(get().threads.find((t) => t.id === 'h1:g_legacy')?.autopilot).toBeUndefined();
   });
 });
