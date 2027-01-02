@@ -1,4 +1,4 @@
-import { CalendarClock, Cloud, Layers, Settings, Smartphone } from 'lucide-react';
+import { CalendarClock, Cloud, Keyboard, Layers, Settings, Smartphone } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import type { UIMode } from '@/lib/uiMode';
 import { SidebarFooterSlot } from '@/plugins/edition';
@@ -19,6 +19,7 @@ export function SidebarBottomDock({
   onOpenChannels,
   onChangeUIMode,
   onOpenAccount,
+  onOpenShortcuts,
 }: {
   user: User | null;
   activeHost: Host | null;
@@ -32,6 +33,7 @@ export function SidebarBottomDock({
   onOpenChannels: () => void;
   onChangeUIMode: (mode: UIMode) => void;
   onOpenAccount: () => void;
+  onOpenShortcuts?: () => void;
 }) {
   const { t, pick } = useT();
   const isSharedMember = isSharedScopeMemberHost(activeHost);
@@ -99,12 +101,12 @@ export function SidebarBottomDock({
         <UIModeSwitcher fullWidth value={uiMode} onChange={onChangeUIMode} />
       </div>
 
-      <div className="px-3 pt-1.5 pb-2.5">
+      <div className="flex items-center gap-1.5 px-3 pt-1.5 pb-2.5">
         <button
           type="button"
           onClick={onOpenAccount}
           aria-label="账号与设置"
-          className="flex h-9 w-full min-w-0 items-center gap-2.5 rounded-xl px-2 text-left transition hover:bg-[var(--fill-2)]"
+          className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 text-left transition hover:bg-[var(--fill-2)]"
         >
           <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 to-blue-600 text-xs font-semibold text-white">
             {userInitial}
@@ -114,6 +116,18 @@ export function SidebarBottomDock({
           </span>
           <Settings size={14} className="shrink-0 text-[var(--ink-3)]" />
         </button>
+        {onOpenShortcuts && (
+          <button
+            type="button"
+            data-testid="sidebar-shortcuts-btn"
+            onClick={onOpenShortcuts}
+            title={pick('查看快捷键', 'View keyboard shortcuts')}
+            aria-label={pick('查看快捷键', 'View keyboard shortcuts')}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--ink-3)] transition hover:bg-[var(--fill-2)] hover:text-[var(--ink)]"
+          >
+            <Keyboard size={15} />
+          </button>
+        )}
       </div>
     </div>
   );

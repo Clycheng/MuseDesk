@@ -1,5 +1,6 @@
 import { ChannelsModal } from '@/components/ChannelsModal';
 import { DiffDrawer, SettingsDrawer } from '@/components/Drawers';
+import { KeyboardShortcutsModal } from '@/components/KeyboardShortcutsModal';
 import { LocalFilePreviewModal, LocalImageLightbox, LocalMediaDrawer } from '@/components/LocalMediaDrawer';
 import { MemorySyncModal } from '@/components/MemorySyncModal';
 import { SchedulesModal } from '@/components/SchedulesModal';
@@ -163,7 +164,10 @@ export function WorkspaceDrawersAndToolsHost({
           selectThread(tid);
           nav.setSbOpen(false);
         }}
+        onOpenShortcuts={() => nav.setShortcutsModal(true)}
       />
+
+      <KeyboardShortcutsModal open={nav.shortcutsModal} onClose={() => nav.setShortcutsModal(false)} />
     </>
   );
 }
