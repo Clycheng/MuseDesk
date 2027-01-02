@@ -67,6 +67,14 @@ func (o *Orchestrator) handleIncomingRuntime(ctx context.Context, env protocol.E
 			return true
 		}
 		o.SaveAutopilotConstitution(tid, rawPath, content, expectedSha)
+	case protocol.EnvelopeTypeRuntimeTriggerAutopilotWave:
+		resetBreakers, _ := env.Body["resetBreakers"].(bool)
+		resetOnly, _ := env.Body["resetOnly"].(bool)
+		o.spawnBG(func() {
+			runCtx, cancel := o.withBaseContext(ctx)
+			defer cancel()
+			o.TriggerAutopilotWave(runCtx, tid, resetBreakers, resetOnly)
+		})
 	case "runtime.resume":
 		action, _ := env.Body["action"].(string)
 		if action == "" {
