@@ -1,5 +1,5 @@
-import { getEngineInfo, toBackendEngineId } from '@/lib/constants';
-import type { EngineKey, Host } from '@/types/musedesk';
+import { getEngineInfo, toBackendEngineId, toUIEngineKey } from '@/lib/constants';
+import type { EngineKey, Host, PublicCustomEngineConfig } from '@/types/musedesk';
 
 export const BUILTIN_CLI_MODELS: Record<string, readonly string[]> = {
   claude: ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5'],
@@ -16,7 +16,9 @@ export const PROVIDER_RECOMMENDED_MODELS: Record<string, readonly string[]> = {
   glm: ['glm-4.7', 'glm-4.5-air', 'glm-4-plus'],
   glm_cc: ['glm-4.7', 'glm-4.5-air', 'glm-4-plus'],
   zhipu: ['glm-4.7', 'glm-4.5-air', 'glm-4-plus'],
+  zhipu_cc: ['glm-4.7', 'glm-4.5-air', 'glm-4-plus'],
   qwen: ['qwen3-coder-plus', 'qwen-max', 'qwen-plus'],
+  qwen_cc: ['qwen3-coder-plus', 'qwen-max', 'qwen-plus'],
   dashscope: ['qwen3-coder-plus', 'qwen-max', 'qwen-plus'],
   siliconflow: ['deepseek-ai/DeepSeek-V3', 'deepseek-ai/DeepSeek-R1', 'Qwen/Qwen2.5-Coder-32B-Instruct'],
   minimax: ['MiniMax-M2.5', 'MiniMax-Text-01'],
@@ -73,16 +75,71 @@ export function resolveEngineModelOptions(
   currentModel?: string,
 ): string[] {
   const backendId = toBackendEngineId(engineKey);
+  const uiKey = toUIEngineKey(engineKey);
   const info = getEngineInfo(host, engineKey);
-  const providerKey = (info?.provider || '').trim().toLowerCase();
+  const uiState = host?.engines?.[uiKey];
+  const providerKey = (info?.provider || uiState?.provider || '').trim().toLowerCase();
   return mergeAvailableModels(
     currentModel,
     dynamicModels,
     info?.availableModels,
+    uiState?.availableModels,
     info?.model,
+    uiState?.model,
     BUILTIN_CLI_MODELS[backendId],
     PROVIDER_RECOMMENDED_MODELS[providerKey],
   );
+}
+
+export function resolveCustomEngineModelOptions(
+  host: Host | null,
+  eng: PublicCustomEngineConfig,
+  dynamicModels?: readonly string[],
+): string[] {
+  const info = getEngineInfo(host, eng.id);
+  const uiState = host?.engines?.[toUIEngineKey(eng.id)];
+  const providerKey = (eng.provider || info?.provider || uiState?.provider || '').trim().toLowerCase();
+  return mergeAvailableModels(
+    eng.model,
+    dynamicModels,
+    info?.availableModels,
+    uiState?.availableModels,
+    PROVIDER_RECOMMENDED_MODELS[providerKey],
+  );
+}
+
+export function sliceVisibleModelChips(
+  models: readonly string[],
+  currentModel: string | undefined,
+  expanded: boolean,
+  limit = 6,
+): { visible: string[]; hiddenCount: number; total: number } {
+  const ordered = mergeAvailableModels(currentModel, models);
+  if (expanded || ordered.length <= limit) {
+    return { visible: ordered, hiddenCount: 0, total: ordered.length };
+  }
+  return { visible: ordered.slice(0, limit), hiddenCount: ordered.length - limit, total: ordered.length };
+}
+
+export function buildQuickModelSwitchPayload(
+  eng: PublicCustomEngineConfig,
+  nextModel: string,
+): Record<string, unknown> {
+  const valid = validateClientModelName(nextModel);
+  const model = valid.ok && valid.value ? valid.value : eng.model || '';
+  return {
+    id: eng.id,
+    displayName: eng.displayName,
+    kind: eng.kind,
+    provider: eng.provider || (eng.kind === 'claude_compat' ? 'custom_cc' : 'custom'),
+    baseUrl: eng.baseUrl || '',
+    model,
+    clearApiKey: false,
+    contextWindow: eng.contextWindow,
+    accentColor: eng.accentColor,
+    enabled: eng.enabled,
+    ...(eng.kind !== 'claude_compat' ? { enableTools: eng.enableTools !== false } : {}),
+  };
 }
 
 export function buildModelsListRequestPayload(input: {

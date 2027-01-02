@@ -83,9 +83,9 @@ export function EnginesModal({ open, onClose, host, agents, wsStatus = 'connecte
                   <EnginesListView
                     host={host} hostOnline={ctrl.hostOnline} hostAgents={ctrl.hostAgents} loading={ctrl.loading} listError={ctrl.listError}
                     customEngines={ctrl.customEngines} claudeCompatList={ctrl.claudeCompatList} apiEngineList={ctrl.apiEngineList}
-                    pluginCliList={ctrl.pluginCliList} togglingId={ctrl.togglingId} itemTestState={ctrl.itemTestState}
+                    pluginCliList={ctrl.pluginCliList} togglingId={ctrl.togglingId} switchingModelId={ctrl.switchingModelId} itemTestState={ctrl.itemTestState}
                     onOpenAddApi={ctrl.openAddApiForm} onOpenAddPluginCli={ctrl.openAddPluginCliForm} onOpenEdit={ctrl.openEditForm}
-                    onToggleEnabled={ctrl.handleToggleEnabled} onTestItem={ctrl.handleTestItem} onRequestDelete={ctrl.setDeleteTarget}
+                    onToggleEnabled={ctrl.handleToggleEnabled} onQuickSwitchModel={ctrl.handleQuickSwitchModel} onTestItem={ctrl.handleTestItem} onRequestDelete={ctrl.setDeleteTarget}
                     onRefreshStatus={() => { ctrl.fetchList(); hostWS.send('quota.refresh', '', '', {}); }} onFlash={onFlash}
                   />
                 ) : (

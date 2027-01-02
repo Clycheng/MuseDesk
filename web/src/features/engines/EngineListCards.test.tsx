@@ -1,8 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import { useI18nStore, type Locale } from '@/lib/i18n';
-import type { PublicCustomEngineConfig } from '@/types/musedesk';
+import type { Host, PublicCustomEngineConfig } from '@/types/musedesk';
+import { EngineCardModelsStrip } from './EngineCardModelsStrip';
 import { ApiEngineCard, PluginCliEngineCard } from './EngineListCards';
+import { EnginesListView } from './EnginesListView';
 
 const INITIAL_LOCALE: Locale = useI18nStore.getState().locale;
 const NOOP = () => {};
@@ -136,5 +138,82 @@ describe('Wave 8I: EngineListCards pure-Node rendering & status parity', () => {
     );
     expect(envMissingHtml).toContain('环境变量未设置');
     expect(envMissingHtml).toContain('缺少变量');
+  });
+
+  it('Wave 14A: renders concrete model chips on built-in/API/CC cards (no pure-number placeholder, expand >6, EN 0 CJK)', () => {
+    const host: Host = {
+      id: 'h1',
+      name: 'Mac',
+      kind: 'mac',
+      os: 'macOS',
+      arch: 'arm64',
+      status: 'online',
+      engines: {
+        Claude: { logged: true, installed: true, account: 'ok', availableModels: ['claude-sonnet-4-5', 'claude-opus-4-1'] },
+        Codex: { logged: true, installed: true, account: 'ok', availableModels: ['gpt-5.4', 'o3'] },
+        Antigravity: {
+          logged: true,
+          installed: true,
+          account: 'ok',
+          model: 'gemini-3-pro',
+          availableModels: ['gemini-3-pro', 'gemini-2.5-pro', 'gemini-2.5-flash'],
+        },
+      },
+      usage: {},
+    };
+
+    useI18nStore.setState({ locale: 'zh-CN' });
+    const zhHtml = renderToStaticMarkup(
+      <EnginesListView
+        host={host}
+        hostOnline
+        hostAgents={[]}
+        loading={false}
+        listError={null}
+        customEngines={[API_ENGINE]}
+        claudeCompatList={[]}
+        apiEngineList={[API_ENGINE]}
+        pluginCliList={[]}
+        togglingId={null}
+        itemTestState={{ 'api-anthropic-1': { status: 'ok', latencyMs: 88, models: ['claude-opus-4-1', 'claude-haiku-4-5'] } }}
+        onOpenAddApi={NOOP}
+        onOpenAddPluginCli={NOOP}
+        onOpenEdit={NOOP}
+        onToggleEnabled={NOOP}
+        onQuickSwitchModel={NOOP}
+        onTestItem={NOOP}
+        onRequestDelete={NOOP}
+        onRefreshStatus={NOOP}
+      />,
+    );
+    expect(zhHtml).toContain('data-testid="engine-models-strip-claude"');
+    expect(zhHtml).toContain('data-testid="engine-models-strip-codex"');
+    expect(zhHtml).toContain('data-testid="engine-models-strip-antigravity"');
+    expect(zhHtml).toContain('claude-sonnet-4-5');
+    expect(zhHtml).toContain('gpt-5.4');
+    expect(zhHtml).toContain('gemini-3-pro');
+    expect(zhHtml).toContain('data-testid="engine-model-chip-api-anthropic-1-claude-sonnet-4"');
+    expect(zhHtml).toContain('data-testid="engine-model-chip-api-anthropic-1-claude-opus-4-1"');
+    expect(zhHtml).toContain('data-testid="engine-models-refresh-antigravity"');
+    expect(zhHtml).not.toMatch(/· \d+ 模型/);
+
+    // Expand toggle appears when >6 models; EN locale renders 0 CJK
+    useI18nStore.setState({ locale: 'en' });
+    const enStripHtml = renderToStaticMarkup(
+      <EngineCardModelsStrip
+        engineId="api-oa"
+        models={['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']}
+        currentModel="m7"
+        selectable
+        hostOnline
+        fetchRequest={{ id: 'api-oa', kind: 'api_openai' }}
+        onSelectModel={NOOP}
+      />,
+    );
+    expect(enStripHtml).toContain('Available Models');
+    expect(enStripHtml).toContain('Refresh Models');
+    expect(enStripHtml).toContain('Show all 8');
+    expect(enStripHtml).toContain('data-testid="engine-model-chip-api-oa-m7"');
+    expect(enStripHtml).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });

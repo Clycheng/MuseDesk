@@ -159,6 +159,9 @@ export function handleHostLifecycleEnvelope(
           kind: (typeof item.kind === 'string' && item.kind ? item.kind : 'api_openai') as EngineInfo['kind'],
           provider: typeof item.provider === 'string' ? item.provider : undefined,
           model: typeof item.model === 'string' ? item.model : undefined,
+          ...(Array.isArray(item.availableModels)
+            ? { availableModels: (item.availableModels as unknown[]).filter((m): m is string => typeof m === 'string' && Boolean(m.trim())) }
+            : {}),
           accentColor: typeof item.accentColor === 'string' ? item.accentColor : undefined,
           contextWindow: typeof item.contextWindow === 'number' ? item.contextWindow : undefined,
           enabled: item.enabled !== false,

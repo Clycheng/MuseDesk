@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   BUILTIN_CLI_MODELS,
   buildModelsListRequestPayload,
+  buildQuickModelSwitchPayload,
   mergeAvailableModels,
+  resolveCustomEngineModelOptions,
   resolveEngineModelOptions,
+  sliceVisibleModelChips,
   validateClientModelName,
 } from '@/features/engines/engineModelHelpers';
-import type { Host } from '@/types/musedesk';
+import type { Host, PublicCustomEngineConfig } from '@/types/musedesk';
 
 const makeHost = (overrides?: Partial<Host>): Host => ({
   id: 'h1',
@@ -102,5 +105,66 @@ describe('engineModelHelpers (pure Node)', () => {
       provider: 'deepseek',
       baseUrl: 'https://api.deepseek.com/v1',
     });
+  });
+
+  it('pins currentModel into visible chips even beyond limit and expands cleanly', () => {
+    const ten = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10'];
+    const collapsed = sliceVisibleModelChips(ten, 'm9', false, 6);
+    expect(collapsed.visible).toEqual(['m9', 'm1', 'm2', 'm3', 'm4', 'm5']);
+    expect(collapsed.hiddenCount).toBe(4);
+    expect(collapsed.total).toBe(10);
+
+    const expanded = sliceVisibleModelChips(ten, 'm9', true, 6);
+    expect(expanded.visible.length).toBe(10);
+    expect(expanded.hiddenCount).toBe(0);
+  });
+
+  it('merges custom engine models by priority and builds zero-secret quick switch payloads', () => {
+    const host = makeHost({
+      engines: {
+        Claude: { logged: true, account: 'Signed in' },
+        Codex: { logged: true, account: 'Signed in' },
+        Antigravity: { logged: true, account: 'Signed in', availableModels: ['gemini-3-pro', 'gemini-2.5-pro'] },
+      },
+      engineCatalog: undefined,
+    });
+    expect(resolveEngineModelOptions(host, 'Antigravity')).toContain('gemini-3-pro');
+
+    const eng: PublicCustomEngineConfig = {
+      id: 'cc-zhipu',
+      displayName: 'Zhipu CC',
+      kind: 'claude_compat',
+      provider: 'zhipu_cc',
+      baseUrl: 'https://open.bigmodel.cn/api/anthropic',
+      model: 'glm-4.5-air',
+      hasApiKey: true,
+      apiKeyPreview: 'sk-****1234',
+      contextWindow: 128000,
+      accentColor: '#2563eb',
+      enabled: true,
+    };
+    const merged = resolveCustomEngineModelOptions(host, eng, ['glm-5-preview']);
+    expect(merged[0]).toBe('glm-4.5-air');
+    expect(merged[1]).toBe('glm-5-preview');
+    expect(merged).toContain('glm-4.7');
+
+    const payload = buildQuickModelSwitchPayload(eng, 'glm-4.7');
+    expect(payload.model).toBe('glm-4.7');
+    expect(payload.clearApiKey).toBe(false);
+    expect('apiKey' in payload).toBe(false);
+    expect('enableTools' in payload).toBe(false);
+
+    // Rejects leading-dash injection and preserves existing model
+    const unsafe = buildQuickModelSwitchPayload(eng, '--evil');
+    expect(unsafe.model).toBe('glm-4.5-air');
+
+    // API engine retains enableTools flag and omits apiKey
+    const apiPayload = buildQuickModelSwitchPayload(
+      { ...eng, id: 'api-ds', kind: 'api_openai', provider: 'deepseek', enableTools: false },
+      'deepseek-reasoner',
+    );
+    expect(apiPayload.enableTools).toBe(false);
+    expect(apiPayload.clearApiKey).toBe(false);
+    expect('apiKey' in apiPayload).toBe(false);
   });
 });

@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
   CLAUDE_COMPAT_PRESETS,
   getClaudeCompatPreset,
+  getHostEngineList,
   isClaudeCompatEngine,
+  mapEngineList,
   normalizeEngineCatalog,
 } from '../src/constants.ts';
 import {
@@ -123,4 +125,45 @@ test('normalizeEngineCatalog normalizes claude_compat presets and capabilities',
     supportsThinking: true,
     supportsVision: true,
   });
+});
+
+test('mapEngineList and getHostEngineList preserve availableModels across builtin and custom engines', () => {
+  const mapped = mapEngineList([
+    {
+      engine: 'antigravity',
+      installed: true,
+      loggedIn: true,
+      model: 'gemini-3-pro',
+      availableModels: ['gemini-3-pro', 'gemini-2.5-flash'],
+    },
+    {
+      engine: 'deepseek-api',
+      installed: true,
+      loggedIn: true,
+      kind: 'api_openai',
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      availableModels: ['deepseek-chat', 'deepseek-reasoner'],
+    },
+  ]);
+
+  assert.deepEqual(mapped.Antigravity.availableModels, ['gemini-3-pro', 'gemini-2.5-flash']);
+  assert.equal(mapped.Antigravity.model, 'gemini-3-pro');
+  assert.deepEqual(mapped['deepseek-api'].availableModels, ['deepseek-chat', 'deepseek-reasoner']);
+
+  const hostList = getHostEngineList({
+    id: 'h1',
+    name: 'Mac',
+    kind: 'mac',
+    os: 'macOS',
+    arch: 'arm64',
+    status: 'online',
+    engines: mapped,
+    usage: {},
+  });
+  const ag = hostList.find((e) => e.engine === 'antigravity');
+  const ds = hostList.find((e) => e.engine === 'deepseek-api');
+  assert.deepEqual(ag?.availableModels, ['gemini-3-pro', 'gemini-2.5-flash']);
+  assert.equal(ag?.model, 'gemini-3-pro');
+  assert.deepEqual(ds?.availableModels, ['deepseek-chat', 'deepseek-reasoner']);
 });

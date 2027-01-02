@@ -56,11 +56,13 @@ export interface EnginesWsDispatchContext {
   onFlash?: (text: string) => void;
   lastSavedCategoryRef: MutableRefObject<'api' | 'plugin_cli'>;
   lastDeletedCategoryRef: MutableRefObject<'api' | 'plugin_cli' | 'claude_compat'>;
+  lastSwitchedModelRef?: MutableRefObject<{ id: string; displayName: string; model: string } | null>;
   setLoading: Dispatch<SetStateAction<boolean>>;
   setListError: Dispatch<SetStateAction<string | null>>;
   setCustomEngines: Dispatch<SetStateAction<PublicCustomEngineConfig[]>>;
   setSaving: Dispatch<SetStateAction<boolean>>;
   setTogglingId: Dispatch<SetStateAction<string | null>>;
+  setSwitchingModelId?: Dispatch<SetStateAction<string | null>>;
   setFormError: Dispatch<SetStateAction<string | null>>;
   setView: Dispatch<SetStateAction<'list' | 'form'>>;
   setEditingEngine: Dispatch<SetStateAction<PublicCustomEngineConfig | null>>;
@@ -79,8 +81,9 @@ export function dispatchEnginesWsEnvelope(env: WsEnvelope | undefined, ctx: Engi
     if (b.ok === false) { ctx.setListError(String(b.error || pick('读取引擎配置失败', 'Failed to load engines'))); return; }
     if (Array.isArray(b.customEngines)) ctx.setCustomEngines(b.customEngines as PublicCustomEngineConfig[]);
   } else if (env.type === 'engines.upsert.result') {
-    ctx.setSaving(false); ctx.setTogglingId(null);
+    ctx.setSaving(false); ctx.setTogglingId(null); ctx.setSwitchingModelId?.(null);
     if (b.ok === false) {
+      if (ctx.lastSwitchedModelRef) ctx.lastSwitchedModelRef.current = null;
       const msg = String(b.error || pick('保存失败', 'Failed to save engine'));
       if (ctx.view === 'form') ctx.setFormError(msg); else ctx.setListError(msg);
       return;
@@ -92,6 +95,10 @@ export function dispatchEnginesWsEnvelope(env: WsEnvelope | undefined, ctx: Engi
       ctx.onFlash?.(ctx.lastSavedCategoryRef.current === 'plugin_cli'
         ? pick('本机插件 CLI 已保存并热生效', 'Plugin CLI saved and activated')
         : pick('API 引擎已保存并热生效', 'API engine saved and activated'));
+    } else if (ctx.lastSwitchedModelRef?.current) {
+      const sw = ctx.lastSwitchedModelRef.current;
+      ctx.lastSwitchedModelRef.current = null;
+      ctx.onFlash?.(pick(`已将「${sw.displayName}」默认模型切为 ${sw.model}`, `Switched "${sw.displayName}" default model to ${sw.model}`));
     }
   } else if (env.type === 'engines.delete.result') {
     ctx.setDeleting(false); ctx.setDeleteTarget(null);

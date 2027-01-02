@@ -1,10 +1,11 @@
 import { AlertCircle, Info, Loader2, Plus, ShieldCheck } from 'lucide-react';
 import { EngineLogo } from '@/components/Avatar';
 import { ClaudeCompatPresetCard } from '@/features/engines/ClaudeCompatPresetCard';
+import { EngineCardModelsStrip } from '@/features/engines/EngineCardModelsStrip';
 import { ApiEngineCard, PluginCliEngineCard } from '@/features/engines/EngineListCards';
 import { resolveEngineModelOptions } from '@/features/engines/engineModelHelpers';
 import type { TestResultState } from '@/features/engines/engineFormHelpers';
-import { API_ENGINE_PRESETS, BUILTIN_ENGINES, ENGINE_FULL, PLUGIN_CLI_PRESETS, toBackendEngineId } from '@/lib/constants';
+import { API_ENGINE_PRESETS, BUILTIN_ENGINES, ENGINE_FULL, getEngineInfo, PLUGIN_CLI_PRESETS, toBackendEngineId } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
 import type { Agent, ApiEnginePreset, Host, PluginCliPreset, PublicCustomEngineConfig } from '@/types/musedesk';
 
@@ -19,11 +20,13 @@ export interface EnginesListViewProps {
   apiEngineList: PublicCustomEngineConfig[];
   pluginCliList: PublicCustomEngineConfig[];
   togglingId: string | null;
+  switchingModelId?: string | null;
   itemTestState: Record<string, TestResultState>;
   onOpenAddApi: (preset?: ApiEnginePreset) => void;
   onOpenAddPluginCli: (preset?: PluginCliPreset) => void;
   onOpenEdit: (eng: PublicCustomEngineConfig) => void;
   onToggleEnabled: (eng: PublicCustomEngineConfig) => void;
+  onQuickSwitchModel?: (eng: PublicCustomEngineConfig, nextModel: string) => void;
   onTestItem: (eng: PublicCustomEngineConfig) => void;
   onRequestDelete: (eng: PublicCustomEngineConfig) => void;
   onRefreshStatus: () => void;
@@ -32,8 +35,8 @@ export interface EnginesListViewProps {
 
 export function EnginesListView({
   host, hostOnline, hostAgents, loading, listError, customEngines, claudeCompatList,
-  apiEngineList, pluginCliList, togglingId, itemTestState, onOpenAddApi, onOpenAddPluginCli,
-  onOpenEdit, onToggleEnabled, onTestItem, onRequestDelete, onRefreshStatus, onFlash,
+  apiEngineList, pluginCliList, togglingId, switchingModelId = null, itemTestState, onOpenAddApi, onOpenAddPluginCli,
+  onOpenEdit, onToggleEnabled, onQuickSwitchModel, onTestItem, onRequestDelete, onRefreshStatus, onFlash,
 }: EnginesListViewProps) {
   const { pick, locale } = useT();
   const isEn = locale !== 'zh-CN';
@@ -67,8 +70,8 @@ export function EnginesListView({
 
       <ClaudeCompatPresetCard
         host={host} hostOnline={hostOnline} engines={claudeCompatList} allCustomIds={customEngines.map((e) => e.id)}
-        togglingId={togglingId} itemTestState={itemTestState} onToggleEnabled={onToggleEnabled}
-        onTestItem={onTestItem} onRequestDelete={onRequestDelete} onRefreshStatus={onRefreshStatus} onFlash={onFlash}
+        togglingId={togglingId} switchingModelId={switchingModelId} itemTestState={itemTestState} onToggleEnabled={onToggleEnabled}
+        onQuickSwitchModel={onQuickSwitchModel} onTestItem={onTestItem} onRequestDelete={onRequestDelete} onRefreshStatus={onRefreshStatus} onFlash={onFlash}
       />
 
       <div data-testid="engines-api-section">
@@ -97,7 +100,7 @@ export function EnginesListView({
         ) : (
           <div className="divide-y divide-[var(--sep)] overflow-hidden rounded-2xl bg-[var(--fill-2)] ring-1 ring-black/5 dark:ring-white/8">
             {apiEngineList.map((eng) => (
-              <ApiEngineCard key={eng.id} eng={eng} boundCount={countBound(eng.id)} hostOnline={hostOnline} togglingId={togglingId} testSt={itemTestState[eng.id]} onToggleEnabled={onToggleEnabled} onTestItem={onTestItem} onOpenEdit={onOpenEdit} onRequestDelete={onRequestDelete} />
+              <ApiEngineCard key={eng.id} eng={eng} host={host} boundCount={countBound(eng.id)} hostOnline={hostOnline} togglingId={togglingId} switchingModelId={switchingModelId} testSt={itemTestState[eng.id]} onToggleEnabled={onToggleEnabled} onQuickSwitchModel={onQuickSwitchModel} onTestItem={onTestItem} onOpenEdit={onOpenEdit} onRequestDelete={onRequestDelete} onFlash={onFlash} />
             ))}
           </div>
         )}
@@ -152,23 +155,31 @@ export function EnginesListView({
         </div>
       </div>
 
-      <div>
+      <div data-testid="engines-builtin-section">
         <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{pick('内置本地终端（只读）', 'Built-in Local CLIs (Read-only)')}</div>
-        <div className="grid grid-cols-1 gap-2 rounded-2xl bg-[var(--fill-2)] p-3 sm:grid-cols-3">
+        <div className="space-y-2 rounded-2xl bg-[var(--fill-2)] p-3">
           {BUILTIN_ENGINES.map((e) => {
-            const logged = Boolean(host?.engines[e]?.logged);
-            const models = resolveEngineModelOptions(host, e);
+            const backendId = toBackendEngineId(e);
+            const info = getEngineInfo(host, e);
+            const logged = Boolean(host?.engines[e]?.logged ?? info?.loggedIn);
+            const currentModel = host?.engines[e]?.model || info?.model;
+            const models = resolveEngineModelOptions(host, e, undefined, currentModel);
             return (
-              <div key={e} className="flex items-center gap-2 rounded-xl bg-[var(--surface-solid)] px-2.5 py-2 ring-1 ring-black/5 dark:ring-white/8">
-                <EngineLogo engine={e} size="sm" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-semibold text-[var(--ink)]">{ENGINE_FULL[e]}</div>
-                  <div className="flex items-center gap-1 text-[11px] text-[var(--ink-2)]">
+              <div key={e} data-testid={`builtin-engine-card-${backendId}`} className="space-y-1.5 rounded-xl bg-[var(--surface-solid)] px-3 py-2.5 ring-1 ring-black/5 dark:ring-white/8">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <EngineLogo engine={e} size="sm" />
+                    <div className="truncate text-xs font-semibold text-[var(--ink)]">{ENGINE_FULL[e]}</div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
                     <span className={`h-1.5 w-1.5 rounded-full ${logged ? 'bg-[#34c759]' : 'bg-[var(--ink-3)]'}`} />
                     <span>{logged ? pick('已登录', 'Signed in') : pick('未登录', 'Signed out')}</span>
-                    {models.length > 0 && <span className="text-[10px] text-[var(--ink-3)]">· {models.length} {pick('模型', 'models')}</span>}
                   </div>
                 </div>
+                <EngineCardModelsStrip
+                  engineId={backendId} models={models} currentModel={currentModel} selectable={false} hostOnline={hostOnline}
+                  fetchRequest={{ id: backendId, engine: backendId, kind: 'builtin_cli' }} onFlash={onFlash}
+                />
               </div>
             );
           })}

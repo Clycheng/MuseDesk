@@ -5,26 +5,29 @@ import { useT } from '@/lib/i18n';
 import { hostWS } from '@/lib/ws';
 import type { ClaudeCompatPreset, Host, PublicCustomEngineConfig, WsEnvelope } from '@/types/musedesk';
 import { ClaudeCompatFormPanel } from './ClaudeCompatFormPanel';
+import { EngineCardModelsStrip } from './EngineCardModelsStrip';
 import {
   buildClaudeCompatTestPayload, buildClaudeCompatUpsertPayload, type ClaudeCompatFormState,
   type CompatTestState, createEditCompatFormState, createPresetCompatFormState,
   INITIAL_CLAUDE_COMPAT_FORM, parseClaudeCompatTestResult, resolveClaudeCliInstallInfo, validateClaudeCompatForm,
 } from './claudeCompatHelpers';
 import { ClaudeInstallBanner } from './ClaudeInstallBanner';
+import { resolveCustomEngineModelOptions } from './engineModelHelpers';
 
 export type { CompatTestState } from './claudeCompatHelpers';
 
 export interface ClaudeCompatPresetCardProps {
   host: Host | null; hostOnline: boolean; engines: PublicCustomEngineConfig[]; allCustomIds: string[];
-  togglingId: string | null; itemTestState: Record<string, CompatTestState>;
+  togglingId: string | null; switchingModelId?: string | null; itemTestState: Record<string, CompatTestState>;
   onToggleEnabled: (eng: PublicCustomEngineConfig) => void;
+  onQuickSwitchModel?: (eng: PublicCustomEngineConfig, nextModel: string) => void;
   onTestItem: (eng: PublicCustomEngineConfig) => void;
   onRequestDelete: (eng: PublicCustomEngineConfig) => void;
   onRefreshStatus: () => void; onFlash?: (text: string) => void;
 }
 
 export function ClaudeCompatPresetCard(props: ClaudeCompatPresetCardProps) {
-  const { host, hostOnline, engines, allCustomIds, togglingId, itemTestState, onToggleEnabled, onTestItem, onRequestDelete, onRefreshStatus, onFlash } = props;
+  const { host, hostOnline, engines, allCustomIds, togglingId, switchingModelId = null, itemTestState, onToggleEnabled, onQuickSwitchModel, onTestItem, onRequestDelete, onRefreshStatus, onFlash } = props;
   const { pick, locale } = useT();
   const isEn = locale !== 'zh-CN';
   const { installed: claudeInstalled, version: claudeVersion } = resolveClaudeCliInstallInfo(host);
@@ -119,25 +122,34 @@ export function ClaudeCompatPresetCard(props: ClaudeCompatPresetCardProps) {
         <div className="space-y-1.5" data-testid="claude-compat-list">
           {engines.map((eng) => {
             const ts = itemTestState[eng.id];
+            const modelOptions = resolveCustomEngineModelOptions(host, eng, ts?.models);
             return (
-              <div key={eng.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--surface-solid)] px-3 py-2 ring-1 ring-black/6 dark:ring-white/10">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate text-xs font-bold text-[var(--ink)]">{eng.displayName}</span>
-                    <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">CC 直连</span>
-                    {eng.apiKeyPreview && <span className="font-mono text-[10.5px] text-[var(--ink-2)]">{eng.apiKeyPreview}</span>}
+              <div key={eng.id} className="space-y-2 rounded-xl bg-[var(--surface-solid)] px-3 py-2.5 ring-1 ring-black/6 dark:ring-white/10">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-xs font-bold text-[var(--ink)]">{eng.displayName}</span>
+                      <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">CC 直连</span>
+                      {eng.apiKeyPreview && <span className="font-mono text-[10.5px] text-[var(--ink-2)]">{eng.apiKeyPreview}</span>}
+                    </div>
+                    <div className="truncate font-mono text-[10.5px] text-[var(--ink-2)]">
+                      {eng.model} · {eng.baseUrl}
+                      {ts?.status === 'ok' ? ` · ✓ ${ts.latencyMs ?? 0}ms` : ts?.status === 'error' ? ` · ✕ ${ts.error}` : ''}
+                    </div>
                   </div>
-                  <div className="truncate font-mono text-[10.5px] text-[var(--ink-2)]">
-                    {eng.model} · {eng.baseUrl}
-                    {ts?.status === 'ok' ? ` · ✓ ${ts.latencyMs ?? 0}ms` : ts?.status === 'error' ? ` · ✕ ${ts.error}` : ''}
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button type="button" disabled={!hostOnline || togglingId === eng.id} onClick={() => onToggleEnabled(eng)} className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${eng.enabled ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-[var(--fill)] text-[var(--ink-2)]'}`}>{eng.enabled ? pick('已启用', 'On') : pick('已停用', 'Off')}</button>
+                    <button type="button" disabled={!hostOnline || ts?.status === 'testing'} onClick={() => onTestItem(eng)} className="inline-flex h-7 items-center rounded-full bg-[var(--fill)] px-2 text-[10.5px] font-semibold">{ts?.status === 'testing' ? <Loader2 size={11} className="animate-spin" /> : pick('测试', 'Test')}</button>
+                    <button type="button" disabled={!hostOnline} onClick={() => openEdit(eng)} aria-label="edit" className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--fill)]"><Pencil size={12} /></button>
+                    <button type="button" disabled={!hostOnline} onClick={() => onRequestDelete(eng)} aria-label="delete" className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--fill)] hover:text-red-500"><Trash2 size={12} /></button>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <button type="button" disabled={!hostOnline || togglingId === eng.id} onClick={() => onToggleEnabled(eng)} className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${eng.enabled ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-[var(--fill)] text-[var(--ink-2)]'}`}>{eng.enabled ? pick('已启用', 'On') : pick('已停用', 'Off')}</button>
-                  <button type="button" disabled={!hostOnline || ts?.status === 'testing'} onClick={() => onTestItem(eng)} className="inline-flex h-7 items-center rounded-full bg-[var(--fill)] px-2 text-[10.5px] font-semibold">{ts?.status === 'testing' ? <Loader2 size={11} className="animate-spin" /> : pick('测试', 'Test')}</button>
-                  <button type="button" disabled={!hostOnline} onClick={() => openEdit(eng)} aria-label="edit" className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--fill)]"><Pencil size={12} /></button>
-                  <button type="button" disabled={!hostOnline} onClick={() => onRequestDelete(eng)} aria-label="delete" className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--fill)] hover:text-red-500"><Trash2 size={12} /></button>
-                </div>
+                <EngineCardModelsStrip
+                  engineId={eng.id} models={modelOptions} currentModel={eng.model} selectable hostOnline={hostOnline}
+                  switching={switchingModelId === eng.id}
+                  fetchRequest={{ id: eng.id, kind: 'claude_compat', provider: eng.provider, baseUrl: eng.baseUrl, model: eng.model }}
+                  onSelectModel={(m) => onQuickSwitchModel?.(eng, m)} onFlash={onFlash}
+                />
               </div>
             );
           })}

@@ -1,9 +1,11 @@
 import { AlertCircle, Check, Loader2, MessageSquare, Pencil, Plug, Terminal, Trash2, Wrench } from 'lucide-react';
 import { EngineLogo } from '@/components/Avatar';
+import { EngineCardModelsStrip } from '@/features/engines/EngineCardModelsStrip';
 import { formatArgsPreview, type TestResultState } from '@/features/engines/engineFormHelpers';
+import { resolveCustomEngineModelOptions } from '@/features/engines/engineModelHelpers';
 import { toUIEngineKey } from '@/lib/constants';
 import { useT } from '@/lib/i18n';
-import type { PublicCustomEngineConfig } from '@/types/musedesk';
+import type { Host, PublicCustomEngineConfig } from '@/types/musedesk';
 
 export function EngineCardActionBar({
   eng,
@@ -53,20 +55,28 @@ export function EngineCardActionBar({
 
 export interface EngineListCardProps {
   eng: PublicCustomEngineConfig;
+  host?: Host | null;
   boundCount: number;
   hostOnline: boolean;
   togglingId: string | null;
+  switchingModelId?: string | null;
   testSt?: TestResultState;
   onToggleEnabled: (eng: PublicCustomEngineConfig) => void;
+  onQuickSwitchModel?: (eng: PublicCustomEngineConfig, nextModel: string) => void;
   onTestItem: (eng: PublicCustomEngineConfig) => void;
   onOpenEdit: (eng: PublicCustomEngineConfig) => void;
   onRequestDelete: (eng: PublicCustomEngineConfig) => void;
+  onFlash?: (text: string) => void;
 }
 
-export function ApiEngineCard({ eng, boundCount, hostOnline, togglingId, testSt, onToggleEnabled, onTestItem, onOpenEdit, onRequestDelete }: EngineListCardProps) {
+export function ApiEngineCard({
+  eng, host = null, boundCount, hostOnline, togglingId, switchingModelId = null, testSt,
+  onToggleEnabled, onQuickSwitchModel, onTestItem, onOpenEdit, onRequestDelete, onFlash,
+}: EngineListCardProps) {
   const { pick } = useT();
   const protoLabel = eng.kind === 'api_anthropic' ? 'Anthropic API' : 'OpenAI API';
   const keyLabel = eng.hasApiKey ? eng.apiKeyPreview || '****' : pick('无需密钥', 'No key required');
+  const modelOptions = resolveCustomEngineModelOptions(host, eng, testSt?.models);
   return (
     <div data-testid={`engine-card-${eng.id}`} className="space-y-2.5 p-3.5 sm:p-4">
       <div className="flex items-start justify-between gap-2.5">
@@ -108,6 +118,12 @@ export function ApiEngineCard({ eng, boundCount, hostOnline, togglingId, testSt,
           <span>{eng.enabled ? pick('就绪', 'Ready') : pick('已停用', 'Disabled')}</span>
         </button>
       </div>
+      <EngineCardModelsStrip
+        engineId={eng.id} models={modelOptions} currentModel={eng.model} selectable hostOnline={hostOnline}
+        switching={switchingModelId === eng.id}
+        fetchRequest={{ id: eng.id, kind: eng.kind, provider: eng.provider, baseUrl: eng.baseUrl, model: eng.model }}
+        onSelectModel={(m) => onQuickSwitchModel?.(eng, m)} onFlash={onFlash}
+      />
       <EngineCardActionBar eng={eng} hostOnline={hostOnline} testSt={testSt} mode="api" onTestItem={onTestItem} onOpenEdit={onOpenEdit} onRequestDelete={onRequestDelete} />
       {testSt?.status === 'ok' && (
         <div role="status" aria-live="polite" data-testid={`engine-item-test-result-${eng.id}`} className="flex items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-[#065f46] dark:bg-emerald-500/16 dark:text-[#6ee7b7]">
