@@ -253,6 +253,10 @@ export interface WorkspaceStore {
     content: string,
     expectedSha256: string,
   ) => boolean;
+  triggerAutopilotWave: (
+    threadId: string,
+    options?: { resetBreakers?: boolean; resetOnly?: boolean },
+  ) => boolean;
   sendRuntimeResume: (threadId: string, action: 'continue' | 'skip' | 'stop') => boolean;
   clearRuntimeStall: (threadId: string) => boolean;
   switchGroupToExecutionAndContinue: (threadId: string) => boolean;

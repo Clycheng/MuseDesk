@@ -9,7 +9,7 @@ import type { StoreGet, StoreSet, WorkspaceStore } from '@/stores/slices/types';
 
 export type AutopilotConstitutionActionsSlice = Pick<
   WorkspaceStore,
-  'autopilotConstitutionByThread' | 'readAutopilotConstitution' | 'saveAutopilotConstitution'
+  'autopilotConstitutionByThread' | 'readAutopilotConstitution' | 'saveAutopilotConstitution' | 'triggerAutopilotWave'
 >;
 
 export function createAutopilotConstitutionActions(
@@ -63,6 +63,35 @@ export function createAutopilotConstitutionActions(
         flashLoc('主机当前离线，恢复在线后可保存宪法文件。', 'Host is offline. Reconnect to save the constitution file.');
         return false;
       }
+      return true;
+    },
+
+    triggerAutopilotWave: (threadId, options) => {
+      const t = get().threads.find((x) => x.id === threadId);
+      if (!t || t.type !== 'group' || t.workflow) return false;
+      const resetBreakers = Boolean(options?.resetBreakers);
+      const resetOnly = Boolean(options?.resetOnly);
+      const rawTid = t.rawId || t.id;
+      const sent = hostWS.send('runtime.triggerAutopilotWave', rawTid, '', {
+        threadId: rawTid,
+        resetBreakers,
+        resetOnly,
+      });
+      if (!sent) {
+        flashLoc(
+          resetOnly
+            ? '主机当前离线，请恢复主机连接后再解除熔断。'
+            : '主机当前离线，请恢复主机连接后再启动下一波。',
+          resetOnly
+            ? 'Host is offline. Reconnect your host before resetting the breaker.'
+            : 'Host is offline. Reconnect your host before starting the next wave.',
+        );
+        return false;
+      }
+      flashLoc(
+        resetOnly ? '已发送解除熔断指令，正在清零失败计数…' : '已发送立即开波指令，正在启动下一波…',
+        resetOnly ? 'Breaker reset requested. Clearing failure counters…' : 'Next wave requested. Starting wave now…',
+      );
       return true;
     },
   };
