@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { shouldShowComposerStop } from '@musedesk/core';
 import { renderRefFileIcon } from '@/features/chat/chatHelpers';
-import { renderBroadcastAllHint, renderDraftStatusBar, renderJumpToBottomButton } from '@/features/composer/ChatComposerChrome';
-import { computeComposerMentionState, createComposerKeyDownHandler, resolveComposerPlaceholder } from '@/features/composer/chatComposerHelpers';
+import { renderBroadcastAllHint, renderDraftStatusBar, renderHistoryStatusBar, renderJumpToBottomButton } from '@/features/composer/ChatComposerChrome';
+import { type ComposerKeyEvent, computeComposerMentionState, createComposerKeyDownHandler, resolveComposerPlaceholder } from '@/features/composer/chatComposerHelpers';
 import { type ChatComposerProps, hasComposerPayload, resolveGroupMemberNames } from '@/features/composer/chatComposerInputLogic';
 import { ComposerAttachmentStrip } from '@/features/composer/ComposerAttachmentStrip';
 import { ComposerEditorBody } from '@/features/composer/ComposerEditorBody';
@@ -13,6 +13,12 @@ import { ComposerSnippetsPopover } from '@/features/composer/ComposerSnippetsPop
 import { ComposerToolbar } from '@/features/composer/ComposerToolbar';
 import { WalkieTalkieButton, useComposerWalkieTalkie } from '@/features/voice/WalkieTalkieButton';
 import { useT } from '@/lib/i18n';
+import {
+  type PromptHistoryNavState,
+  type PromptHistoryStepResult,
+  resolveEffectivePromptHistory,
+  stepPromptHistory,
+} from '@/lib/promptHistory';
 import { appendSnippetToDraft } from '@/lib/promptSnippets';
 
 export type { ChatComposerProps } from '@/features/composer/chatComposerInputLogic';
@@ -32,9 +38,37 @@ export function ChatComposer(props: ChatComposerProps) {
   } = props;
   const { t, pick } = useT();
   const [snippetsOpen, setSnippetsOpen] = useState(false);
-  useEffect(() => { setSnippetsOpen(false); }, [activeThread.id]);
+  const [historyNav, setHistoryNav] = useState<PromptHistoryNavState | null>(null);
+  const lastHistoryTextRef = useRef<string | null>(null);
+  useEffect(() => { setSnippetsOpen(false); setHistoryNav(null); lastHistoryTextRef.current = null; }, [activeHost.id, activeThread.id]);
+  useEffect(() => {
+    if (historyNav !== null && input !== lastHistoryTextRef.current) { setHistoryNav(null); lastHistoryTextRef.current = null; }
+  }, [input, historyNav]);
+  const applyHistoryStep = (res: PromptHistoryStepResult) => {
+    lastHistoryTextRef.current = res.nextNav ? res.nextInput : null;
+    setHistoryNav(res.nextNav);
+    setInput(res.nextInput);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      const pos = res.cursorPlacement === 'start' ? 0 : res.nextInput.length;
+      el.focus(); el.setSelectionRange(pos, pos);
+    });
+  };
+  const handleHistoryKeyDown = (e: ComposerKeyEvent): boolean => {
+    const el = e.currentTarget ?? textareaRef.current;
+    const selStart = el?.selectionStart ?? input.length;
+    const selEnd = el?.selectionEnd ?? selStart;
+    const history = resolveEffectivePromptHistory(activeHost.id, activeThread.id, activeThread.messages);
+    const step = stepPromptHistory({ event: e, input, selectionStart: selStart, selectionEnd: selEnd, popoversOpen: mentionOpen || citeOpen || snippetsOpen, history, nav: historyNav });
+    if (!step) return false;
+    e.preventDefault(); applyHistoryStep(step);
+    return true;
+  };
+  const handleSendWithReset = () => { setHistoryNav(null); lastHistoryTextRef.current = null; onSend(); };
   const handleInsertSnippet = (content: string) => {
     const next = appendSnippetToDraft(input, content);
+    setHistoryNav(null); lastHistoryTextRef.current = null;
     setInput(next); setSnippetsOpen(false);
     requestAnimationFrame(() => { const el = textareaRef.current; if (!el) return; el.focus(); el.setSelectionRange(next.length, next.length); });
   };
@@ -52,7 +86,7 @@ export function ChatComposer(props: ChatComposerProps) {
   });
   const handleKeyDown = createComposerKeyDownHandler({
     mentionOpen, totalMentionItems, mentionIndex, showMentionAll, mentionCandidates,
-    setMentionIndex, setMentionOpen, insertMention, onSend,
+    setMentionIndex, setMentionOpen, insertMention, onHistoryKeyDown: handleHistoryKeyDown, onSend: handleSendWithReset,
   });
   const placeholder = resolveComposerPlaceholder({
     workflowPromptMode, isGroup, isSimple, dmAgentName: dmAgent?.name, t, pick,
@@ -115,11 +149,18 @@ export function ChatComposer(props: ChatComposerProps) {
             onCloseMode={voice.closeMode}
           />
 
-          {renderDraftStatusBar({
-            hasDraft: input.trim().length > 0,
-            onClearDraft: onClearDraft ?? (() => setInput('')),
-            pick,
-          })}
+          {historyNav
+            ? renderHistoryStatusBar({
+                index: historyNav.index,
+                total: historyNav.total,
+                onRestore: () => applyHistoryStep({ nextInput: historyNav.savedDraft, nextNav: null, cursorPlacement: 'end' }),
+                pick,
+              })
+            : renderDraftStatusBar({
+                hasDraft: input.trim().length > 0,
+                onClearDraft: onClearDraft ?? (() => setInput('')),
+                pick,
+              })}
 
           <ComposerAttachmentStrip
             isSimple={isSimple} referencedFiles={referencedFiles} citedSessions={citedSessions}
@@ -146,7 +187,7 @@ export function ChatComposer(props: ChatComposerProps) {
             composerEngineMenuRef={composerEngineMenuRef} composerEngineMenuOpen={composerEngineMenuOpen}
             setComposerEngineMenuOpen={setComposerEngineMenuOpen} onSetAgentPermission={onSetAgentPermission}
             onSwitchAgentEngine={onSwitchAgentEngine} onOpenEnginesModal={onOpenEnginesModal}
-            onInterrupt={onInterrupt} onSend={onSend} walkieModeActive={voice.modeActive}
+            onInterrupt={onInterrupt} onSend={handleSendWithReset} walkieModeActive={voice.modeActive}
             walkieRecording={voice.walkie.recording} ttsSpeaking={voice.tts.speaking}
             onToggleWalkieMode={voice.toggleMode}
             snippetsSlot={<ComposerSnippetsButton open={snippetsOpen} onToggle={() => { setSnippetsOpen((v) => !v); setMentionOpen(false); setCiteOpen(false); }} />}

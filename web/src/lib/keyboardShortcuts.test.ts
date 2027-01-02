@@ -50,14 +50,15 @@ describe('Wave 17B: keyboardShortcuts logic & modal SSR (pure Node)', () => {
     expect(formatShortcutKeyToken('Enter', true)).toBe('Enter');
   });
 
-  it('contains exactly 11 verified active shortcuts across 3 groups with EN 0 CJK and excludes #', () => {
+  it('contains exactly 12 verified active shortcuts across 3 groups with EN 0 CJK and excludes #', () => {
     expect(KEYBOARD_SHORTCUT_GROUPS.map((g) => g.id)).toEqual(['navigation', 'chat', 'composer']);
-    expect(KEYBOARD_SHORTCUT_ITEMS).toHaveLength(11);
-    expect(new Set(KEYBOARD_SHORTCUT_ITEMS.map((i) => i.id)).size).toBe(11);
+    expect(KEYBOARD_SHORTCUT_ITEMS).toHaveLength(12);
+    expect(new Set(KEYBOARD_SHORTCUT_ITEMS.map((i) => i.id)).size).toBe(12);
 
     expect(KEYBOARD_SHORTCUT_ITEMS.filter((i) => i.group === 'navigation')).toHaveLength(4);
     expect(KEYBOARD_SHORTCUT_ITEMS.filter((i) => i.group === 'chat')).toHaveLength(2);
-    expect(KEYBOARD_SHORTCUT_ITEMS.filter((i) => i.group === 'composer')).toHaveLength(5);
+    expect(KEYBOARD_SHORTCUT_ITEMS.filter((i) => i.group === 'composer')).toHaveLength(6);
+    expect(KEYBOARD_SHORTCUT_ITEMS.some((i) => i.id === 'prompt-history')).toBe(true);
 
     for (const group of KEYBOARD_SHORTCUT_GROUPS) {
       expect(group.en).not.toMatch(/[\u4e00-\u9fff]/);

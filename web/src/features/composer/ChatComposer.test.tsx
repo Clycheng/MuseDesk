@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { MENTION_ALL_TOKEN } from '@/features/chat/mentionComposer';
 import { ChatComposer, type ChatComposerProps } from '@/features/composer/ChatComposer';
+import { renderHistoryStatusBar } from '@/features/composer/ChatComposerChrome';
 import {
   type ComposerKeyEvent,
   computeComposerMentionState,
@@ -332,5 +333,51 @@ describe('ChatComposer & chatComposerHelpers (pure Node)', () => {
     expect(extracted).toEqual([fileA, fileB]);
     expect(extractPastedFiles(null)).toEqual([]);
     expect(extractPastedFiles({ items: null })).toEqual([]);
+  });
+
+  it('prioritizes @mention over history navigation, blocks IME on history hook, and renders history status bar in ZH/EN with EN 0 CJK', () => {
+    const onHistoryKeyDown = vi.fn(() => true);
+    const onSend = vi.fn();
+    const setMentionIndex = vi.fn();
+    const setMentionOpen = vi.fn();
+
+    const withMention = createComposerKeyDownHandler({
+      mentionOpen: true, totalMentionItems: 2, mentionIndex: 0, showMentionAll: false,
+      mentionCandidates: FOUR_AGENTS.slice(0, 2), setMentionIndex, setMentionOpen,
+      insertMention: vi.fn(), onHistoryKeyDown, onSend,
+    });
+    const upMention = makeKeyEvent({ key: 'ArrowUp' });
+    withMention(upMention.event);
+    expect(upMention.prevented()).toBe(true);
+    expect(onHistoryKeyDown).not.toHaveBeenCalled();
+
+    // IME composing blocks onHistoryKeyDown
+    const withoutMention = createComposerKeyDownHandler({
+      mentionOpen: false, totalMentionItems: 0, mentionIndex: 0, showMentionAll: false,
+      mentionCandidates: [], setMentionIndex, setMentionOpen,
+      insertMention: vi.fn(), onHistoryKeyDown, onSend,
+    });
+    const imeUp = makeKeyEvent({ key: 'ArrowUp', isComposing: true });
+    withoutMention(imeUp.event);
+    expect(onHistoryKeyDown).not.toHaveBeenCalled();
+
+    // Non-IME ArrowUp delegates to onHistoryKeyDown and short-circuits before Enter send
+    const plainUp = makeKeyEvent({ key: 'ArrowUp' });
+    withoutMention(plainUp.event);
+    expect(onHistoryKeyDown).toHaveBeenCalledTimes(1);
+
+    const zhHtml = renderToStaticMarkup(renderHistoryStatusBar({ index: 1, total: 5, onRestore: vi.fn(), pick: (zh) => zh }));
+    expect(zhHtml).toContain('data-testid="composer-history-bar"');
+    expect(zhHtml).toContain('历史指令 2/5');
+    expect(zhHtml).toContain('↑↓ 切换 · Esc 还原');
+    expect(zhHtml).toContain('还原输入');
+    expect(zhHtml).toContain('aria-label="退出历史并还原输入"');
+
+    const enHtml = renderToStaticMarkup(renderHistoryStatusBar({ index: 1, total: 5, onRestore: vi.fn(), pick: (_zh, en) => en }));
+    expect(enHtml).toContain('History 2/5');
+    expect(enHtml).toContain('↑↓ Browse · Esc Restore');
+    expect(enHtml).toContain('Restore input');
+    expect(enHtml).toContain('aria-label="Exit history and restore input"');
+    expect(enHtml).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });

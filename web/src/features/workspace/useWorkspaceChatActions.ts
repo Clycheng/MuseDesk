@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { readFileAsPendingAttachment } from '@/features/chat/chatHelpers';
 import { applyMentionInsertion } from '@/features/chat/mentionComposer';
 import { mergeQuoteIntoDraft } from '@/features/chat/messageQuickActions';
+import { recordPromptHistory } from '@/lib/promptHistory';
 import { buildThreadDraftKey, clearThreadDraft, flushThreadDraftByKey, getThreadDraft } from '@/lib/threadDrafts';
 import { MAX_REFERENCED_FILES } from '@/lib/workspaceFiles';
 import { hostWS } from '@/lib/ws';
@@ -130,6 +131,7 @@ export function useWorkspaceChatActions({
     if (!input.trim() && pendingAttachments.length === 0 && referencedFiles.length === 0) return;
     cancelDraftTimer();
     clearThreadDraft(activeHost?.id, activeThreadId);
+    if (input.trim()) recordPromptHistory(activeHost?.id, activeThreadId, input);
     autoFollowRef.current = true; setSessionDividerAnchor(null); setShowScrollBottom(false);
     sendMessage(input, { attachments: pendingAttachments, citedSessionIds: citedSessions.map((s) => s.id), referencedFiles });
     setInput(''); setPendingAttachments([]); setCitedSessions([]); setReferencedFiles([]); setMentionOpen(false); setCiteOpen(false);
