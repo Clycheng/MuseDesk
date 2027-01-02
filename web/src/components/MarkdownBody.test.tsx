@@ -125,6 +125,15 @@ function findAllByType(node: ReactNode, targetType: unknown, out: AnyEl[] = []):
   return out;
 }
 
+function findActionButton(node: ReactNode, action: string): AnyEl | undefined {
+  return findAllByType(node, 'button').find((b) => b.props['data-codeblock-action'] === action);
+}
+
+async function flushMicrotasks() {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
 describe('MarkdownBody modular split & interactive callbacks', () => {
   const originalWindow = globalThis.window;
   const originalNavigator = globalThis.navigator;
@@ -148,22 +157,25 @@ describe('MarkdownBody modular split & interactive callbacks', () => {
     Object.defineProperty(globalThis, 'navigator', { value: originalNavigator, configurable: true });
   });
 
-  it('copies CodeBlock text, resets after 1500ms, and clears pending timer on unmount', () => {
+  it('copies CodeBlock text reliably, resets after 1500ms, handles failure, and clears pending timer on unmount', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     const clearSpy = vi.spyOn(window, 'clearTimeout');
     Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText } }, configurable: true });
 
     let tree = renderHooked(() => CodeBlock({ lang: 'ts', code: 'const ok = true;' }));
-    const copyBtn = findAllByType(tree, 'button')[0];
+    const copyBtn = findActionButton(tree, 'copy')!;
     expect(collectText(copyBtn)).toContain('复制');
+    expect(collectText(tree)).toContain('1 行');
 
     (copyBtn.props.onClick as () => void)();
+    await flushMicrotasks();
     expect(writeText).toHaveBeenCalledWith('const ok = true;');
     tree = renderHooked(() => CodeBlock({ lang: 'ts', code: 'const ok = true;' }));
-    expect(collectText(findAllByType(tree, 'button')[0])).toContain('已复制');
+    expect(collectText(findActionButton(tree, 'copy'))).toContain('已复制');
 
     // Rapid second click clears prior timeout before scheduling a new one
-    (findAllByType(tree, 'button')[0].props.onClick as () => void)();
+    (findActionButton(tree, 'copy')!.props.onClick as () => void)();
+    await flushMicrotasks();
     expect(clearSpy).toHaveBeenCalledTimes(1);
 
     // Unmount clears the active timeout cleanly (no leak)
@@ -172,10 +184,87 @@ describe('MarkdownBody modular split & interactive callbacks', () => {
 
     // Separate mount verifies 1500ms auto-reset
     tree = renderHooked(() => CodeBlock({ lang: 'ts', code: 'const x = 1;' }));
-    (findAllByType(tree, 'button')[0].props.onClick as () => void)();
+    (findActionButton(tree, 'copy')!.props.onClick as () => void)();
+    await flushMicrotasks();
     vi.advanceTimersByTime(1500);
     tree = renderHooked(() => CodeBlock({ lang: 'ts', code: 'const x = 1;' }));
-    expect(collectText(findAllByType(tree, 'button')[0])).toContain('复制');
+    expect(collectText(findActionButton(tree, 'copy'))).toContain('复制');
+
+    // Clipboard failure never lies "已复制" and renders role="status" guidance
+    resetHooks();
+    const failWrite = vi.fn().mockRejectedValue(new Error('denied'));
+    Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: failWrite } }, configurable: true });
+    tree = renderHooked(() => CodeBlock({ lang: 'bash', code: 'echo hi' }));
+    (findActionButton(tree, 'copy')!.props.onClick as () => void)();
+    await flushMicrotasks();
+    tree = renderHooked(() => CodeBlock({ lang: 'bash', code: 'echo hi' }));
+    expect(collectText(findActionButton(tree, 'copy'))).toContain('复制失败');
+    expect(collectText(findActionButton(tree, 'copy'))).not.toContain('已复制');
+    expect(collectText(tree)).toContain('剪贴板不可用，请手动选中代码复制');
+    vi.advanceTimersByTime(3000);
+    tree = renderHooked(() => CodeBlock({ lang: 'bash', code: 'echo hi' }));
+    expect(collectText(findActionButton(tree, 'copy'))).toContain('复制');
+
+    // Unmounting while clipboard promise is still in flight does not schedule a stray timeout
+    resetHooks();
+    const setSpy = vi.spyOn(window, 'setTimeout');
+    let resolveDeferred!: () => void;
+    const deferredWrite = vi.fn(() => new Promise<void>((r) => { resolveDeferred = r; }));
+    Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: deferredWrite } }, configurable: true });
+    tree = renderHooked(() => CodeBlock({ lang: 'ts', code: 'const y = 2;' }));
+    (findActionButton(tree, 'copy')!.props.onClick as () => void)();
+    resetHooks();
+    resolveDeferred();
+    await flushMicrotasks();
+    expect(setSpy).not.toHaveBeenCalled();
+  });
+
+  it('toggles line wrap, collapses >24 non-streaming lines while copying full code, and skips collapse while streaming', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText } }, configurable: true });
+    const longCode = Array.from({ length: 30 }, (_, i) => `const line_${i + 1} = ${i + 1};`).join('\n');
+
+    let tree = renderHooked(() => CodeBlock({ lang: 'ts', code: longCode }));
+    const wrapBtn = findActionButton(tree, 'wrap')!;
+    expect(wrapBtn.props['aria-pressed']).toBe(false);
+    expect(collectText(wrapBtn)).toContain('自动换行');
+    expect(String(findAllByType(tree, 'pre')[0].props.className)).toContain('whitespace-pre');
+
+    // Toggle wrap ON
+    (wrapBtn.props.onClick as () => void)();
+    tree = renderHooked(() => CodeBlock({ lang: 'ts', code: longCode }));
+    expect(findActionButton(tree, 'wrap')?.props['aria-pressed']).toBe(true);
+    expect(collectText(findActionButton(tree, 'wrap'))).toContain('取消换行');
+    expect(String(findAllByType(tree, 'pre')[0].props.className)).toContain('whitespace-pre-wrap');
+
+    // Collapsed by default to 16 lines, yet copy still writes full 30-line code
+    expect(collectText(findAllByType(tree, 'code')[0])).toContain('line_16');
+    expect(collectText(findAllByType(tree, 'code')[0])).not.toContain('line_30');
+    const toggleBtn = findActionButton(tree, 'toggle-expand')!;
+    expect(toggleBtn.props['aria-expanded']).toBe(false);
+    expect(collectText(toggleBtn)).toContain('展开全部（30 行）');
+
+    (findActionButton(tree, 'copy')!.props.onClick as () => void)();
+    await flushMicrotasks();
+    expect(writeText).toHaveBeenCalledWith(longCode);
+
+    // Expanding shows full 30 lines and switches label to 收起代码
+    (toggleBtn.props.onClick as () => void)();
+    tree = renderHooked(() => CodeBlock({ lang: 'ts', code: longCode }));
+    expect(collectText(findAllByType(tree, 'code')[0])).toContain('line_30');
+    expect(findActionButton(tree, 'toggle-expand')?.props['aria-expanded']).toBe(true);
+    expect(collectText(findActionButton(tree, 'toggle-expand'))).toContain('收起代码');
+
+    // Streaming code block never collapses and MarkdownBody propagates streaming=true for unclosed fences
+    resetHooks();
+    const streamingTree = renderHooked(() => CodeBlock({ lang: 'ts', code: longCode, streaming: true }));
+    expect(findActionButton(streamingTree, 'toggle-expand')).toBeUndefined();
+    expect(collectText(findAllByType(streamingTree, 'code')[0])).toContain('line_30');
+
+    const unclosedMd = `\`\`\`ts\n${longCode}`;
+    const bodyTree = MarkdownBody({ text: unclosedMd });
+    const cbEl = findByType<{ lang: string; code: string; streaming?: boolean }>(bodyTree, CodeBlock);
+    expect(cbEl?.props.streaming).toBe(true);
   });
 
   it('fires callbacks for file:// images, file:// docs, safe relative .md links, and renders external noopener links', () => {
